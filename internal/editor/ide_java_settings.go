@@ -1,0 +1,115 @@
+package editor
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+const ideJavaSettingsFile = "ide-java.json"
+
+type ideJavaSettings struct {
+	LanguageServer    string              `json:"languageServer,omitempty"`
+	LanguageJDK       string              `json:"languageJdk,omitempty"`
+	ProjectJDK        string              `json:"projectJdk,omitempty"`
+	DebugBundle       string              `json:"debugBundle,omitempty"`
+	Maven             string              `json:"maven,omitempty"`
+	MavenSettings     string              `json:"mavenSettings,omitempty"`
+	MavenRepo         string              `json:"mavenRepository,omitempty"`
+	MavenProfiles     string              `json:"mavenProfiles,omitempty"`
+	MavenOffline      bool                `json:"mavenOffline,omitempty"`
+	SkipTests         bool                `json:"skipTests,omitempty"`
+	MavenSkippedGoals map[string][]string `json:"mavenSkippedGoals,omitempty"`
+}
+
+func readIDEJavaSettings(directory string) (ideJavaSettings, error) {
+	var preferences ideJavaSettings
+	if directory == "" {
+		return preferences, nil
+	}
+	application, err := readApplicationPreferences(directory)
+	if err != nil {
+		return preferences, err
+	}
+	if tools := application.ideTools(); tools != nil && tools.Java != nil {
+		return *tools.Java, nil
+	}
+	data, err := readTextAsset(filepath.Join(directory, ideJavaSettingsFile), 64<<10)
+	if errors.Is(err, os.ErrNotExist) {
+		return preferences, nil
+	}
+	if err != nil {
+		return preferences, err
+	}
+	err = json.Unmarshal(data, &preferences)
+	return preferences, err
+}
+
+func (p ideJavaSettings) save(directory string) error {
+	data, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		return err
+	}
+	return writeFile(filepath.Join(directory, ideJavaSettingsFile), data)
+}
+
+func javaExecutable(home string) (string, error) {
+	if home != "" {
+		path := filepath.Join(home, "bin", "java.exe")
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return path, nil
+		}
+		return "", errors.New(uiText("所选 JDK 目录没有 bin/java.exe"))
+	}
+	return exec.LookPath("java.exe")
+}
+
+func (p ideJavaSettings) toolPaths(directory string) (ideJavaSettings, string, error) {
+	if p.LanguageServer == "" {
+		p.LanguageServer = os.Getenv("JDTLS_HOME")
+		if p.LanguageServer == "" {
+			p.LanguageServer = filepath.Join(directory, "java-tools", "jdtls")
+		}
+	}
+	if p.LanguageJDK == "" {
+		p.LanguageJDK = os.Getenv("EDITORX_JAVA_HOME")
+		if p.LanguageJDK == "" {
+			p.LanguageJDK = os.Getenv("JAVA_HOME")
+		}
+	}
+	if p.DebugBundle == "" {
+		matches, _ := filepath.Glob(filepath.Join(directory, "java-tools", "com.microsoft.java.debug.plugin-*.jar"))
+		if len(matches) > 0 {
+			p.DebugBundle = matches[len(matches)-1]
+		}
+	}
+	p.LanguageServer = strings.TrimSpace(p.LanguageServer)
+	java, err := javaExecutable(p.LanguageJDK)
+	return p, java, err
+}
+
+func (p ideJavaSettings) mavenArguments() []string {
+	var args []string
+	if p.MavenSettings != "" {
+		args = append(args, "-s", p.MavenSettings)
+	}
+	if p.MavenRepo != "" {
+		args = append(args, "-Dmaven.repo.local="+p.MavenRepo)
+	}
+	if p.MavenProfiles != "" {
+		args = append(args, "-P", p.MavenProfiles)
+	}
+	if p.MavenOffline {
+		args = append(args, "-o")
+	}
+	if p.SkipTests {
+		args = append(args, "-DskipTests=true", "-DskipITs=true")
+	}
+	return args
+}

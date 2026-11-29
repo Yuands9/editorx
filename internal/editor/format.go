@@ -10,7 +10,7 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-var syntaxLanguages = [...]string{"纯文本", "JSON", "YAML", "INI", "TOML", "XML", "HTML", "Properties", "ENV", "Markdown"}
+var syntaxLanguages = [...]string{"纯文本", "JSON", "YAML", "INI", "TOML", "XML", "HTML", "Vue", "Properties", "ENV", "Markdown"}
 var dataSyntaxLanguages = [...]string{"JSON Lines", "CSV", "TSV", "日志"}
 
 func supportedSyntaxLanguage(name string) bool {

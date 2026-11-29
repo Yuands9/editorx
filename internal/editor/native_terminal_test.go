@@ -14,12 +14,24 @@ import (
 )
 
 func TestNativeTerminalInput(t *testing.T) {
+	testNativeTerminalInput(t, false)
+}
+
+func TestNativeIDETerminalInput(t *testing.T) {
+	testNativeTerminalInput(t, true)
+}
+
+func testNativeTerminalInput(t *testing.T, ide bool) {
+	t.Helper()
 	if os.Getenv("VIVA_NATIVE_SMOKE") != "1" {
 		t.Skip("native terminal input is opt-in")
 	}
 	directory := t.TempDir()
 	setNativeWebViewProfile(t, directory)
 	m := newEditorApp()
+	if ide {
+		m = newIDEEditorApp()
+	}
 	m.dataDirectory = directory
 	m.addTab(document{saved: "editor keeps its text\n", eol: "LF"}, "editor.txt")
 
@@ -50,6 +62,7 @@ func TestNativeTerminalInput(t *testing.T) {
 		checks := [...]struct{ file, value string }{
 			{"first-input.txt", "first"},
 			{"reopened-input.txt", "中文"},
+			{"settings-return-input.txt", "restored"},
 		}
 		index := 0
 		commandSent, waitingForHidden := false, false
@@ -88,7 +101,11 @@ func TestNativeTerminalInput(t *testing.T) {
 						visible, _, _ := isVisible.Call(host)
 						if waitingForHidden {
 							if visible == 0 {
-								m.useTool("终端")
+								if index == 2 {
+									m.closeSettings()
+								} else {
+									m.useTool("终端")
+								}
 								m.invalidator.Invalidate()
 								waitingForHidden = false
 							}
@@ -120,10 +137,18 @@ func TestNativeTerminalInput(t *testing.T) {
 						}
 						commandSent, waitingForHidden = false, true
 						deadline = time.Now().Add(8 * time.Second)
-						m.applyShortcutBindings(shortcutPreset(vsCodeShortcutPreset), vsCodeShortcutPreset)
-						shell.view.Eval(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
-							key: String.fromCharCode(96), ctrlKey: true, bubbles: true, cancelable: true
-						}))`)
+						if index == 2 {
+							m.showSettings(settingsAppearance)
+						} else if ide {
+							shell.view.Eval(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+								key: "Escape", shiftKey: true, bubbles: true, cancelable: true
+							}))`)
+						} else {
+							m.applyShortcutBindings(shortcutPreset(vsCodeShortcutPreset), vsCodeShortcutPreset)
+							shell.view.Eval(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+								key: String.fromCharCode(96), ctrlKey: true, bubbles: true, cancelable: true
+							}))`)
+						}
 					})
 				}
 			}

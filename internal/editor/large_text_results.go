@@ -235,6 +235,7 @@ func (m *editorApp) showLargeSearchResults(tab *editorTab, query string, result 
 	r.groups = []searchResultGroup{{tab: tab, stream: &result, lines: result.lines, truncated: result.truncated}}
 	r.total, r.truncated = len(result.hits), result.truncated
 	r.begin()
+	m.showDocumentSearchResults()
 	r.buildRows()
 }
 

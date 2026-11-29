@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
-	"html/template"
 	"io"
 	"net/http"
 	"os"
@@ -22,6 +21,8 @@ type documentPreview struct {
 	kind, issue string
 	mindMap     []mindMapSheet
 	word        wordPreviewContent
+	wordPane    *editorPane
+	wordText    bool
 	view        *app.WebView
 	server      *http.Server
 	pdf         *os.File
@@ -61,10 +62,10 @@ type xmindXMLTopic struct {
 const xmindContentLimit = 24 << 20
 const xmindTopicLimit = 16000
 
-//go:embed assets/xmind-preview.html
-var xmindPage string
+//go:embed assets/compressed/xmind-preview.html.gz
+var xmindPage []byte
 
-var xmindTemplate = template.Must(template.New("xmind").Parse(xmindPage))
+var xmindTemplate = previewTemplate("xmind", xmindPage)
 
 func previewFormat(path string) string {
 	switch strings.ToLower(filepath.Ext(path)) {
@@ -85,7 +86,10 @@ func readDocumentPreview(path string) (*documentPreview, error) {
 	if preview.kind == "Word" {
 		word, err := readWordPreview(path)
 		preview.word = word
-		return preview, err
+		if err != nil {
+			preview.issue = uiText("无法读取 Word 正文：") + err.Error()
+		}
+		return preview, nil
 	}
 	if preview.kind == "XMind" {
 		mindMap, err := readMindMap(path)
@@ -250,7 +254,7 @@ func (preview *documentPreview) close() {
 
 func (m *editorApp) openDocumentPreview(t *editorTab) {
 	preview := t.preview
-	if !m.webReady || preview == nil || preview.view != nil || preview.issue != "" {
+	if !m.webReady || preview == nil || preview.view != nil || preview.issue != "" || preview.wordText {
 		return
 	}
 	if preview.kind == "PDF" {
@@ -262,9 +266,9 @@ func (m *editorApp) openDocumentPreview(t *editorTab) {
 	if preview.kind == "Word" {
 		content := preview.word
 		content.Title, content.Light = t.title(), m.light
-		err = wordPreviewTemplate.Execute(&html, content)
+		err = wordPreviewTemplate().Execute(&html, content)
 	} else {
-		err = xmindTemplate.Execute(&html, struct{ Sheets []mindMapSheet }{preview.mindMap})
+		err = xmindTemplate().Execute(&html, struct{ Sheets []mindMapSheet }{preview.mindMap})
 	}
 	if err != nil {
 		preview.issue = uiText("无法生成 ") + preview.kind + uiText(" 预览：") + err.Error()
@@ -290,7 +294,8 @@ func (m *editorApp) openDocumentPreview(t *editorTab) {
 			}
 			preview.ready = true
 			preview.view.Eval(previewThemeJS(m.light))
-			preview.view.Eval(previewLanguageJS(currentUILanguage()))
+			preview.view.Eval(previewLanguageJS(m.displayLanguage()))
+			m.invalidator.Invalidate()
 		},
 	})
 	if err != nil {
@@ -331,16 +336,54 @@ func (m *editorApp) writePreviewFile(content string) (string, error) {
 
 func (m *editorApp) documentPreviewView(c ui.C, t *editorTab, blocked bool) {
 	preview := t.preview
-	if preview.view != nil && !blocked {
+	if preview.kind == "Word" {
+		m.wordPreviewActions(c.Part("word-actions"), t, blocked)
+	}
+	if preview.view != nil && !preview.wordText && !blocked && (preview.kind != "Word" || preview.ready) {
 		ui.Slot(c).FillWidth().Grow(1).MinHeight(0).NativeView(preview.view.ID())
 		return
 	}
-	if m.webReady && preview.view == nil && preview.issue == "" && !blocked {
+	if m.webReady && preview.view == nil && preview.issue == "" && !preview.wordText && !blocked {
 		c.After(func() { m.openDocumentPreview(t) })
 	}
 	message := "正在打开 " + preview.kind + " 预览…"
 	if preview.issue != "" {
 		message = preview.issue
 	}
+	if preview.kind == "Word" && (!preview.ready || preview.wordText || preview.issue != "") && preview.word.Text != "" {
+		if preview.wordPane == nil {
+			preview.wordPane = newEditorPane(preview.word.Text, true)
+			preview.wordPane.applyEditorPreferences(m.editorPrefs)
+		}
+		ui.Text(c, uiText("Word · 正文预览")).Muted().PadX(14).PadY(6)
+		preview.wordPane.declare(c.Part("word-body"), "Word 正文", false).FillWidth().Grow(1).MinHeight(0)
+		return
+	}
 	ui.Wrap(c, message).FillWidth().Pad(20).Muted()
+}
+
+func (m *editorApp) wordPreviewActions(c ui.C, t *editorTab, blocked bool) {
+	preview := t.preview
+	ui.Row(c).FillWidth().PadX(10).Height(36).Gap(8).Items(ui.Center).Children(func() {
+		label := uiText("正文视图")
+		if preview.wordText {
+			label = uiText("文档预览")
+		}
+		if m.webReady && preview.issue == "" && preview.word.Text != "" &&
+			ui.Button(c.Part("mode"), label).Secondary().Height(28).Disabled(blocked).Clicked() {
+			c.After(func() {
+				preview.wordText = !preview.wordText
+				if preview.wordText {
+					preview.close()
+				}
+			})
+		}
+		if t.doc.path != "" && settingsExternalLink(c.Part("system"), uiText("在系统中打开")).Disabled(blocked).Clicked() {
+			c.After(func() {
+				if err := app.OpenPath(t.doc.path); err != nil {
+					m.fail(err)
+				}
+			})
+		}
+	})
 }

@@ -24,14 +24,19 @@ var editorWrapLanguages = func() []string {
 }()
 
 type editorPreferences struct {
-	FontFamily          string   `json:"fontFamily,omitempty"`
-	FontSize            int      `json:"fontSize"`
-	TabWidth            int      `json:"tabWidth"`
-	HardTabs            bool     `json:"hardTabs,omitempty"`
-	WrapFileTypes       []string `json:"wrapFileTypes"`
-	LegacyWrap          string   `json:"wrap,omitempty"`
-	JSONIndent          int      `json:"jsonIndent"`
-	AutomaticCompletion bool     `json:"automaticCompletion"`
+	SyntaxScheme               string   `json:"syntaxScheme,omitempty"`
+	FontFamily                 string   `json:"fontFamily,omitempty"`
+	FontSize                   int      `json:"fontSize"`
+	TabWidth                   int      `json:"tabWidth"`
+	HardTabs                   bool     `json:"hardTabs,omitempty"`
+	WrapFileTypes              []string `json:"wrapFileTypes"`
+	LegacyWrap                 string   `json:"wrap,omitempty"`
+	JSONIndent                 int      `json:"jsonIndent"`
+	AutoSaveText               bool     `json:"autoSaveText,omitempty"`
+	DisableIDEAutoSave         bool     `json:"disableIDEAutoSave,omitempty"`
+	DisableFrontendDiagnostics bool     `json:"disableFrontendDiagnostics,omitempty"`
+	FrontendFormatOnSave       bool     `json:"frontendFormatOnSave,omitempty"`
+	AutomaticCompletion        bool     `json:"automaticCompletion"`
 }
 
 func defaultEditorPreferences() editorPreferences {
@@ -40,6 +45,9 @@ func defaultEditorPreferences() editorPreferences {
 
 func (p editorPreferences) normalized() editorPreferences {
 	defaults := defaultEditorPreferences()
+	if !slices.Contains(editorSyntaxSchemes, p.SyntaxScheme) {
+		p.SyntaxScheme = ""
+	}
 	p.FontFamily = strings.TrimSpace(p.FontFamily)
 	if gfx.MonoFamily(p.FontFamily) == gfx.MonoSystem {
 		p.FontFamily = ""
@@ -75,6 +83,9 @@ func (p editorPreferences) normalized() editorPreferences {
 }
 
 func (p editorPreferences) withChanges(original, draft editorPreferences) editorPreferences {
+	if draft.SyntaxScheme != original.SyntaxScheme {
+		p.SyntaxScheme = draft.SyntaxScheme
+	}
 	if draft.FontFamily != original.FontFamily {
 		p.FontFamily = draft.FontFamily
 	}
@@ -86,6 +97,18 @@ func (p editorPreferences) withChanges(original, draft editorPreferences) editor
 	}
 	if draft.HardTabs != original.HardTabs {
 		p.HardTabs = draft.HardTabs
+	}
+	if draft.AutoSaveText != original.AutoSaveText {
+		p.AutoSaveText = draft.AutoSaveText
+	}
+	if draft.DisableIDEAutoSave != original.DisableIDEAutoSave {
+		p.DisableIDEAutoSave = draft.DisableIDEAutoSave
+	}
+	if draft.DisableFrontendDiagnostics != original.DisableFrontendDiagnostics {
+		p.DisableFrontendDiagnostics = draft.DisableFrontendDiagnostics
+	}
+	if draft.FrontendFormatOnSave != original.FrontendFormatOnSave {
+		p.FrontendFormatOnSave = draft.FrontendFormatOnSave
 	}
 	if draft.AutomaticCompletion != original.AutomaticCompletion {
 		p.AutomaticCompletion = draft.AutomaticCompletion
@@ -102,9 +125,10 @@ func (p editorPreferences) withChanges(original, draft editorPreferences) editor
 }
 
 func (p editorPreferences) equal(other editorPreferences) bool {
-	return p.FontFamily == other.FontFamily && p.FontSize == other.FontSize &&
+	return p.SyntaxScheme == other.SyntaxScheme && p.FontFamily == other.FontFamily && p.FontSize == other.FontSize &&
 		p.TabWidth == other.TabWidth && p.HardTabs == other.HardTabs &&
-		p.AutomaticCompletion == other.AutomaticCompletion &&
+		p.AutomaticCompletion == other.AutomaticCompletion && p.AutoSaveText == other.AutoSaveText && p.DisableIDEAutoSave == other.DisableIDEAutoSave &&
+		p.DisableFrontendDiagnostics == other.DisableFrontendDiagnostics && p.FrontendFormatOnSave == other.FrontendFormatOnSave &&
 		p.JSONIndent == other.JSONIndent && slices.Equal(p.WrapFileTypes, other.WrapFileTypes)
 }
 
@@ -147,6 +171,7 @@ func (t *editorTab) applyEditorPreferences(preferences editorPreferences) {
 
 func (p *editorPane) applyEditorPreferences(preferences editorPreferences) {
 	p.automaticCompletion = preferences.AutomaticCompletion
+	p.syntaxScheme = preferences.SyntaxScheme
 	face := gfx.MonoFamily(preferences.FontFamily)
 	p.input.MonoFace = face
 	p.view.Snapshot.MonoFace = face

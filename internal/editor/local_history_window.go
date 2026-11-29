@@ -14,9 +14,9 @@ import (
 )
 
 func (state *historyCompareState) windowTitle() string {
-	title := uiText("比对历史")
+	title := state.owner.menuText("比对历史")
 	if state.generic {
-		title = uiText("文件对比")
+		title = state.owner.menuText("文件对比")
 	}
 	if state.source != "" {
 		title += " · " + filepath.Base(state.source)
@@ -52,7 +52,10 @@ func (state *historyCompareState) windowConfig() app.Config {
 }
 
 func (state *historyCompareState) pageConfig() ui.PageConfig {
-	return ui.PageConfig{View: state.view, Theme: &state.owner.theme, Styles: &editorControlStyles}
+	return ui.PageConfig{View: func(c ui.C) {
+		defer state.owner.useWindowLanguage()()
+		state.view(c)
+	}, Theme: &state.owner.theme, Styles: &editorControlStyles}
 }
 
 func (state *historyCompareState) blocked() bool {

@@ -389,8 +389,9 @@ func (m *editorApp) saveLargeEditTo(t *editorTab, path string, overwrite *[32]by
 }
 
 func (m *editorApp) largeEditOperationPending() bool {
+	waitForText := m.ide != nil && m.textAutoSaveEnabled()
 	for _, t := range m.tabs {
-		if t.savingText != nil || t.largeText != nil && t.largeText.saving != nil {
+		if (!waitForText && t.savingText != nil) || t.largeText != nil && t.largeText.saving != nil {
 			m.status = uiText("请等待大文件保存完成")
 			return true
 		}

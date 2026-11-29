@@ -15,11 +15,14 @@ var gitNewBranchIcon = gfx.Icon{ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Joi
 }}
 
 type gitBranchDialogs struct {
-	creating, switching bool
-	focusName           bool
-	name                ui.Field
-	available           []string
-	list                ui.ListState
+	creating, switching   bool
+	focusName, focusQuery bool
+	name                  ui.Field
+	available             []gitBranchRef
+	query                 ui.Field
+	list                  ui.ListState
+	repositoryList        ui.ListState
+	selected              map[string]*bool
 }
 
 func (m *editorApp) gitBranchControls(c ui.C, busy bool) {
@@ -42,11 +45,7 @@ func (m *editorApp) gitBranchControls(c ui.C, busy bool) {
 		ui.Icon(c, chevronDownIcon).Size(10, 10).Shrink(0).Color(m.theme.MutedForeground)
 	})
 	if control.Clicked() {
-		c.After(func() {
-			git.branches.switching = true
-			git.branches.available = nil
-			m.startGit(gitListBranches, "", nil)
-		})
+		c.After(m.openGitBranchPicker)
 	}
 	if ui.Button(c.Part("create"), uiText("新建分支")).Icon(gitNewBranchIcon).IconOnly().
 		Ghost().Size(28, 28).Shrink(0).Tooltip(uiText("新建分支")).Disabled(busy).Clicked() {
@@ -56,6 +55,15 @@ func (m *editorApp) gitBranchControls(c ui.C, busy bool) {
 			git.issue = ""
 		})
 	}
+}
+
+func (m *editorApp) openGitBranchPicker() {
+	git := &m.tools.git
+	git.branches.switching, git.branches.focusQuery = true, true
+	git.branches.available, git.branches.selected = nil, nil
+	git.branches.query.SetText("")
+	git.branches.repositoryList = ui.ListState{}
+	m.startGit(gitListBranches, "", nil)
 }
 
 func (m *editorApp) gitBranchDialog(c ui.C) {
@@ -100,38 +108,132 @@ func (m *editorApp) gitSwitchBranchDialog(c ui.C) {
 	git := &m.tools.git
 	state := &git.branches
 	busy := git.request != nil
-	ui.ModalWith(c, &state.switching, uiText("切换分支"), ui.ModalSpec{Width: 382}, func() {
-		if git.issue != "" {
-			ui.Wrap(c, git.issue).FillWidth().Color(m.theme.Danger).FontSize(12)
+	roots := m.branchRepositories()
+	ui.ModalWith(c, &state.switching, uiText("切换分支"), ui.ModalSpec{Width: 640, NoClose: busy}, func() {
+		if len(roots) > 1 {
+			m.gitBranchRepositories(c.Part("repositories"), roots, busy)
 		}
-		if len(state.available) == 0 {
-			if busy {
-				ui.Text(c, uiText("正在读取本地分支…")).Muted()
-			} else if git.issue == "" {
-				ui.Text(c, uiText("暂无可切换的本地分支")).Muted()
+		ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+			query := ui.TextField(c.Part("query"), &state.query, uiText("筛选分支"), uiText("输入本地或远程分支名称")).Grow(1).MinWidth(0)
+			if state.focusQuery {
+				query.AutoFocus()
+				state.focusQuery = false
 			}
+			if ui.Button(c.Part("fetch"), uiText("获取远程更新")).Icon(refreshIcon).Secondary().Disabled(busy || len(git.snapshot.remotes) == 0).Clicked() {
+				c.After(func() { m.startGit(gitFetch, "", nil) })
+			}
+		})
+		if git.issue != "" {
+			ui.Scroll(c.Part("problems")).FillWidth().MaxHeight(100).Scrollbars().Children(func() {
+				ui.Wrap(c, git.issue).FillWidth().Color(m.theme.Danger).FontSize(12)
+			})
+		}
+		var visible []gitBranchRef
+		query := strings.ToLower(strings.TrimSpace(state.query.Text()))
+		for _, branch := range state.available {
+			if strings.Contains(strings.ToLower(branch.name), query) {
+				visible = append(visible, branch)
+			}
+		}
+		if len(visible) == 0 {
+			label := uiText("没有匹配的本地或远程分支")
+			if busy {
+				label = uiText("正在读取 Git…")
+			}
+			ui.Text(c, label).Muted()
 			return
 		}
-		height := min(float32(270), float32(len(state.available))*34)
-		ui.List(c, &state.list, len(state.available), func(row ui.ListRow) {
-			name := state.available[row.Index]
-			selected := name == git.snapshot.branch
-			item := row.Element.Height(34).PadX(8).Gap(6).Items(ui.Center).Radius(7).
-				HitWith(ui.ID(row.C), name, gfx.HitOptions{Role: gfx.RoleButton, Disabled: busy || selected}).
-				Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover))
-			if selected {
-				item.Background(m.theme.Selection)
-			}
-			item.Children(func() {
-				ui.Icon(row.C, gitBranchIcon).Size(14, 14).Color(m.theme.MutedForeground)
-				ui.Text(row.C, name).Grow(1).MinWidth(0).Ellipsis()
+		targets := selectedBranchRepositories(roots, state.selected)
+		ui.List(c, &state.list, len(visible), func(row ui.ListRow) {
+			branch := visible[row.Index]
+			selected := !branch.remote() && branch.name == git.snapshot.branch
+			row.Element.Height(36).PadX(4).Gap(8).Items(ui.Center).Children(func() {
+				icon := gitBranchIcon
+				kind := uiText("本地")
+				if branch.remote() {
+					icon, kind = gitFetchIcon, uiText("远程")
+				}
+				activeOnly := len(targets) == 1 && strings.EqualFold(targets[0], git.snapshot.root)
+				disabled := busy || len(targets) == 0 || selected && activeOnly
+				nameContext := row.C.Part("branch")
+				name := ui.Row(nameContext).Grow(1).MinWidth(0).Height(32).Gap(7).PadX(5).Radius(8).Items(ui.Center).
+					HitWith(ui.ID(nameContext), branch.name, gfx.HitOptions{Role: gfx.RoleButton, Disabled: disabled}).
+					Hover(ui.Look{}.Background(m.theme.Hover))
 				if selected {
-					ui.Text(row.C, uiText("当前分支")).FontSize(11).Muted().Shrink(0)
+					name.Background(m.theme.Selection)
+				}
+				name.Children(func() {
+					ui.Icon(nameContext, icon).Size(14, 14).Shrink(0).Color(m.theme.MutedForeground)
+					ui.Text(nameContext, branch.name).Grow(1).MinWidth(0).Ellipsis()
+					ui.Text(nameContext, kind).Muted().FontSize(11).Shrink(0)
+				})
+				if ui.Button(row.C.Part("compare"), uiText("比对")).Ghost().Height(28).Disabled(busy || selected || !git.snapshot.hasCommit).
+					Tooltip(uiText("比对当前提交与此分支")).Clicked() {
+					c.After(func() { m.startGit(gitCompareBranch, branch.ref, nil) })
+				}
+				label := uiText("切换")
+				if branch.remote() {
+					label = uiText("签出并跟踪")
+				} else if selected && activeOnly {
+					label = uiText("当前分支")
+				}
+				checkout := ui.Button(row.C.Part("checkout"), label).Secondary().Height(28).Disabled(disabled)
+				if !disabled && (name.Clicked() || checkout.Clicked()) {
+					c.After(func() {
+						if activeOnly {
+							m.startGit(gitSwitchBranchRef, branch.ref, nil)
+						} else {
+							m.startGitBranchBatch(targets, branch)
+						}
+					})
 				}
 			})
-			if item.Clicked() {
-				c.After(func() { m.startGit(gitSwitchBranch, name, nil) })
-			}
-		}).FillWidth().Height(height).Label(uiText("本地分支"))
+		}).FillWidth().Height(min(float32(290), float32(len(visible))*36)).Scrollbars().Label(uiText("本地和远程分支"))
 	}, nil)
+}
+
+func (m *editorApp) branchRepositories() []string {
+	active := m.tools.git.snapshot.root
+	roots := []string{active}
+	for _, project := range m.projectDirectories() {
+		for _, root := range m.tools.repositories.byProject[project] {
+			if !strings.EqualFold(root, active) {
+				roots = append(roots, root)
+			}
+		}
+	}
+	return roots
+}
+
+func selectedBranchRepositories(roots []string, selected map[string]*bool) []string {
+	if selected == nil {
+		return roots[:min(1, len(roots))]
+	}
+	var result []string
+	for _, root := range roots {
+		if checked := selected[root]; checked != nil && *checked {
+			result = append(result, root)
+		}
+	}
+	return result
+}
+
+func (m *editorApp) gitBranchRepositories(c ui.C, roots []string, busy bool) {
+	state := &m.tools.git.branches
+	if state.selected == nil {
+		state.selected = make(map[string]*bool, len(roots))
+		state.selected[roots[0]] = new(true)
+	}
+	ui.Text(c, uiText("切换范围")).Bold().FontSize(12)
+	ui.List(c.Part("list"), &state.repositoryList, len(roots), func(row ui.ListRow) {
+		root := roots[row.Index]
+		enabled := state.selected[root]
+		if enabled == nil {
+			enabled = new(bool)
+			state.selected[root] = enabled
+		}
+		row.Element.Height(26).Items(ui.Center).Children(func() {
+			ui.Checkbox(row.C, enabled, m.gitRepositoryLabel(root)).Disabled(busy).Tooltip(root)
+		})
+	}).FillWidth().Height(min(float32(104), float32(len(roots))*26)).Scrollbars()
 }

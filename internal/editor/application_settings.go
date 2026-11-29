@@ -16,11 +16,14 @@ const (
 	themeSystem             = "system"
 	themeDark               = "dark"
 	themeLight              = "light"
+	ideOpenMode             = "ide"
+	textOpenMode            = ""
 )
 
 type applicationPreferences struct {
 	ShowTrayIcon             bool                    `json:"showTrayIcon"`
 	ExitOnClose              bool                    `json:"exitOnClose"`
+	OpenMode                 string                  `json:"openMode,omitempty"`
 	SkipSaveConfirmation     bool                    `json:"skipSaveConfirmation,omitempty"`
 	SkipExitSaveConfirmation bool                    `json:"skipExitSaveConfirmation,omitempty"`
 	TranslationEnabled       bool                    `json:"translationEnabled,omitempty"`
@@ -34,6 +37,8 @@ type applicationPreferences struct {
 	Shortcuts                shortcutOverrides       `json:"shortcuts,omitempty"`
 	ShortcutPreset           string                  `json:"shortcutPreset,omitempty"`
 	LocalHistory             localHistoryPreferences `json:"localHistory,omitzero"`
+	IDE                      *modePreferences        `json:"ide,omitempty"`
+	ProjectWindow            string                  `json:"-"`
 }
 
 func defaultApplicationPreferences() applicationPreferences {
@@ -44,6 +49,8 @@ func readApplicationPreferences(directory string) (applicationPreferences, error
 	defaults := defaultApplicationPreferences()
 	data, err := os.ReadFile(filepath.Join(directory, applicationSettingsFile))
 	if errors.Is(err, os.ErrNotExist) {
+		ide := defaultIDEModePreferences()
+		defaults.IDE = &ide
 		return defaults, nil
 	}
 	if err != nil {
@@ -63,6 +70,9 @@ func decodeApplicationPreferences(data []byte) (applicationPreferences, error) {
 	if preferences.Theme != themeSystem && preferences.Theme != themeDark && preferences.Theme != themeLight {
 		preferences.Theme = themeSystem
 	}
+	if preferences.OpenMode != ideOpenMode {
+		preferences.OpenMode = textOpenMode
+	}
 	if preferences.MenuLanguage != menuEnglish {
 		preferences.MenuLanguage = menuChinese
 	}
@@ -71,8 +81,14 @@ func decodeApplicationPreferences(data []byte) (applicationPreferences, error) {
 		return defaults, err
 	}
 	preferences.CNBRepository = repository
-	preferences.Editor = preferences.Editor.normalized()
-	preferences.Sidebar = preferences.Sidebar.normalized()
+	preferences.applyModeSettings(preferences.modeSettings().normalized())
+	if preferences.IDE == nil {
+		legacy := preferences.modeSettings()
+		preferences.IDE = &legacy
+	} else {
+		ide := preferences.IDE.normalized()
+		preferences.IDE = &ide
+	}
 	return preferences, nil
 }
 
@@ -87,19 +103,22 @@ func (preferences applicationPreferences) save(directory string) error {
 	return writeFile(filepath.Join(directory, applicationSettingsFile), data)
 }
 
-func (m *editorApp) applicationPreferences() (applicationPreferences, error) {
+func (m *editorApp) allApplicationPreferences() (applicationPreferences, error) {
 	if m.desktop != nil {
-		preferences := m.desktop.preferences
-		preferences.Editor = preferences.Editor.normalized()
-		preferences.Sidebar = preferences.Sidebar.normalized()
-		return preferences, nil
+		return m.desktop.preferences, nil
 	}
 	return readApplicationPreferences(m.dataDirectory)
+}
+
+func (m *editorApp) applicationPreferences() (applicationPreferences, error) {
+	preferences, err := m.allApplicationPreferences()
+	return preferences.forMode(m.ide != nil), err
 }
 
 func (m *editorApp) saveApplicationSettings() {
 	settings := &m.appSettings
 	if settings.draft.ShowTrayIcon == settings.original.ShowTrayIcon && settings.draft.ExitOnClose == settings.original.ExitOnClose &&
+		settings.draft.OpenMode == settings.original.OpenMode &&
 		settings.draft.SkipSaveConfirmation == settings.original.SkipSaveConfirmation &&
 		settings.draft.SkipExitSaveConfirmation == settings.original.SkipExitSaveConfirmation &&
 		settings.draft.TranslationEnabled == settings.original.TranslationEnabled &&
@@ -107,6 +126,7 @@ func (m *editorApp) saveApplicationSettings() {
 		settings.draft.LocalHistory == settings.original.LocalHistory &&
 		settings.draft.Sidebar == settings.original.Sidebar &&
 		settings.draft.Theme == settings.original.Theme && settings.draft.MenuLanguage == settings.original.MenuLanguage &&
+		settings.draft.ProjectWindow == settings.original.ProjectWindow &&
 		settings.draft.Editor.equal(settings.original.Editor) {
 		return
 	}
@@ -123,6 +143,9 @@ func (m *editorApp) saveApplicationSettings() {
 	}
 	if settings.draft.ExitOnClose != settings.original.ExitOnClose {
 		preferences.ExitOnClose = settings.draft.ExitOnClose
+	}
+	if settings.draft.OpenMode != settings.original.OpenMode {
+		preferences.OpenMode = settings.draft.OpenMode
 	}
 	if settings.draft.SkipSaveConfirmation != settings.original.SkipSaveConfirmation {
 		preferences.SkipSaveConfirmation = settings.draft.SkipSaveConfirmation
@@ -151,24 +174,54 @@ func (m *editorApp) saveApplicationSettings() {
 	if settings.draft.LocalHistory.Versions != settings.original.LocalHistory.Versions {
 		preferences.LocalHistory.Versions = settings.draft.LocalHistory.Versions
 	}
+	if settings.draft.ProjectWindow != settings.original.ProjectWindow {
+		preferences.ProjectWindow = settings.draft.ProjectWindow
+	}
 	preferences.Editor = preferences.Editor.withChanges(settings.original.Editor, settings.draft.Editor)
 	preferences.Sidebar = preferences.Sidebar.withChanges(settings.original.Sidebar, settings.draft.Sidebar)
 	m.persistApplicationSettings(preferences)
 }
 
 func (m *editorApp) persistApplicationSettings(preferences applicationPreferences) bool {
+	if m.ide != nil {
+		mode := preferences.modeSettings()
+		mode.Tools = preferences.ideTools()
+		current, err := m.allApplicationPreferences()
+		if err != nil {
+			m.appSettings.problem = m.menuText("无法读取设置：") + err.Error()
+			return false
+		}
+		preferences.applyModeSettings(current.modeSettings())
+		preferences.IDE = &mode
+	}
+	return m.persistAllApplicationSettings(preferences)
+}
+
+func (m *editorApp) persistAllApplicationSettings(preferences applicationPreferences) bool {
 	settings := &m.appSettings
+	previous, _ := m.allApplicationPreferences()
 	if err := preferences.save(m.dataDirectory); err != nil {
 		m.debug.record("settings.save", err)
 		settings.problem = uiText("无法保存设置：") + err.Error()
 		settings.draft = settings.original
 		return false
 	}
-	settings.original, settings.draft, settings.problem = preferences, preferences, ""
+	mode := preferences.forMode(m.ide != nil)
+	settings.original, settings.draft, settings.problem = mode, mode, ""
 	if err := m.applyApplicationPreferences(preferences); err != nil {
 		settings.problem = fmt.Sprintf(uiText("设置已保存，无法更新系统托盘图标：%v"), err)
 	}
-	m.status = uiText("设置已保存")
+	if previous.ideTools() != preferences.ideTools() {
+		pythonChanged := pythonToolsChanged(previous.ideTools(), preferences.ideTools())
+		if m.desktop == nil {
+			m.refreshIDEToolPreferences(pythonChanged)
+		} else {
+			for _, window := range m.desktop.store.windows {
+				window.refreshIDEToolPreferences(pythonChanged)
+			}
+		}
+	}
+	m.status = m.menuText("设置已保存")
 	return true
 }
 
@@ -212,19 +265,17 @@ func (m *editorApp) cycleTheme() {
 		next, label = themeDark, "深色"
 	}
 	preferences.Theme = next
-	if err := preferences.save(m.dataDirectory); err != nil {
-		m.fail(fmt.Errorf(uiText("无法保存颜色主题：%w"), err))
-		return
-	}
-	m.status = uiText("颜色主题 · ") + label
-	if err := m.applyApplicationPreferences(preferences); err != nil {
-		m.fail(err)
+	if m.persistApplicationSettings(preferences) {
+		m.status = m.menuText("颜色主题 · ") + m.menuText(label)
 	}
 }
 
 func (m *editorApp) applyApplicationPreferences(preferences applicationPreferences) error {
-	setUILanguage(preferences.MenuLanguage)
-	app.SetNativeAppearance(themeAppearance(preferences.Theme))
+	nativeTheme := preferences.forMode(m.ide != nil).Theme
+	if m.desktop != nil && m.desktop.lastActive != nil {
+		nativeTheme = preferences.forMode(m.desktop.lastActive.ide != nil).Theme
+	}
+	app.SetNativeAppearance(themeAppearance(nativeTheme))
 	if m.desktop != nil {
 		desktop := m.desktop
 		trayChanged := desktop.preferences.ShowTrayIcon != preferences.ShowTrayIcon ||
@@ -240,20 +291,16 @@ func (m *editorApp) applyApplicationPreferences(preferences applicationPreferenc
 		}
 		for _, window := range desktop.store.windows {
 			if !window.windowClosed {
-				window.applyThemePreference(preferences.Theme)
-				window.applyEditorPreferences(preferences.Editor)
-				window.applyShortcutBindings(preferences.Shortcuts, preferences.ShortcutPreset)
-				window.applyLanguagePreference(preferences.MenuLanguage)
-				window.applySidebarPreferences(preferences.Sidebar)
-				if window.translationEnabled && !preferences.TranslationEnabled {
-					window.translation = nil
-				}
-				window.translationEnabled = preferences.TranslationEnabled
+				mode := preferences.forMode(window.ide != nil)
+				window.applyModePreferences(mode)
 				if window.appSettings.open {
-					window.appSettings.original, window.appSettings.draft = preferences, preferences
+					window.appSettings.original, window.appSettings.draft = mode, mode
 				}
 				window.invalidator.Invalidate()
 			}
+		}
+		if desktop.lastActive != nil {
+			setUILanguage(desktop.lastActive.displayLanguage())
 		}
 		if trayChanged {
 			return desktop.syncTray()
@@ -263,6 +310,12 @@ func (m *editorApp) applyApplicationPreferences(preferences applicationPreferenc
 	if m.localHistory != nil {
 		m.localHistory.setPolicy(preferences.LocalHistory)
 	}
+	m.applyModePreferences(preferences.forMode(m.ide != nil))
+	m.invalidator.Invalidate()
+	return nil
+}
+
+func (m *editorApp) applyModePreferences(preferences applicationPreferences) {
 	m.applyThemePreference(preferences.Theme)
 	m.applyEditorPreferences(preferences.Editor)
 	m.applyShortcutBindings(preferences.Shortcuts, preferences.ShortcutPreset)
@@ -272,6 +325,4 @@ func (m *editorApp) applyApplicationPreferences(preferences applicationPreferenc
 		m.translation = nil
 	}
 	m.translationEnabled = preferences.TranslationEnabled
-	m.invalidator.Invalidate()
-	return nil
 }

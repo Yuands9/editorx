@@ -61,6 +61,7 @@ const (
 	shortcutNavigateBack
 	shortcutNavigateForward
 	shortcutOrdinarySplit
+	shortcutJavaSymbols
 	editorShortcutCount
 )
 
@@ -113,7 +114,8 @@ var editorShortcutSpecs = [editorShortcutCount]struct {
 	shortcutDeleteLine:         {"deleteLine", "删除选中行", keymap.Chord{Modifiers: ui.Ctrl, Char: 'l'}},
 	shortcutFiles:              {"files", "文件栏", keymap.Chord{Modifiers: ui.Ctrl, Char: 'b'}},
 	shortcutRevealProjectFile:  {"revealProjectFile", "在项目中定位当前文件", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'e'}},
-	shortcutOutline:            {"outline", "Markdown 大纲", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Char: 'b'}},
+	shortcutJavaSymbols:        {"javaSymbols", "搜索 Java 类和方法", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Char: 'n'}},
+	shortcutOutline:            {"outline", "文档大纲 / 文件结构", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Char: 'b'}},
 	shortcutGit:                {"git", "Git", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'g'}},
 	shortcutGitCommit:          {"gitCommit", "打开 Git 提交面板", keymap.Chord{Modifiers: ui.Ctrl, Char: 'k'}},
 	shortcutTerminal:           {"terminal", "终端", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Char: 't'}},
@@ -197,6 +199,9 @@ func (m *editorApp) applyShortcutBindings(bindings shortcutOverrides, preset str
 func (m *editorApp) shortcutHint(label string, action editorShortcut) string {
 	label = m.menuText(label)
 	if binding := m.keyBindings.chord(action).Label(); binding != "" {
+		if alternate := m.alternateSearchShortcut(action); alternate.Valid() {
+			binding += " / " + alternate.Label()
+		}
 		return label + " · " + binding
 	}
 	return label
@@ -209,11 +214,27 @@ func (m *editorApp) shortcutMenu(item ui.MenuItem, action editorShortcut) ui.Men
 	return item
 }
 
+func (m *editorApp) alternateSearchShortcut(action editorShortcut) keymap.Chord {
+	chord := keymap.Chord{Modifiers: ui.Ctrl, Char: 'h'}
+	switch action {
+	case shortcutReplace:
+	case shortcutDirectoryReplace:
+		chord.Modifiers |= ui.Shift
+	default:
+		return keymap.Chord{}
+	}
+	if !m.keyBindings.chord(action).Valid() || m.keyBindings.actionFor(chord) != shortcutNone {
+		return keymap.Chord{}
+	}
+	return chord
+}
+
 func (m *editorApp) editorShortcuts(c ui.C) {
-	if m.keyBindings.actionFor(keymap.Chord{Modifiers: ui.Ctrl, Char: 'h'}) == shortcutNone &&
-		m.keyBindings.chord(shortcutReplace) == editorShortcutSpecs[shortcutReplace].chord &&
-		ui.Shortcut(c.Part("replace-compatible"), ui.Ctrl, "h") {
-		c.After(func() { m.runEditorShortcut(shortcutReplace) })
+	for _, action := range []editorShortcut{shortcutReplace, shortcutDirectoryReplace} {
+		chord := m.alternateSearchShortcut(action)
+		if chord.Valid() && ui.Shortcut(c.Key(editorShortcutSpecs[action].id), chord.Modifiers, chord.Name()) {
+			c.After(func() { m.runEditorShortcut(action) })
+		}
 	}
 	for action := shortcutNewFile; action < editorShortcutCount; action++ {
 		if action == shortcutOpenSettings || action == shortcutSearchNewline ||
@@ -221,17 +242,58 @@ func (m *editorApp) editorShortcuts(c ui.C) {
 			continue
 		}
 		if m.shortcutPressed(c, action) {
-			c.After(func() { m.runEditorShortcut(action) })
+			c.After(func() {
+				if action == shortcutQuickOpen && m.keyBindings.chord(action) == (keymap.Chord{Modifiers: ui.Ctrl, Char: 'p'}) &&
+					m.javaTab(m.active) && m.active.source.focused && m.requestJavaParameters() {
+					return
+				}
+				m.runEditorShortcut(action)
+			})
 		}
 	}
 }
 
 func (m *editorApp) functionShortcut(event gfx.KeyEvent) gfx.EventResult {
+	defer m.useWindowLanguage()()
+	if m.ide != nil && m.ide.java.structureOpen && !event.Release && !m.appSettings.open {
+		if result := m.ide.structureSplit.Key(event); result.Handled {
+			return result
+		}
+	}
+	if m.ide != nil && m.ide.dock.expanded && !event.Release && !m.appSettings.open {
+		if result := m.ide.dock.split(m.ide.dock.position(m.ide.dock.active)).Key(event); result.Handled {
+			return result
+		}
+	}
+	if m.ideDevelopmentKey(event) {
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
 	if event.Release || event.Key < gfx.KeyF1 || event.Key > gfx.KeyF12 {
 		return gfx.EventResult{}
 	}
 	chord, _ := keymap.FromEvent(event)
-	handled := m.runEditorShortcut(m.keyBindings.actionFor(chord))
+	action := m.keyBindings.actionFor(chord)
+	if m.ide != nil && !m.appSettings.open && !m.interactionBlocked() {
+		if m.frontendIDEKey(event) || m.idePythonKey(event) || m.ideJavaKey(event) {
+			return gfx.EventResult{Handled: true, Repaint: true}
+		}
+		if action == shortcutNone && event.Key == gfx.KeyF12 && event.Modifiers == gfx.ModifierAlt {
+			m.useTool("终端")
+			return gfx.EventResult{Handled: true, Repaint: true}
+		}
+		if action == shortcutNone && event.Key == gfx.KeyF10 && event.Modifiers == gfx.ModifierShift {
+			if root, script := m.pythonContext(); script != "" {
+				build := &m.ide.build
+				if build.run == nil {
+					build.open, build.python, build.mavenConsole = true, true, false
+					m.showIDETool(ideBuild)
+					m.startIDETask(ideBuildTarget{root, "Python"}, "script", script)
+				}
+				return gfx.EventResult{Handled: true, Repaint: true}
+			}
+		}
+	}
+	handled := m.runEditorShortcut(action)
 	return gfx.EventResult{Handled: handled, Repaint: handled}
 }
 
@@ -271,6 +333,11 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 		} else {
 			m.openEditorSplit(m.active)
 		}
+	case shortcutJavaSymbols:
+		if m.javaSymbolRoot() == "" {
+			return false
+		}
+		m.openJavaSymbols()
 	case shortcutQuickOpen, shortcutCommandPalette:
 		m.openNavigationPalette(action == shortcutCommandPalette)
 	case shortcutRecentFiles:
@@ -326,6 +393,18 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 				return false
 			}
 			if action == shortcutComplete {
+				if m.ide != nil && pane == tab.source && m.frontendTab(tab) {
+					m.requestFrontend("completion")
+					return true
+				}
+				if m.ide != nil && pane == tab.source && m.javaTab(tab) {
+					m.requestJava("completion")
+					return true
+				}
+				if m.ide != nil && pane == tab.source && m.pythonTab(tab) {
+					m.requestPython("completion")
+					return true
+				}
 				pane.openCompletion()
 			} else {
 				pane.foldAll(action == shortcutFoldAll)
@@ -350,8 +429,10 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 			}
 			pane.focus = true
 		case shortcutFind:
+			m.leavePasswordVault()
 			tab.openSearch()
 		case shortcutReplace:
+			m.leavePasswordVault()
 			tab.openReplace()
 		case shortcutFindNext, shortcutFindPrevious:
 			if !tab.canFind() {
@@ -362,10 +443,11 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 				direction = -1
 			}
 			m.stepSearch(tab, direction)
-		case shortcutSave:
-			m.saveTab(tab, false)
-		case shortcutSaveAs:
-			m.saveTab(tab, true)
+		case shortcutSave, shortcutSaveAs:
+			if m.leavePasswordVault() {
+				m.focusActiveSource()
+			}
+			m.saveTab(tab, action == shortcutSaveAs)
 		case shortcutCloseTab:
 			m.closeTab(tab)
 		case shortcutNextTab:
@@ -373,7 +455,11 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 		case shortcutPreviousTab:
 			m.stepTab(-1)
 		case shortcutOutline:
-			m.toggleMarkdownOutline()
+			if m.ide != nil && m.javaTab(tab) {
+				m.toggleJavaStructure()
+			} else {
+				m.toggleMarkdownOutline()
+			}
 		case shortcutGotoLine:
 			m.openGotoLine()
 		case shortcutToggleBookmark:
@@ -395,6 +481,9 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 		case shortcutWrap:
 			if !tab.canSearchText() && (tab.largeText == nil || tab.largeText.editing == nil) {
 				return false
+			}
+			if m.leavePasswordVault() {
+				m.focusActiveSource()
 			}
 			tab.toggleWrap()
 		default:

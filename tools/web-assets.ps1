@@ -8,6 +8,23 @@ $officeAssetDirectory = if ($PublicRelease) { 'office-public' } else { 'office' 
 $assets = Join-Path $assetRoot $officeAssetDirectory
 $devDirectory = Join-Path $project '.dev'
 
+$sharedAssets = Join-Path $assetRoot 'compressed'
+[IO.Directory]::CreateDirectory($sharedAssets) | Out-Null
+foreach ($relative in @('terminal/xterm.js', 'terminal/xterm.css', 'terminal/terminal.js', 'terminal/addon-fit.js',
+    'locales/en.json', 'word-preview.html', 'xmind-preview.html')) {
+    $inputFile = Get-Item -LiteralPath (Join-Path $assetRoot $relative)
+    $outputFile = Join-Path $sharedAssets ($inputFile.Name + '.gz')
+    if ((Test-Path -LiteralPath $outputFile -PathType Leaf) -and
+        (Get-Item -LiteralPath $outputFile).LastWriteTimeUtc -ge $inputFile.LastWriteTimeUtc) { continue }
+    $temporaryFile = Join-Path $sharedAssets ([Guid]::NewGuid().ToString('N') + '.tmp')
+    $inputStream = $inputFile.OpenRead()
+    try {
+        $gzipStream = [IO.Compression.GZipStream]::new([IO.File]::Create($temporaryFile), [IO.Compression.CompressionLevel]::SmallestSize)
+        try { $inputStream.CopyTo($gzipStream) } finally { $gzipStream.Dispose() }
+    } finally { $inputStream.Dispose() }
+    [IO.File]::Move($temporaryFile, $outputFile, $true)
+}
+
 function Install-CompressedOfficeAssets([string]$source) {
     if ((Resolve-Path -LiteralPath $source).ProviderPath -ne $source -or
         ((Get-Item -LiteralPath $source).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -29,7 +46,7 @@ function Install-CompressedOfficeAssets([string]$source) {
             $gzipPath = $destination + '.gz'
             $output = [IO.File]::Create($gzipPath)
             try {
-                $gzip = [IO.Compression.GZipStream]::new($output, [IO.Compression.CompressionLevel]::Optimal, $true)
+                $gzip = [IO.Compression.GZipStream]::new($output, [IO.Compression.CompressionLevel]::SmallestSize, $true)
                 try {
                     $inputStream = $file.OpenRead()
                     try { $inputStream.CopyTo($gzip) } finally { $inputStream.Dispose() }
@@ -57,8 +74,15 @@ if ($PublicRelease) {
 }
 $missing = @($expected | Where-Object { !(Test-Path -LiteralPath (Join-Path $assets $_) -PathType Leaf) })
 if (!$Force -and $missing.Count -eq 0) {
-    Install-CompressedOfficeAssets $assets
-    return
+    $builtAt = (Get-Item -LiteralPath (Join-Path $assets 'THIRD-PARTY-NOTICES.txt')).LastWriteTimeUtc
+    $newerInputs = Get-ChildItem -LiteralPath (Join-Path $frontend 'src') -Recurse -File |
+        Where-Object LastWriteTimeUtc -gt $builtAt | Select-Object -First 1
+    $newerBuildFiles = @('build.mjs', 'package.json', 'package-lock.json') | ForEach-Object { Get-Item -LiteralPath (Join-Path $frontend $_) } |
+        Where-Object LastWriteTimeUtc -gt $builtAt | Select-Object -First 1
+    if (!$newerInputs -and !$newerBuildFiles) {
+        Install-CompressedOfficeAssets $assets
+        return
+    }
 }
 
 $env:NPM_CONFIG_CACHE = Join-Path $devDirectory 'npm-cache'
@@ -111,4 +135,17 @@ try {
         Move-Item -LiteralPath $backup -Destination $assets
     }
     throw
+}
+
+# The backup only belongs to this build and is needed until the replacement is installed.
+if (Test-Path -LiteralPath $backup -PathType Container) {
+    $resolvedBackup = (Resolve-Path -LiteralPath $backup).ProviderPath
+    if ($resolvedBackup -eq $backup -and (Split-Path -Parent $resolvedBackup) -eq $devDirectory -and
+        !((Get-Item -LiteralPath $resolvedBackup).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        try {
+            Remove-Item -LiteralPath $resolvedBackup -Recurse -Force -ErrorAction Stop
+        } catch {
+            Write-Warning "Could not remove the completed Office asset backup: $resolvedBackup"
+        }
+    }
 }

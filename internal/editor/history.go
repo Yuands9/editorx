@@ -12,7 +12,7 @@ func (m *editorApp) historyDialog(c ui.C) {
 	if !m.showHistory || m.store == nil {
 		return
 	}
-	ui.ModalWith(c, &m.showHistory, uiText("最近打开"), ui.ModalSpec{Width: 760, Description: uiText("最近 30 个文件或文件夹；点击重新打开")}, func() {
+	ui.ModalWith(c, &m.showHistory, uiText("最近打开"), ui.ModalSpec{Width: 760}, func() {
 		ui.Scroll(c).FillWidth().Height(340).Children(func() {
 			ui.Column(c).FillWidth().Gap(4).Children(func() {
 				for i, item := range m.store.history {
@@ -35,7 +35,7 @@ func (m *editorApp) historyDialog(c ui.C) {
 							c.After(func() {
 								m.showHistory = false
 								if item.Directory {
-									m.addProjects(item.Path)
+									m.chooseProjectWindow(item.Path)
 								} else {
 									m.load(item.Path)
 								}
@@ -62,37 +62,49 @@ func (m *editorApp) historyDialog(c ui.C) {
 }
 
 func (m *editorApp) openingPage(c ui.C, blocked bool) {
-	hint := m.shortcutHint(uiText("打开已有文件或新建文件"), shortcutNewFile)
-	if m.active != nil {
-		hint = uiText("直接输入内容，或打开已有文件")
+	if m.ide != nil && m.currentToolbarProject() != "" {
+		return
+	}
+	title := uiText("开始编辑")
+	if m.ide != nil {
+		title = applicationIDEName
 	}
 	ui.Column(c).Fill().Center().Pad(24).Children(func() {
 		ui.Column(c).Width(520).MaxWidthPercent(100).Gap(8).Items(ui.Center).Children(func() {
-			ui.Text(c, uiText("开始编辑")).FontSize(22).Bold()
-			ui.Text(c, hint).FontSize(13).Muted()
-			ui.Flow(c).FillWidth().Justify(ui.Center).Gap(10).LineGap(8).MarginTop(10).MarginBottom(12).Children(func() {
-				if ui.Button(c, uiText("打开项目")).Icon(folderIcon).Outline().Height(40).PadX(16).Radius(12).
-					Disabled(blocked).Tooltip(m.shortcutHint(uiText("打开项目"), shortcutOpenProject)).Clicked() {
+			ui.Text(c, title).FontSize(22).Bold()
+			ui.Flow(c).FillWidth().Justify(ui.Center).Gap(10).LineGap(8).MarginTop(4).Children(func() {
+				if ui.Button(c.Part("open-project"), uiText("打开项目")).Icon(folderOpenIcon).Ghost().
+					Height(40).PadX(16).Radius(10).Disabled(blocked).Clicked() {
 					c.After(m.openFolder)
 				}
-				if ui.Button(c, uiText("打开文件")).Icon(fileIcon).Outline().Height(40).PadX(16).Radius(12).Disabled(blocked).Tooltip(m.shortcutHint(uiText("打开文件"), shortcutOpenFile)).Clicked() {
+				if m.ide != nil {
+					if ui.Button(c.Part("clone"), uiText("克隆仓库…")).Icon(gitBranchIcon).Ghost().
+						Height(40).PadX(16).Radius(10).Disabled(blocked).Clicked() {
+						c.After(func() { m.workspaceToolbar.clone = &cloneProjectDialog{open: true, focus: true} })
+					}
+					return
+				}
+				if ui.Button(c.Part("open-file"), uiText("打开文件")).Icon(fileIcon).Ghost().
+					Height(40).PadX(16).Radius(10).Disabled(blocked).Clicked() {
 					c.After(m.open)
 				}
-				if ui.Button(c, uiText("最近打开文件")).Icon(folderIcon).Outline().Height(40).PadX(16).Radius(12).Disabled(blocked || m.store == nil).
-					Tooltip(m.shortcutHint(uiText("最近打开文件"), shortcutRecentFiles)).Clicked() {
+				if ui.Button(c.Part("recent-files"), uiText("最近打开文件")).Icon(folderIcon).Ghost().
+					Height(40).PadX(16).Radius(10).Disabled(blocked || m.store == nil).Clicked() {
 					m.showHistory = true
 				}
 			})
-			if m.quickRecentFiles(c.Part("recent"), 52, blocked) == 0 {
-				ui.Text(c, uiText("打开的文件会显示在这里")).FontSize(12).Muted()
+			if m.ide == nil {
+				m.quickRecentFiles(c.Part("recent"), blocked)
+			} else if m.store != nil && len(m.store.recentProjects) > 0 {
+				m.ideRecentProjectsWelcome(c.Part("recent-projects"), blocked)
 			}
 		})
 	})
 }
 
-func (m *editorApp) quickRecentFiles(c ui.C, rowHeight float32, blocked bool) int {
+func (m *editorApp) quickRecentFiles(c ui.C, blocked bool) {
 	if m.store == nil {
-		return 0
+		return
 	}
 	count := 0
 	for _, item := range m.store.history {
@@ -100,7 +112,7 @@ func (m *editorApp) quickRecentFiles(c ui.C, rowHeight float32, blocked bool) in
 			continue
 		}
 		place := c.KeyInt(count)
-		row := ui.Row(place).FillWidth().Height(rowHeight).PadX(12).Gap(12).Items(ui.Center).Radius(12)
+		row := ui.Row(place).FillWidth().Height(52).PadX(12).Gap(12).Items(ui.Center).Radius(12)
 		row.HitWith(ui.ID(place), uiText("最近文件 ")+item.Path, gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked}).Tooltip(item.Path).
 			Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover))
 		row.Children(func() {
@@ -120,5 +132,4 @@ func (m *editorApp) quickRecentFiles(c ui.C, rowHeight float32, blocked bool) in
 			break
 		}
 	}
-	return count
 }

@@ -42,7 +42,7 @@ func TestNativeOpenTiming(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.dataDirectory = directory
 	linkedPDF, err := decodeLinkedFile("临时链接.pdf", previewFixturePDF())
 	if err != nil {

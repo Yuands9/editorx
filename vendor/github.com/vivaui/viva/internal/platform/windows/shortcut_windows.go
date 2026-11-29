@@ -57,15 +57,16 @@ func chordKeyText(first, second uintptr, shift bool) string {
 // took it (or failed doing it), which ends the message. AltGr is no chord: it
 // types a character of the layout.
 func (state *windowState) offerShortcut(first, second uintptr, mods input.Modifiers) bool {
+	key := normalizedKey(first)
 	if state.config.OnShortcut == nil || state.imeComposing || altGrHeld() ||
-		(normalizedKey(first) != input.KeyUnknown && normalizedKey(first) != input.KeySpace && normalizedKey(first) != input.KeyEnter) {
+		(key != input.KeyUnknown && key != input.KeySpace && key != input.KeyEnter && key != input.KeyBackspace) {
 		return false
 	}
 	event := platform.KeyEvent{Modifiers: mods, Repeat: second&(1<<30) != 0, Text: chordKeyText(first, second, mods&input.ModifierShift != 0)}
-	if normalizedKey(first) == input.KeyEnter {
-		event.Key = input.KeyEnter
+	if key == input.KeyEnter || key == input.KeyBackspace {
+		event.Key = key
 	}
-	if normalizedKey(first) == input.KeySpace {
+	if key == input.KeySpace {
 		event.Key, event.Text = input.KeyUnknown, " "
 	}
 	// A focused text field owns editing chords before application shortcuts.
@@ -74,10 +75,11 @@ func (state *windowState) offerShortcut(first, second uintptr, mods input.Modifi
 		if state.imeComposing {
 			return false
 		}
-		// Placed editors may bind Ctrl+Y to a scoped command such as Delete Line.
-		// If unhandled, native text input still receives the redo command.
-		placedControlY := state.textInput.Placed && mods == input.ModifierControl && event.Text == "y"
-		if _, editing := platform.TextEditingCommand(event); editing && !placedControlY || platform.TextClipboardAction(event) != 0 {
+		// Placed editors can bind these chords to scoped editing or navigation actions.
+		// An unhandled chord keeps its native text command.
+		placedShortcut := state.textInput.Placed && (mods == input.ModifierControl && event.Text == "y" ||
+			key == input.KeyBackspace && mods == input.ModifierControl|input.ModifierShift)
+		if _, editing := platform.TextEditingCommand(event); editing && !placedShortcut || platform.TextClipboardAction(event) != 0 {
 			return false
 		}
 	}

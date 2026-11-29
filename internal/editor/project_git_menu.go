@@ -23,10 +23,17 @@ const (
 
 func (m *editorApp) projectGitActions(c ui.C, menu *ui.MenuItems, path string, directory bool) {
 	project := m.projectRoot(path)
-	if project == "" {
+	location := m.gitRepositoryAt(path)
+	if m.ide == nil && location == "" {
+		directoryPath := path
+		if !directory {
+			directoryPath = filepath.Dir(path)
+		}
+		location = nearestGitWorktree(directoryPath)
+	}
+	if project == "" && location == "" {
 		return
 	}
-	location := m.gitRepositoryAt(path)
 	menu.Sub("Git", func(items *ui.MenuItems) {
 		if location != "" {
 			m.projectGitRepositoryActions(c, items, location, path, directory)

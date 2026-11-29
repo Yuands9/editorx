@@ -34,12 +34,16 @@ func (m *editorApp) aboutSettings(c ui.C) {
 		{"构建", version.Build(), settingsIcon},
 		{"运行时", runtime.Version(), codeIcon},
 	}
+	name, modeDescription := applicationName, "打开、查看和编辑 Windows 上的日常文件。"
+	if m.ide != nil {
+		name, modeDescription = applicationIDEName, "在 Windows 上编辑、运行和构建开发项目。"
+	}
 	ui.Row(c.Part("editorx")).FillWidth().Pad(16).Gap(16).Items(ui.Center).
 		Background(m.theme.Card).Radius(14).Border(1, m.theme.Border).Children(func() {
 		ui.Image(c, editorLogo(m.light)).Size(56, 56).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-			ui.Text(c, applicationName).FontSize(23).Bold()
-			ui.Wrap(c, uiText("一个 Windows 文本编辑器，用来打开、查看和编辑日常文件。")).FillWidth().FontSize(13).Muted()
+			ui.Text(c, name).FontSize(23).Bold()
+			ui.Wrap(c, uiText(modeDescription)).FillWidth().FontSize(13).Muted()
 		})
 		label := "复制版本信息"
 		if m.appSettings.aboutCopied {
@@ -48,7 +52,7 @@ func (m *editorApp) aboutSettings(c ui.C) {
 		if ui.Button(c.Part("copy-version"), uiText(label)).Icon(copyIcon).Secondary().Height(34).PadX(12).Radius(9).Shrink(0).Clicked() {
 			c.After(func() {
 				var report strings.Builder
-				report.WriteString(applicationName)
+				report.WriteString(name)
 				for _, field := range fields {
 					fmt.Fprintf(&report, "\n%s %s", uiText(field.label), field.value)
 				}
@@ -206,7 +210,7 @@ func (m *editorApp) updateDialog(c ui.C) {
 			return
 		}
 		if release.comparison <= 0 {
-			if state.problem != "" && ui.Button(c, uiText("重新检查")).Icon(checkUpdateIcon).FontSize(12).Clicked() {
+			if state.problem != "" && ui.Button(c, uiText("重新检查")).Icon(refreshIcon).FontSize(12).Clicked() {
 				c.After(m.checkEditorUpdate)
 			}
 			return

@@ -1,29 +1,82 @@
 package editor
 
-import "github.com/vivaui/viva/ui"
+import (
+	"fmt"
+
+	"github.com/vivaui/viva/ui"
+)
 
 type sidebarPreferences struct {
-	Position      string `json:"position,omitempty"`
-	HideSave      bool   `json:"hideSave,omitempty"`
-	HideSearch    bool   `json:"hideSearch,omitempty"`
-	HideWrap      bool   `json:"hideWrap,omitempty"`
-	HideAI        bool   `json:"hideAI,omitempty"`
-	HideGit       bool   `json:"hideGit,omitempty"`
-	HideTerminal  bool   `json:"hideTerminal,omitempty"`
-	HideTheme     bool   `json:"hideTheme,omitempty"`
-	HideSettings  bool   `json:"hideSettings,omitempty"`
-	Templates     bool   `json:"templates,omitempty"`
-	PasswordVault bool   `json:"passwordVault,omitempty"`
+	Hidden                 bool   `json:"hidden,omitempty"`
+	ShowHiddenProjectFiles bool   `json:"showHiddenProjectFiles,omitempty"`
+	ProjectOpenAction      string `json:"projectOpenAction,omitempty"`
+	BuildAction            string `json:"buildAction,omitempty"`
+	Transparent            bool   `json:"transparent,omitempty"`
+	Transparency           int    `json:"transparency,omitempty"`
+	Position               string `json:"position,omitempty"`
+	HideSave               bool   `json:"hideSave,omitempty"`
+	HideSearch             bool   `json:"hideSearch,omitempty"`
+	HideWrap               bool   `json:"hideWrap,omitempty"`
+	HideAI                 bool   `json:"hideAI,omitempty"`
+	HideProject            bool   `json:"hideProject,omitempty"`
+	HideStructure          bool   `json:"hideStructure,omitempty"`
+	HideGit                bool   `json:"hideGit,omitempty"`
+	HideTerminal           bool   `json:"hideTerminal,omitempty"`
+	HideTheme              bool   `json:"hideTheme,omitempty"`
+	HideSettings           bool   `json:"hideSettings,omitempty"`
+	Templates              bool   `json:"templates,omitempty"`
+	PasswordVault          bool   `json:"passwordVault,omitempty"`
 }
 
 func (preferences sidebarPreferences) normalized() sidebarPreferences {
-	if preferences.Position != "left" {
+	switch preferences.Position {
+	case "left", "right", "top", "bottom":
+	default:
 		preferences.Position = "right"
+	}
+	if preferences.ProjectOpenAction != "single" && preferences.ProjectOpenAction != "double" {
+		preferences.ProjectOpenAction = ""
+	}
+	if preferences.BuildAction != "single" && preferences.BuildAction != "double" {
+		preferences.BuildAction = ""
 	}
 	return preferences
 }
 
+func (preferences sidebarPreferences) transparencyPercent() int {
+	if preferences.Transparency == 0 {
+		return 100
+	}
+	return min(100, max(1, preferences.Transparency))
+}
+
+func (preferences sidebarPreferences) projectDoubleClick(ide bool) bool {
+	return preferences.ProjectOpenAction == "double" || preferences.ProjectOpenAction == "" && ide
+}
+
+func (preferences sidebarPreferences) horizontal() bool {
+	return preferences.Position == "top" || preferences.Position == "bottom"
+}
+
 func (preferences sidebarPreferences) withChanges(before, after sidebarPreferences) sidebarPreferences {
+	if before.Hidden != after.Hidden {
+		preferences.Hidden = after.Hidden
+	}
+	if before.ShowHiddenProjectFiles != after.ShowHiddenProjectFiles {
+		preferences.ShowHiddenProjectFiles = after.ShowHiddenProjectFiles
+	}
+	if before.ProjectOpenAction != after.ProjectOpenAction {
+		preferences.ProjectOpenAction = after.ProjectOpenAction
+	}
+	if before.BuildAction != after.BuildAction {
+		preferences.BuildAction = after.BuildAction
+	}
+	if before.Transparent != after.Transparent {
+		preferences.Transparent = after.Transparent
+	}
+	if before.Transparency != after.Transparency {
+		preferences.Transparency = after.Transparency
+	}
 	if before.Position != after.Position {
 		preferences.Position = after.Position
 	}
@@ -38,6 +91,12 @@ func (preferences sidebarPreferences) withChanges(before, after sidebarPreferenc
 	}
 	if before.HideAI != after.HideAI {
 		preferences.HideAI = after.HideAI
+	}
+	if before.HideProject != after.HideProject {
+		preferences.HideProject = after.HideProject
+	}
+	if before.HideStructure != after.HideStructure {
+		preferences.HideStructure = after.HideStructure
 	}
 	if before.HideGit != after.HideGit {
 		preferences.HideGit = after.HideGit
@@ -62,8 +121,19 @@ func (preferences sidebarPreferences) withChanges(before, after sidebarPreferenc
 
 func (m *editorApp) applySidebarPreferences(preferences sidebarPreferences) {
 	preferences = preferences.normalized()
-	if (m.sidebarPrefs.Position == "left") != (preferences.Position == "left") {
-		splits := []*ui.SplitterState{&m.aiEditorSplit, &m.tools.gitSplit}
+	if preferences.horizontal() && m.sidebarPrefs.Position != preferences.Position {
+		ratio := float32(.64)
+		if preferences.Position == "top" {
+			ratio = .36
+		}
+		m.toolDockSplit = ui.SplitterState{Ratio: ratio}
+	}
+	if !preferences.horizontal() && m.sidebarSplitOnLeft != (preferences.Position == "left") {
+		m.sidebarSplitOnLeft = preferences.Position == "left"
+		splits := []*ui.SplitterState{&m.aiEditorSplit}
+		if m.ide == nil {
+			splits = append(splits, &m.tools.gitSplit)
+		}
 		if m.passwordVault != nil {
 			splits = append(splits, &m.passwordVault.split)
 		}
@@ -83,7 +153,19 @@ func (m *editorApp) applySidebarPreferences(preferences sidebarPreferences) {
 	if m.sidebarPrefs.Templates && !preferences.Templates {
 		m.templatePanel = nil
 	}
+	if m.sidebarPrefs.Transparency != preferences.Transparency {
+		m.appSettings.sidebarTransparency.Value = float32(preferences.transparencyPercent())
+	}
 	m.sidebarPrefs = preferences
+	if tree := m.workspace; tree != nil && tree.showHidden != preferences.ShowHiddenProjectFiles {
+		m.stopProjectExpansion()
+		tree.showHidden = preferences.ShowHiddenProjectFiles
+		tree.selectedPath = ""
+		for _, root := range tree.roots {
+			folders := append(expandedProjectFolders(root), root.pendingExpanded...)
+			tree.queueDirectory(root, folders, "")
+		}
+	}
 }
 
 func (m *editorApp) activeAssetSplit() *ui.SplitterState {
@@ -104,17 +186,33 @@ func (m *editorApp) activeAssetSplit() *ui.SplitterState {
 
 func (m *editorApp) newAssetSplit() ui.SplitterState {
 	ratio := float32(.64)
-	if m.sidebarPrefs.Position == "left" {
+	if m.sidebarSplitOnLeft {
 		ratio = 1 - ratio
 	}
 	return ui.SplitterState{Ratio: ratio}
 }
 
+func (m *editorApp) toggleToolRailVisibility() {
+	if m.dataDirectory == "" {
+		m.dataDirectory, _ = editorDataDirectory()
+		if m.dataDirectory == "" {
+			return
+		}
+	}
+	preferences, err := m.applicationPreferences()
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	preferences.Sidebar.Hidden = !preferences.Sidebar.Hidden
+	m.persistApplicationSettings(preferences)
+}
+
 func (m *editorApp) sidebarSettings(c ui.C) {
 	draft := &m.appSettings.draft
-	m.applicationSetting(c.Part("position"), uiText("侧栏位置"), uiText("工具按钮及其打开的面板显示在这一侧。"), func() {
+	m.applicationSetting(c.Part("position"), uiText("侧栏位置"), uiText("工具栏与 AI、Git 等面板放在选定的边缘。"), func() {
 		ui.Row(c).Gap(5).Children(func() {
-			for _, option := range []struct{ value, label string }{{"left", "左侧"}, {"right", "右侧"}} {
+			for _, option := range []struct{ value, label string }{{"left", "左侧"}, {"right", "右侧"}, {"top", "顶部"}, {"bottom", "底部"}} {
 				button := ui.Button(c.Key(option.value), uiText(option.label)).Ghost()
 				if draft.Sidebar.Position == option.value {
 					button.Secondary()
@@ -127,18 +225,30 @@ func (m *editorApp) sidebarSettings(c ui.C) {
 		})
 	})
 	ui.Text(c, uiText("显示的按钮")).Bold().FontSize(14)
-	options := []struct {
+	type sidebarToggle struct {
 		label    string
 		value    *bool
 		inverted bool
-	}{
+	}
+	options := []sidebarToggle{
 		{"保存文件", &draft.Sidebar.HideSave, true}, {"查找内容", &draft.Sidebar.HideSearch, true},
 		{"自动折行", &draft.Sidebar.HideWrap, true}, {"AI 助手", &draft.Sidebar.HideAI, true},
 		{"Git", &draft.Sidebar.HideGit, true}, {"终端", &draft.Sidebar.HideTerminal, true},
-		{"翻译", &draft.TranslationEnabled, false}, {"密码本", &draft.Sidebar.PasswordVault, false},
-		{"模板库", &draft.Sidebar.Templates, false}, {"颜色主题", &draft.Sidebar.HideTheme, true},
-		{"设置", &draft.Sidebar.HideSettings, true},
 	}
+	if m.ide != nil {
+		options = []sidebarToggle{
+			{"项目工具窗口", &draft.Sidebar.HideProject, true}, {"结构", &draft.Sidebar.HideStructure, true},
+			{"在文件中查找", &draft.Sidebar.HideSearch, true}, {"AI 助手", &draft.Sidebar.HideAI, true},
+			{"版本控制", &draft.Sidebar.HideGit, true},
+		}
+	}
+	options = append(options,
+		sidebarToggle{"翻译", &draft.TranslationEnabled, false},
+		sidebarToggle{"密码本", &draft.Sidebar.PasswordVault, false},
+		sidebarToggle{"模板库", &draft.Sidebar.Templates, false},
+		sidebarToggle{"颜色主题", &draft.Sidebar.HideTheme, true},
+		sidebarToggle{"设置", &draft.Sidebar.HideSettings, true},
+	)
 	ui.Column(c).FillWidth().Pad(12).Gap(8).Radius(12).Border(1, m.theme.Border).Children(func() {
 		for row := 0; row < len(options); row += 2 {
 			ui.Row(c.KeyInt(row)).FillWidth().Gap(16).Children(func() {
@@ -157,5 +267,58 @@ func (m *editorApp) sidebarSettings(c ui.C) {
 			})
 		}
 	})
+	if m.applicationSettingSwitch(c.Part("hidden"), uiText("隐藏工具栏"),
+		uiText("工具栏平时隐藏，鼠标移到窗口边缘时显示。"), &draft.Sidebar.Hidden) {
+		c.After(m.saveApplicationSettings)
+	}
+	if m.applicationSettingSwitch(c.Part("transparent"), uiText("透明工具栏"),
+		uiText("调节工具栏背景的透明度，按钮保持清晰。"), &draft.Sidebar.Transparent) {
+		c.After(m.saveApplicationSettings)
+	}
+	if draft.Sidebar.Transparent {
+		m.applicationSetting(c.Part("opacity"), uiText("工具栏透明度"), uiText("100% 时背景完全透明。"), func() {
+			slider := &m.appSettings.sidebarTransparency
+			if slider.ID.IsZero() {
+				slider.Value = float32(draft.Sidebar.transparencyPercent())
+			}
+			changed := ui.Slider(c.Part("percent"), slider).Range(1, 100).Step(1).Width(138).Height(25).
+				Label(uiText("工具栏透明度")).Changed()
+			if changed {
+				draft.Sidebar.Transparency = int(slider.Value)
+			}
+			ui.Text(c, fmt.Sprintf("%d%%", draft.Sidebar.transparencyPercent())).FontSize(12).Width(43)
+			if slider.Dragging() || draft.Sidebar.Transparency == m.appSettings.original.Sidebar.Transparency {
+				return
+			}
+			if !changed {
+				c.After(m.saveApplicationSettings) // Release after a drag.
+			} else if m.post != nil {
+				m.post(m.saveApplicationSettings) // Keyboard changes arrive in a normal paint.
+			} else {
+				m.saveApplicationSettings()
+			}
+		})
+	}
 	ui.Wrap(c, uiText("模板库、翻译和密码本默认隐藏。隐藏设置按钮后，可从主菜单打开设置。")).FillWidth().Muted().FontSize(12)
+	ui.Text(c, uiText("项目树")).Bold().FontSize(14)
+	m.applicationSetting(c.Part("project-open-action"), uiText("项目树打开方式"), uiText("双击模式下，单击选中项目树中的文件或目录。"), func() {
+		double := draft.Sidebar.projectDoubleClick(m.ide != nil)
+		if ui.Select(c.Part("open-action"), &double, []bool{false, true}, func(value bool) string {
+			if value {
+				return uiText("双击打开")
+			}
+			return uiText("单击打开")
+		}).Label(uiText("项目树打开方式")).Width(136).Height(32).Changed() {
+			draft.Sidebar.ProjectOpenAction = "single"
+			if double {
+				draft.Sidebar.ProjectOpenAction = "double"
+			}
+			c.After(m.saveApplicationSettings)
+		}
+	})
+	m.applicationSetting(c.Part("show-hidden-files"), uiText("显示隐藏文件"), uiText("在项目树中显示点号开头或标记为隐藏的项。"), func() {
+		if ui.Switch(c.Part("toggle"), &draft.Sidebar.ShowHiddenProjectFiles, "").Label(uiText("显示隐藏文件")).Changed() {
+			c.After(m.saveApplicationSettings)
+		}
+	})
 }

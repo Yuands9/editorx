@@ -27,6 +27,7 @@ type editorCompletion struct {
 	revision                    uint64
 	start, caret, end, selected int
 	items                       []string
+	lspEdits                    []lspCompletionItem
 	buttons                     [completionVisibleRows]gfx.ID
 	automatic, justOpened       bool
 }
@@ -208,9 +209,15 @@ func (p *editorPane) acceptCompletion(s *editorCompletion, index int) bool {
 	if p.completion != s || index < 0 || index >= len(s.items) || !p.completionCurrent(s) {
 		return false
 	}
-	p.text.BreakUndoGroup()
-	p.text.ReplaceRange(text.Range{Start: p.text.RuneIndex(s.start), End: p.text.RuneIndex(s.end)}, s.items[index])
-	p.text.BreakUndoGroup()
+	if len(s.lspEdits) > 0 {
+		if !p.applyIDECompletion(s, index) {
+			return false
+		}
+	} else {
+		p.text.BreakUndoGroup()
+		p.text.ReplaceRange(text.Range{Start: p.text.RuneIndex(s.start), End: p.text.RuneIndex(s.end)}, s.items[index])
+		p.text.BreakUndoGroup()
+	}
 	p.completion = nil
 	p.completionTyping.revision = p.text.TrackEdits()
 	p.completionTyping.readyAt = 0

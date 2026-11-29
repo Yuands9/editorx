@@ -655,13 +655,10 @@ func (driver *Driver) Key(key gfx.Key, modifiers gfx.Modifiers) error {
 	}
 	textEnter := modifiers&^gfx.ModifierShift == 0 && driver.editing() && driver.painter.nativeText.Placed &&
 		driver.painter.nativeText.Multiline && !driver.terminal() && !driver.painter.nativeText.State.Composing
-	if key == gfx.KeyEnter && (textEnter || modifiers&(gfx.ModifierControl|gfx.ModifierMeta) != 0) {
-		// As on a window: offer Return before it inserts a line break.
-		event := platform.KeyEvent{Key: input.KeyEnter, Modifiers: input.Modifiers(modifiers)}
-		if textEnter || platform.ShortcutCandidate(event) {
-			if _, handled, err := driver.painter.shortcut(event); err != nil || handled {
-				return err
-			}
+	event := platform.KeyEvent{Key: key, Modifiers: modifiers}
+	if key == gfx.KeyEnter && textEnter || platform.ShortcutCandidate(event) {
+		if _, handled, err := driver.painter.shortcut(event); err != nil || handled {
+			return err
 		}
 	}
 	if driver.terminal() {

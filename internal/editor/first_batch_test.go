@@ -16,7 +16,9 @@ import (
 
 func waitProjectLoads(t *testing.T, m *editorApp, s *headless.Session) {
 	t.Helper()
-	if err := s.WaitFor(func(app.Snapshot) bool { return m.workspace == nil || len(m.workspace.loads) == 0 }, 8*time.Second); err != nil {
+	if err := s.WaitFor(func(app.Snapshot) bool {
+		return m.workspace == nil || len(m.workspace.loads) == 0 && m.workspace.expansion == nil
+	}, 8*time.Second); err != nil {
 		t.Fatal(err)
 	}
 }

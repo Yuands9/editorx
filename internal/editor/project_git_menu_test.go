@@ -33,7 +33,7 @@ func TestProjectGitContextScopes(t *testing.T) {
 	check(os.WriteFile(right, []byte("third right\n"), 0600))
 	git("add", "--", "other.txt")
 
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.dataDirectory = t.TempDir()
 	m.addProjects(root)
 	s := openTestSession(t, m)
@@ -81,7 +81,7 @@ func TestProjectGitContextScopes(t *testing.T) {
 		t.Fatalf("unexpected staged paths: %q", cached)
 	}
 	point := projectPoint("subfolder")
-	check(s.Click(point.X, point.Y))
+	check(s.DoubleClick(point.X, point.Y))
 	waitProjectLoads(t, m, s)
 	openMenu("改动 [1].txt", "取消暂存")
 	wait()

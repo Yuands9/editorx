@@ -20,6 +20,9 @@ type shortcutEditState struct {
 var shortcutSearchKey = strings.NewReplacer(" ", "", "\t", "", "control", "ctrl", "↑", "up", "↓", "down", "←", "left", "→", "right")
 
 func (m *editorApp) shortcutMatches(action editorShortcut, query string) bool {
+	if action == shortcutJavaSymbols && m.ide == nil {
+		return false
+	}
 	if query == "" {
 		return true
 	}

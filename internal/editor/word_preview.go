@@ -12,16 +12,17 @@ import (
 	"html/template"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strconv"
 	"strings"
 )
 
-//go:embed assets/word-preview.html
-var wordPreviewPage string
+//go:embed assets/compressed/word-preview.html.gz
+var wordPreviewPage []byte
 
-var wordPreviewTemplate = template.Must(template.New("word").Parse(wordPreviewPage))
+var wordPreviewTemplate = previewTemplate("word", wordPreviewPage)
 
 const wordMainNamespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 const wordStrictNamespace = "http://purl.oclc.org/ooxml/wordprocessingml/main"
@@ -35,11 +36,14 @@ type wordPreviewContent struct {
 	Title    string
 	Light    bool
 	Body     template.HTML
+	Text     string
 	Headings []wordPreviewHeading
 }
 
 type wordPreviewReader struct {
 	parts      map[string]*zip.File
+	mainPart   string
+	plain      strings.Builder
 	styles     map[string]int
 	images     map[string]*zip.File
 	imageBytes int
@@ -64,13 +68,56 @@ func decodeWordPreview(book *zip.Reader) (wordPreviewContent, error) {
 	for _, part := range book.File {
 		reader.parts[part.Name] = part
 	}
-	data, err := readWordPart(reader.parts["word/document.xml"], 24<<20)
+	reader.mainPart = "word/document.xml"
+	if root, err := readWordPart(reader.parts["_rels/.rels"], 4<<20); err == nil {
+		for _, relation := range readWordRelationships(root) {
+			if strings.HasSuffix(relation.Type, "/officeDocument") && !strings.EqualFold(relation.Mode, "External") {
+				if target := wordPartPath("", relation.Target); reader.parts[target] != nil {
+					reader.mainPart = target
+				}
+				break
+			}
+		}
+	}
+	data, err := readWordPart(reader.parts[reader.mainPart], 24<<20)
 	if err != nil {
 		return wordPreviewContent{}, fmt.Errorf(uiText("无法读取 Word 正文：%w"), err)
 	}
 	reader.readStyles()
 	reader.readImages()
 	return reader.readBody(xml.NewDecoder(bytes.NewReader(data)))
+}
+
+func wordPartPath(base, target string) string {
+	address, err := url.Parse(target)
+	if err != nil || address.IsAbs() || address.Host != "" || address.Path == "" {
+		return ""
+	}
+	if strings.HasPrefix(address.Path, "/") {
+		return strings.TrimPrefix(path.Clean(address.Path), "/")
+	}
+	part := path.Clean(path.Join(base, address.Path))
+	if part == ".." || strings.HasPrefix(part, "../") {
+		return ""
+	}
+	return part
+}
+
+type wordRelationship struct {
+	ID     string `xml:"Id,attr"`
+	Type   string `xml:"Type,attr"`
+	Target string `xml:"Target,attr"`
+	Mode   string `xml:"TargetMode,attr"`
+}
+
+func readWordRelationships(data []byte) []wordRelationship {
+	var relations struct {
+		Items []wordRelationship `xml:"Relationship"`
+	}
+	if xml.Unmarshal(data, &relations) != nil {
+		return nil
+	}
+	return relations.Items
 }
 
 func readWordPart(part *zip.File, limit int) ([]byte, error) {
@@ -97,7 +144,7 @@ type wordValue struct {
 }
 
 func (reader *wordPreviewReader) readStyles() {
-	data, err := readWordPart(reader.parts["word/styles.xml"], 4<<20)
+	data, err := readWordPart(reader.parts[path.Join(path.Dir(reader.mainPart), "styles.xml")], 4<<20)
 	if err != nil {
 		return
 	}
@@ -141,30 +188,17 @@ func wordOutlineLevel(value string) int {
 }
 
 func (reader *wordPreviewReader) readImages() {
-	data, err := readWordPart(reader.parts["word/_rels/document.xml.rels"], 4<<20)
+	base := path.Dir(reader.mainPart)
+	name := path.Join(base, "_rels", path.Base(reader.mainPart)+".rels")
+	data, err := readWordPart(reader.parts[name], 4<<20)
 	if err != nil {
 		return
 	}
-	var relations struct {
-		Items []struct {
-			ID     string `xml:"Id,attr"`
-			Type   string `xml:"Type,attr"`
-			Target string `xml:"Target,attr"`
-			Mode   string `xml:"TargetMode,attr"`
-		} `xml:"Relationship"`
-	}
-	if xml.Unmarshal(data, &relations) != nil {
-		return
-	}
-	for _, item := range relations.Items {
+	for _, item := range readWordRelationships(data) {
 		if !strings.HasSuffix(item.Type, "/image") || strings.EqualFold(item.Mode, "External") {
 			continue
 		}
-		name := path.Join("word", item.Target)
-		if strings.HasPrefix(item.Target, "/") {
-			name = path.Clean(strings.TrimPrefix(item.Target, "/"))
-		}
-		if strings.HasPrefix(name, "word/media/") {
+		if name := wordPartPath(base, item.Target); name != "" {
 			reader.images[item.ID] = reader.parts[name]
 		}
 	}
@@ -210,6 +244,7 @@ func (reader *wordPreviewReader) readBody(decoder *xml.Decoder) (wordPreviewCont
 			if errors.Is(err, io.EOF) && body {
 				// Only renderer-generated markup and escaped document text reach the template.
 				content.Body = template.HTML(output.String())
+				content.Text = strings.TrimSuffix(reader.plain.String(), "\n")
 				return content, nil
 			}
 			return wordPreviewContent{}, fmt.Errorf(uiText("Word 正文格式无效：%w"), err)
@@ -282,11 +317,14 @@ func (reader *wordPreviewReader) writeParagraph(decoder *xml.Decoder, output *st
 					depth--
 					paragraph.WriteString(html.EscapeString(value))
 					title.WriteString(value)
+					reader.plain.WriteString(value)
 				case "br", "cr":
 					paragraph.WriteString("<br>")
+					reader.plain.WriteByte('\n')
 				case "tab":
 					paragraph.WriteByte('\t')
 					title.WriteByte(' ')
+					reader.plain.WriteByte('\t')
 				}
 			} else if element.Name.Local == "blip" {
 				reader.writeImage(&paragraph, wordAttribute(element, "embed"))
@@ -295,6 +333,7 @@ func (reader *wordPreviewReader) writeParagraph(decoder *xml.Decoder, output *st
 			depth--
 		}
 	}
+	reader.plain.WriteByte('\n')
 	level := styleLevel
 	if outlineLevel >= 0 {
 		level = outlineLevel

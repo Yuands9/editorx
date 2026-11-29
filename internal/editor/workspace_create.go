@@ -11,7 +11,7 @@ import (
 )
 
 type projectFolderDialog struct {
-	open               bool
+	open, addProject   bool
 	directory, problem string
 	name               ui.Field
 }
@@ -31,7 +31,11 @@ func (m *editorApp) showProjectFolderDialog(c ui.C) {
 		return
 	}
 	submitted := false
-	dismissed := ui.ModalWith(c, &state.open, uiText("新建文件夹"), ui.ModalSpec{Width: 460}, func() {
+	title, action := uiText("新建文件夹"), uiText("创建文件夹")
+	if state.addProject {
+		title, action = uiText("新建项目"), uiText("创建项目")
+	}
+	dismissed := ui.ModalWith(c, &state.open, title, ui.ModalSpec{Width: 460}, func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			ui.Wrap(c, state.directory).FillWidth().FontSize(12).Muted()
 			submitted = ui.TextField(c.Part("name"), &state.name, uiText("文件夹名称"), uiText("输入文件夹名称")).FillWidth().Height(36).AutoFocus().Submitted()
@@ -44,7 +48,7 @@ func (m *editorApp) showProjectFolderDialog(c ui.C) {
 			c.After(func() { m.projectFolder = nil })
 		}
 		ready := strings.TrimSpace(state.name.Text()) != ""
-		if ui.Button(c, uiText("创建文件夹")).Disabled(!ready).Clicked() || ready && submitted {
+		if ui.Button(c, action).Disabled(!ready).Clicked() || ready && submitted {
 			c.After(func() { m.createProjectFolder(state) })
 		}
 	})
@@ -73,6 +77,11 @@ func (m *editorApp) createProjectFolder(state *projectFolderDialog) {
 		return
 	}
 	m.projectFolder = nil
+	if state.addProject {
+		m.chooseProjectWindow(path)
+		m.status = uiText("已创建项目 ") + name
+		return
+	}
 	if root := m.projectRoot(state.directory); root != "" {
 		m.refreshProject(m.workspace.project(root), path)
 	}

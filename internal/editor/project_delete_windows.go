@@ -136,6 +136,10 @@ func isProjectTrashDirectory(entry os.DirEntry) bool {
 	if !entry.IsDir() || !isProjectTrashName(entry.Name()) {
 		return false
 	}
+	return projectEntryHidden(entry)
+}
+
+func projectEntryHidden(entry os.DirEntry) bool {
 	info, err := entry.Info()
 	if err != nil {
 		return false

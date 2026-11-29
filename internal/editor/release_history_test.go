@@ -16,6 +16,7 @@ import (
 
 	"github.com/Yuands9/editorx/internal/version"
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 )
 
 func TestUpdateSettingsAndDiagnosticsControls(t *testing.T) {
@@ -125,6 +126,7 @@ func TestUpdateSettingsAndDiagnosticsControls(t *testing.T) {
 		t.Fatal("loading more did not fetch exactly one page")
 	}
 	check(s.ClickLabel("关于"))
+	check(s.Scroll(gfx.ScrollEvent{X: 750, Y: 580, DeltaY: 600, Precise: true}))
 	check(s.ClickLabel("button:打开 GitHub"))
 	if url, ok := s.Driver().LastOpenedURL(); !ok || url != editorRepositoryURL {
 		t.Fatalf("project link opened %q", url)

@@ -40,7 +40,7 @@ func gitCommitAIUIFixture(t *testing.T) (string, *editorApp, *headless.Session, 
 		}
 	}
 	git("add", "excluded.txt")
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.dataDirectory = t.TempDir()
 	m.addTab(document{saved: "UNRELATED_OPEN_DOCUMENT_SENTINEL"}, "unrelated.txt")
 	m.openProjectGit(root)

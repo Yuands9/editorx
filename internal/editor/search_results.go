@@ -151,12 +151,14 @@ type searchResults struct {
 	lineDigits, previewCells int
 	cellWidth                float32
 	resetHorizontal          bool
+	scroll, scrollX          float32
 	list                     ui.ListState
 	split                    ui.SplitterState
 }
 
 func (r *searchResults) begin() {
 	r.open, r.collapsed, r.resetHorizontal = true, false, true
+	r.scroll, r.scrollX = 0, 0
 	if r.split.Ratio == 0 {
 		r.split.Ratio = 0.60
 	}
@@ -185,6 +187,7 @@ func (m *editorApp) findAll(t *editorTab, allOpen bool) {
 	r.groups = nil
 	r.fixed, r.dirty = false, true
 	r.begin()
+	m.showDocumentSearchResults()
 	r.refresh(m)
 	s.close()
 }

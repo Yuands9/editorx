@@ -39,25 +39,20 @@ func (renderer *renderer) createCompositionDevice(software bool) error {
 	if createD3DDevice.Find() != nil || createDXGIFactory.Find() != nil || createCompositionDevice.Find() != nil {
 		return fmt.Errorf("DirectComposition is unavailable")
 	}
-	levels := [...]uint32{0xb000}
-	drivers := []uintptr{1, 5}
+	driver := uintptr(d3dHardwareDriver)
 	if software {
-		drivers = drivers[1:]
+		driver = d3dSoftwareDriver
 	}
-	var status uintptr
-	for _, driver := range drivers {
-		status, _, _ = createD3DDevice.Call(0, driver, 0, 0x20, uintptr(unsafe.Pointer(&levels[0])), 1, 7, uintptr(unsafe.Pointer(&renderer.device)), 0, uintptr(unsafe.Pointer(&renderer.context)))
-		if hresult(status) == nil {
-			break
+	if err := renderer.acquireGraphicsDevice(driver); err != nil {
+		if software {
+			return err
 		}
-		release(&renderer.context)
-		release(&renderer.device)
-	}
-	if err := hresult(status); err != nil {
-		return err
+		if err := renderer.acquireGraphicsDevice(d3dSoftwareDriver); err != nil {
+			return err
+		}
 	}
 	var factory uintptr
-	status, _, _ = createDXGIFactory.Call(uintptr(unsafe.Pointer(&factory2IID)), uintptr(unsafe.Pointer(&factory)))
+	status, _, _ := createDXGIFactory.Call(uintptr(unsafe.Pointer(&factory2IID)), uintptr(unsafe.Pointer(&factory)))
 	if err := hresult(status); err != nil {
 		return err
 	}

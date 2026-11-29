@@ -241,6 +241,10 @@ func (m *editorApp) aiProfileForm(c ui.C, disabled bool, submitted *bool) {
 		modelHint := "手动输入，或从服务商获取"
 		if cli {
 			modelHint = "留空使用 CLI 默认模型"
+			if e.provider == aiCodeBuddyCLI {
+				ui.Wrap(c.Part("codebuddy-note"), uiText("此入口使用腾讯 CodeBuddy Code CLI。国内个人版与 WorkBuddy 同账号共享积分。")).
+					FillWidth().Muted().FontSize(12)
+			}
 			if m.aiSettingTextField(c.Part("cli-path"), "CLI 路径", "留空自动查找已安装的 CLI", &e.cliPath, disabled, submitted) {
 				e.clearProbe(true)
 			}

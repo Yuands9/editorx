@@ -20,12 +20,13 @@ type CodeEditorRun struct {
 	Italic     bool
 }
 
-// CodeEditorMarkLayer paints colored byte ranges behind the text. Spans are
+// CodeEditorMarkLayer paints colored ranges behind or under the text. Spans are
 // sorted, disjoint ranges of Value, as Marks is; layers may overlap each other.
 // A zero color is invisible. The caller owns the spans and updates them on edits.
 type CodeEditorMarkLayer struct {
-	Spans []text.Span
-	Color gfx.Color
+	Spans     []text.Span
+	Color     gfx.Color
+	Underline bool
 }
 
 // CodeEditorCaret paints a secondary caret at a byte offset, optionally beyond a line end.
@@ -932,22 +933,34 @@ func (paint *codePaint) row(index int, y float32) {
 			canvas.Rounded(gfx.Rect{X: x0, Y: y, Width: x1 - x0, Height: paint.lineHeight}, 2, color)
 		}
 	}
-	for _, layer := range paint.markLayers {
-		if layer.Color.Alpha == 0 {
-			continue
-		}
-		first := sort.Search(len(layer.Spans), func(index int) bool { return layer.Spans[index].End > rowStart })
-		walker := columnWalker{editor: editor, row: row, at: rowStart}
-		for _, mark := range layer.Spans[first:] {
-			if mark.Start >= rowEnd {
-				break
+	paintLayers := func(underline bool) {
+		for _, layer := range paint.markLayers {
+			if layer.Underline != underline || layer.Color.Alpha == 0 {
+				continue
 			}
-			start, end := max(mark.Start, rowStart), min(mark.End, rowEnd)
-			if end > start {
-				fill(&walker, start, end, 0, layer.Color)
+			first := sort.Search(len(layer.Spans), func(index int) bool { return layer.Spans[index].End > rowStart })
+			walker := columnWalker{editor: editor, row: row, at: rowStart}
+			for _, mark := range layer.Spans[first:] {
+				if mark.Start >= rowEnd {
+					break
+				}
+				start, end := max(mark.Start, rowStart), min(mark.End, rowEnd)
+				if end <= start {
+					continue
+				}
+				if !underline {
+					fill(&walker, start, end, 0, layer.Color)
+					continue
+				}
+				x0 := max(editor.content.X, left+float32(walker.column(start))*paint.cellWidth)
+				x1 := min(editor.content.X+editor.content.Width, left+float32(walker.column(end))*paint.cellWidth)
+				if x1 > x0 {
+					canvas.Rounded(gfx.Rect{X: x0, Y: y + paint.lineHeight - 2.5, Width: x1 - x0, Height: 1.5}, .75, layer.Color)
+				}
 			}
 		}
 	}
+	paintLayers(false)
 	for paint.markCursor < len(paint.marks) && paint.marks[paint.markCursor].End <= rowStart {
 		paint.markCursor++
 	}
@@ -1059,6 +1072,9 @@ func (paint *codePaint) row(index int, y float32) {
 		}
 	}
 
+	if !folded {
+		paintLayers(true)
+	}
 	if index == paint.caretRow {
 		x := left + float32(paint.caretColumn)*paint.cellWidth
 		if x >= editor.content.X-1 && x <= editor.content.X+editor.content.Width {
@@ -1093,7 +1109,7 @@ func (paint *codePaint) indentGuides(row codeRow, y, left float32) {
 	step := editor.tabWidth
 	first := (paint.firstColumn / step) * step
 	color := paint.invisibleColor
-	color.Alpha *= 0.5
+	color.Alpha *= 0.28
 	for column := first; column+step <= indent && column <= paint.lastColumn; column += step {
 		x := left + float32(column)*paint.cellWidth
 		if x < editor.content.X || x+1 > editor.content.X+editor.content.Width {

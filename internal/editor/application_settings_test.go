@@ -51,6 +51,18 @@ func TestApplicationSettingsPersistFromMenu(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	click("combobox:默认打开模式")
+	click("option:EditorX IDE")
+	if saved, err := readApplicationPreferences(store.directory); err != nil ||
+		saved.OpenMode != ideOpenMode || desktop.preferences.OpenMode != ideOpenMode {
+		t.Fatalf("opening mode was not persisted and applied: %q, %v", saved.OpenMode, err)
+	}
+	click("combobox:默认打开模式")
+	click("option:EditorX")
+	if saved, err := readApplicationPreferences(store.directory); err != nil ||
+		saved.OpenMode != textOpenMode || desktop.preferences.OpenMode != textOpenMode {
+		t.Fatalf("text opening mode was not restored: %q, %v", saved.OpenMode, err)
+	}
 	click("switch:显示系统托盘图标")
 	for _, label := range []string{"保存", "取消"} {
 		if hit, err := session.Locate("button:" + label); err == nil && hit.Label == label {

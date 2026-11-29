@@ -9,12 +9,12 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-func (s *gitReviewState) logWindowTitle() string {
+func (s *gitReviewState) logWindowTitle(language menuLanguage) string {
 	name := s.root
 	if s.logScope != "" {
 		name = s.logScope
 	}
-	return uiText("Git 提交记录") + " · " + filepath.Base(name)
+	return language.text("Git 提交记录") + " · " + filepath.Base(name)
 }
 
 func (m *editorApp) openGitLogAt(directory, scope string, isDirectory bool) {
@@ -37,13 +37,14 @@ func (m *editorApp) openGitLogAt(directory, scope string, isDirectory bool) {
 	if bounds, ok := m.nativeWindow.Frame(); ok {
 		origin = &gfx.Point{X: bounds.X + (bounds.Width-width)/2, Y: bounds.Y + (bounds.Height-height)/2}
 	}
-	config := app.Config{Title: s.logWindowTitle(), Icon: themedApplicationIcon(m.light), Width: width, Height: height, MinWidth: 780, MinHeight: 460,
+	config := app.Config{Title: s.logWindowTitle(m.displayLanguage()), Icon: themedApplicationIcon(m.light), Width: width, Height: height, MinWidth: 780, MinHeight: 460,
 		Origin: origin, Invalidator: &s.invalidator, OnActivate: s.invalidator.Invalidate, OnClosed: func() {
 			if m.gitLogWindow == s {
 				m.gitLogWindow = nil
 			}
 		}}
 	window, err := ui.OpenWindow(m.application, config, ui.PageConfig{Theme: &m.theme, Styles: &editorControlStyles, View: func(c ui.C) {
+		defer m.useWindowLanguage()()
 		m.updateGitReview(c.Part("log-effects"), s, s.invalidator.Invalidate)
 		ui.Column(c).Fill().MinHeight(0).Pad(12).Gap(7).Children(func() {
 			if s.logScope != "" {

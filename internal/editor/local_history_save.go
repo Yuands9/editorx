@@ -1,12 +1,16 @@
 package editor
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
+	"hash/maphash"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -17,10 +21,26 @@ func writeDocumentBytes(path string, data []byte, original os.FileInfo, history 
 	})
 }
 
+var documentWriteLocks [64]sync.Mutex
+var documentWriteSeed = maphash.MakeSeed()
+
 // The old contents are staged before replacement and become visible in history
 // only after the document has been saved successfully.
 func writeDocumentAtomically(ctx context.Context, path string, original os.FileInfo, history *localHistoryStore, write func(io.Writer) error) ([sha256.Size]byte, error) {
+	return writeDocumentWithHistory(ctx, path, original, history, false, write)
+}
+
+func writeDocumentWithHistory(ctx context.Context, path string, original os.FileInfo, history *localHistoryStore, automatic bool, write func(io.Writer) error) ([sha256.Size]byte, error) {
 	var digest [sha256.Size]byte
+	// Separate EditorX windows can save the same file at once. Keep the
+	// version check and replacement in one writer's critical section.
+	key := maphash.String(documentWriteSeed, strings.ToLower(filepath.Clean(path)))
+	lock := &documentWriteLocks[key%uint64(len(documentWriteLocks))]
+	lock.Lock()
+	defer lock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return digest, err
+	}
 	var draft *localHistoryDraft
 	var historyErr error
 	outputHash := sha256.New()
@@ -29,9 +49,13 @@ func writeDocumentAtomically(ctx context.Context, path string, original os.FileI
 		if err := write(io.MultiWriter(output, outputHash)); err != nil {
 			return err
 		}
-		if history != nil {
+		now := time.Now()
+		if history != nil && (!automatic || history.automaticSnapshotDue(path, now)) {
 			var observed os.FileInfo
-			draft, observed, historyErr = history.stage(ctx, path, time.Now())
+			draft, observed, historyErr = history.stage(ctx, path, now)
+			if draft != nil {
+				draft.automatic = automatic
+			}
 			if errors.Is(historyErr, errDocumentChanged) {
 				return historyErr
 			}
@@ -68,6 +92,30 @@ func writeDocumentAtomically(ctx context.Context, path string, original os.FileI
 		history.noteProblem(historyErr)
 	}
 	return digest, nil
+}
+
+func (s *localHistoryStore) recordExternalChange(ctx context.Context, doc document) error {
+	now := time.Now()
+	if len(doc.saved) > localHistoryFileSizeLimit || gitPathWithin(s.directory, doc.path) || !s.automaticSnapshotDue(doc.path, now) {
+		return nil
+	}
+	s.mu.Lock()
+	epoch := s.epoch
+	s.mu.Unlock()
+	data, err := doc.fileBytes(doc.saved)
+	if err != nil {
+		return err
+	}
+	if len(data) > localHistoryFileSizeLimit || sha256.Sum256(data) != doc.diskHash {
+		return nil
+	}
+	draft, err := s.stageHistorySnapshot(ctx, doc.path, now, bytes.NewReader(data), int64(len(data)), epoch)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(draft.temporary)
+	draft.automatic = true
+	return s.commit(draft)
 }
 
 func (m *editorApp) documentHistory() *localHistoryStore {

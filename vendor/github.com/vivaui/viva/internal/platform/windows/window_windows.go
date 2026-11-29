@@ -179,10 +179,11 @@ func Run(config platform.Config) error {
 }
 
 type windowsApplication struct {
-	className *uint16
-	instance  uintptr
-	windows   int
-	firstErr  error
+	className     *uint16
+	instance      uintptr
+	windows       int
+	firstErr      error
+	renderDevices renderDevicePool
 	// thread is the event-loop thread, which Quit posts to; status holds the
 	// application's status items, once it has any.
 	thread uint32
@@ -396,6 +397,7 @@ func (application *windowsApplication) OpenWindow(config platform.Config) (platf
 		}
 	}
 	state.configureBackdropRenderer()
+	state.renderer.devicePool = &application.renderDevices
 	if err := state.renderer.initialize(state.window, config.ClearColor); err != nil {
 		destroyWindow.Call(state.window)
 		return nil, err

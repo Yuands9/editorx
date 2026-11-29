@@ -15,11 +15,76 @@ import (
 // what the window shows is in memory in the renderer, so the device is made again
 // and the scene drawn once more, instead of closing the window.
 
-// deviceLost reports whether the renderer's device is gone. It asks the device
-// itself (ID3D11Device::GetDeviceRemovedReason), which any failing call can then
-// be blamed on.
-func (renderer *renderer) deviceLost() bool {
-	return renderer.device != 0 && platform.DeviceLostCode(uint32(comCall(renderer.device, 39)))
+// Windows on one event-loop thread can take turns using the same immediate
+// context. Each renderer still owns its own swap chain and window resources.
+type renderDevicePool struct {
+	hardware, software *renderDevice
+}
+
+type renderDevice struct {
+	device, context uintptr
+	users           int
+	slot            **renderDevice
+}
+
+const (
+	d3dHardwareDriver = 1
+	d3dSoftwareDriver = 5
+)
+
+func d3dDeviceLost(device uintptr) bool {
+	// ID3D11Device::GetDeviceRemovedReason.
+	return device != 0 && platform.DeviceLostCode(uint32(comCall(device, 39)))
+}
+
+func (renderer *renderer) deviceLost() bool { return d3dDeviceLost(renderer.device) }
+
+func (renderer *renderer) acquireGraphicsDevice(driver uintptr) error {
+	var slot **renderDevice
+	if pool := renderer.devicePool; pool != nil {
+		slot = &pool.hardware
+		if driver == d3dSoftwareDriver {
+			slot = &pool.software
+		}
+		if shared := *slot; shared != nil && !d3dDeviceLost(shared.device) {
+			shared.users++
+			renderer.sharedDevice = shared
+			renderer.device, renderer.context = shared.device, shared.context
+			return nil
+		}
+	}
+
+	level := uint32(0xb000)
+	status, _, _ := createD3DDevice.Call(0, driver, 0, 0x20, uintptr(unsafe.Pointer(&level)), 1, 7,
+		uintptr(unsafe.Pointer(&renderer.device)), 0, uintptr(unsafe.Pointer(&renderer.context)))
+	if err := hresult(status); err != nil {
+		release(&renderer.context)
+		release(&renderer.device)
+		return err
+	}
+	if slot != nil {
+		shared := &renderDevice{device: renderer.device, context: renderer.context, users: 1, slot: slot}
+		*slot, renderer.sharedDevice = shared, shared
+	}
+	return nil
+}
+
+func (renderer *renderer) releaseGraphicsDevice() {
+	shared := renderer.sharedDevice
+	if shared == nil {
+		release(&renderer.context)
+		release(&renderer.device)
+		return
+	}
+	renderer.device, renderer.context, renderer.sharedDevice = 0, 0, nil
+	shared.users--
+	if shared.users == 0 {
+		if *shared.slot == shared {
+			*shared.slot = nil
+		}
+		release(&shared.context)
+		release(&shared.device)
+	}
 }
 
 // recover makes the device, the swap chain and the pipeline again, on the

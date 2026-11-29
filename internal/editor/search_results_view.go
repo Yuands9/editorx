@@ -83,8 +83,12 @@ func (m *editorApp) searchResultsView(c ui.C) {
 				})
 			}
 			if ui.Button(c, uiText("关闭搜索结果")).Icon(closeIcon).IconOnly().Ghost().Size(24, 24).Tooltip(uiText("关闭结果面板")).Clicked() {
-				r.open = false
-				m.focusActiveSource()
+				if m.ide != nil {
+					c.After(m.hideIDETools)
+				} else {
+					r.open = false
+					m.focusActiveSource()
+				}
 			}
 		})
 		if r.total == 0 {
@@ -135,6 +139,9 @@ func (m *editorApp) searchResultsView(c ui.C) {
 			}
 		}).FillWidth().Grow(1).MinHeight(0).Sideways().AlwaysScrollbars().ScrollbarSize(7).
 			ScrollbarLabels("纵向滚动搜索结果", "横向滚动搜索结果").Label(uiText("搜索结果列表"))
+		if m.ide != nil {
+			preserveIDEToolScroll(list, &r.scroll, &r.scrollX)
+		}
 		if r.resetHorizontal {
 			list.ScrollState().ScrollToX(0)
 			r.resetHorizontal = false

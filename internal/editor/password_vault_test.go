@@ -877,7 +877,7 @@ func TestPasswordVaultDeleteFromContextMenu(t *testing.T) {
 }
 
 func TestPasswordVaultSidebarNavigation(t *testing.T) {
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.dataDirectory = t.TempDir()
 	m.sidebarPrefs.PasswordVault, m.sidebarPrefs.Templates, m.translationEnabled = true, true, true
 	s := openTestSession(t, m)
@@ -930,7 +930,7 @@ func TestPasswordVaultSidebarNavigation(t *testing.T) {
 	}
 	for _, tool := range []struct{ button, visible string }{
 		{"AI 助手", "新对话"}, {"翻译", "关闭翻译"}, {"模板库", "关闭模板库"},
-		{"Git", "关闭 Git 侧栏"}, {"终端", "收起底部面板"},
+		{"版本控制", "关闭 Git 侧栏"}, {"终端", "收起底部工具窗口"},
 	} {
 		for range 2 {
 			if !m.vaultActive() {
@@ -943,22 +943,20 @@ func TestPasswordVaultSidebarNavigation(t *testing.T) {
 			if _, err := s.Locate("button:" + tool.visible); err != nil {
 				t.Fatalf("%s did not show its panel: %v", tool.button, err)
 			}
-			if tool.button == "Git" && !m.tools.gitOpen || tool.button == "终端" && !m.tools.terminalOpen {
+			if tool.button == "版本控制" && !m.tools.gitOpen || tool.button == "终端" && !m.tools.terminalOpen {
 				t.Fatalf("%s did not open", tool.button)
 			}
 		}
 	}
-	click("收起底部面板")
+	click("收起底部工具窗口")
 	click(railSelector)
 	if !m.vaultActive() || !s.HasText("密码本已锁定") {
 		t.Fatal("the password sidebar did not reopen at its lock screen")
 	}
-	for _, label := range []string{"保存文件", "查找内容", "自动折行"} {
-		hit, err := s.Locate("button:" + label)
-		check(err)
-		if !hit.Disabled {
-			t.Fatalf("%s became enabled without a document", label)
-		}
+	hit, err := s.Locate("button:结构")
+	check(err)
+	if !hit.Disabled {
+		t.Fatal("the Java structure tool was enabled without a document")
 	}
 	click("设置")
 	if !m.appSettings.open || m.vaultActive() || m.passwordVault != vault {
@@ -984,12 +982,12 @@ func TestPasswordVaultSidebarNavigation(t *testing.T) {
 		t.Fatal("the editor did not remain available next to the vault", err)
 	}
 	wrapped := tab.source.view.Snapshot.Wrap
-	click("自动折行")
+	check(s.Keys("Alt+Z"))
 	if m.vaultActive() || m.active != tab || tab.source.view.Snapshot.Wrap == wrapped {
 		t.Fatal("word wrap did not act on the last document")
 	}
 	click(railSelector)
-	click("查找内容")
+	check(s.Keys("Ctrl+F"))
 	if m.vaultActive() || !tab.search.open {
 		t.Fatal("document search did not open from the password vault")
 	}
@@ -997,7 +995,7 @@ func TestPasswordVaultSidebarNavigation(t *testing.T) {
 	click(railSelector)
 	path := filepath.Join(t.TempDir(), "saved.txt")
 	check(s.Driver().QueueSaveFile(path, nil))
-	click("保存文件")
+	check(s.Keys("Ctrl+S"))
 	saved, err := os.ReadFile(path)
 	check(err)
 	if m.vaultActive() || tab.doc.path != path || string(saved) != content {

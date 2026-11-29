@@ -126,7 +126,7 @@ func (m *editorApp) releaseHistorySettings(c ui.C) {
 			ui.Text(c, uiText("更新日志")).Bold().FontSize(16)
 			ui.Text(c, uiText("当前版本")+" v"+version.Number).Muted().FontSize(12)
 		})
-		label, icon := uiText("检查更新"), checkUpdateIcon
+		label, icon := uiText("检查更新"), refreshIcon
 		if state.staged != "" && state.download == nil {
 			label, icon = uiText("查看已下载的更新"), updateAvailableIcon
 		}
@@ -167,13 +167,15 @@ func (m *editorApp) releaseHistorySettings(c ui.C) {
 		ui.Text(c, uiText("暂无公开版本。")).Muted().FontSize(12)
 	}
 	if history.loading == nil && (history.nextPage > 0 || history.problem != "") {
-		label, next := "加载更多版本", history.nextPage
+		label, icon, next := "加载更多版本", chevronDownIcon, history.nextPage
 		if history.problem != "" {
-			label, next = "重试", history.loadingPage
+			label, icon, next = "重试", refreshIcon, history.loadingPage
 		}
-		if ui.Button(c.Part("more"), uiText(label)).Outline().Height(32).Clicked() {
-			c.After(func() { history.load(next) })
-		}
+		ui.Row(c.Part("more-row")).FillWidth().Justify(ui.Center).PadY(6).Children(func() {
+			if settingsAction(c.Part("more"), uiText(label)).Icon(icon).Clicked() {
+				c.After(func() { history.load(next) })
+			}
+		})
 	}
 }
 

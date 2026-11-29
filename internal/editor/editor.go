@@ -17,11 +17,14 @@ import (
 )
 
 const applicationName = "EditorX"
+const applicationIDEName = applicationName + " IDE"
 
 type editorTab struct {
 	projectPreview    bool
+	autoSave          textAutoSaveState
 	diskChange        *diskChangeState
 	savingText        *textSaveJob
+	frontendProblems  *frontendDocumentProblems
 	jsonPreview       *jsonPreviewJob
 	id                int
 	name              string
@@ -35,6 +38,7 @@ type editorTab struct {
 	preview           *documentPreview
 	largeText         *largeTextView
 	office            *officeDocument
+	table             *spreadsheetViewState
 	html              htmlPreview
 	htmlMode          string
 	source            *editorPane
@@ -146,6 +150,8 @@ func documentFormat(name string) string {
 		return "Markdown"
 	case ".html", ".htm":
 		return "HTML"
+	case ".vue":
+		return "Vue"
 	case ".xml", ".svg", ".xsd", ".xsl", ".xslt", ".wsdl", ".xhtml", ".plist", ".csproj":
 		return "XML"
 	case ".yaml", ".yml":
@@ -178,6 +184,9 @@ func (t *editorTab) isTemporaryLink() bool {
 }
 
 func (t *editorTab) modified() bool {
+	if t.table != nil && t.table.editing && t.table.field.Text() != t.table.original {
+		return true
+	}
 	if state := t.largeText; state != nil {
 		if edit := state.editing; edit != nil {
 			return edit.revision != edit.saved
@@ -192,72 +201,77 @@ func (t *editorTab) modified() bool {
 }
 
 type editorApp struct {
-	debug           editorDebugLog
-	projectWatches  map[string]*projectWatchState
-	lastPreviewPath string
-	lastPreviewAt   time.Time
-	comparePicker   *textComparePicker
-	fileWatches     map[string]*app.DirectoryWatch
-	watchFiles      bool
-	checkFiles      bool
-	macro           *macroRecording
-	lastMacro       *editorMacro
-	workflow        *workflowDialog
+	workspaceToolbar workspaceToolbarState
+	debug            editorDebugLog
+	projectWatches   map[string]*projectWatchState
+	lastPreviewPath  string
+	lastPreviewAt    time.Time
+	comparePicker    *textComparePicker
+	fileWatches      map[string]*app.DirectoryWatch
+	watchFiles       bool
+	checkFiles       bool
+	macro            *macroRecording
+	lastMacro        *editorMacro
+	workflow         *workflowDialog
 
-	directorySearch *directorySearchState
-	textOpens       []*textOpenJob
-	eolMenu         bool
-	palette         *navigationPalette
-	closedTabs      []closedEditorTab
-	editorSplit     *editorSplitState
-	navigation      editorNavigation
-	savingAll       bool
-	saveConflict    *saveConflictState
-	passwordVault   *passwordVaultView
-	linkedFile      linkedFileState
-	imageOCR        *imageOCRDialog
-	imageAI         *imageAIDialog
-	theme           gfx.Theme
-	light           bool
-	tabs            []*editorTab
-	active          *editorTab
-	nextID          int
-	status          string
-	errorText       string
-	showError       bool
-	confirm         bool
-	confirmFocus    bool
-	dontAskToSave   bool
-	confirmTab      *editorTab
-	pending         func()
-	workspace       *folderTree
-	showFiles       bool
-	showOutline     bool
-	filesSplit      ui.SplitterState
-	outlineSplit    ui.SplitterState
-	aiEditorSplit   ui.SplitterState
-	aiPromptSplit   ui.SplitterState
-	newWindow       func()
-	tabReveal       bool
-	tabDrag         ui.DragState
-	tabScrollAt     time.Duration
-	tabEndHit       gfx.ID
-	tabGhost        *editorTab
-	groupGhost      *tabGroup
-	tabGrabX        float32
-	nextGroupID     int
-	groupClick      tabGroupClick
-	rename          tabRenameState
-	fileMenu        bool
-	newFileMenu     bool
-	templateDialog  *templateDialogState
-	projectFolder   *projectFolderDialog
-	projectRename   *projectRenameDialog
-	projectDelete   *projectDeleteDialog
-	projectRemoval  *fileNode
+	directorySearch    *directorySearchState
+	textOpens          []*textOpenJob
+	eolMenu            bool
+	palette            *navigationPalette
+	closedTabs         []closedEditorTab
+	editorSplit        *editorSplitState
+	navigation         editorNavigation
+	savingAll          bool
+	saveConflict       *saveConflictState
+	passwordVault      *passwordVaultView
+	linkedFile         linkedFileState
+	imageOCR           *imageOCRDialog
+	imageAI            *imageAIDialog
+	theme              gfx.Theme
+	light              bool
+	tabs               []*editorTab
+	active             *editorTab
+	nextID             int
+	status             string
+	errorText          string
+	showError          bool
+	confirm            bool
+	confirmFocus       bool
+	dontAskToSave      bool
+	confirmTab         *editorTab
+	pending            func()
+	workspace          *folderTree
+	showFiles          bool
+	showOutline        bool
+	filesSplit         ui.SplitterState
+	outlineSplit       ui.SplitterState
+	aiEditorSplit      ui.SplitterState
+	toolDockSplit      ui.SplitterState
+	sidebarSplitOnLeft bool
+	aiPromptSplit      ui.SplitterState
+	newWindow          func()
+	ide                *ideWindowState
+	tabReveal          bool
+	tabDrag            ui.DragState
+	tabScrollAt        time.Duration
+	tabEndHit          gfx.ID
+	tabGhost           *editorTab
+	groupGhost         *tabGroup
+	tabGrabX           float32
+	nextGroupID        int
+	groupClick         tabGroupClick
+	rename             tabRenameState
+	fileMenu           bool
+	newFileMenu        bool
+	templateDialog     *templateDialogState
+	projectFolder      *projectFolderDialog
+	projectRename      *projectRenameDialog
+	projectDelete      *projectDeleteDialog
+	projectRemoval     *fileNode
 
 	templatePanel      *templateDialogState
 	sidebarPrefs       sidebarPreferences
+	toolRailHover      [4]bool
 	translationEnabled bool
 	translation        *translationPanelState
 	languageMenu       bool
@@ -394,6 +408,14 @@ func (m *editorApp) activate(t *editorTab) {
 		m.active.search.query.CancelComposition()
 	}
 	m.active = t
+	if t != nil {
+		if project := m.projectRoot(t.doc.path); project != "" {
+			m.chooseToolbarProject(project)
+			if root := m.gitRepositoryAt(t.doc.path); root != "" {
+				m.workspaceToolbar.git.selectRepository(root)
+			}
+		}
+	}
 	if m.templatePanel != nil && m.templatePanel.project != m.activeTextProject(t) {
 		m.loadTemplatePicker(&templateDialogState{open: true, project: m.activeTextProject(t)}, "", "")
 	}
@@ -450,6 +472,10 @@ func (m *editorApp) requestTab(t *editorTab, action func()) {
 }
 
 func (m *editorApp) saveBeforeClosing(tab *editorTab, complete func(bool)) {
+	if !m.commitTableCell(tab) {
+		complete(false)
+		return
+	}
 	if tab.largeText != nil && tab.largeText.editing != nil {
 		m.startLargeEditSave(tab, false, complete)
 		return
@@ -585,15 +611,24 @@ func (m *editorApp) requestClose(allow func()) {
 		m.status = uiText("请等待目录替换完成，或先停止替换")
 		return
 	}
-	if m.savingAll || m.largeEditOperationPending() {
+	if m.savingAll || m.windowClosePending || m.largeEditOperationPending() {
 		return
 	}
+	m.windowClosePending = true
 	m.flushOfficeTabs(0, func(err error) {
 		if err != nil {
+			m.windowClosePending = false
 			m.fail(err)
 			return
 		}
-		m.finishClose(allow)
+		m.flushIDETextBeforeClose(func(err error) {
+			m.windowClosePending = false
+			if err != nil {
+				m.fail(err)
+				return
+			}
+			m.finishClose(allow)
+		})
 	})
 }
 
@@ -645,7 +680,7 @@ func (m *editorApp) openWithEncoding(enc textEncoding) {
 	}
 	paths, err := app.OpenFiles(app.OpenFileOptions{
 		Title: title, AllowMultiple: true,
-		Filters: []app.FileFilter{{Name: uiText("所有文件"), Pattern: "*.*"}, {Name: uiText("代码与配置"), Pattern: "*.xml;*.json;*.md;*.yaml;*.yml;*.properties;*.toml;*.ini;*.env;.env.*;*.go;*.java;*.txt;*.html;*.htm;*.css;*.js;*.svg"}, {Name: uiText("Office 文档"), Pattern: "*.xlsx;*.docx"}, {Name: uiText("PDF 与思维导图"), Pattern: "*.pdf;*.xmind"}, {Name: uiText("图片"), Pattern: "*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.tif;*.tiff"}},
+		Filters: []app.FileFilter{{Name: uiText("所有文件"), Pattern: "*.*"}, {Name: uiText("代码与配置"), Pattern: "*.xml;*.json;*.md;*.yaml;*.yml;*.properties;*.toml;*.ini;*.env;.env.*;*.go;*.java;*.txt;*.html;*.htm;*.css;*.js;*.svg;*.code-workspace"}, {Name: uiText("Office 文档"), Pattern: "*.xlsx;*.docx"}, {Name: uiText("PDF 与思维导图"), Pattern: "*.pdf;*.xmind"}, {Name: uiText("图片"), Pattern: "*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.tif;*.tiff"}},
 	})
 	m.focusActiveSource()
 	if errors.Is(err, app.ErrCanceled) {
@@ -655,8 +690,16 @@ func (m *editorApp) openWithEncoding(enc textEncoding) {
 		m.fail(err)
 		return
 	}
+	var workspaces []string
 	for _, path := range paths {
-		m.loadWithEncoding(path, enc)
+		if m.ideWorkspaceFile(path, enc) {
+			workspaces = append(workspaces, path)
+		} else {
+			m.loadWithEncoding(path, enc)
+		}
+	}
+	if len(workspaces) > 0 {
+		m.openVSCodeWorkspaces(workspaces)
 	}
 }
 
@@ -671,7 +714,17 @@ func (m *editorApp) tabAtPath(path string) *editorTab {
 
 func (m *editorApp) load(path string) { m.loadWithEncoding(path, "") }
 
-func (m *editorApp) loadWithEncoding(path string, enc textEncoding) { m.loadTextFile(path, enc, nil) }
+func (m *editorApp) loadWithEncoding(path string, enc textEncoding) {
+	if m.ideWorkspaceFile(path, enc) {
+		m.openVSCodeWorkspaces([]string{path})
+		return
+	}
+	m.loadTextFile(path, enc, nil)
+}
+
+func (m *editorApp) ideWorkspaceFile(path string, enc textEncoding) bool {
+	return m.ide != nil && enc == "" && strings.EqualFold(filepath.Ext(path), ".code-workspace")
+}
 
 type openedEditorFile struct {
 	name            string
@@ -686,6 +739,12 @@ type openedEditorFile struct {
 func readEditorFile(path string, enc textEncoding) (openedEditorFile, error) {
 	var file openedEditorFile
 	var err error
+	if enc == "" && delimitedFileName(path) {
+		file.doc, file.office, err = readRenamedWorkbook(path)
+		if err != nil || file.office != nil {
+			return file, err
+		}
+	}
 	switch {
 	case previewFormat(path) != "":
 		file.preview, err = readDocumentPreview(path)
@@ -743,6 +802,9 @@ func (m *editorApp) openLoadedFile(file openedEditorFile) *editorTab {
 }
 
 func (m *editorApp) saveTab(t *editorTab, saveAs bool) bool {
+	if !m.commitTableCell(t) {
+		return false
+	}
 	t.projectPreview = false
 	if t.largeText != nil && t.largeText.editing != nil {
 		m.startLargeEditSave(t, saveAs, nil)
@@ -831,7 +893,7 @@ func (m *editorApp) openFolder() {
 		m.fail(err)
 		return
 	}
-	m.addProjects(paths...)
+	m.chooseProjectWindow(paths...)
 }
 
 func openEditorWindow(application *app.Application, m *editorApp) error {
@@ -852,25 +914,7 @@ func (m *editorApp) editorWindowConfig(application *app.Application) app.Config 
 	if m.dataDirectory == "" {
 		m.dataDirectory, _ = editorDataDirectory()
 	}
-	m.newWindow = func() {
-		next := newEditorApp()
-		next.desktop = m.desktop
-		next.setLightMode(m.light)
-		next.editorPrefs = m.editorPrefs
-		next.keyBindings = m.keyBindings
-		next.keyPreset = m.keyPreset
-		next.menuLanguage = m.menuLanguage
-		next.applySidebarPreferences(m.sidebarPrefs)
-		next.translationEnabled = m.translationEnabled
-		next.store, next.dataDirectory = m.store, m.dataDirectory
-		if err := openEditorWindow(application, next); err != nil {
-			m.fail(err)
-			return
-		}
-		if m.store != nil {
-			m.store.attach(next)
-		}
-	}
+	m.newWindow = func() { m.openTextWindow(false) }
 	m.webHost.OnReady = func() {
 		m.webReady = true
 		for _, shell := range m.tools.terminals {
@@ -898,18 +942,27 @@ func (m *editorApp) editorWindowConfig(application *app.Application) app.Config 
 		width, height = int(m.windowFrame.Width), int(m.windowFrame.Height)
 		origin = &gfx.Point{X: m.windowFrame.X, Y: m.windowFrame.Y}
 	}
+	title := applicationName
+	var modifierTap func(gfx.ModifierTapEvent) gfx.EventResult
+	if m.ide != nil {
+		title = applicationIDEName
+		modifierTap = m.ideModifierTap
+	}
 	return app.Config{
-		Title: applicationName, Icon: themedApplicationIcon(m.light), Width: width, Height: height, MinWidth: 900, MinHeight: 560, Origin: origin, Web: &m.webHost,
-		ClearColor:  app.Color{Red: float64(m.theme.Card.Red), Green: float64(m.theme.Card.Green), Blue: float64(m.theme.Card.Blue), Alpha: 1},
-		Invalidator: &m.invalidator,
-		OnShortcut:  m.windowShortcut,
-		OnKey:       m.functionShortcut,
-		OnFileDrop:  m.dropFiles,
-		OnWake:      m.openDroppedFiles,
+		Title: title, Icon: themedApplicationIcon(m.light), Width: width, Height: height, MinWidth: 900, MinHeight: 560, Origin: origin, Web: &m.webHost,
+		ClearColor:    app.Color{Red: float64(m.theme.Card.Red), Green: float64(m.theme.Card.Green), Blue: float64(m.theme.Card.Blue), Alpha: 1},
+		Invalidator:   &m.invalidator,
+		OnShortcut:    m.windowShortcut,
+		OnKey:         m.functionShortcut,
+		OnModifierTap: modifierTap,
+		OnFileDrop:    m.dropFiles,
+		OnWake:        m.openDroppedFiles,
 		OnActivate: func() {
 			m.checkFiles = true
 			if m.desktop != nil && !m.nativeWindow.Hidden() {
 				m.desktop.lastActive = m
+				setUILanguage(m.displayLanguage())
+				app.SetNativeAppearance(themeAppearance(m.desktop.preferences.forMode(m.ide != nil).Theme))
 			}
 		},
 		OnCloseRequest: func(allow func()) {
@@ -966,41 +1019,36 @@ func runEditor(paths []string) (installedEditorUpdate, bool, error) {
 	defer release()
 
 	directory := location.Directory
-	store, err := openSessionStore(directory)
-	if err != nil {
-		return installedEditorUpdate{}, false, err
+	preferences, settingsErr := readApplicationPreferences(directory)
+	setUILanguage(preferences.MenuLanguage)
+	startIDE := preferences.OpenMode == ideOpenMode
+	store := &sessionStore{directory: directory}
+	if !startIDE {
+		store, err = openSessionStore(directory)
+		if err != nil {
+			return installedEditorUpdate{}, false, err
+		}
+		if len(store.windows) == 0 {
+			store.attach(newEditorApp())
+		}
 	}
 	cleanWebCache := prepareEditorWebCache(directory)
 	defer cleanWebCache()
-	if len(store.windows) == 0 {
-		store.attach(newEditorApp())
-	}
-	desktop := &editorDesktop{store: store, dataLocation: location}
+	desktop := &editorDesktop{store: store, dataLocation: location, preferences: preferences, textSessionDeferred: startIDE}
 	desktop.update.initialize(directory, time.Now())
 	defer desktop.update.close()
-	desktop.preferences, err = readApplicationPreferences(directory)
-	setUILanguage(desktop.preferences.MenuLanguage)
-	if err != nil {
-		store.windows[0].status = uiText("无法读取应用设置，已使用默认值：") + err.Error()
+	for _, window := range store.windows {
+		desktop.configureWindow(window)
+	}
+	if !startIDE {
+		store.windows[0].openLaunchPaths(paths)
 	}
 	desktop.history = &localHistoryStore{
 		directory: filepath.Join(directory, localHistoryDirectory),
 		policy:    desktop.preferences.LocalHistory,
 	}
 	defer desktop.historyWork.Wait()
-
-	for _, window := range store.windows {
-		window.applyEditorPreferences(desktop.preferences.Editor)
-		window.keyBindings = desktop.preferences.Shortcuts
-		window.keyPreset = desktop.preferences.ShortcutPreset
-		window.menuLanguage = desktop.preferences.MenuLanguage
-		window.applySidebarPreferences(desktop.preferences.Sidebar)
-		window.translationEnabled = desktop.preferences.TranslationEnabled
-	}
-	store.windows[0].openLaunchPaths(paths)
-	if locationStatus != "" {
-		store.windows[0].status = locationStatus
-	}
+	defer desktop.buildWork.Wait()
 
 	// 激活窗口与 Viva 的窗口使用同一 Windows 消息线程。
 	runtime.LockOSThread()
@@ -1022,7 +1070,7 @@ func runEditor(paths []string) (installedEditorUpdate, bool, error) {
 			if desktop.exiting {
 				return false
 			}
-			application.Post(func() { desktop.present(paths) })
+			application.Post(func() { desktop.activate(paths) })
 			return true
 		}, desktop.lockPasswordVaults)
 		if err != nil {
@@ -1030,18 +1078,28 @@ func runEditor(paths []string) (installedEditorUpdate, bool, error) {
 		}
 		app.SetNativeAppearance(themeAppearance(desktop.preferences.Theme))
 		stopAppearance = app.WatchSystemAppearance(desktop.refreshSystemTheme)
-		for _, window := range store.windows {
-			window.desktop = desktop
-			window.applyThemePreference(desktop.preferences.Theme)
-			if err := openEditorWindow(application, window); err != nil {
+		if startIDE {
+			if _, err := desktop.showIDE("", "", paths, false); err != nil {
 				return err
 			}
+		} else {
+			for _, window := range store.windows {
+				if err := openEditorWindow(application, window); err != nil {
+					return err
+				}
+			}
+		}
+		firstWindow := store.windows[0]
+		if settingsErr != nil {
+			firstWindow.status = uiText("无法读取应用设置，已使用默认值：") + settingsErr.Error()
+		}
+		if locationStatus != "" {
+			firstWindow.status = locationStatus
 		}
 		if err := desktop.syncTray(); err != nil {
-			store.windows[0].status = uiText("无法显示系统托盘图标：") + err.Error()
+			firstWindow.status = uiText("无法显示系统托盘图标：") + err.Error()
 		}
 		if executable, err := os.Executable(); err == nil {
-			firstWindow := store.windows[0]
 			go func() {
 				cleanupPreviousEditorExecutable(executable)
 				if err := registerEditorCommand(executable); err != nil {
@@ -1066,24 +1124,12 @@ func runEditor(paths []string) (installedEditorUpdate, bool, error) {
 						now := time.Now()
 						desktop.checkEditorUpdates(now)
 						desktop.maintainLocalHistory(now)
-						if store.backgroundSaving {
-							return
+						if !desktop.textSessionDeferred {
+							desktop.saveSessionInBackground(desktop.store)
 						}
-						store.backgroundSaving = true
-						saved, sequence := store.capture()
-						go func() {
-							err := store.write(saved, sequence)
-							application.Post(func() {
-								store.backgroundSaving = false
-								if err != nil {
-									for _, window := range store.windows {
-										if !window.windowClosed {
-											window.status = uiText("会话自动保存失败：") + err.Error()
-										}
-									}
-								}
-							})
-						}()
+						if desktop.ide != nil && desktop.ide.store != nil {
+							desktop.saveSessionInBackground(desktop.ide.store)
+						}
 					})
 				}
 			}
@@ -1098,8 +1144,8 @@ func (m *editorApp) interactionBlocked() bool {
 }
 
 func (m *editorApp) otherInteractionsBlocked() bool {
-	return m.comparePicker != nil || m.workflow != nil || m.directorySearch != nil && m.directorySearch.open || m.palette != nil || m.savingAll || m.windowClosed || m.windowClosePending || m.linkedFile.open || m.imageOCR != nil || m.imageAI != nil || m.confirm || m.showError || m.saveConflict != nil || m.showHistory || m.rename.open || m.gotoLine.open || m.update.open ||
-		m.templateDialog != nil || m.projectFolder != nil || m.projectRename != nil || m.projectDelete != nil || m.projectRemoval != nil || (m.passwordVault != nil && m.passwordVault.dialog != nil) ||
+	return m.ide != nil && (m.ide.restore != nil || m.ide.java.config != nil || m.ide.mavenConfig != nil || m.ide.maven.batch != nil || m.ide.build.pythonConfig != nil || m.ide.runtime != nil || m.ide.java.assistance != nil || m.ide.java.refactor != nil || m.ide.maven.goalInput != nil || len(m.ide.openProjects) > 0 || m.ide.recentOpen) || m.comparePicker != nil || m.workflow != nil || m.directorySearch != nil && m.directorySearch.open || m.palette != nil || m.savingAll || m.windowClosed || m.windowClosePending || m.linkedFile.open || m.imageOCR != nil || m.imageAI != nil || m.confirm || m.showError || m.saveConflict != nil || m.showHistory || m.rename.open || m.gotoLine.open || m.update.open ||
+		m.templateDialog != nil || m.projectFolder != nil || m.projectRename != nil || m.projectDelete != nil || m.projectRemoval != nil || m.workspaceToolbar.clone != nil || m.workspaceToolbar.git.task != nil || (m.passwordVault != nil && m.passwordVault.dialog != nil) ||
 		m.tools.git.review != nil || m.tools.git.commitAttempt != nil && m.tools.git.commitAttempt.open || m.tools.git.branches.creating || m.tools.git.branches.switching || m.tools.git.stashConfirm ||
 		m.ai.reviewOpen || m.ai.conversationEdit.open || m.ai.settings.discardPending ||
 		(m.desktop != nil && m.desktop.exiting)
@@ -1153,8 +1199,28 @@ func (m *editorApp) releaseWindowState() {
 	if m.passwordVault != nil {
 		m.closePasswordVault()
 	}
-	state := m.snapshotSession()
-	m.closedSession = &state
+	if m.ide == nil {
+		state := m.snapshotSession()
+		m.closedSession = &state
+	} else {
+		m.ide.cancelBuilds()
+		m.ide.java.stop()
+		m.ide.python.stopLanguage()
+		m.ide.frontend.stop()
+		m.ide.browser.stop()
+		m.ide.python.debug.stop()
+		m.ide, m.store = nil, nil
+		m.workspaceToolbar = workspaceToolbarState{}
+		if m.desktop != nil && m.desktop.ide == m {
+			m.desktop.ide = nil
+			for _, window := range m.desktop.store.windows {
+				if window != m && window.ide != nil && !window.windowClosed {
+					m.desktop.ide = window
+					break
+				}
+			}
+		}
+	}
 	m.windowClosed = true
 	m.debug = editorDebugLog{}
 	m.closeFileWatches()

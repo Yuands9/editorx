@@ -1,0 +1,284 @@
+package editor
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/vivaui/viva/app"
+)
+
+const projectCatalogLimit = 150000
+
+type javaSourceEntry struct {
+	path     string
+	modified time.Time
+	size     int64
+	change   uint64
+}
+
+type projectFileEntry struct {
+	path      string
+	directory bool
+	java      *javaSourceEntry
+	skipped   bool
+}
+
+type projectFileSnapshot struct {
+	paths       []string
+	javaFiles   []javaSourceEntry
+	javaSkipped int
+	partial     bool
+}
+
+// A window's project watcher feeds both consumers. Only the workers hold the
+// scan gate; a paint can report changes while enumeration is in progress.
+type projectFileCatalog struct {
+	root string
+	gate chan struct{}
+
+	mu      sync.Mutex
+	pending map[string]string
+	resync  bool
+	version atomic.Uint64
+
+	entries  map[string]projectFileEntry
+	snapshot *projectFileSnapshot
+}
+
+var projectCatalogChange atomic.Uint64
+var errProjectCatalogLimit = errors.New("project catalog entry limit exceeded")
+
+func newProjectFileCatalog(root string) *projectFileCatalog {
+	return &projectFileCatalog{root: root, gate: make(chan struct{}, 1)}
+}
+
+func projectCatalogExcluded(name string) bool {
+	switch strings.ToLower(name) {
+	case ".git", ".hg", ".svn", ".dev", "node_modules", "target":
+		return true
+	}
+	return false
+}
+
+func javaSourceDirectoryExcluded(name string) bool {
+	switch strings.ToLower(name) {
+	case ".git", ".hg", ".svn", ".idea", ".dev", ".gradle", "target", "build", "dist", "node_modules", "vendor", ".venv":
+		return true
+	}
+	return false
+}
+
+func (catalog *projectFileCatalog) note(changes app.DirectoryChanges) {
+	if !changes.Resync && len(changes.Names) == 0 {
+		return
+	}
+	catalog.mu.Lock()
+	defer catalog.mu.Unlock()
+	catalog.version.Add(1)
+	if changes.Resync || len(catalog.pending)+len(changes.Names) > 2048 {
+		catalog.resync = true
+		catalog.pending = nil
+	}
+	if catalog.resync {
+		return
+	}
+	if catalog.pending == nil {
+		catalog.pending = make(map[string]string)
+	}
+	for _, name := range changes.Names {
+		path := filepath.Clean(filepath.FromSlash(name))
+		if filepath.IsLocal(path) && path != "." {
+			catalog.pending[strings.ToLower(path)] = path
+		}
+	}
+}
+
+func (catalog *projectFileCatalog) current(ctx context.Context) (*projectFileSnapshot, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case catalog.gate <- struct{}{}:
+	}
+	defer func() { <-catalog.gate }()
+	catalog.mu.Lock()
+	pending, resync := catalog.pending, catalog.resync
+	catalog.pending, catalog.resync = nil, false
+	catalog.mu.Unlock()
+
+	if catalog.snapshot != nil && !resync && len(pending) == 0 {
+		return catalog.snapshot, nil
+	}
+	var err error
+	var change uint64
+	if catalog.snapshot != nil {
+		change = projectCatalogChange.Add(1)
+	}
+	if catalog.snapshot == nil || resync || catalog.snapshot.partial {
+		catalog.entries = make(map[string]projectFileEntry)
+		err = catalog.scan(ctx, catalog.root, change)
+	} else {
+		paths := make([]string, 0, len(pending))
+		for _, path := range pending {
+			paths = append(paths, path)
+		}
+		// Directory notifications can cover files also reported in the burst.
+		slices.SortFunc(paths, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+		var scanned string
+		for _, relative := range paths {
+			if err = ctx.Err(); err != nil {
+				break
+			}
+			key := strings.ToLower(relative)
+			if scanned != "" && strings.HasPrefix(key, scanned) {
+				continue
+			}
+			if parent := filepath.Dir(key); parent != "." && !catalog.entries[parent].directory {
+				continue
+			}
+			path := filepath.Join(catalog.root, relative)
+			prior := catalog.entries[key]
+			info, statErr := os.Lstat(path)
+			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+				err = statErr
+				break
+			}
+			if prior.directory || statErr == nil && info.IsDir() {
+				prefix := key + string(filepath.Separator)
+				for entry := range catalog.entries {
+					if strings.HasPrefix(entry, prefix) {
+						delete(catalog.entries, entry)
+					}
+				}
+				scanned = prefix
+			}
+			delete(catalog.entries, key)
+			if statErr == nil {
+				if info.IsDir() {
+					err = catalog.scan(ctx, path, change)
+				} else {
+					catalog.put(path, relative, info, change)
+				}
+				if err != nil {
+					break
+				}
+			}
+			if len(catalog.entries) > projectCatalogLimit {
+				err = errProjectCatalogLimit
+				break
+			}
+		}
+	}
+	if err != nil && !errors.Is(err, errProjectCatalogLimit) {
+		// The map may have been partly changed. Re-enumerate on the next use.
+		catalog.snapshot, catalog.entries = nil, nil
+		return nil, err
+	}
+
+	snapshot := &projectFileSnapshot{partial: err != nil}
+	for _, entry := range catalog.entries {
+		if !entry.directory {
+			snapshot.paths = append(snapshot.paths, entry.path)
+		}
+		if entry.java != nil {
+			snapshot.javaFiles = append(snapshot.javaFiles, *entry.java)
+		}
+		if entry.skipped {
+			snapshot.javaSkipped++
+		}
+	}
+	slices.Sort(snapshot.paths)
+	slices.SortFunc(snapshot.javaFiles, func(a, b javaSourceEntry) int { return strings.Compare(a.path, b.path) })
+	if snapshot.partial {
+		if len(snapshot.paths) > paletteFileLimit {
+			snapshot.paths = slices.Clone(snapshot.paths[:paletteFileLimit])
+		}
+		snapshot.javaFiles, catalog.entries = nil, nil
+	}
+	catalog.snapshot = snapshot
+	return snapshot, nil
+}
+
+func (catalog *projectFileCatalog) scan(ctx context.Context, root string, change uint64) error {
+	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == catalog.root {
+			return nil
+		}
+		relative := path[len(catalog.root):]
+		relative = strings.TrimLeft(relative, "\\/")
+		if catalog.isExcluded(relative) || entry.IsDir() && projectCatalogExcluded(entry.Name()) {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		key := strings.ToLower(relative)
+		if entry.IsDir() {
+			catalog.entries[key] = projectFileEntry{path: path, directory: true}
+		} else if entry.Type().IsRegular() {
+			record := projectFileEntry{path: path}
+			if catalog.isJavaSource(relative) {
+				info, err := entry.Info()
+				if err != nil {
+					record.skipped = true
+				} else {
+					record.java = &javaSourceEntry{path, info.ModTime(), info.Size(), change}
+				}
+			}
+			catalog.entries[key] = record
+		}
+		if len(catalog.entries) >= projectCatalogLimit {
+			return errProjectCatalogLimit
+		}
+		return nil
+	})
+}
+
+func (catalog *projectFileCatalog) put(path, relative string, info fs.FileInfo, change uint64) {
+	if !info.Mode().IsRegular() || catalog.isExcluded(relative) {
+		return
+	}
+	record := projectFileEntry{path: path}
+	if catalog.isJavaSource(relative) {
+		record.java = &javaSourceEntry{path, info.ModTime(), info.Size(), change}
+	}
+	catalog.entries[strings.ToLower(relative)] = record
+}
+
+func (catalog *projectFileCatalog) isExcluded(relative string) bool {
+	// The final component can be a regular file with the same name.
+	for name := range strings.SplitSeq(filepath.ToSlash(filepath.Dir(relative)), "/") {
+		if projectCatalogExcluded(name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (catalog *projectFileCatalog) isJavaSource(relative string) bool {
+	if !strings.EqualFold(filepath.Ext(relative), ".java") {
+		return false
+	}
+	for name := range strings.SplitSeq(filepath.ToSlash(filepath.Dir(relative)), "/") {
+		if javaSourceDirectoryExcluded(name) {
+			return false
+		}
+	}
+	return true
+}

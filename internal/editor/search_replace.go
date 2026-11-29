@@ -11,8 +11,48 @@ import (
 )
 
 func (m *editorApp) windowShortcut(event gfx.KeyEvent) gfx.EventResult {
+	defer m.useWindowLanguage()()
 	if !m.interactionBlocked() && !m.appSettings.open && !event.Release {
+		if m.ide != nil && event.Modifiers == gfx.ModifierAlt {
+			chord, _ := keymap.FromEvent(event)
+			if m.keyBindings.actionFor(chord) == shortcutNone {
+				switch chord.Char {
+				case '1':
+					m.toggleFiles()
+					return gfx.EventResult{Handled: true, Repaint: true}
+				case '3':
+					m.activateIDETool(ideFind)
+					return gfx.EventResult{Handled: true, Repaint: true}
+				case '6':
+					m.activateIDETool(ideProblems)
+					return gfx.EventResult{Handled: true, Repaint: true}
+				}
+			}
+		}
 		if pane := m.splitEditingPane(); pane != nil && pane.focused && !pane.text.CompositionActive() {
+			if m.ideDevelopmentKey(event) {
+				return gfx.EventResult{Handled: true, Repaint: true}
+			}
+			if m.ide != nil && event.Modifiers == gfx.ModifierControl {
+				chord, _ := keymap.FromEvent(event)
+				if chord.Char == ' ' || chord.Key == gfx.KeySpace {
+					switch {
+					case m.frontendTab(m.active):
+						m.requestFrontend("completion")
+						return gfx.EventResult{Handled: true, Repaint: true}
+					case m.javaTab(m.active):
+						m.requestJava("completion")
+						return gfx.EventResult{Handled: true, Repaint: true}
+					case m.pythonTab(m.active):
+						m.requestPython("completion")
+						return gfx.EventResult{Handled: true, Repaint: true}
+					}
+				}
+				if chord.Char == 't' && m.javaTab(m.active) && m.keyBindings.actionFor(chord) == shortcutNone {
+					m.requestJava("implementation")
+					return gfx.EventResult{Handled: true, Repaint: true}
+				}
+			}
 			if result := pane.completionKey(event); result.Handled {
 				return result
 			}

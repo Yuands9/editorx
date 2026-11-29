@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/vivaui/viva/gfx"
@@ -14,11 +15,17 @@ import (
 )
 
 type editorStorageUsage struct {
-	data, history, cache int64
+	data, history, cache, indexes, indexesInData int64
+}
+
+type javaIndexUsage struct {
+	root, cacheFile, directory string
+	bytes                      int64
 }
 
 type editorStorageScan struct {
 	usage   editorStorageUsage
+	indexes []javaIndexUsage
 	cleared int64
 }
 
@@ -54,10 +61,26 @@ func scanEditorStorage(ctx context.Context, directory string, clean bool) (edito
 			recordError(err)
 			return nil
 		}
-		top, _, nested := strings.Cut(path, "/")
+		top, relative, nested := strings.Cut(path, "/")
 		if nested && strings.EqualFold(top, localHistoryDirectory) {
 			scan.usage.history += info.Size()
 			return nil
+		}
+		if nested && top == javaIndexDirectory && !strings.Contains(relative, "/") && filepath.Ext(relative) == ".gob" {
+			scan.usage.indexes += info.Size()
+			scan.usage.indexesInData += info.Size()
+			input, err := root.Open(path)
+			if err == nil {
+				header, headerErr := readJavaIndexHeader(input)
+				input.Close()
+				if headerErr == nil && filepath.Base(javaIndexCachePath(directory, header.Root)) == entry.Name() {
+					scan.indexes = append(scan.indexes, javaIndexUsage{root: header.Root, bytes: info.Size(), directory: directory})
+				} else {
+					scan.indexes = append(scan.indexes, javaIndexUsage{cacheFile: entry.Name(), bytes: info.Size(), directory: directory})
+				}
+			} else {
+				recordError(err)
+			}
 		}
 		if owner := editorCacheOwner(path); owner != "" {
 			key := editorCacheKey(filepath.Join(directory, filepath.FromSlash(owner)))
@@ -82,34 +105,84 @@ func scanEditorStorage(ctx context.Context, directory string, clean bool) (edito
 		scan.usage.data += info.Size()
 		return nil
 	})
+	slices.SortFunc(scan.indexes, func(a, b javaIndexUsage) int {
+		return strings.Compare(strings.ToLower(a.root), strings.ToLower(b.root))
+	})
 	return scan, errors.Join(firstError, err)
 }
 
 type storageOverview struct {
 	usage           editorStorageUsage
+	indexes         []javaIndexUsage
+	indexCleanup    bool
+	manageIndexes   bool
 	request         *ui.EffectState[editorStorageScan, int]
 	ready, cleaning bool
 	notice, problem string
 }
 
-func (state *storageOverview) startScan(directory string, clean bool) {
+func scanModeEditorStorage(ctx context.Context, directory string, clean, ide bool) (editorStorageScan, error) {
+	scan, err := scanEditorStorage(ctx, directory, clean)
+	if !ide || ctx.Err() != nil {
+		return scan, err
+	}
+	cache := ideIndexCacheDirectory(directory)
+	if cache == "" {
+		return scan, err
+	}
+	external, cacheErr := scanEditorStorage(ctx, cache, false)
+	scan.indexes = append(scan.indexes, external.indexes...)
+	scan.usage.indexes += external.usage.indexes
+	return scan, errors.Join(err, cacheErr)
+}
+
+func (state *storageOverview) startScan(directory string, clean, ide bool) {
 	state.cleaning, state.notice, state.problem = clean, "", ""
 	state.request = ui.NewEffect[editorStorageScan, int](func(ctx context.Context) (editorStorageScan, error) {
-		return scanEditorStorage(ctx, directory, clean)
+		return scanModeEditorStorage(ctx, directory, clean, ide)
+	})
+}
+
+func (state *storageOverview) clearIndexes(directory string, indexes []javaIndexUsage) {
+	state.cleaning, state.indexCleanup, state.notice, state.problem = true, true, "", ""
+	state.request = ui.NewEffect[editorStorageScan, int](func(ctx context.Context) (editorStorageScan, error) {
+		var cleared int64
+		var cleanErr error
+		for _, index := range indexes {
+			if ctx.Err() != nil {
+				return editorStorageScan{}, ctx.Err()
+			}
+			path := javaIndexCachePath(index.directory, index.root)
+			if index.cacheFile != "" {
+				path = filepath.Join(index.directory, javaIndexDirectory, index.cacheFile)
+			}
+			if err := removeJavaDiskIndex(path); err != nil {
+				cleanErr = errors.Join(cleanErr, err)
+			} else {
+				cleared += index.bytes
+			}
+		}
+		scan, err := scanModeEditorStorage(ctx, directory, false, true)
+		scan.cleared = cleared
+		return scan, errors.Join(cleanErr, err)
 	})
 }
 
 func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 	state := &page.overview
 	if !state.ready && state.request == nil {
-		state.startScan(m.dataDirectory, false)
+		state.startScan(m.dataDirectory, false, m.ide != nil)
 	}
 	if state.request != nil {
 		ui.Effect(c.Part("scan"), state.request, 0)
 		if scan, err, ready := state.request.Take(); ready {
-			state.usage, state.ready, state.request = scan.usage, true, nil
+			state.usage, state.indexes, state.ready, state.request = scan.usage, scan.indexes, true, nil
 			if state.cleaning && (err == nil || scan.cleared > 0) {
-				state.notice = fmt.Sprintf(uiText("已清理 %s 缓存"), historySize(scan.cleared))
+				label := "已清理 %s 缓存"
+				if state.indexCleanup {
+					label = "已清理 %s 项目索引"
+				}
+				state.notice = fmt.Sprintf(uiText(label), historySize(scan.cleared))
 			}
 			if err != nil {
 				label := "存储统计不完整"
@@ -118,8 +191,12 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 				}
 				state.problem = fmt.Sprintf(uiText("%s：%s"), uiText(label), err.Error())
 			}
-			state.cleaning = false
+			state.cleaning, state.indexCleanup = false, false
 		}
+	}
+	if state.manageIndexes && m.ide != nil {
+		m.javaIndexStorage(c, state)
+		return
 	}
 	total := state.usage.data + state.usage.history
 	size := func(bytes int64) string {
@@ -135,7 +212,7 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 				ui.Text(c, uiText("EditorX 总占用")).FontSize(13).Muted()
 				ui.Text(c, size(total)).FontSize(24).Bold()
 			})
-			if ui.Button(c.Part("refresh"), uiText("刷新占用")).Icon(refreshIcon).Ghost().Height(32).
+			if settingsAction(c.Part("refresh"), uiText("刷新占用")).Icon(refreshIcon).
 				Disabled(state.request != nil).Clicked() {
 				c.After(func() { state.ready = false })
 			}
@@ -168,15 +245,15 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 				ui.Text(c, path).FontSize(12).Muted().Ellipsis().Hit(ui.ID(c.Part("data-path")), path).Tooltip(path)
 			})
 			ui.Text(c, size(state.usage.data)).FontSize(15).Bold().Shrink(0)
-			if ui.Button(c.Part("browse"), uiText("打开数据目录")).Icon(folderOpenIcon).Ghost().Height(32).
+			if settingsAction(c.Part("browse"), uiText("打开数据目录")).Icon(folderOpenIcon).
 				Disabled(m.dataDirectory == "").Clicked() {
 				c.After(func() { m.openExplorerFolder(m.dataDirectory) })
 			}
 		})
 		ui.Row(c.Part("cache-details")).FillWidth().Gap(12).Items(ui.Center).Children(func() {
 			ui.Text(c, uiText("可清理 ")+size(state.usage.cache)).FontSize(12).Muted().Shrink(0)
-			ui.Text(c, uiText("不可清理 ")+size(state.usage.data-state.usage.cache)).FontSize(12).Muted().Grow(1).MinWidth(0).Ellipsis()
-			if ui.Button(c.Part("change"), uiText("更换位置…")).Outline().Height(32).
+			ui.Text(c, uiText("不可清理 ")+size(state.usage.data-state.usage.cache-state.usage.indexesInData)).FontSize(12).Muted().Grow(1).MinWidth(0).Ellipsis()
+			if settingsAction(c.Part("change"), uiText("更换位置…")).Icon(folderIcon).
 				Disabled(m.desktop == nil || m.desktop.dataLocation.path == "" || state.cleaning).Clicked() {
 				c.After(m.chooseDataLocation)
 			}
@@ -184,9 +261,9 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 			if state.cleaning {
 				label = "正在清理…"
 			}
-			if ui.Button(c.Part("clean"), uiText(label)).Outline().Height(32).
+			if settingsAction(c.Part("clean"), uiText(label)).Icon(storageClearIcon).
 				Tooltip(uiText("清理残留的 HTML 预览和 AI CLI 临时文件")).Disabled(state.request != nil || state.usage.cache == 0).Clicked() {
-				c.After(func() { state.startScan(m.dataDirectory, true) })
+				c.After(func() { state.startScan(m.dataDirectory, true, m.ide != nil) })
 			}
 		})
 		if state.notice != "" {
@@ -194,14 +271,118 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 		}
 	})
 	m.dataLocationPending(c.Part("location"))
+	if m.ide != nil {
+		m.applicationSetting(c.Part("java-indexes"), uiText("Java 项目索引"),
+			uiText("查看各项目的索引占用，按项目清理。"), func() {
+				ui.Text(c, size(state.usage.indexes)).FontSize(15).Bold().Shrink(0)
+				if settingsAction(c.Part("manage"), uiText("管理项目索引")).Icon(folderIcon).Disabled(state.cleaning).Clicked() {
+					c.After(func() { state.manageIndexes = true })
+				}
+			})
+	}
 	m.applicationSetting(c.Part("history"), uiText("历史版本"),
 		fmt.Sprintf(uiText("只记录大小在 %d MiB 以内的版本。"), localHistoryFileSizeLimit>>20), func() {
 			ui.Text(c, size(state.usage.history)).FontSize(15).Bold().Shrink(0)
-			if ui.Button(c.Part("manage"), uiText("管理历史版本")).Icon(historyCompareIcon).Outline().Height(32).Disabled(state.cleaning).Clicked() {
+			if settingsAction(c.Part("manage"), uiText("管理历史版本")).Icon(historyCompareIcon).Disabled(state.cleaning).Clicked() {
 				c.After(func() { page.manage = true })
 			}
 		})
 	if state.problem != "" {
 		ui.Wrap(c, state.problem).FillWidth().Muted().FontSize(12)
+	}
+}
+
+type javaIndexGroup struct {
+	root  string
+	bytes int64
+	items []javaIndexUsage
+}
+
+func groupJavaIndexes(indexes []javaIndexUsage, projects []string) []javaIndexGroup {
+	known := make(map[string]string, len(projects))
+	for _, path := range projects {
+		known[strings.ToLower(filepath.Clean(path))] = path
+	}
+	groups := make(map[string]*javaIndexGroup)
+	for _, index := range indexes {
+		key := strings.ToLower(filepath.Clean(index.root))
+		root, ok := known[key]
+		if index.root == "" || !ok {
+			key, root = "", ""
+		}
+		group := groups[key]
+		if group == nil {
+			group = &javaIndexGroup{root: root}
+			groups[key] = group
+		}
+		group.items = append(group.items, index)
+		group.bytes += index.bytes
+	}
+	result := make([]javaIndexGroup, 0, len(groups))
+	for _, group := range groups {
+		if group.root != "" {
+			result = append(result, *group)
+		}
+	}
+	slices.SortFunc(result, func(a, b javaIndexGroup) int {
+		return strings.Compare(strings.ToLower(a.root), strings.ToLower(b.root))
+	})
+	if other := groups[""]; other != nil {
+		result = append(result, *other)
+	}
+	return result
+}
+
+func (m *editorApp) javaIndexStorage(c ui.C, state *storageOverview) {
+	ui.Row(c.Part("index-nav")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		if ui.Button(c.Part("back"), uiText("存储概览")).Icon(chevronLeftIcon).Ghost().Height(30).
+			Disabled(state.cleaning).Clicked() {
+			c.After(func() { state.manageIndexes = false })
+		}
+		ui.Text(c, uiText("Java 项目索引")).FontSize(16).Bold().Grow(1)
+		if state.ready {
+			ui.Text(c, historySize(state.usage.indexes)).FontSize(14).Bold()
+		}
+	})
+	ui.Wrap(c, uiText("当前和最近打开的项目单独显示。清理后，下次打开项目会重新创建索引。")).FontSize(12).Muted().FillWidth()
+	if state.notice != "" {
+		ui.Text(c, state.notice).FontSize(12).Color(m.theme.Success)
+	}
+	if state.problem != "" {
+		ui.Wrap(c, state.problem).FontSize(12).Color(m.theme.Danger).FillWidth()
+	}
+	if !state.ready {
+		ui.Text(c, uiText("统计中…")).Muted().FontSize(12)
+		return
+	}
+	if len(state.indexes) == 0 {
+		ui.Text(c, uiText("暂无已保存的项目索引")).Muted().FontSize(12)
+		return
+	}
+	projects := m.projectDirectories()
+	if m.store != nil {
+		for _, window := range m.store.windows {
+			if window != m && window.ide != nil {
+				projects = append(projects, window.projectDirectories()...)
+			}
+		}
+		for _, item := range m.store.recentProjects {
+			projects = append(projects, item.Path)
+		}
+	}
+	for _, group := range groupJavaIndexes(state.indexes, projects) {
+		key, title, description := group.root, filepath.Base(group.root), group.root
+		clear := "清理索引"
+		if key == "" {
+			key, title = "other", uiText("其他索引")
+			description = fmt.Sprintf(uiText("%d 份索引"), len(group.items))
+			clear = "清理其他索引"
+		}
+		m.applicationSetting(c.Key(key), title, description, func() {
+			ui.Text(c, historySize(group.bytes)).Muted().FontSize(12).Shrink(0)
+			if settingsAction(c.Part("clear"), uiText(clear)).Icon(storageClearIcon).Disabled(state.request != nil).Clicked() {
+				c.After(func() { state.clearIndexes(m.dataDirectory, group.items) })
+			}
+		})
 	}
 }

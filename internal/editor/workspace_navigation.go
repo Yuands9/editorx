@@ -37,6 +37,7 @@ func (m *editorApp) revealProjectFile(path string) {
 		return
 	}
 	m.showFiles = true
+	m.workspace.selectedPath = path
 	m.workspace.project(root).expanded = true
 	m.refreshProject(m.workspace.project(root), path)
 }

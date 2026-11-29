@@ -18,7 +18,7 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-//go:embed assets/terminal
+//go:embed assets/terminal/index.html assets/compressed/xterm.css.gz assets/compressed/terminal.js.gz assets/compressed/addon-fit.js.gz assets/compressed/xterm.js.gz
 var terminalAssets embed.FS
 
 type localShell struct {
@@ -29,11 +29,14 @@ type localShell struct {
 	viewReady        atomic.Bool
 	size             terminalSize
 	wantFocus        bool
+	shown            bool
+	queuedInput      string
 	mu               sync.Mutex
 	pending          bytes.Buffer
 }
 
 const shellOutputLimit = 512 << 10
+const shellInputLimit = 64 << 10
 
 func (shell *localShell) appendOutput(data []byte) {
 	shell.mu.Lock()
@@ -60,6 +63,7 @@ func (shell *localShell) flushOutput() {
 }
 
 func (m *editorApp) openLocalShell(directory string) {
+	m.showIDETool(ideTerminal)
 	m.tools.terminalOpen = true
 	if directory == "" {
 		directory = m.toolDirectory()
@@ -165,7 +169,15 @@ func serveTerminalAsset(path string) (string, []byte, bool) {
 	default:
 		return "", nil, false
 	}
-	data, err := terminalAssets.ReadFile("assets/terminal/" + path)
+	if path == "index.html" {
+		data, err := terminalAssets.ReadFile("assets/terminal/" + path)
+		return mime, data, err == nil
+	}
+	packed, err := terminalAssets.ReadFile("assets/compressed/" + path + ".gz")
+	if err != nil {
+		return "", nil, false
+	}
+	data, err := unpackEditorAsset(packed)
 	return mime, data, err == nil
 }
 
@@ -192,7 +204,11 @@ func (m *editorApp) startShellProcess(shell *localShell) {
 				if shell.size != initialSize && shell.size.cols > 0 && shell.size.rows > 0 {
 					process.enqueue(terminalInput{size: shell.size})
 				}
+				if shell.queuedInput != "" {
+					process.enqueue(terminalInput{text: shell.queuedInput})
+				}
 			}
+			shell.queuedInput = ""
 			m.invalidator.Invalidate()
 		})
 		if err != nil {
@@ -231,8 +247,11 @@ func (m *editorApp) handleShellMessage(shell *localShell, raw string) {
 		if message.Kind == "ready" {
 			shell.viewReady.Store(true)
 			shell.view.Eval(previewThemeJS(m.light))
-			shell.view.Eval(previewLanguageJS(currentUILanguage()))
+			shell.view.Eval(previewLanguageJS(m.displayLanguage()))
 			shell.setToggleShortcut(m.keyBindings.chord(shortcutTerminal))
+			if m.ide != nil {
+				shell.view.Eval("window.vivaTerminal?.setIDEToolWindow()")
+			}
 			shell.flushOutput()
 			m.invalidator.Invalidate()
 		}
@@ -244,16 +263,23 @@ func (m *editorApp) handleShellMessage(shell *localShell, raw string) {
 			}
 		}
 	case "input":
-		if shell.process != nil && len(message.Text) <= 64<<10 {
-			if !shell.process.enqueue(terminalInput{text: message.Text}) {
-				shell.appendOutput([]byte("\r\n[终端输入缓冲已满，请稍后再试]\r\n"))
-				m.invalidator.Invalidate()
-			}
+		if shell != m.tools.terminal || !m.tools.terminalOpen || m.interactionBlocked() || len(message.Text) > shellInputLimit {
+			return
+		}
+		if shell.process == nil && shell.starting && len(shell.queuedInput)+len(message.Text) <= shellInputLimit {
+			shell.queuedInput += message.Text
+		} else if shell.process != nil && !shell.process.enqueue(terminalInput{text: message.Text}) {
+			shell.appendOutput([]byte("\r\n[终端输入缓冲已满，请稍后再试]\r\n"))
+			m.invalidator.Invalidate()
 		}
 	case "toggle":
 		if m.tools.terminal == shell && m.tools.terminalOpen && message.Text != "" &&
 			message.Text == m.keyBindings.chord(shortcutTerminal).Label() && m.runEditorShortcut(shortcutTerminal) {
 			m.invalidator.Invalidate()
+		}
+	case "hide-tool-window":
+		if m.ideToolVisible(ideTerminal) && m.tools.terminal == shell && !m.appSettings.open && !m.interactionBlocked() {
+			m.hideIDETool(ideTerminal)
 		}
 	case "copy":
 		if message.Text != "" {
@@ -269,10 +295,14 @@ func (m *editorApp) handleShellMessage(shell *localShell, raw string) {
 
 func (m *editorApp) updateLocalShell() {
 	shell := m.tools.terminal
-	if shell == nil || !m.tools.terminalOpen {
-		return
+	for _, session := range m.tools.terminals {
+		if session != shell || !m.tools.terminalOpen || m.appSettings.open || m.interactionBlocked() {
+			session.shown = false
+		}
 	}
-	shell.flushOutput()
+	if shell != nil && m.tools.terminalOpen {
+		shell.flushOutput()
+	}
 }
 
 func (m *editorApp) shellPanel(c ui.C, blocked bool) {
@@ -290,13 +320,14 @@ func (m *editorApp) shellPanel(c ui.C, blocked bool) {
 	}
 	if !blocked {
 		ui.Slot(c).FillWidth().Grow(1).MinHeight(0).NativeView(shell.view.ID())
-		if shell.wantFocus && shell.viewReady.Load() {
-			shell.wantFocus = false
+		if (shell.wantFocus || !shell.shown) && shell.viewReady.Load() {
+			shell.wantFocus, shell.shown = false, true
 			view := shell.view
 			// The native host applies the view's visibility after this render.
 			m.post(func() {
 				if m.tools.terminalOpen && m.tools.terminal == shell && shell.view == view && !m.appSettings.open && !m.interactionBlocked() {
 					view.Focus()
+					view.Eval("window.vivaTerminal?.focus()")
 				}
 			})
 		}

@@ -12,23 +12,22 @@ var updateAvailableIcon = gfx.Icon{
 	},
 }
 
-var checkUpdateIcon = gfx.Icon{
-	ViewBox: 24, Stroke: 1.8, Cap: gfx.CapRound, Join: gfx.JoinRound,
-	Commands: []gfx.PathCommand{
-		gfx.MoveTo(4, 10), gfx.CubicTo(5.2, 5.6, 9.6, 3.1, 14, 4.3), gfx.CubicTo(16.3, 4.9, 18.2, 6.4, 19.4, 8.5),
-		gfx.MoveTo(19.5, 4.3), gfx.LineTo(19.5, 8.8), gfx.LineTo(15, 8.8),
-		gfx.MoveTo(20, 14), gfx.CubicTo(18.8, 18.4, 14.4, 20.9, 10, 19.7), gfx.CubicTo(7.7, 19.1, 5.8, 17.6, 4.6, 15.5),
-		gfx.MoveTo(4.5, 19.7), gfx.LineTo(4.5, 15.2), gfx.LineTo(9, 15.2),
-		gfx.MoveTo(9, 11.8), gfx.LineTo(11.1, 14), gfx.LineTo(15.3, 9.9),
-	},
-}
-
 var externalLinkIcon = gfx.Icon{
 	ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.JoinRound,
 	Commands: []gfx.PathCommand{
 		gfx.MoveTo(11, 5), gfx.LineTo(5, 5), gfx.LineTo(5, 19), gfx.LineTo(19, 19), gfx.LineTo(19, 13),
 		gfx.MoveTo(14, 4), gfx.LineTo(20, 4), gfx.LineTo(20, 10),
 		gfx.MoveTo(20, 4), gfx.LineTo(11, 13),
+	},
+}
+
+var openTextWindowIcon = gfx.Icon{
+	ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.JoinRound,
+	Commands: []gfx.PathCommand{
+		gfx.MoveTo(11, 4), gfx.LineTo(5, 4), gfx.LineTo(5, 20), gfx.LineTo(18, 20), gfx.LineTo(18, 13),
+		gfx.MoveTo(8, 12), gfx.LineTo(11, 12), gfx.MoveTo(8, 16), gfx.LineTo(15, 16),
+		gfx.MoveTo(15, 4), gfx.LineTo(20, 4), gfx.LineTo(20, 9),
+		gfx.MoveTo(20, 4), gfx.LineTo(13, 11),
 	},
 }
 
@@ -72,6 +71,12 @@ var closeIcon = gfx.Icon{
 }
 
 // A move without a stroke uses the menu's icon column without drawing a glyph.
+var storageClearIcon = gfx.Icon{ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.JoinRound, Commands: []gfx.PathCommand{
+	gfx.MoveTo(4, 6), gfx.LineTo(20, 6), gfx.MoveTo(9, 6), gfx.LineTo(9, 3), gfx.LineTo(15, 3), gfx.LineTo(15, 6),
+	gfx.MoveTo(6, 6), gfx.LineTo(7, 21), gfx.LineTo(17, 21), gfx.LineTo(18, 6),
+	gfx.MoveTo(10, 10), gfx.LineTo(10, 17), gfx.MoveTo(14, 10), gfx.LineTo(14, 17),
+}}
+
 var blankMenuIcon = gfx.Icon{ViewBox: 24, Commands: []gfx.PathCommand{gfx.MoveTo(0, 0)}}
 
 var historyCompareIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound,
@@ -136,6 +141,10 @@ var revealFileIcon = gfx.Icon{ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join:
 	},
 }
 
+var stopExpandingIcon = gfx.Icon{ViewBox: 24, Commands: []gfx.PathCommand{
+	gfx.MoveTo(7, 7), gfx.LineTo(17, 7), gfx.LineTo(17, 17), gfx.LineTo(7, 17), gfx.ClosePath(),
+}}
+
 var expandAllIcon = gfx.Icon{ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.JoinRound, Commands: []gfx.PathCommand{
 	gfx.MoveTo(7, 9), gfx.LineTo(12, 4), gfx.LineTo(17, 9), gfx.MoveTo(7, 15), gfx.LineTo(12, 20), gfx.LineTo(17, 15),
 }}
@@ -149,6 +158,21 @@ var folderOpenIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join:
 		gfx.MoveTo(3, 19), gfx.LineTo(7, 11), gfx.LineTo(22, 11), gfx.LineTo(18, 19), gfx.LineTo(3, 19),
 	},
 }
+var sourceFolderIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound, Commands: []gfx.PathCommand{
+	gfx.MoveTo(3, 19), gfx.LineTo(3, 6), gfx.LineTo(10, 6), gfx.LineTo(12, 8), gfx.LineTo(21, 8), gfx.LineTo(21, 19), gfx.ClosePath(),
+	gfx.MoveTo(10, 11), gfx.LineTo(7, 14), gfx.LineTo(10, 17), gfx.MoveTo(14, 11), gfx.LineTo(17, 14), gfx.LineTo(14, 17),
+}}
+var resourceFolderIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound, Commands: []gfx.PathCommand{
+	gfx.MoveTo(3, 19), gfx.LineTo(3, 6), gfx.LineTo(10, 6), gfx.LineTo(12, 8), gfx.LineTo(21, 8), gfx.LineTo(21, 19), gfx.ClosePath(),
+	gfx.MoveTo(8, 12), gfx.LineTo(11, 12), gfx.LineTo(11, 16), gfx.LineTo(8, 16), gfx.ClosePath(),
+	gfx.MoveTo(14, 12), gfx.LineTo(17, 12), gfx.MoveTo(14, 16), gfx.LineTo(17, 16),
+}}
+var hiddenFolderIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound, Commands: []gfx.PathCommand{
+	gfx.MoveTo(3, 14), gfx.LineTo(3, 6), gfx.LineTo(10, 6), gfx.LineTo(12, 8), gfx.LineTo(21, 8), gfx.LineTo(21, 13),
+	gfx.MoveTo(3, 18), gfx.LineTo(3, 19), gfx.LineTo(6, 19), gfx.MoveTo(10, 19), gfx.LineTo(13, 19),
+	gfx.MoveTo(17, 19), gfx.LineTo(21, 19), gfx.LineTo(21, 17),
+}}
+
 var fileIcon = gfx.Icon{ViewBox: 24, Stroke: 1.5, Cap: gfx.CapRound, Join: gfx.JoinRound,
 	Commands: []gfx.PathCommand{gfx.MoveTo(6, 3), gfx.LineTo(14, 3), gfx.LineTo(19, 8), gfx.LineTo(19, 21), gfx.LineTo(6, 21), gfx.LineTo(6, 3), gfx.MoveTo(14, 3), gfx.LineTo(14, 8), gfx.LineTo(19, 8)},
 }
@@ -158,6 +182,12 @@ var jsonIcon = gfx.Icon{ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.J
 var markdownIcon = gfx.Icon{ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.JoinRound,
 	Commands: []gfx.PathCommand{gfx.MoveTo(3, 18), gfx.LineTo(3, 6), gfx.LineTo(8, 12), gfx.LineTo(13, 6), gfx.LineTo(13, 18), gfx.MoveTo(19, 6), gfx.LineTo(19, 18), gfx.MoveTo(16, 15), gfx.LineTo(19, 18), gfx.LineTo(22, 15)},
 }
+var tableViewIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound, Commands: []gfx.PathCommand{
+	gfx.MoveTo(3, 5), gfx.LineTo(21, 5), gfx.LineTo(21, 19), gfx.LineTo(3, 19), gfx.ClosePath(),
+	gfx.MoveTo(3, 10), gfx.LineTo(21, 10), gfx.MoveTo(3, 14.5), gfx.LineTo(21, 14.5),
+	gfx.MoveTo(10, 5), gfx.LineTo(10, 19),
+}}
+
 var codeIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound,
 	Commands: []gfx.PathCommand{gfx.MoveTo(8, 7), gfx.LineTo(3, 12), gfx.LineTo(8, 17), gfx.MoveTo(16, 7), gfx.LineTo(21, 12), gfx.LineTo(16, 17), gfx.MoveTo(14, 4), gfx.LineTo(10, 20)},
 }
@@ -165,7 +195,12 @@ var plusIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound,
 	Commands: []gfx.PathCommand{gfx.MoveTo(12, 5), gfx.LineTo(12, 19), gfx.MoveTo(5, 12), gfx.LineTo(19, 12)},
 }
 var refreshIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound,
-	Commands: []gfx.PathCommand{gfx.MoveTo(20, 11), gfx.LineTo(18, 6), gfx.LineTo(12, 4), gfx.LineTo(6, 6), gfx.LineTo(4, 12), gfx.LineTo(6, 18), gfx.LineTo(12, 20), gfx.LineTo(18, 18), gfx.MoveTo(20, 5), gfx.LineTo(20, 11), gfx.LineTo(14, 11)},
+	Commands: []gfx.PathCommand{
+		gfx.MoveTo(20, 10), gfx.CubicTo(18.8, 6.3, 16, 4, 12, 4),
+		gfx.CubicTo(7.6, 4, 4, 7.6, 4, 12), gfx.CubicTo(4, 16.4, 7.6, 20, 12, 20),
+		gfx.CubicTo(15.2, 20, 18.1, 18.1, 19.3, 15.2),
+		gfx.MoveTo(20, 5), gfx.LineTo(20, 10), gfx.LineTo(15, 10),
+	},
 }
 var wrapIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound,
 	Commands: []gfx.PathCommand{gfx.MoveTo(4, 5), gfx.LineTo(20, 5), gfx.MoveTo(4, 10), gfx.LineTo(17, 10), gfx.LineTo(20, 12), gfx.LineTo(20, 15), gfx.LineTo(17, 17), gfx.LineTo(10, 17), gfx.MoveTo(13, 14), gfx.LineTo(10, 17), gfx.LineTo(13, 20), gfx.MoveTo(4, 17), gfx.LineTo(6, 17)},

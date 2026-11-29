@@ -32,7 +32,7 @@ func TestWorkspaceGitRepositoriesAndFileScope(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(linked, ".git"), []byte("gitdir: elsewhere\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.dataDirectory = t.TempDir()
 	m.addProjects(project)
 	m.load(secondFile)
@@ -80,6 +80,40 @@ func TestWorkspaceGitRepositoriesAndFileScope(t *testing.T) {
 	}
 	if m.gitRepositoryAt(secondFile) != second || m.tools.git.directory != first {
 		t.Fatal("file routing or the selected repository changed unexpectedly")
+	}
+}
+
+func TestEditorGitWorksForStandaloneFile(t *testing.T) {
+	root := t.TempDir()
+	git := makeGitProject(t, root)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(root, "notes")
+	check(os.Mkdir(dir, 0700))
+	path := filepath.Join(dir, "note.txt")
+	check(os.WriteFile(path, []byte("notes\n"), 0600))
+	m := newEditorApp()
+	m.dataDirectory = t.TempDir()
+	m.load(path)
+	s := openTestSession(t, m)
+	check(s.ClickLabel("button:Git"))
+	check(s.WaitFor(func(app.Snapshot) bool {
+		return m.tools.git.request == nil && m.tools.git.snapshot.root == root
+	}, 8*time.Second))
+	if m.ide != nil || len(m.projectDirectories()) != 0 {
+		t.Fatal("Git required an IDE window or added the repository as a project")
+	}
+	m.startProjectGitScope(root, projectGitScope{path: path, action: gitStage})
+	check(s.Frame())
+	check(s.WaitFor(func(app.Snapshot) bool { return m.tools.git.request == nil }, 8*time.Second))
+	staged, err := runGitCommand(context.Background(), git, root, "diff", "--cached", "--name-only")
+	check(err)
+	if staged != "notes/note.txt\n" {
+		t.Fatalf("staged paths = %q", staged)
 	}
 }
 

@@ -32,6 +32,7 @@ type diskChangeState struct {
 type diskReadResult struct {
 	digest     [32]byte
 	missing    bool
+	reloaded   bool
 	page       *largeTextPage
 	file       openedEditorFile
 	comparison *localHistoryComparison
@@ -174,7 +175,7 @@ func (m *editorApp) startDiskRead(tab *editorTab, action string) {
 			s.beforeOffice, s.beforeOfficeRevision = tab.office, tab.office.revision
 		}
 	}
-	path, enc, large := tab.doc.path, tab.doc.encoding, tab.largeText
+	path, enc, large, ignored := tab.doc.path, tab.doc.encoding, tab.largeText, s.ignored
 	var largeFile os.FileInfo
 	var revision *largeEditRevision
 	if large != nil {
@@ -186,6 +187,12 @@ func (m *editorApp) startDiskRead(tab *editorTab, action string) {
 	}
 	current := tab.doc
 	current.saved = s.before
+	var history *localHistoryStore
+	autoReload := m.ide != nil && action == "check" && tab.autoSaveDocument() &&
+		!tab.modified() && !tab.hasResultDraft()
+	if autoReload {
+		history = m.documentHistory()
+	}
 	s.request = ui.NewEffect[diskReadResult, int](func(ctx context.Context) (diskReadResult, error) {
 		switch action {
 		case "follow":
@@ -232,7 +239,23 @@ func (m *editorApp) startDiskRead(tab *editorTab, action string) {
 				}
 				return diskReadResult{digest: sha256.Sum256([]byte(info.ModTime().String() + historySize(info.Size())))}, nil
 			}
-			return inspectDiskFile(ctx, path)
+			result, err := inspectDiskFile(ctx, path)
+			if err != nil || !autoReload || result.missing || result.digest == current.diskHash || result.digest == ignored {
+				return result, err
+			}
+			file, err := readEditorFile(path, enc)
+			if err != nil || file.office != nil || file.preview != nil || file.picture != nil {
+				return result, nil
+			}
+			if file.largeText == nil && file.doc.diskHash == current.diskHash {
+				result.digest = current.diskHash
+				return result, nil
+			}
+			if history != nil && ctx.Err() == nil {
+				history.noteProblem(history.recordExternalChange(ctx, current))
+			}
+			result.file, result.reloaded = file, true
+			return result, ctx.Err()
 		}
 	})
 	m.invalidator.Invalidate()
@@ -252,10 +275,17 @@ func (m *editorApp) acceptDiskRead(tab *editorTab, s *diskChangeState, result di
 		}
 		return
 	}
+	if s.action == "check" && result.reloaded {
+		s.digest, s.missing, s.changed = result.digest, false, true
+		if tab.modified() || tab.hasResultDraft() {
+			return
+		}
+		s.action = "reload-external"
+	}
 	switch s.action {
 	case "compare":
 		m.openTextComparison(*result.comparison, tab, tab.tabTitle()+" · 磁盘内容")
-	case "reload", "reload-save-conflict":
+	case "reload", "reload-save-conflict", "reload-external":
 		var revision *largeEditRevision
 		if tab.largeText != nil && tab.largeText.editing != nil {
 			revision = tab.largeText.editing.revision
@@ -274,6 +304,9 @@ func (m *editorApp) acceptDiskRead(tab *editorTab, s *diskChangeState, result di
 			return
 		}
 		caret := tab.source.text.Caret()
+		if s.action == "reload-external" && result.file.largeText == nil && tab.source.restoreScroll == nil {
+			tab.source.restoreScroll = &gfx.Point{X: tab.source.view.Code.ScrollX(), Y: tab.source.view.Code.ScrollY()}
+		}
 		tab.doc = result.file.doc
 		tab.source.setResult(tab.doc.saved)
 		if tab.office != nil {
@@ -302,7 +335,11 @@ func (m *editorApp) acceptDiskRead(tab *editorTab, s *diskChangeState, result di
 		}
 		tab.resultReady, tab.resultDraft, tab.diffReady = false, false, false
 		s.changed, s.missing, s.confirmReload, s.ignoredMissing = false, false, false, false
-		m.status = uiText("已重新读取 ") + filepath.Base(tab.doc.path)
+		if s.action != "reload-external" {
+			m.status = uiText("已重新读取 ") + filepath.Base(tab.doc.path)
+		} else if tab.html.view != nil {
+			m.refreshHTML(tab)
+		}
 		s.ignored, s.problem = [32]byte{}, ""
 	case "follow":
 		if s.followRequested {

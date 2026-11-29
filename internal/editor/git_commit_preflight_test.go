@@ -17,7 +17,7 @@ func TestGitPanelUsesOpenedProjects(t *testing.T) {
 	if err := os.WriteFile(file, []byte("loose"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.dataDirectory = t.TempDir()
 	m.load(file)
 	s := openTestSession(t, m)
@@ -67,7 +67,7 @@ func TestGitCommitChecksDiskAndDraft(t *testing.T) {
 	git("commit", "-m", "base")
 	head := git("rev-parse", "HEAD")
 	check(os.WriteFile(path, []byte("saved"), 0600))
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.dataDirectory = t.TempDir()
 	m.load(path)
 	m.openProjectGit(root)
@@ -98,13 +98,11 @@ func TestGitCommitChecksDiskAndDraft(t *testing.T) {
 	m.watchFiles, m.checkFiles = true, true
 	check(s.Frame())
 	check(s.WaitFor(func(app.Snapshot) bool {
-		return tab.diskChange != nil && tab.diskChange.changed
+		return tab.doc.saved == "external" && tab.diskChange != nil && !tab.diskChange.changed
 	}, 10*time.Second))
-	if !s.HasText("磁盘文件已变化，编辑内容已保留") {
-		t.Fatal("the disk change warning is missing")
+	if tab.modified() || git("rev-parse", "HEAD") != head {
+		t.Fatal("refreshing an externally edited file should update the clean tab without committing")
 	}
-	check(s.ClickLabel("button:重新读取"))
-	check(s.WaitFor(func(app.Snapshot) bool { return tab.doc.saved == "external" }, 10*time.Second))
 	check(s.ClickLabel("button:提交"))
 	// A real commit starts several Git processes. The composer clearing marks
 	// completion even if a file watcher has already queued a status refresh.
@@ -141,7 +139,7 @@ func TestGitCommitChecksLiveUpstream(t *testing.T) {
 		t.Fatal("stale tracking ref was not established")
 	}
 	check(os.WriteFile(path, []byte("local"), 0600))
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.dataDirectory = t.TempDir()
 	m.openProjectGit(root)
 	s := openTestSession(t, m)

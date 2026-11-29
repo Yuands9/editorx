@@ -15,22 +15,30 @@ terminal.open(host);
 const send = (kind, details = {}) => window.viva?.postMessage(JSON.stringify({kind, ...details}));
 const sendSize = (kind) => send(kind, {cols: terminal.cols, rows: terminal.rows});
 let toggleShortcut = {};
+let ideToolWindow = false;
 window.vivaTerminal = {
+  setIDEToolWindow() { ideToolWindow = true; },
   write(base64) {
     const raw = atob(base64);
     const bytes = Uint8Array.from(raw, (part) => part.charCodeAt(0));
     terminal.write(bytes);
   },
   paste(text) { terminal.paste(text); },
+  focus() { terminal.focus(); },
   setToggleShortcut(key, label, ctrl, alt, shift) { toggleShortcut = {key, label, ctrl, alt, shift}; },
 };
 new MutationObserver(() => {
   terminal.options.theme = document.documentElement.classList.contains("light") ? light : dark;
 }).observe(document.documentElement, {attributes:true, attributeFilter:["class"]});
 terminal.onData(text => send("input", {text}));
+host.addEventListener("pointerdown", () => terminal.focus());
 terminal.attachCustomKeyEventHandler(event => {
   if (event.type !== "keydown") return true;
   const key = event.key.toLowerCase();
+  if (ideToolWindow && key === "escape" && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    if (!event.repeat) send("hide-tool-window");
+    return false;
+  }
   if (key === toggleShortcut.key && !event.metaKey && !event.isComposing && !event.getModifierState("AltGraph") &&
       event.ctrlKey === toggleShortcut.ctrl && event.altKey === toggleShortcut.alt && event.shiftKey === toggleShortcut.shift) {
     if (!event.repeat) send("toggle", {text:toggleShortcut.label});

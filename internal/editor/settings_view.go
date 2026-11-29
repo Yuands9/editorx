@@ -16,20 +16,54 @@ const (
 	settingsAI         = "AI"
 	settingsUpdate     = "更新"
 	settingsAbout      = "关于"
+	settingsProject    = "项目与构建"
 )
 
-var settingSections = []struct {
+type settingSection struct {
 	label, topics string
 	icon          gfx.Icon
-}{
-	{settingsAppearance, "界面语言、简体中文、English、颜色主题、跟随系统、深浅配色、托盘、关闭窗口、退出程序、询问保存、不再询问", themeIcon},
-	{settingsEditor, "字体、字号、Tab 缩进、自动折行、JSON、输入时自动补全", codeIcon},
-	{settingsSidebar, "左侧、右侧、显示按钮、设置按钮、模板库、本地词库、AI 翻译、密码本", leftPanelIcon},
-	{settingsStorage, "应用数据、数据目录、存储位置、文件夹、迁移、本地历史、历史版本、保存天数、版本数、占用空间、缓存、清理", folderIcon},
+}
+
+var settingSections = []settingSection{
+	{settingsAppearance, "界面语言、简体中文、English、颜色主题、跟随系统、深浅配色、托盘、关闭窗口、退出程序、双击打开、默认打开模式、EditorX、EditorX IDE、询问保存、不再询问", themeIcon},
+	{settingsEditor, "字体、字号、代码配色、语法高亮、Darcula、IntelliJ Classic、Monokai、Tab 缩进、自动折行、自动保存、JSON、输入时自动补全、前端实时检查、ESLint、Prettier、保存格式化", codeIcon},
+	{settingsSidebar, "左侧、右侧、顶部、底部、显示隐藏文件、单击打开、双击打开、透明、显示按钮、设置按钮、模板库、本地词库、AI 翻译、密码本", leftPanelIcon},
+	{settingsStorage, "应用数据、数据目录、存储位置、文件夹、迁移、本地历史、历史版本、保存天数、版本数、占用空间、项目索引、Java 索引、缓存、清理", folderIcon},
 	{settingsShortcuts, "文件、切换标签、查找替换、Ctrl、F3、自动折行、IntelliJ IDEA、VS Code、补全", keyboardIcon},
 	{settingsAI, "服务商、模型配置、对话字号、AI 助手", aiIcon},
 	{settingsUpdate, "检查更新、自动检查更新、更新日志、版本历史、下载源、GitHub、CNB", updateAvailableIcon},
 	{settingsAbout, "EditorX、版本、构建、运行平台、运行时、导入配置、导出配置、恢复默认配置、JSON、调试日志、Windows 打开方式、GitHub", infoIcon},
+}
+
+func (m *editorApp) settingsSections() []settingSection {
+	sections := make([]settingSection, 0, len(settingSections)+1)
+	for _, section := range settingSections {
+		if section.label == settingsStorage {
+			if m.ide == nil {
+				section.topics = "应用数据、数据目录、存储位置、文件夹、迁移、本地历史、历史版本、保存天数、版本数、占用空间、缓存、清理"
+			} else {
+				sections = append(sections, settingSection{settingsProject, "项目窗口、Java、Maven、Python、构建任务执行方式、单击执行、双击执行、运行、构建、解释器、JDK", ideBuildIcon})
+			}
+		}
+		sections = append(sections, section)
+	}
+	return sections
+}
+
+func (m *editorApp) settingsLabel(label string) string {
+	if m.ide != nil && m.displayLanguage() == menuEnglish {
+		switch label {
+		case settingsAppearance:
+			return "Appearance & Behavior"
+		case settingsShortcuts:
+			return "Keymap"
+		case settingsSidebar:
+			return "Tool Windows"
+		case settingsProject:
+			return "Build, Execution, Deployment"
+		}
+	}
+	return m.menuText(label)
 }
 
 type settingsPageState struct {
@@ -37,6 +71,7 @@ type settingsPageState struct {
 	aboutCopied, openWithRegistered bool
 	section, problem                string
 	transferNotice                  string
+	transferScope, importScope      settingsScope
 	importPreferences               *applicationPreferences
 	restoreDefaults                 bool
 	mirrorField                     ui.Field
@@ -51,6 +86,7 @@ type settingsPageState struct {
 	fontRequest                     *ui.EffectState[[]string, int]
 	wrapTypesOpen                   bool
 	shortcutEdit                    shortcutEditState
+	sidebarTransparency             ui.SliderState
 	history                         localHistoryPage
 }
 
@@ -77,7 +113,7 @@ func (m *editorApp) showSettings(section string) {
 			m.dataDirectory, _ = editorDataDirectory()
 		}
 		preferences, err := m.applicationPreferences()
-		*settings = settingsPageState{open: true, original: preferences, draft: preferences}
+		*settings = settingsPageState{open: true, transferScope: settingsBothModes, original: preferences, draft: preferences}
 		if err != nil {
 			settings.problem = uiText("无法读取设置：") + err.Error()
 		}
@@ -138,7 +174,7 @@ func (m *editorApp) settingsPage(c ui.C) {
 			title = uiText("删除模型配置？")
 		}
 	}
-	if !m.update.open && !settings.history.confirm && settings.importPreferences == nil && ui.Shortcut(c, 0, "escape") {
+	if !m.interactionBlocked() && !settings.history.confirm && settings.importPreferences == nil && ui.Shortcut(c, 0, "escape") {
 		if settings.shortcutEdit.action != shortcutNone {
 			settings.shortcutEdit = shortcutEditState{}
 		} else {
@@ -159,9 +195,13 @@ func (m *editorApp) settingsPage(c ui.C) {
 			}
 		})
 		ui.Row(c.Part("layout")).Grow(1).Basis(0).FillWidth().MinHeight(0).Gap(8).Children(func() {
-			m.workspacePanel(c.Part("navigation")).Width(164).Shrink(0).Pad(8).Gap(4).Children(func() {
-				for _, section := range settingSections {
-					label := m.menuText(section.label)
+			width := float32(164)
+			if m.ide != nil {
+				width = 230
+			}
+			m.workspacePanel(c.Part("navigation")).Width(width).Shrink(0).Pad(8).Gap(4).Children(func() {
+				for _, section := range m.settingsSections() {
+					label := m.settingsLabel(section.label)
 					row := ui.Row(c.Part("category").Key(section.label)).FillWidth().Height(38).
 						PadX(12).Gap(9).Items(ui.Center).Radius(10)
 					selected := section.label == settings.section
@@ -172,7 +212,7 @@ func (m *editorApp) settingsPage(c ui.C) {
 						Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover))
 					row.Children(func() {
 						ui.Icon(c, section.icon).Size(16, 16).Color(m.theme.MutedForeground)
-						ui.Text(c, label).FontSize(14).Grow(1)
+						ui.Text(c, label).FontSize(14).Grow(1).MinWidth(0).Ellipsis()
 					})
 					if row.Clicked() {
 						c.After(func() {
@@ -203,7 +243,7 @@ func (m *editorApp) settingsPage(c ui.C) {
 						m.aiSettingsActions(c.Part("profile-actions"))
 					})
 				} else {
-					ui.Text(c, m.menuText(title)).FontSize(21).Bold().Height(30)
+					ui.Text(c, m.settingsLabel(title)).FontSize(21).Bold().Height(30)
 				}
 				body := ui.Scroll(c.Part("options").Key(title)).FillWidth().Grow(1).Basis(0).MinHeight(0).Scrollbars()
 				if settings.section == settingsAI && editor.scrollTop {
@@ -227,6 +267,8 @@ func (m *editorApp) settingsPage(c ui.C) {
 							m.sidebarSettings(c)
 						case settingsStorage:
 							m.localHistorySettings(c)
+						case settingsProject:
+							m.ideProjectSettings(c)
 						case settingsShortcuts:
 							m.shortcutSettings(c, query)
 						case settingsAI:
@@ -252,8 +294,8 @@ func (m *editorApp) settingsPage(c ui.C) {
 
 func (m *editorApp) settingsSearchResults(c ui.C, query string) {
 	found := false
-	for _, section := range settingSections {
-		label := m.menuText(section.label)
+	for _, section := range m.settingsSections() {
+		label := m.settingsLabel(section.label)
 		topics := m.menuText(section.topics)
 		shortcutSearch := section.label == settingsShortcuts && m.hasMatchingShortcut(query)
 		if !shortcutSearch && !strings.Contains(strings.ToLower(label+" "+topics+" "+section.label+" "+section.topics), query) {
@@ -278,6 +320,18 @@ func (m *editorApp) settingsSearchResults(c ui.C, query string) {
 
 func (m *editorApp) windowSettings(c ui.C) {
 	draft := &m.appSettings.draft
+	modeLabel := m.menuText("默认打开模式")
+	m.applicationSetting(c.Part("file-open-mode"), modeLabel,
+		m.menuText("启动 EditorX 或用它打开文件时使用。"), func() {
+			if ui.Select(c.Part("mode"), &draft.OpenMode, []string{textOpenMode, ideOpenMode}, func(value string) string {
+				if value == ideOpenMode {
+					return applicationIDEName
+				}
+				return applicationName
+			}).Label(modeLabel).Width(160).Height(34).Shrink(0).Changed() {
+				c.After(m.saveApplicationSettings)
+			}
+		})
 	if m.applicationSettingSwitch(c.Part("show-tray"), m.menuText("显示系统托盘图标"),
 		m.menuText("点击托盘图标恢复窗口，右键可打开设置或退出。"), &draft.ShowTrayIcon) {
 		c.After(m.saveApplicationSettings)
@@ -304,7 +358,7 @@ func (m *editorApp) appearanceSettings(c ui.C) {
 	draft := &m.appSettings.draft
 	language := draft.MenuLanguage
 	label := uiText("界面语言")
-	m.applicationSetting(c.Part("interface-language"), label, uiText("即时切换整个应用的显示语言。"), func() {
+	m.applicationSetting(c.Part("interface-language"), label, uiText("修改当前模式的显示语言。"), func() {
 		ui.Select(c, &language, menuLanguages[:], menuLanguage.name).Label(label).Width(142).Height(32)
 	})
 	if language != draft.MenuLanguage {

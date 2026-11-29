@@ -109,6 +109,20 @@ func (m *editorApp) gitProjects() []string {
 	return paths
 }
 
+func nearestGitWorktree(path string) string {
+	for directory := filepath.Clean(path); filepath.IsAbs(directory); {
+		if entry, err := os.Stat(filepath.Join(directory, ".git")); err == nil && (entry.IsDir() || entry.Mode().IsRegular()) {
+			return directory
+		}
+		parent := filepath.Dir(directory)
+		if parent == directory {
+			break
+		}
+		directory = parent
+	}
+	return ""
+}
+
 func (m *editorApp) gitRepositoryAt(path string) string {
 	best := ""
 	project := m.projectRoot(path)

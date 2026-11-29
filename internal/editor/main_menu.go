@@ -68,12 +68,19 @@ func (m *editorApp) mainMenu(c ui.C, t *editorTab, blocked bool) {
 				}
 			}
 			if items.Item(m.menuText("搜索结果")).Icon(blankMenuIcon).Disabled(m.results.query == "").Clicked() {
-				m.results.open = true
+				c.After(m.showDocumentSearchResults)
 			}
 			if t != nil {
 				items.Sub(m.menuText("文本操作"), func(options *ui.MenuItems) { m.textActions(c, options, t) }).Icon(blankMenuIcon)
 			}
 		}).Icon(searchIcon)
+		if m.ide != nil {
+			menu.Sub(m.menuText("视图"), func(items *ui.MenuItems) { m.ideViewMenu(c, items) }).Icon(leftPanelIcon)
+			menu.Sub(m.menuText("代码"), func(items *ui.MenuItems) { m.ideCodeActions(c, items) }).Icon(codeIcon)
+			if m.ideToolAvailable(ideBuild) {
+				menu.Sub(m.menuText("构建"), func(items *ui.MenuItems) { m.ideBuildActions(c, items) }).Icon(ideBuildIcon)
+			}
+		}
 		menu.Sub(m.menuText("工具与模板"), func(items *ui.MenuItems) {
 			items.RowHeight(28)
 			if items.Item(m.menuText("密码本")).Icon(passwordVaultIcon).Clicked() {
@@ -116,14 +123,27 @@ func (m *editorApp) mainMenu(c ui.C, t *editorTab, blocked bool) {
 			}
 		}).Icon(historyCompareIcon)
 		menu.Separator()
+		railLabel := "隐藏工具栏"
+		if m.sidebarPrefs.Hidden {
+			railLabel = "显示工具栏"
+		}
+		if menu.Item(uiText(railLabel)).Icon(leftPanelIcon).Clicked() {
+			c.After(m.toggleToolRailVisibility)
+		}
 		if m.shortcutMenu(menu.Item(m.menuText("命令面板…")).Icon(blankMenuIcon), shortcutCommandPalette).Clicked() {
 			c.After(func() { m.openNavigationPalette(true) })
 		}
 		if m.shortcutMenu(menu.Item(m.menuText("设置")).Icon(settingsIcon), shortcutOpenSettings).Clicked() {
 			c.After(m.openApplicationSettings)
 		}
-		if m.desktop != nil && menu.Item(m.menuText("退出 EditorX")).Icon(blankMenuIcon).Clicked() {
-			c.After(m.desktop.quit)
+		if m.desktop != nil {
+			label, icon, open := m.windowModeAction()
+			if menu.Item(label).Icon(icon).Clicked() {
+				c.After(open)
+			}
+			if menu.Item(m.menuText("退出 EditorX")).Icon(blankMenuIcon).Clicked() {
+				c.After(m.desktop.quit)
+			}
 		}
 	})
 }

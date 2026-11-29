@@ -35,7 +35,7 @@ func TestWordPreviewRendersTextTableImagesAndOutline(t *testing.T) {
 	}
 	outline.Title = "<example>.docx"
 	var rendered bytes.Buffer
-	if err := wordPreviewTemplate.Execute(&rendered, outline); err != nil {
+	if err := wordPreviewTemplate().Execute(&rendered, outline); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(rendered.String(), `href="#heading-2" style="--depth:1"`) ||
@@ -46,7 +46,7 @@ func TestWordPreviewRendersTextTableImagesAndOutline(t *testing.T) {
 		m := newEditorApp()
 		m.load(document)
 		session := openTestSession(t, m)
-		if !session.HasText("正在打开 Word 预览…") || !session.HasText("Word · 只读预览") {
+		if !session.HasText("Word · 正文预览") || !session.HasText("Word · 只读预览") {
 			t.Fatal("the public Word tab did not mount its preview panel")
 		}
 	}

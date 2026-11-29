@@ -1,0 +1,396 @@
+package editor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/vivaui/viva/ui"
+)
+
+const pythonLanguageIdleTimeout = 45 * time.Second
+
+type idePythonLanguage struct {
+	menu, referencesOpen bool
+	status, root         string
+	process              context.Context
+	cancel               context.CancelFunc
+	server               *ideLanguageServer
+	request              *ui.EffectState[ideLanguageResult, int]
+	install              *ui.EffectState[bool, int]
+	tab                  *editorTab
+	revision             uint64
+	caret                int
+	used                 time.Time
+	locations            []lspLocation
+	list                 ui.ListState
+	referenceScroll      float32
+	debug                idePythonDebug
+}
+
+func (p *idePythonLanguage) stopLanguage() {
+	p.releaseLanguage()
+	p.referencesOpen, p.locations = false, nil
+}
+
+func (p *idePythonLanguage) releaseLanguage() {
+	if p.cancel != nil {
+		cancel, server := p.cancel, p.server
+		if server == nil {
+			cancel()
+		} else {
+			go func() { defer cancel(); server.shutdown() }()
+		}
+	}
+	p.server, p.request, p.cancel, p.process = nil, nil, nil, nil
+	p.root, p.status, p.tab = "", "", nil
+	p.used = time.Time{}
+}
+
+func (m *editorApp) pythonTab(t *editorTab) bool {
+	if t == nil || t.doc.path == "" || t.largeText != nil || t.office != nil || t.readOnlyPreview() {
+		return false
+	}
+	switch strings.ToLower(filepath.Ext(t.doc.path)) {
+	case ".py", ".pyw", ".pyi":
+		return len(t.source.text.CommittedString()) <= 4<<20
+	}
+	return false
+}
+
+func (m *editorApp) pythonProject(tab *editorTab) string {
+	if root := m.projectRoot(tab.doc.path); root != "" {
+		return root
+	}
+	return filepath.Dir(tab.doc.path)
+}
+
+func configuredPython(data, root string) (idePythonSettings, error) {
+	settings, err := readIDEPythonSettings(data)
+	return settings[strings.ToLower(root)], err
+}
+
+func pythonToolDirectory(data string) string { return filepath.Join(data, "python-tools") }
+
+func pyrightCommand(ctx context.Context, data, root string) (*exec.Cmd, error) {
+	var paths = []string{filepath.Join(pythonToolDirectory(data), "node_modules", "pyright", "langserver.index.js")}
+	if shim, err := exec.LookPath("pyright-langserver.cmd"); err == nil {
+		paths = append(paths, filepath.Join(filepath.Dir(shim), "node_modules", "pyright", "langserver.index.js"))
+	}
+	for _, entry := range paths {
+		if info, err := os.Stat(entry); err == nil && !info.IsDir() {
+			node, err := exec.LookPath("node.exe")
+			if err != nil {
+				return nil, errors.New(uiText("未找到 Node.js，Python 语义分析需要 Node.js"))
+			}
+			command := exec.CommandContext(ctx, node, entry, "--stdio")
+			command.Dir, command.WaitDelay = root, 2*time.Second
+			configureCustomTool(command)
+			return command, nil
+		}
+	}
+	return nil, errors.New(uiText("未找到 Pyright，请从 Python 工具菜单安装开发组件"))
+}
+
+func startPythonLanguageServer(ctx context.Context, data, root string) (*ideLanguageServer, error) {
+	command, err := pyrightCommand(ctx, data, root)
+	if err != nil {
+		return nil, err
+	}
+	prefs, err := configuredPython(data, root)
+	if err != nil {
+		return nil, err
+	}
+	python, launcher, _ := prefs.interpreter(root)
+	if len(launcher) != 0 {
+		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		probe := exec.CommandContext(probeCtx, python, append(launcher, "-c", "import sys; print(sys.executable)")...)
+		probe.Dir = root
+		configureCustomTool(probe)
+		output, err := probe.Output()
+		cancel()
+		python = ""
+		if err == nil {
+			python = strings.TrimSpace(string(output))
+		}
+	}
+	config := map[string]any{"python": map[string]any{
+		"pythonPath": python, "analysis": map[string]any{"diagnosticMode": "openFilesOnly", "autoSearchPaths": true},
+	}, "pyright": map[string]any{"disableLanguageServices": false}}
+	input, err := command.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	output, err := command.StdoutPipe()
+	if err != nil {
+		_ = input.Close()
+		return nil, err
+	}
+	logs := &ideBuildRun{}
+	command.Stderr = logs
+	if err := command.Start(); err != nil {
+		return nil, err
+	}
+	server := &ideLanguageServer{language: "python", rpc: newIDEProtocol(output, input, false), ready: make(chan struct{}),
+		documents: make(map[string]lspDocument), exited: make(chan struct{})}
+	server.rpc.handle = func(method string, payload json.RawMessage) any {
+		switch method {
+		case "workspace/configuration":
+			var request struct{ Items []struct{ Section string } }
+			_ = json.Unmarshal(payload, &request)
+			values := make([]any, len(request.Items))
+			for i, item := range request.Items {
+				var value any = config
+				for _, key := range strings.Split(item.Section, ".") {
+					if key == "" {
+						continue
+					}
+					object, _ := value.(map[string]any)
+					value = object[key]
+				}
+				values[i] = value
+			}
+			return values
+		case "workspace/workspaceFolders":
+			return []lspFolder{{lspFileURI(root), filepath.Base(root)}}
+		}
+		return nil
+	}
+	go func() {
+		server.rpc.read()
+		_ = input.Close()
+		_ = command.Wait()
+		close(server.exited)
+	}()
+	initCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if err := server.rpc.call(initCtx, "initialize", map[string]any{
+		"processId": os.Getpid(), "rootUri": lspFileURI(root), "workspaceFolders": []lspFolder{{lspFileURI(root), filepath.Base(root)}},
+		"capabilities": map[string]any{
+			"workspace": map[string]bool{"configuration": true},
+			"textDocument": map[string]any{"completion": map[string]any{"completionItem": map[string]bool{"snippetSupport": false}},
+				"definition": map[string]bool{"linkSupport": true}},
+		},
+	}, nil); err != nil {
+		_ = command.Process.Kill()
+		log, _, _ := logs.snapshot(0, 2048)
+		return nil, fmt.Errorf("%w %s", err, strings.TrimSpace(log))
+	}
+	if err := server.rpc.notify("initialized", map[string]any{}); err != nil {
+		_ = command.Process.Kill()
+		return nil, err
+	}
+	close(server.ready)
+	return server, nil
+}
+
+func (m *editorApp) requestPython(action string) {
+	tab, state := m.active, &m.ide.python
+	if state.request != nil || !m.pythonTab(tab) || tab.source.text.CompositionActive() || m.editorSplit != nil {
+		return
+	}
+	root := m.pythonProject(tab)
+	if state.root != "" && !strings.EqualFold(state.root, root) {
+		state.stopLanguage()
+	}
+	if state.server != nil {
+		select {
+		case <-state.server.rpc.done:
+			state.stopLanguage()
+		default:
+		}
+	}
+	if state.cancel == nil {
+		state.process, state.cancel = context.WithCancel(context.Background())
+		state.root = root
+	}
+	source, caret, revision := tab.source.text.CommittedString(), tab.source.text.ByteOffset(tab.source.text.Caret()), tab.source.text.TrackEdits()
+	uri := lspFileURI(tab.doc.path)
+	docs := []lspDocument{{uri, source, revision}}
+	remaining := (8 << 20) - len(source)
+	for _, other := range m.tabs {
+		if other == tab || len(docs) >= 64 || !m.pythonTab(other) || !gitPathWithin(root, other.doc.path) || !other.modified() {
+			continue
+		}
+		value := other.source.text.CommittedString()
+		if len(value) <= remaining {
+			docs = append(docs, lspDocument{lspFileURI(other.doc.path), value, other.source.text.TrackEdits()})
+			remaining -= len(value)
+		}
+	}
+	params := map[string]any{"textDocument": map[string]string{"uri": uri}, "position": lspPositionAt(source, caret)}
+	if action == "references" {
+		params["context"] = map[string]bool{"includeDeclaration": false}
+	}
+	state.tab, state.revision, state.caret = tab, revision, caret
+	state.status = uiText("正在查询 Python…")
+	if state.server == nil {
+		state.status = uiText("正在启动 Python 语言服务…")
+	}
+	server, process, directory := state.server, state.process, m.dataDirectory
+	state.request = ui.NewEffect[ideLanguageResult, int](func(ctx context.Context) (ideLanguageResult, error) {
+		reply := ideLanguageResult{action: action, server: server}
+		var err error
+		if reply.server == nil {
+			reply.server, err = startPythonLanguageServer(process, directory, root)
+			if err != nil {
+				return reply, err
+			}
+		}
+		if err := reply.server.syncDocuments(docs); err != nil {
+			return reply, err
+		}
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		reply.completions, reply.locations, err = reply.server.query(ctx, action, params)
+		return reply, err
+	})
+	m.invalidator.Invalidate()
+}
+
+func (m *editorApp) updatePythonLanguage(c ui.C) {
+	state := &m.ide.python
+	if state.root != "" && m.workspaceToolbar.project != "" && m.projectRoot(state.root) != "" &&
+		!strings.EqualFold(state.root, m.currentToolbarProject()) {
+		state.stopLanguage()
+	}
+	if setup := state.install; setup != nil {
+		ui.Effect(c.Part("install"), setup, 0)
+		if _, err, done := setup.Take(); done {
+			state.install = nil
+			state.status = uiText("Python 开发组件已安装")
+			if err != nil {
+				state.status = err.Error()
+			}
+		}
+	}
+	if state.root != "" {
+		hasPythonTab := false
+		for _, tab := range m.tabs {
+			if m.pythonTab(tab) && gitPathWithin(state.root, tab.doc.path) {
+				hasPythonTab = true
+				break
+			}
+		}
+		if !hasPythonTab {
+			state.releaseLanguage()
+		}
+	}
+	if state.request == nil {
+		if state.server != nil {
+			remaining := time.Until(state.used.Add(pythonLanguageIdleTimeout))
+			if remaining <= 0 {
+				state.releaseLanguage()
+			} else if canvas := c.Canvas(); canvas != nil {
+				canvas.RequestFrameIn(remaining)
+			}
+		}
+		return
+	}
+	ui.Effect(c.Part("request"), state.request, 0)
+	reply, err, done := state.request.Take()
+	if !done {
+		return
+	}
+	state.request, state.server = nil, reply.server
+	state.used = time.Now()
+	if canvas := c.Canvas(); state.server != nil && canvas != nil {
+		canvas.RequestFrameIn(pythonLanguageIdleTimeout)
+	}
+	if err != nil {
+		if state.server == nil {
+			state.stopLanguage()
+		}
+		state.status = err.Error()
+		return
+	}
+	state.status = uiText("Python 语言服务就绪")
+	tab := state.tab
+	state.tab = nil
+	if tab == nil || m.active != tab || state.revision != tab.source.text.TrackEdits() ||
+		state.caret != tab.source.text.ByteOffset(tab.source.text.Caret()) {
+		return
+	}
+	if reply.action == "completion" {
+		if len(reply.completions) > 0 {
+			tab.source.showIDECompletion(reply.completions)
+		} else {
+			state.status = uiText("没有匹配的 Python 补全")
+		}
+		return
+	}
+	if reply.action == "definition" && len(reply.locations) == 1 {
+		location := reply.locations[0]
+		m.openIDELocation(location, lspURIPath(location.URI))
+		return
+	}
+	state.referencesOpen, state.locations, state.list = true, reply.locations, ui.ListState{}
+	state.referenceScroll = 0
+	m.ide.dock.pythonUsages, m.ide.dock.frontendUsages = true, false
+	m.showIDETool(ideUsages)
+}
+
+func (m *editorApp) installPythonTools(root string) {
+	state := &m.ide.python
+	if state.install != nil {
+		return
+	}
+	state.status = uiText("正在安装 Python 开发组件…")
+	data, desktop := m.dataDirectory, m.desktop
+	state.install = ui.NewEffect[bool, int](func(ctx context.Context) (bool, error) {
+		if desktop != nil {
+			if !desktop.pythonTools.TryLock() {
+				return false, errors.New(uiText("正在另一个窗口安装 Python 开发组件"))
+			}
+			defer desktop.pythonTools.Unlock()
+		}
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		defer cancel()
+		tools := pythonToolDirectory(data)
+		if err := os.MkdirAll(tools, 0700); err != nil {
+			return false, err
+		}
+		node, err := exec.LookPath("node.exe")
+		if err != nil {
+			return false, errors.New(uiText("请先安装 Node.js，以便安装 Python 语义组件"))
+		}
+		npm := filepath.Join(filepath.Dir(node), "node_modules", "npm", "bin", "npm-cli.js")
+		if shim, err := exec.LookPath("npm.cmd"); err == nil {
+			npm = filepath.Join(filepath.Dir(shim), "node_modules", "npm", "bin", "npm-cli.js")
+		}
+		prefs, err := configuredPython(data, root)
+		if err != nil {
+			return false, err
+		}
+		python, launcher, err := prefs.interpreter(root)
+		if err != nil {
+			return false, err
+		}
+		target := filepath.Join(tools, "debugpy")
+		args := append(launcher, "-m", "pip", "install", "--disable-pip-version-check", "--target", target, "debugpy==1.8.20")
+		if uv, err := exec.LookPath("uv.exe"); err == nil && len(launcher) == 0 {
+			python, args = uv, []string{"pip", "install", "--target", target, "--python", python, "debugpy==1.8.20"}
+		}
+		for _, cmd := range []*exec.Cmd{
+			exec.CommandContext(ctx, node, npm, "install", "--prefix", tools, "--registry=https://registry.npmjs.org", "--ignore-scripts", "--no-fund", "--no-audit", "pyright@1.1.408"),
+			exec.CommandContext(ctx, python, args...),
+		} {
+			cmd.Dir, cmd.WaitDelay = tools, 2*time.Second
+			configureCustomTool(cmd)
+			logs := &ideBuildRun{}
+			cmd.Stdout, cmd.Stderr = logs, logs
+			if err := cmd.Run(); err != nil {
+				log, _, _ := logs.snapshot(0, 1500)
+				return false, fmt.Errorf("%w %s", err, strings.TrimSpace(log))
+			}
+		}
+		return true, nil
+	})
+	m.invalidator.Invalidate()
+}

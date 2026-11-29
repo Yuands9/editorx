@@ -1,0 +1,386 @@
+package editor
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/vivaui/viva/components"
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/text"
+	"github.com/vivaui/viva/ui"
+)
+
+type javaInspectionProblem struct {
+	location lspLocation
+	span     text.Span
+	method   string
+	syntax   string
+}
+
+type javaInspectionDocument struct {
+	tab      *editorTab
+	path     string
+	revision uint64
+}
+
+type javaInspectionResult struct {
+	problems []javaInspectionProblem
+	byFile   map[string][]javaInspectionProblem
+}
+
+type ideJavaInspection struct {
+	root       string
+	index      *javaSourceIndex
+	catalog    *projectFileCatalog
+	generation uint64
+	docs       []javaInspectionDocument
+	job        *ui.EffectState[javaInspectionResult, int]
+	result     javaInspectionResult
+	list       ui.ListState
+	scroll     float32
+}
+
+func (index *javaSourceIndex) completeJavaAncestry(receiver string, seen map[string]bool) bool {
+	if receiver == "java.lang.Object" || receiver == "Object" {
+		return true
+	}
+	if seen[receiver] {
+		return true
+	}
+	if len(seen) >= 64 {
+		return false
+	}
+	seen[receiver] = true
+	types := index.resolveTypes(nil, receiver)
+	if len(types) != 1 {
+		return false
+	}
+	typ := types[0]
+	bindings := index.typeBindings(typ, receiver)
+	for _, parent := range typ.parents {
+		if !index.completeJavaAncestry(index.canonicalType(typ.file, parent, bindings), seen) {
+			return false
+		}
+	}
+	return true
+}
+
+// Qualified constructor expressions such as new Outer.Inner() are not method calls.
+func javaConstructorStart(tokens []javaSourceToken, at int) int {
+	for at >= 2 && tokens[at-1].value == "." && tokens[at-2].identifier {
+		at -= 2
+	}
+	if at > 0 && tokens[at-1].value == "new" {
+		return at
+	}
+	return -1
+}
+
+func javaSyntaxProblems(file *javaSourceFile, source string, tokens []javaSourceToken) []javaInspectionProblem {
+	var openings []javaSourceToken
+	var problems []javaInspectionProblem
+	report := func(token javaSourceToken, label string) {
+		if len(problems) >= 20 {
+			return
+		}
+		problems = append(problems, javaInspectionProblem{
+			location: javaSourceSpanAt(source, token).in(file),
+			span:     text.Span{Start: token.start, End: token.end}, syntax: label,
+		})
+	}
+	for at, token := range tokens {
+		if token.identifier && at > 0 && at+3 < len(tokens) &&
+			(tokens[at-1].value == "{" || tokens[at-1].value == ";") &&
+			tokens[at+1].identifier && tokens[at+2].identifier &&
+			(tokens[at+3].value == "=" || tokens[at+3].value == ";") &&
+			strings.Contains(source[token.end:tokens[at+1].start], "\n") {
+			switch token.value {
+			case "final", "volatile", "static", "private", "public", "protected", "transient":
+			default:
+				report(token, "无法解析此 Java 语句")
+			}
+		}
+		switch token.value {
+		case "(", "[", "{":
+			openings = append(openings, token)
+		case ")", "]", "}":
+			want := "("
+			switch token.value {
+			case "]":
+				want = "["
+			case "}":
+				want = "{"
+			}
+			if len(openings) == 0 || openings[len(openings)-1].value != want {
+				report(token, "分隔符不匹配")
+			} else {
+				openings = openings[:len(openings)-1]
+			}
+		}
+	}
+	if len(openings) != 0 && len(problems) == 0 {
+		report(openings[len(openings)-1], "缺少配对的结束分隔符")
+	}
+	return problems
+}
+
+func (index *javaSourceIndex) unresolvedJavaMethods(ctx context.Context, path, source string, priorIndex *javaSourceIndex) []javaInspectionProblem {
+	file := index.files[strings.ToLower(path)]
+	if file == nil {
+		return nil
+	}
+	tokens := javaSourceTokens(source)
+	query := index.sourceQuery(file, tokens, 0)
+	staticImports := make(map[string]bool)
+	for i := 0; i+2 < len(tokens) && tokens[i].value != "{"; i++ {
+		if tokens[i].value != "import" || tokens[i+1].value != "static" {
+			continue
+		}
+		for i += 2; i < len(tokens) && tokens[i].value != "{"; i++ {
+			if tokens[i].value == ";" {
+				staticImports[tokens[i-1].value] = true
+				break
+			}
+		}
+	}
+	problems := javaSyntaxProblems(file, source, tokens)
+	type methodKey struct{ receiver, name string }
+	missingMethods := make(map[methodKey]bool)
+	completeAncestry := make(map[string]bool)
+	hasCompleteAncestry := func(receiver string) bool {
+		complete, found := completeAncestry[receiver]
+		if !found {
+			complete = index.completeJavaAncestry(receiver, make(map[string]bool))
+			if len(completeAncestry) < 512 {
+				completeAncestry[receiver] = complete
+			}
+		}
+		return complete
+	}
+	for at, token := range tokens {
+		if ctx.Err() != nil || len(problems) >= 100 {
+			break
+		}
+		if !token.identifier || at < 1 {
+			continue
+		}
+		previous := tokens[at-1].value
+		called := at+1 < len(tokens) && tokens[at+1].value == "("
+		methodReference := previous == ":" && at >= 3 && tokens[at-2].value == ":"
+		if !called && !methodReference {
+			continue
+		}
+		qualified := previous == "." || methodReference
+		switch token.value {
+		case "if", "for", "while", "switch", "catch", "synchronized", "try", "this", "super",
+			"equals", "toString", "getClass", "hashCode", "clone", "wait", "notify", "notifyAll", "finalize", "values", "valueOf", "new":
+			continue
+		}
+		if javaConstructorStart(tokens, at) >= 0 || previous == "@" || methodReference && token.value == "new" || !qualified && (staticImports[token.value] || staticImports["*"]) {
+			continue
+		}
+		query.owner, query.offset, query.remaining = index.sourceTypeAt(file, token.start), token.start, 256
+		if query.owner == nil {
+			continue
+		}
+		if !qualified {
+			inBody := false
+			for _, method := range query.owner.methods {
+				if method.concrete && token.start > method.offset && token.start < method.end && method.offset >= 0 {
+					inBody = true
+					break
+				}
+			}
+			if !inBody {
+				continue
+			}
+		}
+		receivers := query.receivers(at)
+		if len(receivers) != 1 {
+			continue
+		}
+		receiver := receivers[0]
+		key := methodKey{receiver, token.value}
+		missing, resolved := missingMethods[key]
+		if !resolved {
+			if len(index.sourceMethods(receiver, token.value, -1, make(map[string]bool))) == 0 {
+				missing = hasCompleteAncestry(receiver) || priorIndex != nil && priorIndex != index &&
+					len(priorIndex.sourceMethods(receiver, token.value, -1, make(map[string]bool))) != 0
+			}
+			if len(missingMethods) < 512 {
+				missingMethods[key] = missing
+			}
+		}
+		label := ""
+		if !missing {
+			// A method may exist with a different signature. Only rule out overloads
+			// when all source ancestors are available to the resolver.
+			if !called || query.pairs[at+1] <= at+1 || !hasCompleteAncestry(receiver) {
+				continue
+			}
+			args := query.arguments(at + 1)
+			candidates := index.sourceMethods(receiver, token.value, len(args), make(map[string]bool))
+			if len(candidates) != 0 {
+				knownType := func(name string) bool { return javaPrimitive(name) || name == "java.lang.String" }
+				knownArguments := true
+				for _, end := range args {
+					types := query.expression(end)
+					if len(types) != 1 || !knownType(types[0]) {
+						knownArguments = false
+						break
+					}
+				}
+				if !knownArguments || slices.ContainsFunc(candidates, func(method javaSourceTarget) bool {
+					return slices.ContainsFunc(method.method.parameters, func(parameter string) bool {
+						return !knownType(index.canonicalType(method.owner.file, parameter, method.bindings))
+					})
+				}) || len(query.call(at)) != 0 {
+					continue
+				}
+			}
+			label = "没有匹配参数的方法"
+		}
+		pos := lspPositionAt(source, token.start)
+		problems = append(problems, javaInspectionProblem{location: lspLocation{
+			URI: file.uri, Range: lspRange{Start: pos, End: lspPositionAt(source, token.end)},
+		}, span: text.Span{Start: token.start, End: token.end}, method: token.value, syntax: label})
+	}
+	return problems
+}
+
+func (m *editorApp) updateJavaInspections(c ui.C) {
+	s := &m.ide.java.inspection
+	root := m.javaSymbolRoot()
+	index := m.ide.java.index
+	if root == "" || index == nil || !strings.EqualFold(index.root, root) {
+		s.job, s.docs, s.result = nil, nil, javaInspectionResult{}
+		s.index, s.catalog = nil, nil
+		return
+	}
+	var docs []javaInspectionDocument
+	for _, tab := range m.tabs {
+		if m.javaTab(tab) && gitPathWithin(root, tab.doc.path) {
+			docs = append(docs, javaInspectionDocument{tab, tab.doc.path, tab.source.text.TrackEdits()})
+		}
+	}
+	catalog := m.watchedProjectCatalog(root)
+	var generation uint64
+	if catalog != nil {
+		generation = catalog.version.Load()
+	}
+	if len(docs) == 0 {
+		s.docs, s.job, s.result = nil, nil, javaInspectionResult{}
+		return
+	}
+	if s.root != root || s.index != index || s.catalog != catalog || s.generation != generation ||
+		!slices.Equal(s.docs, docs) {
+		s.root, s.index, s.catalog, s.generation, s.docs = root, index, catalog, generation, docs
+		s.job, s.result = nil, javaInspectionResult{}
+		drafts, ok := m.javaDrafts(root)
+		if !ok {
+			return
+		}
+		sources := make(map[string]string, len(docs))
+		remaining := 16 << 20
+		for _, doc := range docs {
+			source := doc.tab.source.text.CommittedString()
+			if len(source) <= remaining {
+				sources[doc.path] = source
+				remaining -= len(source)
+			}
+		}
+		s.job = ui.NewEffect[javaInspectionResult, int](func(ctx context.Context) (javaInspectionResult, error) {
+			timer := time.NewTimer(300 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return javaInspectionResult{}, ctx.Err()
+			case <-timer.C:
+			}
+			current, _, err := refreshIDEJavaProjectIndex(ctx, "", root, index, drafts, nil, catalog)
+			if err != nil {
+				return javaInspectionResult{}, err
+			}
+			result := javaInspectionResult{byFile: make(map[string][]javaInspectionProblem)}
+			for _, doc := range docs {
+				source, ok := sources[doc.path]
+				if !ok || ctx.Err() != nil || len(result.problems) >= 500 {
+					continue
+				}
+				found := current.unresolvedJavaMethods(ctx, doc.path, source, index)
+				found = found[:min(len(found), 500-len(result.problems))]
+				result.byFile[doc.path] = found
+				result.problems = append(result.problems, found...)
+			}
+			return result, ctx.Err()
+		})
+	}
+	if s.job != nil {
+		ui.Effect(c.Part("inspection"), s.job, 0)
+		if result, err, done := s.job.Take(); done {
+			s.job = nil
+			if err == nil {
+				s.result, s.list, s.scroll = result, ui.ListState{}, 0
+			}
+		}
+	}
+}
+
+func (m *editorApp) markJavaInspections(tab *editorTab) {
+	problems := m.ide.java.inspection.result.byFile[tab.doc.path]
+	if len(problems) == 0 {
+		return
+	}
+	spans := make([]text.Span, 0, len(problems))
+	for _, problem := range problems {
+		spans = append(spans, problem.span)
+	}
+	tab.source.view.Snapshot.MarkLayers = []components.CodeEditorMarkLayer{m.diagnosticUnderline(spans, false)}
+}
+
+func (m *editorApp) ideProblemsPanel(c ui.C, blocked bool) {
+	s := &m.ide.java.inspection
+	build := m.ide.build.activeOutput()
+	frontend := m.frontendProblemsPanel(c.Part("frontend"), blocked)
+	if len(s.result.problems) == 0 && len(build.diagnostics) == 0 && !frontend {
+		ui.Text(c, uiText("暂无问题")).Muted().Pad(10)
+		return
+	}
+	if len(s.result.problems) != 0 {
+		ui.Text(c.Part("analysis"), uiText("代码检查")).Muted().PadX(10).PadY(5)
+		area := ui.List(c.Part("analysis-list"), &s.list, len(s.result.problems), func(row ui.ListRow) {
+			problem := s.result.problems[row.Index]
+			path := lspURIPath(problem.location.URI)
+			message := uiText(problem.syntax)
+			if problem.method != "" {
+				label := "找不到方法 %s"
+				if problem.syntax != "" {
+					label = "没有匹配参数的方法 %s"
+				}
+				message = fmt.Sprintf(uiText(label), problem.method)
+			}
+			label := fmt.Sprintf("%s:%d · %s", filepath.Base(path), problem.location.Range.Start.Line+1, message)
+			entry := ui.Row(row.C).FillWidth().Height(28).PadX(10).Gap(6).Items(ui.Center).
+				HitWith(ui.ID(row.C), label, gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked}).
+				Hover(ui.Look{}.Background(m.theme.Hover)).Tooltip(path + "\n" + message)
+			entry.Children(func() {
+				ui.Icon(row.C, ideProblemIcon).Size(13, 13).Color(m.diagnosticInk(false))
+				ui.Text(row.C, label).FillWidth().Ellipsis().FontSize(12)
+			})
+			if entry.Clicked() {
+				row.C.After(func() { m.openIDELocation(problem.location, path) })
+			}
+		}).FillWidth().Grow(1).MinHeight(0).Scrollbars()
+		preserveIDEToolScroll(area, &s.scroll, nil)
+	}
+	if len(build.diagnostics) != 0 {
+		if len(s.result.problems) != 0 {
+			ui.Text(c.Part("build"), uiText("构建输出")).Muted().PadX(10).PadY(5)
+		}
+		m.ideBuildProblems(c.Part("build-list"), build, blocked)
+	}
+}

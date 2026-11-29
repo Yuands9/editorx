@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -35,8 +36,12 @@ func TestNativeEditorBackground(t *testing.T) {
 		return command
 	}
 	class, _ := syscall.UTF16PtrFromString("VivaNativeWindow")
-	title, _ := syscall.UTF16PtrFromString(applicationName)
-	windowForProcess := func(pid int, after uintptr) uintptr {
+	windowForProcess := func(pid int, after uintptr, names ...string) uintptr {
+		name := applicationName
+		if len(names) > 0 {
+			name = names[0]
+		}
+		title, _ := syscall.UTF16PtrFromString(name)
 		for {
 			window, _, _ := findWindowEx.Call(0, after, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(title)))
 			if window == 0 {
@@ -50,7 +55,7 @@ func TestNativeEditorBackground(t *testing.T) {
 			after = window
 		}
 	}
-	openWindow := func(t *testing.T, command *exec.Cmd) (uintptr, <-chan error) {
+	openWindow := func(t *testing.T, command *exec.Cmd, names ...string) (uintptr, <-chan error) {
 		t.Helper()
 		if err := command.Start(); err != nil {
 			t.Fatal(err)
@@ -68,7 +73,7 @@ func TestNativeEditorBackground(t *testing.T) {
 
 		var window uintptr
 		waitForNativeEditor(t, "main window appears", func() bool {
-			window = windowForProcess(command.Process.Pid, 0)
+			window = windowForProcess(command.Process.Pid, 0, names...)
 			return window != 0
 		})
 		return window, exited
@@ -295,6 +300,123 @@ func TestNativeEditorBackground(t *testing.T) {
 			}
 		case <-time.After(8 * time.Second):
 			t.Fatal("close did not terminate the migrated editor")
+		}
+	})
+
+	for _, warm := range []bool{false, true} {
+		name := "direct IDE file launch leaves text session untouched"
+		if warm {
+			name = "direct IDE startup routes the next file to the same window"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			directory := filepath.Join(root, "data")
+			prefs := defaultApplicationPreferences()
+			prefs.OpenMode, prefs.ShowTrayIcon, prefs.DisableAutoUpdate = ideOpenMode, false, true
+			if err := prefs.save(directory); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(root, "入口文件.py")
+			if err := os.WriteFile(path, []byte("print(42)\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			textPath := filepath.Join(directory, "session.json")
+			textSession := []byte(`{"version":` + strconv.Itoa(editorSessionVersion) + `,"windows":[]}`)
+			if err := os.WriteFile(textPath, textSession, 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			const ideTitle = applicationName + " IDE"
+			var command *exec.Cmd
+			var ideWindow uintptr
+			var exited <-chan error
+			if warm {
+				command = newLaunch(t, directory)
+				ideWindow, exited = openWindow(t, command, ideTitle)
+				if err := newLaunch(t, directory, filepath.Base(path)).Run(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				command = newLaunch(t, directory, path)
+				ideWindow, exited = openWindow(t, command, ideTitle)
+			}
+			waitForNativeEditor(t, "IDE session contains the launched file", func() bool {
+				raw, err := os.ReadFile(filepath.Join(directory, ideSessionFile))
+				saved, decodeErr := decodeEditorSession(raw)
+				return err == nil && decodeErr == nil && len(saved.Windows) == 1 &&
+					len(saved.Windows[0].Tabs) == 1 && saved.Windows[0].Tabs[0].Path == path
+			})
+			if windowForProcess(command.Process.Pid, 0) != 0 || windowForProcess(command.Process.Pid, ideWindow, ideTitle) != 0 {
+				t.Fatal("activating the IDE opened an extra window")
+			}
+			send(t, ideWindow, closeMessage, 0)
+			select {
+			case err := <-exited:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(8 * time.Second):
+				t.Fatal("closing the last window did not exit")
+			}
+			got, err := os.ReadFile(textPath)
+			if err != nil || string(got) != string(textSession) {
+				t.Fatalf("IDE-only use changed the text session: %s, %v", got, err)
+			}
+		})
+	}
+
+	t.Run("restores independent IDE project windows", func(t *testing.T) {
+		root := t.TempDir()
+		directory := filepath.Join(root, "data")
+		prefs := defaultApplicationPreferences()
+		prefs.OpenMode, prefs.ShowTrayIcon, prefs.DisableAutoUpdate = ideOpenMode, false, true
+		if err := prefs.save(directory); err != nil {
+			t.Fatal(err)
+		}
+		paths := []string{filepath.Join(root, "project A"), filepath.Join(root, "project B")}
+		for _, path := range paths {
+			if err := os.Mkdir(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		state := savedSession{Version: editorSessionVersion, SeparateWindows: true, Windows: []windowSession{
+			{Projects: []projectSession{{Path: paths[0]}}},
+			{Projects: []projectSession{{Path: paths[1]}}},
+		}}
+		raw, err := json.Marshal(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessionPath := filepath.Join(directory, ideSessionFile)
+		if err := os.WriteFile(sessionPath, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		const title = applicationName + " IDE"
+		command := newLaunch(t, directory)
+		_, exited := openWindow(t, command, title)
+		var windows [2]uintptr
+		waitForNativeEditor(t, "two independent IDE windows restore", func() bool {
+			windows[0] = windowForProcess(command.Process.Pid, 0, title)
+			windows[1] = windowForProcess(command.Process.Pid, windows[0], title)
+			return windows[0] != 0 && windows[1] != 0
+		})
+		send(t, windows[0], closeMessage, 0)
+		waitForNativeEditor(t, "only the selected IDE window closes", func() bool {
+			return windowForProcess(command.Process.Pid, 0, title) == windows[1]
+		})
+		send(t, windows[1], closeMessage, 0)
+		select {
+		case err := <-exited:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(8 * time.Second):
+			t.Fatal("closing restored IDE windows did not exit")
+		}
+		raw, err = os.ReadFile(sessionPath)
+		saved, decodeErr := decodeEditorSession(raw)
+		if err != nil || decodeErr != nil || len(saved.Windows) != 1 || len(saved.Windows[0].Projects) != 1 {
+			t.Fatalf("closing an IDE window changed the remaining project session: %s, %v, %v", raw, err, decodeErr)
 		}
 	})
 

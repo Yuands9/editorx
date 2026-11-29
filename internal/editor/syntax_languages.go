@@ -50,7 +50,7 @@ var codeSyntaxes = [...]codeSyntax{
 	{"TypeScript", "ts mts cts tsx", "//", codeBlockComments | codeTemplateBackticks,
 		codeWords(javascriptKeywords+" abstract accessor asserts declare enum implements infer interface is keyof module namespace override private protected public readonly satisfies type",
 			javascriptTypes+" any bigint boolean never number object string symbol unknown", "true false null undefined NaN Infinity")},
-	{"CSS", "css", "", codeBlockComments | codeCSSProperties | codeFoldWords,
+	{"CSS", "css scss less", "", codeBlockComments | codeCSSProperties | codeFoldWords,
 		codeWords("important media supports import layer namespace keyframes charset font-face", "", "inherit initial revert unset none auto transparent")},
 	{"Python", "py pyw pyi", "#", codeTripleQuotes,
 		codeWords("and as assert async await break case class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return try while with yield",

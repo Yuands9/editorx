@@ -398,6 +398,13 @@ $env:VIVA_PREVIEW_DIR = Join-Path $PWD '.dev/workflow-qa'
 
 ## 当前开发版复测与证据
 
+### 前端检查、导航与项目树
+
+- `TestIDEFrontendLiveQuality` 使用带真实依赖的 Vite Vue 与 React 项目，覆盖未保存源码的类型和 ESLint 诊断、Vue 模板定位、Prettier 手动格式化与撤销、手动及自动保存格式化，以及格式化失败后保存原稿。复测使用 `EDITORX_FRONTEND_QUALITY_QA_DIR` 指向安装依赖的测试工作区，`EDITORX_FRONTEND_TOOLS` 指向语言服务组件。
+- `TestProjectTreeOpenModeAndHiddenVisibility` 覆盖两种模式各自的默认打开方式、单击选中、设置覆盖、项目右键显示隐藏项，以及点号和 Windows 隐藏属性。图标查找由 `TestEditorFileAppearanceReusesIcons` 核对。
+- `TestIDEMyBatisMapperNavigation` 使用隔离样本和 market Mapper 副本，额外包含 `target` 目录里的同名 XML，验证 Ctrl+T 只跳到源码映射。该用例与 `TestIDEJavaImplementationFromController` 都验证点击方法名会回到原行列。
+- `TestIDEToolWindowsRetainStateAndEditorSpace` 覆盖四边入口、停靠移动、尺寸、滚动位置和收起。Maven 包装器用例在 900 × 560 的窗口核对构建任务和取消操作。运行记录在 `.dev/frontend-quality-qa`。
+
 在源码目录用 PowerShell 7 执行。普通测试用例使用临时仓库和模拟服务。打开方式的自动化验证使用临时注册表项。
 
 ```powershell
@@ -421,3 +428,92 @@ $env:VIVA_EDITOR_TEST_EXE = Join-Path $PWD '.dev/portable-project-qa/public/Edit
 交接复测记录位于 `.dev/portable-project-qa/handoff-targeted.log`。首次 Git 重读后提交用例超出原有 12 秒测试等待。随后按提交说明清空或任务结束判断完成，等待上限调整为 30 秒，单独复跑通过。复跑日志位于 `.dev/portable-project-qa/handoff-git-retry.log`。
 
 最新本地试用版已覆盖专项与 Windows 原生启动迁移。下一次正式发布时，对最终候选重新运行公开版、本地版全量和相应原生检查，保存当次日志与发布校验清单。
+
+## 独立 IDE 的 Java 与 Maven 回归
+
+| 检查 | 验证内容 |
+| --- | --- |
+| `TestNativeIDEWindow`、`TestIDEJavaSettingsAndLazyUI`、`TestTextWindowLeavesIDEWorkspaceDormant` | 文本窗口独立运行，打开 IDE 和 Java 文件不启动 JVM。首次导航只按需建立原生源码索引 |
+| `TestIDEJavaPositionUsesUTF16AndCompletionAppliesImports`、`TestIDEJavaDefinitionConsumesAsyncTarget` | UTF-16 定位、应用补全和 import 修改、异步跳转切换到目标标签 |
+| `TestIDEJavaMarketMultiModule` | 用独立副本验证 Maven 多根导入、跨模块定义和引用、未保存缓冲的语义补全。IDE 界面另测 F12、Shift+F12 和选中补全写入 |
+| `TestIDEJavaDebuggerHitsBreakpoint` | 附加隔离的 JDK 8 和 JDK 17 JVM，命中断点，读取局部变量，执行单步后继续 |
+| `TestIDEBuildDiscoversAndRunsMavenWrapper` | 找到 Maven Wrapper，校验构建选项并启动任务 |
+
+真实 Java 集成用例需要通过 `EDITORX_TEST_JDTLS`、`EDITORX_TEST_JAVA_HOME`、`EDITORX_TEST_PROJECT_JDK` 指定 JDT LS 目录和两个 JDK 目录。多模块用例另需 `EDITORX_TEST_MARKET` 指向项目副本，可配置 `EDITORX_TEST_MAVEN_SETTINGS` 和 `EDITORX_TEST_MAVEN_REPO`。断点用例通过 `EDITORX_TEST_DEBUG_BUNDLE` 指定 Java Debug 插件 JAR。未提供运行环境时，全量测试会跳过相应真实集成用例。
+
+本机测试日志、截图和五轮文本窗口对比数据位于 `.dev/java-ide-qa`。
+
+
+## IDE 的 Python 与默认打开模式回归
+
+- `TestIDEPythonInterpreterAndArguments` 检查虚拟环境优先级、完整参数边界及测试运行器。用 `EDITORX_TEST_PYTHON` 指定可用的 Python 3 解释器后，`TestIDEPythonRunsRealProject` 验证界面配置持久化、运行脚本、模块、unittest 和停止运行。
+- `TestApplicationSettingsPersistFromMenu` 验证外观设置中的默认打开模式即时保存并可切回。打包 EXE 的 `TestNativeEditorBackground` 验证冷启动直接进入 IDE、现有窗口接收文件，以及 IDE 单独运行后保留独立的文本会话。
+
+## 项目环境、Python 语义与独立窗口
+
+- `TestIDEProjectToolsFollowSelectedWorkspace` 覆盖 Java、Python、混合项目的按钮显隐，并确保识别未启动语言服务。`TestIDEProjectOpenDialogAddsToCurrentWorkspace` 和原生 `TestNativeIDEWindow` 验证从打开项目时的窗口选择到独立工作区与关闭隔离。
+- `TestIDEPythonVirtualEnvironmentLanguageAndDebug` 需要通过 `EDITORX_TEST_PYTHON_PROJECT` 指定隔离项目，包含可用的 `.venv`。通过 `EDITORX_TEST_PYTHON_DATA` 指定含 Pyright 和 debugpy 的应用数据目录。用例走真实补全、定义、跨文件引用、断点、局部变量、单步、继续。
+- `TestIDEJavaImplementationFromController` 现在无需 JDK 或语言服务目录，从 Controller 的 Service 接口方法调用发出 Ctrl+T，使用原生索引打开实现类。
+
+## 原生 Java 轻量 IDE 回归（2026-11-28）
+
+- TestJavaSourceNavigationAndRoutes 覆盖跨模块 import、同名类型隔离、重载候选、增量缓存、未保存缓冲、删除源码，以及 Spring URL、HTTP 方法、路径变量查询。
+- TestJavaSourceShortcutsDoNotStartJVM 覆盖 F12、真实 Ctrl+T、URL 面板及旧 JDT 配置不会启动 JVM。TestIDEJavaSettingsAndLazyUI 验证精简后的项目 JDK／Maven 设置。
+- TestIDEBuildDiagnosticsClickableAndBounded 覆盖分块输出、中文／空格路径、Maven /D:/ 路径、Gradle/javac 路径、日志尾部淘汰后保留问题，以及点击定位行列。
+- TestIDEBuildJobReapsOrphanOnSuccessFailureAndCancel 用真实后代进程检查成功、失败和取消后均被回收。Windows Job Object 在包装程序收到继续信号前建立。
+- TestJavaSourceMarketIndex 用 EDITORX_TEST_NATIVE_MARKET 指向 .dev 内隔离副本，验证 6289 个 Java 文件的索引、跨模块 Feign 定义／实现及 Controller→Service 跳转。记录冷索引、增量刷新和保留堆内存。
+- TestNativeJavaMarketWorkflow 对同一隔离副本执行真实 F12、Ctrl+T、URL 点击、目录搜索替换、撤销、保存和 UI 本地 Git 提交，提交仓库无远端。编辑阶段观测到的 JVM 子进程数为 0。随后离线 Maven 打包 market-center-user 聚合目标，common、proxy、core 三模块成功，故意插入不存在类型后验证真实编译错误行跳转，恢复文件并再次成功打包。所有观测到的构建 JVM 均退出。
+- 工作流另需 EDITORX_TEST_PROJECT_JDK、EDITORX_TEST_MAVEN、EDITORX_TEST_MAVEN_SETTINGS、EDITORX_TEST_MAVEN_REPO。本轮采用 JDK 8、Maven 3.9.11、本机已有依赖仓库与离线模式，跳过运行测试，不启动业务服务。日志和截图保存在 .dev/native-java-qa，原始 本机业务项目 未修改。
+- 上文 JDT LS 与 Java DAP 测试保留作历史后端兼容检查，需要显式提供旧测试环境；当前应用导航入口不再调用该后端。
+本轮量测：6289 个 Java 文件、6899 个类型名，排除动态表达式后得到 4319 条静态映射；冷索引 1.865 秒，增量刷新 211 毫秒，GC 后索引保留堆增量 36.13 MiB（不是整个 IDE 进程内存）。五轮空白文本窗口启动中位数旧包 200 ms、新包 212 ms，空闲私有内存中位数分别为 109.82 MiB 和 109.76 MiB，均无子进程；新包首次一轮为 633 ms，其余为 183–213 ms。原生独立 IDE 测试窗口创建 125 ms、项目/文件就绪 145 ms，公开 EXE 的默认模式、会话隔离和退出检查通过。
+
+试用包：.dev/native-java-qa/public/EditorX.exe，30,689,280 字节（较上一试用包增加 99,328 字节）；SHA-256 为 A364182F281DA26FA7FF85A56FA4167D0A0E072186CEF249F8CC51E3218FCB56。本轮没有发布版本。
+公开版全量回归通过（333.130 秒），本地 IDE／Python／编辑／Git 相关回归通过（19.950 秒）。最终引用过滤专项通过。隔离 market 副本及其中的测试 Git 仓库、Maven 产物已清理，复测时需重新复制源码；验证日志、截图和试用包继续保留。
+
+## 原生 Java 泛型、继承与 Lombok 回归（2026-11-28）
+
+- TestJavaSourceGenericsInheritanceAndLombok 的 43 个表达式同时检查 F12、Ctrl+T，并检查链式补全。范围包括类型参数与上界、显式泛型调用、数组、List／Map／Optional／Iterator、泛型方法返回值、多层继承替换、具体实现筛选、super，以及 Data／Value／Getter／Setter／Accessors／Builder。反例检查禁用或 private 访问器、final／static 字段、boolean 与 Boolean 命名、非 Lombok 的 Value；手写访问器和嵌套 builder 方法优先。
+- TestJavaSourceOverloadsAndUnknownArguments 根据 String 与 int 实参分别命中对应重载，未知表达式保留两个候选。已有导航、缓存、URL、快捷键、旧 JDT 配置不启动 JVM 等检查同时通过。
+- TestJavaSourceMarketGenericsAccuracy 使用 本机业务项目 的源码隔离副本。仅复制 Java、pom.xml、lombok.config；不运行 Maven、业务测试或服务，不连接数据库，原始目录未修改。
+- 实际调用覆盖 UserPromoterService、ConfigBossService／ConfigNewService、WithdrawService、GoodsGroupRelServiceTest、VerifyPartnerProcessor、AccountTask。RObj<T>、RList<T> 与集合链式 getter、super、跨模块 Lombok builder 共 12 个调用点，F12 与 Ctrl+T 合计 24/24 命中唯一预期文件和行列；另外从实际界面发送 F12／Ctrl+T，光标准确落在 UserPromoter.promoterName 字段。
+- 冷索引期间每 50 ms 采样一次后代进程，34 次采样及各次导航后均无 java.exe／javaw.exe。生产导航没有 startJavaLanguageServer 调用；旧后端仅保留显式测试入口。
+- 同一份 6289 个 Java 文件的 A/B 记录：上一版冷索引 1.579 秒、热刷新 126 ms、GC 后保留堆增量 36.27 MiB；本版冷索引 1.744 秒、热刷新 158 ms、保留堆增量 64.47 MiB。新增 Lombok 方法与类型信息约增加 28.2 MiB，路径共享已把本轮最初的 78 MiB 降到约 64 MiB。这是索引的堆增量，不是整个 IDE 进程内存。已有索引下 24 次解析查询 P95 约 0.55 ms，不包含磁盘刷新和界面绘制。
+- 新旧公开 EXE 交替运行五轮空白文本窗口：启动中位数 231 → 200 ms；空闲进程私有内存中位数 109.85 → 109.75 MiB；均无子进程。存在运行波动，不据此声称显著提速；没有观察到文本模式资源回退。原生 IDE 窗口创建 121 ms、项目与文件就绪 142 ms。
+- 公开版试用 EXE：.dev/native-generics-qa/public/EditorX.exe，30,772,736 字节，比上一原生索引试用包增加 83,456 字节；SHA-256：5D6A8E7EEBFC9168DBD4D89780210D421D4AB09889DB151D271CF0BAAE2D7829。本轮未发布。
+- 日志、A/B 启动脚本及源码隔离副本保留在 .dev/native-generics-qa；专项日志 targeted.log，原生窗口日志 native-ide.log、native-public-exe.log，启动资源数据 startup-comparison.json。原生窗口、默认打开模式、会话隔离及正常退出检查已通过。
+- 本轮最终公开版全量回归通过（internal/editor 408.032 秒），Viva 组件和 Windows 平台测试同时通过。专项回归通过（4.783 秒），未启用旧 JDT／Java DAP 及 Maven 集成测试环境。
+
+## 原生 Java lambda、SuperBuilder、Singular 与索引内存（2026-11-28）
+
+- TestJavaSourceLambdaNavigation 覆盖 29 个表达式，包括集合与 Stream 的 forEach／filter／map／flatMap、Optional、Map 双参数回调、Collectors、显式类型参数、普通函数式接口、源码单抽象方法接口、简单方法引用、嵌套回调、块返回、未完整输入时的补全与作用域反例。每个有效调用检查 F12、Ctrl+T 的精确目标及补全；未知类型与混合返回不会冒充已知类型。
+- TestJavaSourceSuperBuilderAndSingular 覆盖 21 个表达式，包括抽象泛型父类、三层继承、toBuilder、List／Set／Map 添加与清空、显式 singular 名称、setterPrefix 和无效签名反例。TestJavaSourceSuperBuilderIncrementalParent 验证父类未保存修改后复用子类缓存，旧索引仍可使用，新增索引不残留旧字段。TestJavaSourceCompactUnicodeLocation 验证紧凑位置的中文 UTF-16 范围。
+- 延续 .dev/native-generics-qa/market 的隔离源码副本，原 本机业务项目 未修改。TestJavaSourceMarketGenericsAccuracy 在原有 12 个真实调用点基础上增加 8 个真实 lambda 调用点，20 个调用点的 F12／Ctrl+T 合计 40/40 准确命中唯一预期文件及行列。
+- market 副本中未发现 SuperBuilder、Singular 注解，因此另建临时跨模块 Envelope<T> → UserEnvelope 样例，泛型参数引用 market 的真实 UserAuthInfo。继承 builder、Singular、构建结果集合与 lambda 串联后的 8/8 次定位通过；这些是补充样例，不计入真实 market 调用点。临时样例由测试自动清理，不修改隔离市场源码。
+- 无 JVM：冷索引期间每 50 ms 检查后代进程，共 40 次采样，所有导航和补充样例完成后也检查 Java 子进程，均为 0；界面 F12／Ctrl+T 精确定位检查通过。未启用 JDT、Java DAP、Maven 或业务服务。
+- 内存优化前针对同一份 6289 个 Java 文件重新量测：冷索引 1.733 秒，GC 后保留堆增量 64.50 MiB。优化后冷索引 2.009 秒、热刷新 125 ms、保留堆增量 43.36 MiB，减少约 21.14 MiB（32.8%）。40 次纯解析导航 P95 约 0.57 ms，不含磁盘刷新及界面绘制。冷索引略有增加；保留堆是索引增量，不是整个 IDE 的进程内存。
+- 堆分析定位到声明切片预留容量和重复位置结构。方法 count/cap 从 93437/128752 收紧到 93437/93437，方法结构从 184 降到 144 字节；变量结构从 104 降到 72 字节。字段与方法按文件共享 URI 和名称；lambda 类型只在查询期间存在。堆分析和前后记录位于 .dev/native-lambda-qa/before.heap、after.heap、before.log、after.log。
+- 新旧公开 EXE 五轮交替测量文本窗口：启动中位数 180 → 182 ms，空闲私有内存中位数 109.57 → 109.99 MiB，均无子进程；本版首轮 639 ms，第四轮 400 ms，其他三轮 168–182 ms，单次启动存在波动。原生 IDE 窗口创建 107 ms、项目／文件就绪 127 ms。公开 EXE 入口、默认模式、会话隔离和正常退出检查通过。
+- 试用包为 .dev/native-lambda-qa/public/EditorX.exe，30,814,208 字节，较上一版增加 41,472 字节；SHA-256：D74067DF68392CE8EB41CCD7A7D9D978DC9639C11D6CEFF3AD42211FD1D94F8D。未发布。专项回归通过（5.437 秒），结果与启动对照位于同目录的 targeted.log、market.log、startup-comparison.json、native-ide.log、native-public-exe.log。
+- 最终公开版全量回归通过（internal/editor 394.641 秒），Viva 组件与 Windows 平台测试通过；日志为 .dev/native-lambda-qa/test-public.log。旧 JDT／Java DAP、Maven 及需显式启用的其他集成用例未运行；本轮所需原生窗口测试已独立执行通过。
+
+## IDE 语言服务资源回归（2026-11-29）
+
+- TestFrontendDiagnosticResourceProfile 使用 EDITORX_FRONTEND_QUALITY_QA_DIR 指向已安装依赖的 Vue／React 测试工作区，EDITORX_FRONTEND_TOOLS 指向前端工具目录。EDITORX_RESOURCE_PROFILE 取 editor、vue 或 react，分别采样普通 EditorX 或 IDE 进程树。
+- 每个项目测三次冷启动，在未保存缓冲区注入同一类型错误和 ESLint 规则错误。记下编辑至报错时间，以及每 50 ms 采样的私有字节峰值。另用 EDITORX_RESOURCE_IDLE=1 各测一次实际退出时间。不同子进程的峰值发生在不同时间，进程树峰值取同一采样时刻之和。
+- Vue 旧版／新版峰值中位数 403.6／339.1 MiB，类型错误 2586／2465 ms，ESLint 1990／2018 ms，实际释放 45.40／25.42 秒。
+- React 旧版／新版峰值中位数 355.7／292.4 MiB，类型错误 2213／2060 ms，ESLint 1949／1764 ms，实际释放 45.38／25.42 秒。两者释放后进程树均只剩约 71 MiB 的测试主进程。
+- TestIDEFrontendLiveQuality 验证 Vue 模板报错、React 类型错误、ESLint、报错定位、格式化，以及从实时检查切换到交互语言服务时旧进程退出。TestIDEPythonVirtualEnvironmentLanguageAndDebug 验证虚拟环境补全、引用、调试、空闲释放后的重新启动与关闭最后一个源码标签后的进程退出。
+- TestIDEJavaMarketIndexIdleRelease 使用 market 隔离副本验证 6289 个 Java 文件的索引释放后 GC 保留堆从 51.05 MiB 降至 7.76 MiB。从 14.76 MiB 磁盘索引恢复耗时 231 ms，未启动 JVM。TestJavaSourceMarketGenericsAccuracy 的真实 F12／Ctrl+T 定位仍为 40/40。
+- 普通 EditorX 在 Windows 隔离桌面交替启动公开版 EXE 各五次，空闲私有内存中位数为旧版 109.47 MiB、新版 109.41 MiB。两版均无子进程，启动中位数为 181／168 ms。原生 IDE 窗口冒烟测试通过。
+- 资源采样原始记录位于 .dev/language-resources-qa/before.log 和 after.log，公开 EXE 启动对照位于同目录 startup-comparison.json。
+- 公开版试用包位于 .dev/language-resources-qa/public/EditorX.exe，32,009,728 字节，SHA-256 为 CDCA2FE31CAA801E792C2960ED0EB94191AC77BCDE4563FCC5BC97B84F44FE6D。
+- 公开版全量回归通过（internal/editor 330.413 秒），日志位于 .dev/language-resources-qa/full-public.log。
+
+## IDE 工具栏、自动保存与索引管理（2026-11-29）
+
+- 项目树样例覆盖 src、main、test、java、resources、target 单独呈现，普通单链目录仍可合并。保留合并目录的上下级右键创建、重命名、删除验证。
+- 侧栏样例验证底部工具入口移至左侧下段，底边和左侧工具栏可悬停显示，左侧触发时右侧仍隐藏。隐藏态悬停不改变编辑区尺寸。透明度滑条可用鼠标或键盘调整，并保存到对应模式设置。
+- IDE 保存样例覆盖已有保存任务时立即退出、最新修改写盘、写入冲突保持窗口与草稿、外部连续写入后自动刷新并生成一份可恢复历史。Windows 原生窗口验证了实际关闭后磁盘文件的内容，额外验证了只剩一个 IDE 窗口时从整个应用退出的路径。
+- Java 项目索引概览与二级页验证当前或最近项目和其他索引分组，按组清理，不影响源文件。
+- 深浅色界面和公开版试用包位于 .dev/workbench-polish-qa。EditorX.exe 为 32,057,856 字节，SHA-256 为 4F3D2AC4379FEECFB7AF87BD7CBF84E2133556BCA7E9542CF9234AE441935601。
+- 公开版全量回归中，旧 Git 用例仍等待手动重读，其他已运行用例通过。该用例已按外部自动刷新行为更新并单独通过。全量和专项日志为 final-public.jsonl、git-preflight.log。

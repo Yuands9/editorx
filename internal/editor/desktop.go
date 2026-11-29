@@ -18,6 +18,8 @@ type editorDesktop struct {
 	preferences          applicationPreferences
 	tray                 *app.StatusItem
 	lastActive           *editorApp
+	textSessionDeferred  bool
+	ide                  *editorApp
 	exiting              bool
 	exitConfirmation     *exitSaveConfirmation
 	restart              bool
@@ -27,6 +29,8 @@ type editorDesktop struct {
 	history              *localHistoryStore
 	nextHistoryCleanup   time.Time
 	historyWork          sync.WaitGroup
+	buildWork            sync.WaitGroup
+	pythonTools          sync.Mutex
 	watchPasswordSession func() bool
 }
 
@@ -48,15 +52,15 @@ func (d *editorDesktop) syncTray() error {
 		Icon:    icon,
 		OnClick: func(click app.StatusClick) {
 			if click.Button == gfx.PointerButtonPrimary {
-				d.present(nil)
+				d.presentFromTray()
 			}
 		},
 		Menu: func() []app.MenuItem {
 			language := d.preferences.MenuLanguage
 			return []app.MenuItem{
-				{Title: language.text("显示 EditorX"), Disabled: d.exiting, OnSelect: func() { d.present(nil) }},
+				{Title: language.text("显示 EditorX"), Disabled: d.exiting, OnSelect: func() { d.presentFromTray() }},
 				{Title: language.text("设置…"), Disabled: d.exiting, OnSelect: func() {
-					if window := d.present(nil); window != nil {
+					if window := d.presentFromTray(); window != nil {
 						window.openApplicationSettings()
 					}
 				}},
@@ -72,16 +76,44 @@ func (d *editorDesktop) syncTray() error {
 	return nil
 }
 
+func (d *editorDesktop) activate(paths []string) {
+	if d.exiting {
+		return
+	}
+	if d.preferences.OpenMode != ideOpenMode {
+		d.present(paths)
+		return
+	}
+	if _, err := d.showIDE("", "", paths, false); err != nil {
+		if d.lastActive != nil && !d.lastActive.windowClosed {
+			d.lastActive.fail(err)
+		} else {
+			app.ShowFatalError(applicationName, err.Error())
+		}
+	}
+}
+
+func (d *editorDesktop) presentFromTray() *editorApp {
+	if d.exiting {
+		return nil
+	}
+	if d.textSessionDeferred && d.ide != nil && !d.ide.nativeWindow.Closed() {
+		d.ide.nativeWindow.Show()
+		return d.ide
+	}
+	return d.present(nil)
+}
+
 func (d *editorDesktop) present(paths []string) *editorApp {
 	if d.exiting {
 		return nil
 	}
 	target := d.lastActive
-	if target != nil && target.nativeWindow.Closed() {
+	if target != nil && (target.ide != nil || target.nativeWindow.Closed()) {
 		target = nil
 	}
 	for _, window := range d.store.windows {
-		if window.nativeWindow.Closed() {
+		if window.ide != nil || window.nativeWindow.Closed() {
 			continue
 		}
 		if target == nil {
@@ -92,11 +124,14 @@ func (d *editorDesktop) present(paths []string) *editorApp {
 			target = window
 		}
 	}
+	if target == nil && d.ide != nil {
+		target = d.ide.openTextWindow(false)
+	}
 	if target == nil {
 		return nil
 	}
 	for _, window := range d.store.windows {
-		if window != target && window.nativeWindow.Hidden() {
+		if window != target && window.ide == nil && window.nativeWindow.Hidden() {
 			window.nativeWindow.Show()
 		}
 	}
@@ -119,22 +154,32 @@ func (d *editorDesktop) close(window *editorApp, allow func()) {
 	}
 	d.lastActive = window
 	if len(d.store.windows) == 1 {
-		d.closeLastWindow(window)
+		if window.ide != nil {
+			d.quit()
+		} else {
+			d.closeLastWindow(window)
+		}
 		return
 	}
 	if window.appSettings.open {
 		window.closeSettings()
 	}
 	window.windowClosePending = true
-	window.flushOfficeTabs(0, func(err error) {
+	finish := func(err error) {
 		window.windowClosePending = false
 		if err != nil {
 			window.fail(err)
-			window.invalidator.Invalidate()
+		} else {
+			d.closeWindowAfterDrafts(window, slices.Clone(window.tabs), allow)
+		}
+		window.invalidator.Invalidate()
+	}
+	window.flushOfficeTabs(0, func(err error) {
+		if err != nil {
+			finish(err)
 			return
 		}
-		d.closeWindowAfterDrafts(window, slices.Clone(window.tabs), allow)
-		window.invalidator.Invalidate()
+		window.flushIDETextBeforeClose(finish)
 	})
 }
 
@@ -166,6 +211,9 @@ func (d *editorDesktop) closeWindowAfterDrafts(window *editorApp, remaining []*e
 	for index, tab := range remaining {
 		if tab.modified() && slices.Contains(window.tabs, tab) {
 			window.requestTab(tab, func() {
+				if window.ide != nil && tab.modified() {
+					window.removeTab(tab)
+				}
 				d.closeWindowAfterDrafts(window, remaining[index+1:], allow)
 			})
 			return
@@ -181,12 +229,26 @@ func (d *editorDesktop) closeWindowAfterDrafts(window *editorApp, remaining []*e
 		d.closeLastWindow(window)
 		return
 	}
+	if window.ide != nil && window.store != nil {
+		ideWindows := window.store.windows
+		if i := slices.Index(ideWindows, window); i >= 0 && len(ideWindows) > 1 {
+			window.store.windows = slices.Delete(slices.Clone(ideWindows), i, i+1)
+		}
+		if err := window.store.save(); err != nil {
+			window.store.windows = ideWindows
+			window.fail(fmt.Errorf(uiText("无法保存本次会话，窗口保持打开：%w"), err))
+			window.invalidator.Invalidate()
+			return
+		}
+	}
 	d.store.windows = slices.Delete(slices.Clone(previous), index, index+1)
-	if err := d.store.save(); err != nil {
-		d.store.windows = previous
-		window.fail(fmt.Errorf(uiText("无法保存本次会话，窗口保持打开：%w"), err))
-		window.invalidator.Invalidate()
-		return
+	if window.ide == nil && !d.textSessionDeferred {
+		if err := d.store.save(); err != nil {
+			d.store.windows = previous
+			window.fail(fmt.Errorf(uiText("无法保存本次会话，窗口保持打开：%w"), err))
+			window.invalidator.Invalidate()
+			return
+		}
 	}
 	if d.lastActive == window {
 		d.lastActive = nil
@@ -236,7 +298,13 @@ func (d *editorDesktop) flushForExit(index int) {
 				d.cancelExit(window, err)
 				return
 			}
-			d.flushForExit(index)
+			window.flushIDETextBeforeClose(func(err error) {
+				if err != nil {
+					d.cancelExit(window, err)
+					return
+				}
+				d.flushForExit(index)
+			})
 		})
 		return
 	}
@@ -244,9 +312,17 @@ func (d *editorDesktop) flushForExit(index int) {
 }
 
 func (d *editorDesktop) finishExit() {
-	if err := d.store.save(); err != nil {
-		d.cancelExit(d.lastActive, fmt.Errorf(uiText("无法保存本次会话：%w"), err))
-		return
+	if d.ide != nil && d.ide.store != nil {
+		if err := d.ide.store.save(); err != nil {
+			d.cancelExit(d.ide, fmt.Errorf(uiText("无法保存本次会话：%w"), err))
+			return
+		}
+	}
+	if !d.textSessionDeferred {
+		if err := d.store.save(); err != nil {
+			d.cancelExit(d.lastActive, fmt.Errorf(uiText("无法保存本次会话：%w"), err))
+			return
+		}
 	}
 	if d.exitConfirmation != nil && d.exitConfirmation.dontAsk {
 		preferences := d.preferences
@@ -281,7 +357,7 @@ func (d *editorDesktop) finishExit() {
 func (d *editorDesktop) cancelExit(window *editorApp, err error) {
 	d.exiting, d.restart, d.updateFile, d.exitConfirmation = false, false, "", nil
 	if window == nil || window.windowClosed {
-		window = d.present(nil)
+		window = d.presentFromTray()
 	}
 	if window != nil {
 		d.lastActive = window

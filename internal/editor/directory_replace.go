@@ -27,6 +27,7 @@ type directoryReplacementPlan struct {
 	template string
 	files    []directoryReplacementFile
 	list     ui.ListState
+	scroll   float32
 }
 type directoryReplacementJob struct {
 	index   int

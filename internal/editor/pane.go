@@ -22,6 +22,7 @@ type editorPane struct {
 	columnSource        string
 	columnPrimary       int
 	onFocused           func()
+	onControlClick      func(int) bool
 	text                *text.Editor
 	view                *codeeditor.Editor
 	input               window.TextInput
@@ -41,6 +42,7 @@ type editorPane struct {
 	foldScope           gfx.Scope
 	configHighlight     configHighlight
 	syntaxDisabled      bool
+	syntaxScheme        string
 	foldDisplaySource   string
 	foldDisplayLanguage menuLanguage
 	light               bool
@@ -154,6 +156,12 @@ func (p *editorPane) pointer(event gfx.PointerEvent) gfx.EventResult {
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
 	}
+	if p.onControlClick != nil && event.Modifiers == gfx.ModifierControl && !p.text.CompositionActive() {
+		offset, virtual, ok := p.view.Code.OffsetWithVirtualAt(gfx.Point{X: event.X, Y: event.Y})
+		if ok && virtual == 0 && p.onControlClick(offset) {
+			return gfx.EventResult{Handled: true, Repaint: true}
+		}
+	}
 	return gfx.EventResult{}
 }
 
@@ -209,7 +217,7 @@ func (p *editorPane) declare(c ui.C, label string, showCaret bool) ui.Box {
 	language := p.view.Snapshot.Language
 	stateful := codeSyntaxByName[language] != nil
 	switch language {
-	case "XML", "HTML", "YAML", "Properties", "INI", "TOML", "ENV", "Markdown", "CSV", "TSV":
+	case "XML", "HTML", "Vue", "YAML", "Properties", "INI", "TOML", "ENV", "Markdown", "CSV", "TSV":
 		stateful = true
 	}
 	if stateful {
@@ -285,7 +293,7 @@ func (p *editorPane) declare(c ui.C, label string, showCaret bool) ui.Box {
 }
 
 func (p *editorPane) highlightLine(language, line string, dst []components.CodeEditorRun) []components.CodeEditorRun {
-	highlight := syntaxLine{syntaxPalette: syntaxColors(p.light), runs: dst}
+	highlight := syntaxLine{syntaxPalette: editorSyntaxColors(p.syntaxScheme, p.light), runs: dst}
 	switch language {
 	case "JSON", "JSON Lines":
 		highlight.json(line)

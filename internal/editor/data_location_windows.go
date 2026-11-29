@@ -97,7 +97,8 @@ func defaultEditorDataLocation(path string) (editorDataLocation, error) {
 	for _, entry := range entries {
 		// The executable may be in Downloads alongside another app's data folder.
 		switch strings.ToLower(entry.Name()) {
-		case "session.json", "session.json.bak", applicationSettingsFile, templateLibraryFile, workflowSettingsFile,
+		case "session.json", "session.json.bak", ideSessionFile, ideSessionFile + ".bak", ideJavaSettingsFile, idePythonSettingsFile,
+			applicationSettingsFile, templateLibraryFile, workflowSettingsFile,
 			"ai-settings.json", passwordVaultName, passwordVaultArchives, translationLibraryFile, localHistoryDirectory,
 			offlineTranslationDirectory, dictionaryDirectory:
 			location.Directory, location.legacyTarget = legacy, location.Directory

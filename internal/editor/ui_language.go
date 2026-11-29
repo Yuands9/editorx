@@ -8,8 +8,7 @@ import (
 	"sync/atomic"
 )
 
-// The language applies to the entire EditorX process, including independent
-// comparison windows and the status text produced by background jobs.
+// The process fallback also serves code that has no owning window, such as startup errors.
 var englishInterface atomic.Bool
 
 func setUILanguage(language menuLanguage) { englishInterface.Store(language == menuEnglish) }
@@ -28,12 +27,30 @@ func currentUILanguage() menuLanguage {
 	return menuChinese
 }
 
+func (m *editorApp) displayLanguage() menuLanguage {
+	if m.menuLanguage == "" {
+		return currentUILanguage()
+	}
+	return m.menuLanguage
+}
+
+// Native window views and handlers run on the same application UI thread.
+func (m *editorApp) useWindowLanguage() func() {
+	previous := currentUILanguage()
+	language := m.displayLanguage()
+	if previous == language {
+		return func() {}
+	}
+	setUILanguage(language)
+	return func() { setUILanguage(previous) }
+}
+
 func (m *editorApp) applyLanguagePreference(language menuLanguage) {
 	if m.menuLanguage == language {
 		return
 	}
 	m.menuLanguage = language
-	m.status = uiText("设置已保存")
+	m.status = m.menuText("设置已保存")
 	if state := m.historyCompare; state != nil {
 		if state.window != nil {
 			_ = state.window.SetTitle(state.windowTitle())
@@ -41,7 +58,7 @@ func (m *editorApp) applyLanguagePreference(language menuLanguage) {
 		state.invalidator.Invalidate()
 	}
 	if state := m.gitLogWindow; state != nil {
-		_ = state.window.SetTitle(state.logWindowTitle())
+		_ = state.window.SetTitle(state.logWindowTitle(language))
 		state.invalidator.Invalidate()
 	}
 	script := previewLanguageJS(language)
@@ -80,12 +97,16 @@ func previewLanguageJS(language menuLanguage) string {
 })(` + strconv.Quote(string(language)) + `)`
 }
 
-//go:embed assets/locales/en.json
-var englishLabelsJSON []byte
+//go:embed assets/compressed/en.json.gz
+var englishLabelsPacked []byte
 
 var englishInterfaceLabels = sync.OnceValue(func() map[string]string {
+	data, err := unpackEditorAsset(englishLabelsPacked)
+	if err != nil {
+		panic(err)
+	}
 	var labels map[string]string
-	if err := json.Unmarshal(englishLabelsJSON, &labels); err != nil {
+	if err := json.Unmarshal(data, &labels); err != nil {
 		panic(err)
 	}
 	return labels

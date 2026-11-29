@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -71,7 +72,22 @@ func TestTablessHomeThroughUI(t *testing.T) {
 	if projectButton.Bounds.X >= fileButton.Bounds.X || fileButton.Bounds.X >= recentButton.Bounds.X {
 		t.Fatal("home actions must be ordered project, file, recent files")
 	}
+	sidebarProject, err := s.Locate("button:添加项目")
+	check(err)
+	for _, button := range []gfx.Rect{sidebarProject.Bounds, projectButton.Bounds} {
+		check(s.Move(button.X+button.Width/2, button.Y+button.Height/2))
+		check(s.Driver().Advance(time.Second))
+		for _, text := range s.Snapshot().Texts {
+			if text.Layer == gfx.TooltipLayer {
+				t.Fatalf("unexpected tooltip on a labeled action: %+v", text)
+			}
+		}
+	}
+	if s.HasText("打开的文件会显示在这里") || s.HasText("打开已有文件或新建文件 · Ctrl+N") {
+		t.Fatal("tabless welcome page displayed redundant copy")
+	}
 	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		check(s.Move(0, 0))
 		check(s.Screenshot(filepath.Join(preview, "home-no-tabs-dark.png")))
 		m.setLightMode(true)
 		check(s.Frame())
@@ -95,8 +111,8 @@ func TestTablessHomeThroughUI(t *testing.T) {
 		_, err := s.Locate("button:" + label)
 		check(err)
 	}
-	if !s.HasText("开始编辑") || !s.HasText("直接输入内容，或打开已有文件") {
-		t.Fatal("blank document did not retain the centered welcome page")
+	if !s.HasText("开始编辑") || s.HasText("直接输入内容，或打开已有文件") || s.HasText("打开的文件会显示在这里") {
+		t.Fatal("blank document did not retain the compact welcome page")
 	}
 	if _, found := s.AccessByRole(gfx.RoleButton, "打开链接文件"); found {
 		t.Fatal("home still shows the link button")
@@ -146,6 +162,48 @@ func TestTablessHomeThroughUI(t *testing.T) {
 	m = reopened.windows[0]
 	s = openTestSession(t, m)
 	expectHome()
+}
+
+func TestIDEWelcomeOpensRecentProjectFromRow(t *testing.T) {
+	root := t.TempDir()
+	store := &sessionStore{directory: filepath.Join(root, "data")}
+	m := newIDEEditorApp()
+	store.attach(m)
+	m.rememberPath(filepath.Join(root, "last-file.txt"), false)
+	for _, name := range []string{"old", "one", "two", "three", "four", "five"} {
+		path := filepath.Join(root, name)
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		m.rememberIDEProject(path)
+	}
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(s.Resize(900, 560))
+	for _, label := range []string{"打开文件", "最近打开文件", "old", "最近文件 " + filepath.Join(root, "last-file.txt")} {
+		if _, visible := s.AccessByRole(gfx.RoleButton, label); visible {
+			t.Fatalf("unexpected IDE home entry: %s", label)
+		}
+	}
+	for _, label := range []string{"打开项目", "克隆仓库…", "one", "two", "three", "four", "five"} {
+		_, err := s.Locate("button:" + label)
+		check(err)
+	}
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		check(s.Screenshot(filepath.Join(preview, "ide-home-recent-projects.png")))
+	}
+	project, err := s.Locate("button:four")
+	check(err)
+	check(s.Click(project.Bounds.X+project.Bounds.Width-22, project.Bounds.Y+project.Bounds.Height/2))
+	want := filepath.Join(root, "four")
+	if m.currentToolbarProject() != want {
+		t.Fatalf("clicking the path side of the row opened %q, want %q", m.currentToolbarProject(), want)
+	}
 }
 
 func TestCollapseOnlyGroupKeepsStartPageAndRestores(t *testing.T) {

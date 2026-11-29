@@ -81,6 +81,11 @@ type gitPanelState struct {
 }
 
 func (m *editorApp) gitProjectDirectory() string {
+	if m.ide == nil && m.active != nil && m.active.doc.path != "" {
+		if root := nearestGitWorktree(filepath.Dir(m.active.doc.path)); root != "" {
+			return root
+		}
+	}
 	paths := m.gitProjects()
 	if len(paths) == 0 {
 		return ""
@@ -146,11 +151,16 @@ func (m *editorApp) useTool(name string) {
 		return
 	}
 	if name == "终端" {
-		if m.tools.terminalOpen && !returningFromVault {
+		if m.ideToolVisible(ideTerminal) && !returningFromVault {
+			m.hideIDETool(ideTerminal)
+			return
+		}
+		if m.ide == nil && m.tools.terminalOpen && !returningFromVault {
 			m.tools.terminalOpen = false
 			m.focusActiveSource()
 			return
 		}
+		m.showIDETool(ideTerminal)
 		m.tools.terminalOpen = true
 		if m.tools.terminal == nil {
 			m.openLocalShell(m.toolDirectory())
@@ -170,6 +180,9 @@ func (m *editorApp) showProjectGitPanel() {
 		m.tools.gitOpen = true
 		if m.tools.gitSplit.Ratio == 0 {
 			m.tools.gitSplit = m.newAssetSplit()
+			if m.ide != nil {
+				m.tools.gitSplit.Ratio = .33
+			}
 		}
 	}
 }
@@ -203,7 +216,8 @@ func (m *editorApp) startGit(action gitAction, input string, paths []string) {
 		git.fileHashes = make(map[string][32]byte)
 		for _, tab := range m.tabs {
 			owner := m.gitRepositoryAt(tab.doc.path)
-			if owner != "" && !strings.EqualFold(owner, git.snapshot.root) {
+			if owner != "" && !strings.EqualFold(owner, git.snapshot.root) ||
+				owner == "" && !gitPathWithin(git.snapshot.root, tab.doc.path) {
 				continue
 			}
 			if aiTextTab(tab) && !tab.modified() && !tab.hasResultDraft() && tab.doc.path != "" {
@@ -226,6 +240,45 @@ func (m *editorApp) startGit(action gitAction, input string, paths []string) {
 	})
 }
 
+func (m *editorApp) startGitBranchBatch(roots []string, branch gitBranchRef) {
+	git := &m.tools.git
+	if git.request != nil || len(roots) == 0 {
+		return
+	}
+	fileHashes := make(map[string][32]byte)
+	var openFiles []string
+	for _, tab := range m.tabs {
+		path := tab.doc.path
+		if path == "" {
+			continue
+		}
+		owner := m.gitRepositoryAt(path)
+		inRange := slices.ContainsFunc(roots, func(root string) bool {
+			if owner != "" {
+				return strings.EqualFold(owner, root)
+			}
+			return gitPathWithin(root, path)
+		})
+		if !inRange {
+			continue
+		}
+		if tab.modified() || tab.hasResultDraft() {
+			git.issue = uiText("请先保存或关闭有未保存修改的标签：") + tab.title()
+			return
+		}
+		if aiTextTab(tab) {
+			openFiles = append(openFiles, path)
+			fileHashes[path] = tab.doc.diskHash
+		}
+	}
+	active := git.snapshot.root
+	git.fileHashes, git.requestAction = fileHashes, gitSwitchBranches
+	git.issue, git.message = "", ""
+	git.request = ui.NewEffect[gitResult, int](func(ctx context.Context) (gitResult, error) {
+		return switchGitBranches(ctx, active, roots, branch, openFiles), nil
+	})
+}
+
 func (m *editorApp) updateProjectGit(c ui.C) {
 	git := &m.tools.git
 	m.updateGitCommitAI(c.Part("git-commit-ai"))
@@ -239,6 +292,9 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		return
 	}
 	git.request = nil
+	if result.action != gitListBranches && result.action != gitCompareBranch && result.action != gitListStashes && result.action != gitListIgnored && result.action != gitListMessages {
+		m.workspaceToolbar.git.refresh = true
+	}
 	if attempt := git.commitAttempt; attempt != nil && !attempt.open {
 		if result.commitWarning != "" {
 			attempt.warning, attempt.open = result.commitWarning, true
@@ -278,11 +334,11 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 	}
 	if scope.path != "" && result.statusValid && result.status.root != "" {
 		project := m.projectRoot(scope.path)
-		if project == "" {
+		if project == "" && m.ide != nil {
 			return
 		}
 		directory := project
-		if gitPathWithin(project, result.status.root) {
+		if project == "" || gitPathWithin(project, result.status.root) {
 			directory = result.status.root
 		}
 		if !strings.EqualFold(git.directory, directory) || !strings.EqualFold(git.snapshot.root, result.status.root) {
@@ -300,9 +356,30 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		git.stashList = ui.ListState{}
 		return
 	}
-	if result.action == gitListBranches {
+	switch result.action {
+	case gitListBranches:
 		git.branches.available = result.branches
 		git.branches.list = ui.ListState{}
+		return
+	case gitCompareBranch:
+		if result.fail == "" {
+			git.branches.switching = false
+			m.workspaceToolbar.git.open = false
+			m.openGitBranchComparison(git.snapshot.root, result.branchComparison)
+		}
+		return
+	case gitSwitchBranches:
+		m.refreshGitFiles(result, fileHashes)
+		if result.statusValid {
+			git.snapshot, git.rows, git.commitSelection = result.status, nil, nil
+		}
+		if result.fail == "" {
+			git.branches.switching = false
+			m.workspaceToolbar.git.open = false
+			git.message = fmt.Sprintf(uiText("已切换 %d 个仓库"), len(result.switched))
+		}
+		m.checkFiles = true
+		m.invalidator.Invalidate()
 		return
 	}
 	if result.statusValid {
@@ -376,12 +453,20 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		git.commitSelection = nil
 		git.branches.creating = false
 	}
-	if result.action == gitSwitchBranch {
+	if result.action == gitSwitchBranch || result.action == gitSwitchBranchRef || result.action == gitSwitchRevision {
+		if result.action == gitSwitchRevision {
+			m.workspaceToolbar.git.task = nil
+		}
 		git.commitSelection = nil
 		git.branches.switching = false
+		m.workspaceToolbar.git.open = false
 	}
 	if result.action.updatesOpenFiles() {
 		m.refreshGitFiles(result, fileHashes)
+	}
+	if result.action == gitFetch && git.branches.switching {
+		m.startGit(gitListBranches, "", nil)
+		return
 	}
 	if result.action != gitRefresh {
 		git.message = fmt.Sprintf(uiText("%s已完成"), uiText(string(result.action)))
@@ -398,14 +483,19 @@ func (m *editorApp) terminalPanel(c ui.C, blocked bool) {
 	ui.Column(c).FillWidth().Grow(1).MinHeight(0).MarginX(workspaceInset).MarginBottom(workspaceInset).
 		Background(m.theme.Background).Radius(12).Clip().Children(func() {
 		ui.Row(c).FillWidth().Height(34).PadX(8).Gap(4).Items(ui.Center).Children(func() {
-			ui.Text(c, uiText("终端")).Bold().FontSize(12)
+			if m.ide == nil {
+				ui.Text(c, uiText("终端")).Bold().FontSize(12)
+			}
 			if m.tools.terminal != nil {
 				m.shellActions(c.Part("shell-controls"), blocked)
 			} else {
 				ui.Slot(c).Grow(1)
 			}
-			if ui.Button(c, uiText("收起底部面板")).Icon(closeIcon).IconOnly().Ghost().Size(28, 28).Disabled(blocked).Clicked() {
-				c.After(func() { m.tools.terminalOpen = false; m.focusActiveSource() })
+			if m.ide == nil && ui.Button(c, uiText("收起底部面板")).Icon(closeIcon).IconOnly().Ghost().Size(28, 28).Disabled(blocked).Clicked() {
+				c.After(func() {
+					m.tools.terminalOpen = false
+					m.focusActiveSource()
+				})
 			}
 		})
 		ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
@@ -446,7 +536,10 @@ func (m *editorApp) refreshGitFiles(result gitResult, fileHashes map[string][32]
 	}
 	if m.workspace != nil {
 		for _, root := range m.workspace.roots {
-			if root.loaded && (gitPathWithin(result.status.root, root.path) || gitPathWithin(root.path, result.status.root)) {
+			changed := func(path string) bool {
+				return path != "" && (gitPathWithin(path, root.path) || gitPathWithin(root.path, path))
+			}
+			if root.loaded && (changed(result.status.root) || slices.ContainsFunc(result.switched, changed)) {
 				m.refreshProject(root, "")
 			}
 		}
@@ -462,6 +555,9 @@ func (m *editorApp) gitPanel(c ui.C, blocked bool) {
 		if git.directory == "" {
 			ui.Row(c).Gap(8).Items(ui.Center).Children(func() {
 				label := uiText("添加项目后可查看 Git 状态")
+				if m.ide == nil {
+					label = uiText("打开仓库中的文件或添加项目以查看 Git 状态")
+				}
 				if m.tools.repositories.scan != nil {
 					label = uiText("正在查找项目中的 Git 仓库…")
 				}

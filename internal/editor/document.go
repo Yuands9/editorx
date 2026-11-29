@@ -103,7 +103,11 @@ func (doc document) checkDisk(ctx context.Context, path string) (os.FileInfo, er
 }
 
 func (doc *document) save(path, value string, history *localHistoryStore) error {
-	original, err := doc.checkDisk(context.Background(), path)
+	return doc.saveWithHistory(context.Background(), path, value, history, false)
+}
+
+func (doc *document) saveWithHistory(ctx context.Context, path, value string, history *localHistoryStore, automatic bool) error {
+	original, err := doc.checkDisk(ctx, path)
 	if err != nil {
 		return err
 	}
@@ -114,7 +118,10 @@ func (doc *document) save(path, value string, history *localHistoryStore) error 
 	if err != nil {
 		return err
 	}
-	digest, err := writeDocumentBytes(path, data, original, history)
+	digest, err := writeDocumentWithHistory(ctx, path, original, history, automatic, func(output io.Writer) error {
+		_, err := output.Write(data)
+		return err
+	})
 	if err != nil {
 		return err
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/vivaui/viva/app"
@@ -50,6 +49,10 @@ func (m *editorApp) editorSettings(c ui.C) {
 	if !previewBelow {
 		m.editorSettingsPreview(c.Part("preview"), *draft)
 	}
+	m.applicationSetting(c.Part("syntax-scheme"), uiText("代码配色"), uiText("只调整语法颜色，明暗度随编辑器界面变化。"), func() {
+		ui.Select(c, &draft.SyntaxScheme, editorSyntaxSchemes, editorSyntaxSchemeLabel).
+			Label(uiText("代码配色")).Width(198).Height(34)
+	})
 	m.applicationSetting(c.Part("font"), uiText("编辑区字体"), uiText("使用系统已安装的等宽字体。"), func() {
 		ui.Select(c, &draft.FontFamily, fonts, func(font string) string {
 			if font == "" {
@@ -79,6 +82,24 @@ func (m *editorApp) editorSettings(c ui.C) {
 		uiText("输入两个字符并短暂停顿后显示候选。按 Tab 接受。"), &draft.AutomaticCompletion)
 	if previewBelow {
 		m.editorSettingsPreview(c.Part("preview"), *draft)
+	}
+	ui.Text(c, uiText("文件自动保存")).Bold().FontSize(14)
+	if m.ide == nil {
+		m.applicationSettingSwitch(c.Part("autosave-text"), uiText("EditorX 自动保存"),
+			uiText("自动保存已有路径的文本文件，先前版本可在本地历史查看。"), &draft.AutoSaveText)
+	} else {
+		ideAutoSave := !draft.DisableIDEAutoSave
+		if m.applicationSettingSwitch(c.Part("autosave-ide"), uiText("EditorX IDE 自动保存"),
+			uiText("在后台保存已命名文件，先前版本可在本地历史查看。遇到磁盘改动时保留草稿。"), &ideAutoSave) {
+			draft.DisableIDEAutoSave = !ideAutoSave
+		}
+		frontendChecks := !draft.DisableFrontendDiagnostics
+		if m.applicationSettingSwitch(c.Part("frontend-checks"), uiText("前端实时检查"),
+			uiText("编辑 Vue、JavaScript 或 TypeScript 文件时检查类型和项目 ESLint 规则。"), &frontendChecks) {
+			draft.DisableFrontendDiagnostics = !frontendChecks
+		}
+		m.applicationSettingSwitch(c.Part("frontend-format"), uiText("保存时使用 Prettier"),
+			uiText("保存已改动的前端源码时使用项目安装的 Prettier 和现有格式配置。"), &draft.FrontendFormatOnSave)
 	}
 	if !draft.equal(before) {
 		c.After(m.saveApplicationSettings)
@@ -112,8 +133,7 @@ func (m *editorApp) editorWrapSettings(c ui.C, draft *editorPreferences) {
 
 func (m *editorApp) editorSettingsPreview(c ui.C, preferences editorPreferences) {
 	settings := &m.appSettings
-	indent := strings.Repeat(" ", preferences.JSONIndent)
-	sample := "{\n" + indent + "\"name\": \"EditorX\",\n" + indent + "\"preview\": true\n}"
+	sample := "// EditorX\npublic class Preview {\n    String title = \"Hello\";\n    int count = 42;\n    boolean ready = true;\n}"
 	pane := settings.editorPreview
 	if pane == nil {
 		pane = newEditorPane(sample, true)
@@ -123,8 +143,8 @@ func (m *editorApp) editorSettingsPreview(c ui.C, preferences editorPreferences)
 	}
 	pane.light = m.light
 	pane.applyEditorPreferences(preferences)
-	pane.view.Snapshot.Language = "JSON"
-	pane.view.Snapshot.Wrap = preferences.wraps("JSON")
+	pane.view.Snapshot.Language = "Java"
+	pane.view.Snapshot.Wrap = preferences.wraps("Java")
 	ui.Text(c, uiText("实时预览")).Muted().FontSize(12)
 	pane.declare(c, "编辑器设置预览", false).FillWidth().Height(max(110, float32(preferences.FontSize)*6)).Radius(10).Clip()
 }

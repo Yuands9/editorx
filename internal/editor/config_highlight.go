@@ -76,22 +76,24 @@ type configLineState struct {
 }
 
 type configLexState struct {
-	xmlMode             xmlHighlightMode
-	htmlRawTag          uint8
-	properties          propertyHighlightMode
-	quote               byte
-	xmlValue            bool
-	xmlName             bool
-	blockIndentKnown    bool
-	codeRegion          codeRegion
-	codeCSSValue        bool
-	markdownMode        markdownHighlightMode
-	markdownFence       byte
-	markdownFenceSyntax uint8
-	markdownFenceDepth  uint32
-	markdownFenceLength uint32
-	depth               int
-	blockIndent         int
+	xmlMode              xmlHighlightMode
+	htmlRawTag           uint8
+	vueLanguageAttribute bool
+	vueTypeScript        bool
+	properties           propertyHighlightMode
+	quote                byte
+	xmlValue             bool
+	xmlName              bool
+	blockIndentKnown     bool
+	codeRegion           codeRegion
+	codeCSSValue         bool
+	markdownMode         markdownHighlightMode
+	markdownFence        byte
+	markdownFenceSyntax  uint8
+	markdownFenceDepth   uint32
+	markdownFenceLength  uint32
+	depth                int
+	blockIndent          int
 }
 
 // Cache the lexical state at each reached line. Edits invalidate the suffix
@@ -143,7 +145,7 @@ func (p *editorPane) highlightConfigLine(language string, index int, line string
 		cache.lines = append(cache.lines, configLineState{offset: last.offset + len(previous) + 1, state: next})
 	}
 	entry := cache.lines[index]
-	highlight := syntaxLine{syntaxPalette: syntaxColors(p.light), runs: dst}
+	highlight := syntaxLine{syntaxPalette: editorSyntaxColors(p.syntaxScheme, p.light), runs: dst}
 	next := highlight.scan(language, line, entry.state)
 	end := entry.offset + len(line)
 	if index == len(cache.lines)-1 && end < len(cache.source) && cache.source[end] == '\n' {
@@ -176,8 +178,8 @@ func (h *syntaxLine) scan(language, line string, state configLexState) configLex
 		return h.delimited(line, state, ',')
 	case "TSV":
 		return h.delimited(line, state, '\t')
-	case "XML", "HTML":
-		return h.markup(line, state, language == "HTML")
+	case "XML", "HTML", "Vue":
+		return h.markup(line, state, language != "XML", language == "Vue")
 	case "YAML":
 		return h.yaml(line, state)
 	case "Markdown":

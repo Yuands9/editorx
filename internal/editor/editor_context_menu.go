@@ -10,7 +10,10 @@ import (
 )
 
 func (m *editorApp) sourceEditor(c ui.C, tab *editorTab, blocked bool) ui.Box {
-	tab.source.onFocused = nil
+	tab.source.onFocused, tab.source.onControlClick = nil, nil
+	if m.ide != nil && !blocked {
+		tab.source.onControlClick = func(offset int) bool { return m.controlClickSource(tab, offset) }
+	}
 	box := tab.source.declare(c, "代码编辑区", !blocked)
 	if !blocked {
 		m.editorContextMenu(c, box, tab, tab.source)

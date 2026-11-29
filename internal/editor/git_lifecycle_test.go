@@ -37,7 +37,7 @@ func TestGitWatchAndConflictResolution(t *testing.T) {
 	if _, err := runGitCommand(context.Background(), exe, root, "merge", "incoming"); err == nil {
 		t.Fatal("fixture should conflict")
 	}
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.watchFiles = true
 	m.openProjectGit(root)
 	s := openTestSession(t, m)
@@ -85,7 +85,7 @@ func TestGitWatchAndConflictResolution(t *testing.T) {
 }
 
 func TestEditingDepthReleasesClosedBuffers(t *testing.T) {
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	s := openTestSession(t, m)
 	closed := openAndCloseDepthFixture(m, s)
 	for i := 0; i < 6; i++ {

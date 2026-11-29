@@ -1,6 +1,8 @@
 package editor
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -85,13 +87,18 @@ type windowSession struct {
 	Active                        int
 	Light, ShowFiles, ShowOutline bool
 	FilesWidth                    float32
-	OutlineRatio                  float32          // 保存编辑区所占比例，兼容右侧大纲的旧版会话。
-	AIEditorRatio                 float32          `json:",omitempty"`
-	AIPromptRatio                 float32          `json:",omitempty"`
-	AI                            *aiWindowSession `json:",omitempty"`
-	Projects                      []projectSession `json:",omitempty"`
-	Workspace                     string           `json:",omitempty"` // 旧版单文件夹会话
-	ExpandedFolders               []string         `json:",omitempty"`
+	OutlineRatio                  float32              // 保存编辑区所占比例，兼容右侧大纲的旧版会话。
+	AIEditorRatio                 float32              `json:",omitempty"`
+	AIPromptRatio                 float32              `json:",omitempty"`
+	AI                            *aiWindowSession     `json:",omitempty"`
+	Projects                      []projectSession     `json:",omitempty"`
+	Workspace                     string               `json:",omitempty"` // 旧版单文件夹会话
+	ExpandedFolders               []string             `json:",omitempty"`
+	IDEToolEdges                  [ideToolCount]string `json:",omitzero"`
+	IDEStructureSplitRatio        float32              `json:",omitempty"`
+	BrowserBreakpoints            map[string][]int     `json:",omitempty"`
+	PythonBreakpoints             map[string][]int     `json:",omitempty"`
+	JavaBreakpoints               map[string][]int     `json:",omitempty"`
 	Frame                         gfx.Rect
 	Maximized                     bool
 }
@@ -102,12 +109,15 @@ type savedSession struct {
 	Version         int
 	Windows         []windowSession
 	History         []recentPath
+	RecentProjects  []ideRecentProject
 	SeparateWindows bool `json:",omitempty"` // 旧版未标记的额外窗口可能来自 ZIP 导入。
 }
 type sessionStore struct {
 	directory           string
+	fileName            string
 	windows             []*editorApp
 	history             []recentPath
+	recentProjects      []ideRecentProject
 	mu                  sync.Mutex
 	lastHash            [32]byte
 	hasLast             bool
@@ -118,11 +128,15 @@ type sessionStore struct {
 }
 
 func openSessionStore(directory string) (*sessionStore, error) {
+	return openWindowSessionStore(context.Background(), directory, "session.json")
+}
+
+func openWindowSessionStore(ctx context.Context, directory, fileName string) (*sessionStore, error) {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return nil, err
 	}
-	store := &sessionStore{directory: directory}
-	path := filepath.Join(directory, "session.json")
+	store := &sessionStore{directory: directory, fileName: fileName}
+	path := filepath.Join(directory, fileName)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return store, nil
@@ -146,13 +160,23 @@ func openSessionStore(directory string) (*sessionStore, error) {
 	bindLargeEditDraftPaths(saved, directory)
 	store.lastSnapshot = saved
 	store.history = saved.History
+	if fileName == ideSessionFile {
+		store.recentProjects = saved.RecentProjects
+		if store.recentProjects == nil {
+			store.recentProjects = migrateIDERecentProjects(saved)
+		}
+	}
 	if len(store.history) > 30 {
 		store.history = store.history[:30]
 	}
 	preferences, _ := readApplicationPreferences(directory)
+	preferences = preferences.forMode(fileName == ideSessionFile)
 	merged := false
 	for _, state := range saved.Windows {
 		m := newEditorApp()
+		if fileName == ideSessionFile {
+			m.ide = &ideWindowState{}
+		}
 		m.editorPrefs = preferences.Editor
 		m.keyBindings = preferences.Shortcuts
 		m.keyPreset = preferences.ShortcutPreset
@@ -162,7 +186,9 @@ func openSessionStore(directory string) (*sessionStore, error) {
 		if len(store.windows) > 0 && !saved.SeparateWindows {
 			conversations := state.AI
 			state.AI = nil
-			m.restoreSession(state)
+			if err := m.restoreSessionWithProgress(ctx, state, nil); err != nil {
+				return nil, err
+			}
 			main := store.windows[0]
 			active := main.mergeRestoredWindow(m, conversations)
 			if main.active == nil {
@@ -171,7 +197,9 @@ func openSessionStore(directory string) (*sessionStore, error) {
 			merged = true
 			continue
 		}
-		m.restoreSession(state)
+		if err := m.restoreSessionWithProgress(ctx, state, nil); err != nil {
+			return nil, err
+		}
 		if recovered {
 			m.status = uiText("主会话记录损坏，已从上一份备份恢复")
 		}
@@ -289,6 +317,20 @@ func (m *editorApp) snapshotSession() windowSession {
 		state.AIEditorRatio = 1 - state.AIEditorRatio
 	}
 	state.AI = m.snapshotAI(tabs)
+	if m.ide != nil {
+		state.PythonBreakpoints = cloneIDEBreakpoints(m.ide.python.debug.state.breakpoints)
+		state.BrowserBreakpoints = cloneIDEBreakpoints(m.ide.browser.state.breakpoints)
+		state.IDEToolEdges = m.ide.dock.edges
+		state.IDEStructureSplitRatio = m.ide.structureSplit.Ratio
+	}
+	if m.ide != nil && len(m.ide.java.debug.breakpoints) > 0 {
+		state.JavaBreakpoints = make(map[string][]int, len(m.ide.java.debug.breakpoints))
+		for path, lines := range m.ide.java.debug.breakpoints {
+			if len(lines) > 0 {
+				state.JavaBreakpoints[path] = slices.Clone(lines)
+			}
+		}
+	}
 	if m.workspace != nil {
 		for _, root := range m.workspace.roots {
 			state.Projects = append(state.Projects, projectSession{Path: root.path, ExpandedFolders: expandedProjectFolders(root)})
@@ -368,6 +410,20 @@ func (m *editorApp) restoreSession(state windowSession) {
 
 func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state windowSession, restoredTab func()) error {
 	m.tabs, m.active = nil, nil
+	if m.ide != nil {
+		m.ide.python.debug.state.breakpoints = cloneIDEBreakpoints(state.PythonBreakpoints)
+		m.ide.browser.state.breakpoints = cloneIDEBreakpoints(state.BrowserBreakpoints)
+		m.ide.dock.edges = state.IDEToolEdges
+		if state.IDEStructureSplitRatio > 0 && state.IDEStructureSplitRatio < 1 {
+			m.ide.structureSplit.Ratio = state.IDEStructureSplitRatio
+		}
+	}
+	if m.ide != nil && len(state.JavaBreakpoints) != 0 {
+		m.ide.java.debug.breakpoints = make(map[string][]int, len(state.JavaBreakpoints))
+		for path, lines := range state.JavaBreakpoints {
+			m.ide.java.debug.breakpoints[path] = slices.Clone(lines)
+		}
+	}
 	m.setLightMode(state.Light)
 	m.showFiles, m.showOutline = state.ShowFiles, state.ShowOutline
 	m.filesSplit.Pos = state.FilesWidth
@@ -443,13 +499,19 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 			var err error
 			if !item.Office.Dirty {
 				var current document
-				current, tab.office, err = readOffice(item.Path)
-				if err == nil {
+				if item.Office.Kind == "xlsx" && delimitedFileName(item.Path) {
+					current, tab.office, err = readRenamedWorkbook(item.Path)
+				} else {
+					current, tab.office, err = readOffice(item.Path)
+				}
+				if err == nil && tab.office != nil {
 					tab.doc = current
 				}
 			}
 			if tab.office == nil {
 				tab.office, err = restoreOffice(*item.Office, tab.title())
+			} else if item.Office.NativeTable && item.Office.Kind == "xlsx" {
+				tab.office.startWorkbookGrid()
 			}
 			if err != nil {
 				issues++
@@ -514,6 +576,19 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 			// 旧版只记录实际显示状态，和原默认值不同的折行状态属于手动选择。
 			tab.wrapOverride = true
 			tab.setWrap(item.Source.Wrap)
+		}
+		if previewKind == "Word" && tab.office != nil {
+			preview := &documentPreview{kind: "Word"}
+			data := tab.office.state.Original
+			if book, err := zip.NewReader(bytes.NewReader(data), int64(len(data))); err == nil {
+				preview.word, err = decodeWordPreview(book)
+				if err != nil {
+					preview.issue = err.Error()
+				}
+			} else {
+				preview.issue = err.Error()
+			}
+			tab.preview = preview
 		}
 		if previewKind != "" && item.Office == nil {
 			preview, err := readDocumentPreview(item.Path)
@@ -586,6 +661,7 @@ func (m *editorApp) restoreProjects(state windowSession) int {
 		return 0
 	}
 	tree := newFolderTree()
+	tree.showHidden = m.sidebarPrefs.ShowHiddenProjectFiles
 	issues := 0
 	for _, project := range projects {
 		path, err := filepath.Abs(project.Path)
@@ -603,7 +679,7 @@ func (m *editorApp) restoreProjects(state windowSession) int {
 				root.expanded = true
 			}
 		}
-		tree.queueDirectory(root, project.ExpandedFolders, "", false)
+		tree.queueDirectory(root, project.ExpandedFolders, "")
 	}
 	if len(tree.roots) > 0 {
 		tree.flatten()
@@ -615,11 +691,15 @@ func (m *editorApp) restoreProjects(state windowSession) int {
 func (store *sessionStore) capture() (savedSession, uint64) {
 	store.generation++
 	saved := savedSession{
-		Version: editorSessionVersion, History: slices.Clone(store.history), SeparateWindows: len(store.windows) > 1,
+		Version: editorSessionVersion, History: slices.Clone(store.history),
+		RecentProjects: slices.Clone(store.recentProjects),
 	}
 	for _, m := range store.windows {
-		saved.Windows = append(saved.Windows, m.snapshotSession())
+		if m.ide == nil || m.store == store {
+			saved.Windows = append(saved.Windows, m.snapshotSession())
+		}
 	}
+	saved.SeparateWindows = len(saved.Windows) > 1
 	return saved, store.generation
 }
 
@@ -648,7 +728,11 @@ func (store *sessionStore) write(saved savedSession, generation uint64) error {
 		store.lastSnapshot, store.written = saved, generation
 		return nil
 	}
-	path := filepath.Join(store.directory, "session.json")
+	fileName := store.fileName
+	if fileName == "" {
+		fileName = "session.json"
+	}
+	path := filepath.Join(store.directory, fileName)
 	if store.hasLast && !store.recovered {
 		if err = backupSessionFile(path, store.lastHash); err != nil {
 			return err

@@ -8,7 +8,7 @@ import (
 )
 
 func foldableLanguage(language string) bool {
-	return language == "JSON" || language == "Markdown" || language == "YAML" || language == "XML" || language == "HTML" || codeSyntaxByName[language] != nil
+	return language == "JSON" || language == "Markdown" || language == "YAML" || language == "XML" || language == "HTML" || language == "Vue" || codeSyntaxByName[language] != nil
 }
 
 // Folding is lexical: strings/comments cannot open brace blocks. Python/YAML
@@ -107,7 +107,7 @@ func editorFolds(value, language string) []components.CodeEditorFoldRange {
 		if syntax := codeSyntaxByName[language]; syntax != nil {
 			lineComment = syntax.lineComment
 		}
-		markup := language == "HTML" || language == "XML"
+		markup := language == "HTML" || language == "XML" || language == "Vue"
 		for i := 0; i < len(value); i++ {
 			ch := value[i]
 			if ch == '\n' {

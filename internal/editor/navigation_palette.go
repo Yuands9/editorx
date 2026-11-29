@@ -22,6 +22,8 @@ type navigationItem struct {
 	tabID                       int
 	action                      editorShortcut
 	disabled                    bool
+	javaLocation                lspLocation
+	javaMethod                  bool
 }
 
 type paletteFiles struct {
@@ -29,15 +31,41 @@ type paletteFiles struct {
 	partial bool
 }
 
+type paletteProjectSource struct {
+	root    string
+	catalog *projectFileCatalog
+	version uint64
+}
+
 type navigationPalette struct {
-	open, commands, focus bool
-	query                 ui.Field
-	items, matches        []navigationItem
-	lastQuery             string
-	dirty                 bool
-	list                  ui.ListState
-	scan                  *ui.EffectState[paletteFiles, int]
-	partial               bool
+	open, commands, focus, all bool
+	query                      ui.Field
+	items, matches             []navigationItem
+	lastQuery                  string
+	dirty                      bool
+	list                       ui.ListState
+	scan                       *ui.EffectState[paletteFiles, int]
+	partial                    bool
+	baseItems                  int
+	projects                   []paletteProjectSource
+	java                       *javaSymbolSearch
+	symbols                    []navigationItem
+}
+
+func (m *editorApp) addNavigationCommands(state *navigationPalette) {
+	for _, action := range workflowActions {
+		label := m.menuText(action.label)
+		state.items = append(state.items, navigationItem{label: label, search: strings.ToLower(label + " " + action.label + " " + action.id), workflow: action.id, disabled: !m.workflowEnabled(action.id)})
+	}
+	for action := shortcutNewFile; action < editorShortcutCount; action++ {
+		if action == shortcutSearchNewline {
+			continue
+		}
+		spec := editorShortcutSpecs[action]
+		label := m.menuText(spec.label)
+		state.items = append(state.items, navigationItem{label: label, detail: m.keyBindings.chord(action).Label(),
+			search: strings.ToLower(label + " " + spec.label + " " + spec.id), action: action, disabled: !m.navigationCommandEnabled(action)})
+	}
 }
 
 func (m *editorApp) openNavigationPalette(commands bool) {
@@ -45,19 +73,7 @@ func (m *editorApp) openNavigationPalette(commands bool) {
 	m.palette = state
 	m.fileMenu = false
 	if commands {
-		for _, action := range workflowActions {
-			label := m.menuText(action.label)
-			state.items = append(state.items, navigationItem{label: label, search: strings.ToLower(label + " " + action.label + " " + action.id), workflow: action.id, disabled: !m.workflowEnabled(action.id)})
-		}
-		for action := shortcutNewFile; action < editorShortcutCount; action++ {
-			if action == shortcutSearchNewline {
-				continue
-			}
-			spec := editorShortcutSpecs[action]
-			label := m.menuText(spec.label)
-			state.items = append(state.items, navigationItem{label: label, detail: m.keyBindings.chord(action).Label(),
-				search: strings.ToLower(label + " " + spec.label + " " + spec.id), action: action, disabled: !m.navigationCommandEnabled(action)})
-		}
+		m.addNavigationCommands(state)
 		return
 	}
 	for _, tab := range m.tabs {
@@ -71,24 +87,67 @@ func (m *editorApp) openNavigationPalette(commands bool) {
 			}
 		}
 	}
-	var roots []string
-	if m.workspace != nil {
-		for _, root := range m.workspace.roots {
-			roots = append(roots, root.path)
+	state.baseItems = len(state.items)
+	m.updatePaletteProjectSources(state)
+}
+
+func (m *editorApp) updatePaletteProjectSources(state *navigationPalette) {
+	roots := m.projectDirectories()
+	projects := make([]paletteProjectSource, 0, len(roots))
+	for _, root := range roots {
+		project := paletteProjectSource{root: root, catalog: m.watchedProjectCatalog(root)}
+		if project.catalog != nil {
+			project.version = project.catalog.version.Load()
+		}
+		projects = append(projects, project)
+	}
+	if slices.Equal(projects, state.projects) {
+		return
+	}
+	state.projects = projects
+	if len(projects) == 0 {
+		clear(state.items[state.baseItems:])
+		state.items = state.items[:state.baseItems]
+		state.scan, state.partial, state.dirty = nil, false, true
+		return
+	}
+	state.scan = ui.NewEffect[paletteFiles, int](func(ctx context.Context) (paletteFiles, error) {
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		return collectPaletteProjectFiles(ctx, projects), nil
+	})
+}
+
+func collectPaletteProjectFiles(ctx context.Context, projects []paletteProjectSource) paletteFiles {
+	result := paletteFiles{}
+	for _, project := range projects {
+		var items paletteFiles
+		if project.catalog != nil {
+			snapshot, err := project.catalog.current(ctx)
+			if err == nil {
+				items = paletteFiles{paths: snapshot.paths, partial: snapshot.partial}
+			} else if ctx.Err() == nil {
+				items = scanPaletteFiles(ctx, []string{project.root})
+			}
+		} else {
+			items = scanPaletteFiles(ctx, []string{project.root})
+		}
+		remaining := paletteFileLimit - len(result.paths)
+		result.paths = append(result.paths, items.paths[:min(remaining, len(items.paths))]...)
+		result.partial = result.partial || items.partial || len(items.paths) > remaining || ctx.Err() != nil
+		if len(result.paths) == paletteFileLimit || ctx.Err() != nil {
+			result.partial = true
+			break
 		}
 	}
-	if len(roots) > 0 {
-		state.scan = ui.NewEffect[paletteFiles, int](func(ctx context.Context) (paletteFiles, error) {
-			ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			defer cancel()
-			return scanPaletteFiles(ctx, roots), nil
-		})
-	}
+	return result
 }
 
 func (m *editorApp) navigationCommandEnabled(action editorShortcut) bool {
 	tab := m.active
 	switch action {
+	case shortcutJavaSymbols:
+		return m.javaSymbolRoot() != ""
 	case shortcutNewWindow:
 		return m.newWindow != nil
 	case shortcutReopenTab:
@@ -120,7 +179,7 @@ func (m *editorApp) navigationCommandEnabled(action editorShortcut) bool {
 	case shortcutRevealProjectFile:
 		return tab.doc.path != "" && m.projectRoot(tab.doc.path) != ""
 	case shortcutOutline:
-		return tab.format() == "Markdown"
+		return tab.format() == "Markdown" || m.ide != nil && m.javaTab(tab)
 	}
 	return true
 }
@@ -211,10 +270,12 @@ func (state *navigationPalette) filter() {
 	state.matches = nil
 	// Five stable buckets avoid sorting the entire project for each keystroke.
 	buckets := [5][]navigationItem{}
-	for _, item := range state.items {
-		rank := paletteMatch(item, query)
-		if rank >= 0 && len(buckets[rank]) < paletteResultLimit {
-			buckets[rank] = append(buckets[rank], item)
+	for _, items := range [][]navigationItem{state.items, state.symbols} {
+		for _, item := range items {
+			rank := paletteMatch(item, query)
+			if rank >= 0 && len(buckets[rank]) < paletteResultLimit {
+				buckets[rank] = append(buckets[rank], item)
+			}
 		}
 	}
 	for _, bucket := range buckets {
@@ -235,7 +296,11 @@ func (m *editorApp) chooseNavigationItem(index int) {
 		return
 	}
 	m.palette = nil
-	if state.commands {
+	if item.javaLocation.URI != "" {
+		m.openJavaLocation(item.javaLocation)
+		return
+	}
+	if item.workflow != "" || item.action != shortcutNone {
 		if item.workflow != "" {
 			m.runWorkflow(item.workflow)
 			return
@@ -257,10 +322,18 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 	if state == nil {
 		return
 	}
+	if state.java != nil {
+		m.updateJavaSymbols(c.Part("java-symbols"), state)
+	}
+	if state.all || state.java == nil && !state.commands {
+		m.updatePaletteProjectSources(state)
+	}
 	if state.scan != nil {
 		ui.Effect(c.Part("project-scan"), state.scan, 0)
 		if result, _, done := state.scan.Take(); done {
-			// Deduplicate in linear time; scanning overlapping roots is allowed.
+			// Replace the prior project results and keep open tabs and recent files.
+			clear(state.items[state.baseItems:])
+			state.items = state.items[:state.baseItems]
 			seen := make(map[string]bool, len(state.items)+len(result.paths))
 			for _, item := range state.items {
 				seen[strings.ToLower(item.path)] = true
@@ -276,10 +349,16 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 			state.scan, state.partial, state.dirty = nil, result.partial, true
 		}
 	}
-	state.filter()
+	if state.java == nil || state.all {
+		state.filter()
+	}
 	title, placeholder := uiText("快速打开文件"), uiText("输入文件名或路径片段")
-	if state.commands {
+	if state.all {
+		title, placeholder = uiText("全局搜索"), uiText("搜索文件、Java 符号或命令")
+	} else if state.commands {
 		title, placeholder = uiText("命令面板"), uiText("搜索命令，例如：保存、替换、settings")
+	} else if state.java != nil {
+		title, placeholder = uiText("搜索 Java 类和方法"), uiText("输入类名、方法名或 类名#方法名")
 	}
 	dismissed := ui.ModalWith(c, &state.open, m.menuText(title), ui.ModalSpec{Width: min(640, c.Bounds().Width-32)}, func() {
 		input := ui.TextField(c.Part("query"), &state.query, m.menuText(title+"搜索"), m.menuText(placeholder)).FillWidth().Height(34).OnKey(func(event gfx.KeyEvent) gfx.EventResult {
@@ -320,8 +399,13 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 			}
 			box.Children(func() {
 				icon := fileIcon
-				if state.commands {
+				if item.workflow != "" || item.action != shortcutNone {
 					icon = blankMenuIcon
+				} else if item.javaLocation.URI != "" {
+					icon = javaFileIcon
+					if item.javaMethod {
+						icon = codeIcon
+					}
 				}
 				ui.Icon(row.C, icon).Size(16, 16).Color(m.theme.MutedForeground)
 				ui.Column(row.C).Grow(1).MinWidth(0).Children(func() {
@@ -348,6 +432,15 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 		}
 		if state.scan != nil {
 			hint += uiText(" · 正在扫描项目…")
+		}
+		if state.java != nil {
+			if state.java.job != nil || state.java.waiting {
+				hint = uiText("正在搜索 Java 符号…")
+			} else if state.java.problem != "" {
+				hint = state.java.problem
+			} else if strings.TrimSpace(state.query.Text()) == "" {
+				hint = uiText("输入名称开始搜索")
+			}
 		}
 		if state.partial {
 			hint += uiText(" · 部分项目未列出，可用打开文件选择")

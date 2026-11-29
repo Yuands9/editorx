@@ -23,7 +23,7 @@ func TestNativeGitLogWindow(t *testing.T) {
 	}
 	git("add", ".")
 	git("commit", "-m", "Git window fixture")
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.dataDirectory = t.TempDir()
 	done := make(chan struct{})
 	defer close(done)

@@ -627,13 +627,14 @@ type FocusLostHandler func() (Frame, error)
 type ShortcutHandler func(KeyEvent) (Frame, bool, error)
 
 // ShortcutCandidate reports whether a key may be offered to OnShortcut. Plain
-// printable keys are offered after input-method processing. Named keys remain
-// OnKey events, except Control/Meta+Enter, which precedes multiline editing.
+// printable keys are offered after input-method processing. Editing shortcuts
+// using Enter or Backspace may run before native text handling.
 func ShortcutCandidate(event KeyEvent) bool {
 	if event.Release {
 		return false
 	}
-	return event.Key == input.KeyEnter && event.Modifiers&(input.ModifierControl|input.ModifierMeta) != 0 ||
+	return event.Key == input.KeyEnter && (event.Modifiers == input.ModifierAlt || event.Modifiers&(input.ModifierControl|input.ModifierMeta) != 0) ||
+		event.Key == input.KeyBackspace && event.Modifiers == input.ModifierControl|input.ModifierShift ||
 		event.Key == input.KeyUnknown && utf8.RuneCountInString(event.Text) == 1
 }
 

@@ -45,10 +45,11 @@ func TestGitCommitSidebarGroupingAndTerminal(t *testing.T) {
 	}
 	write("new.txt", "new\n")
 	write("ignored.tmp", "ignored\n")
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.addTab(document{saved: "editor\n"}, "sample.txt")
 	m.openProjectGit(root)
 	m.tools.terminalOpen = true
+	m.showIDETool(ideTerminal)
 	s := openTestSession(t, m)
 	check := func(err error) {
 		t.Helper()
@@ -58,7 +59,7 @@ func TestGitCommitSidebarGroupingAndTerminal(t *testing.T) {
 	}
 	check(s.Resize(1280, 820))
 	check(s.WaitFor(func(app.Snapshot) bool { return m.tools.git.request == nil && len(m.tools.git.snapshot.changes) == 3 }, 10*time.Second))
-	for _, label := range []string{"textfield:代码编辑区", "button:关闭 Git 侧栏", "button:收起底部面板"} {
+	for _, label := range []string{"textfield:代码编辑区", "button:关闭 Git 侧栏", "button:收起底部工具窗口"} {
 		_, err := s.Locate(label)
 		check(err)
 	}
@@ -67,7 +68,7 @@ func TestGitCommitSidebarGroupingAndTerminal(t *testing.T) {
 			t.Fatalf("missing change group %q", label)
 		}
 	}
-	check(s.ClickLabel("button:收起底部面板"))
+	check(s.ClickLabel("button:收起底部工具窗口"))
 	if !m.tools.gitOpen || m.tools.terminalOpen {
 		t.Fatal("closing the terminal changed the Git sidebar")
 	}
@@ -163,7 +164,7 @@ func TestGitSidebarKeepsPartialStageExplicit(t *testing.T) {
 	write("staged\n")
 	git("add", "partial.txt")
 	write("staged\nunstaged\n")
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.openProjectGit(root)
 	s := openTestSession(t, m)
 	check := func(err error) {
@@ -234,7 +235,7 @@ func TestProjectGitShelveAndAmend(t *testing.T) {
 	if messages := run(gitListMessages, "").items; len(messages) != 1 || strings.TrimSpace(messages[0]) != "amended" {
 		t.Fatalf("amended commit history = %q", messages)
 	}
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.openProjectGit(root)
 	s := openTestSession(t, m)
 	if err := s.WaitFor(func(app.Snapshot) bool { return m.tools.git.request == nil && m.tools.git.snapshot.root != "" }, 10*time.Second); err != nil {

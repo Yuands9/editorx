@@ -1,0 +1,135 @@
+package editor
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/vivaui/viva/ui"
+)
+
+const javaIndexIdleTimeout = time.Minute
+
+type ideJavaWarmResult struct {
+	index    *javaSourceIndex
+	cacheErr error
+}
+
+type javaIndexProgress struct {
+	total, done atomic.Int32
+}
+
+func (m *editorApp) updateJavaIndexWarm(c ui.C) {
+	s := &m.ide.java
+	root := m.javaSymbolRoot()
+	if s.warmRoot != root {
+		s.warmRoot, s.warm, s.warmProgress, s.afterWarm = "", nil, nil, nil
+		s.indexIdleAt = time.Time{}
+	}
+	var activeRoot string
+	if m.javaTab(m.active) {
+		activeRoot = m.javaProject(m.active)
+	}
+	if s.index != nil && !strings.EqualFold(s.index.root, root) && !strings.EqualFold(s.index.root, activeRoot) {
+		s.index = nil
+	}
+	if root == "" || m.dataDirectory == "" {
+		return
+	}
+	detected := m.ide.projectType
+	hasJava := detected.root == root && detected.found&ideProjectJava != 0 || strings.EqualFold(activeRoot, root)
+	reopen := s.index == nil && !s.indexIdleAt.IsZero() && strings.EqualFold(activeRoot, root)
+	if (s.warmRoot == "" || reopen) && s.request == nil && hasJava {
+		s.warmRoot = root
+		s.indexIdleAt = time.Time{}
+		if s.index == nil || !strings.EqualFold(s.index.root, root) {
+			directory, invalidator := ideIndexCacheDirectory(m.dataDirectory), &m.invalidator
+			catalog := m.watchedProjectCatalog(root)
+			progress := &javaIndexProgress{}
+			s.warmProgress = progress
+			s.warm = ui.NewEffect[ideJavaWarmResult, int](func(ctx context.Context) (ideJavaWarmResult, error) {
+				var last time.Time
+				index, cacheErr, err := refreshIDEJavaProjectIndex(ctx, directory, root, nil, nil, func(done, total int) {
+					progress.total.Store(int32(total))
+					progress.done.Store(int32(done))
+					if done == 0 || done == total || time.Since(last) > 80*time.Millisecond {
+						last = time.Now()
+						invalidator.Invalidate()
+					}
+				}, catalog)
+				return ideJavaWarmResult{index, cacheErr}, err
+			})
+		}
+	}
+	if s.warm == nil {
+		return
+	}
+	ui.Effect(c, s.warm, 0)
+	result, err, ready := s.warm.Take()
+	if !ready {
+		return
+	}
+	s.warm, s.warmProgress = nil, nil
+	if err != nil {
+		s.status = err.Error()
+	} else if s.request == nil {
+		s.root, s.index = root, result.index
+		s.status = fmt.Sprintf(uiText("原生索引 · %d 个 Java 文件"), len(s.index.files))
+		if m.appSettings.section == settingsStorage && m.appSettings.history.overview.request == nil {
+			m.appSettings.history.overview.ready = false
+		}
+		if result.cacheErr != nil {
+			s.status += " · " + uiText("无法保存项目索引") + " · " + result.cacheErr.Error()
+		}
+	}
+	if action := s.afterWarm; action != nil {
+		s.afterWarm = nil
+		action()
+	}
+}
+
+func (m *editorApp) releaseIdleJavaIndex(c ui.C) {
+	s := &m.ide.java
+	if s.index == nil || s.warm != nil || s.request != nil {
+		return
+	}
+	for _, tab := range m.tabs {
+		if m.javaTab(tab) && gitPathWithin(s.index.root, tab.doc.path) {
+			s.indexIdleAt = time.Time{}
+			return
+		}
+	}
+	if s.indexIdleAt.IsZero() {
+		s.indexIdleAt = time.Now().Add(javaIndexIdleTimeout)
+	}
+	if left := time.Until(s.indexIdleAt); left <= 0 {
+		s.index = nil
+	} else if canvas := c.Canvas(); canvas != nil {
+		canvas.RequestFrameIn(left)
+	}
+}
+
+func (m *editorApp) javaIndexProgressBar(c ui.C) {
+	s := &m.ide.java
+	if s.warmProgress == nil {
+		return
+	}
+	total, done := s.warmProgress.total.Load(), s.warmProgress.done.Load()
+	label := fmt.Sprintf(uiText("正在检查 %s 的 Java 索引…"), filepath.Base(s.warmRoot))
+	var fraction float32
+	if total > 0 {
+		label = fmt.Sprintf(uiText("正在索引 %s · %d/%d 个 Java 文件"), filepath.Base(s.warmRoot), done, total)
+		fraction = float32(done) / float32(total)
+	}
+	ui.Row(c).FillWidth().Height(25).PadX(12).Gap(10).Items(ui.Center).Background(m.theme.Card).Children(func() {
+		ui.Slot(c.Part("space")).Grow(1)
+		ui.Text(c.Part("label"), label).FontSize(11).Muted().MinWidth(0).Ellipsis()
+		bar := ui.Progress(c.Part("bar"), fraction).Width(116).Height(5)
+		if total == 0 {
+			bar.Indeterminate()
+		}
+	})
+}

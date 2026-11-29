@@ -126,6 +126,8 @@ func rectangleScissor(batch compositingBatch, scale float32, width, height int) 
 type renderer struct {
 	compositionState
 	window, device, context, swap, target                        uintptr
+	devicePool                                                   *renderDevicePool
+	sharedDevice                                                 *renderDevice
 	rectangleVertex, rectangleFragment, textVertex, textFragment uintptr
 	buffer, view, constants, blend, textBlend, raster, sampler   uintptr
 	direct                                                       *directRasterizer
@@ -236,26 +238,20 @@ func (renderer *renderer) createDeviceAndResources(software bool) error {
 	if renderer.initializeComposition(software) {
 		return nil
 	}
-	levels := [...]uint32{0xb000}
-	drivers := []uintptr{1, 5} // D3D_DRIVER_TYPE_HARDWARE, then _WARP
+	drivers := []uintptr{d3dHardwareDriver, d3dSoftwareDriver}
 	if software {
 		drivers = drivers[1:]
 	}
-	var status uintptr
 	var failure error
 	for _, driver := range drivers {
-		status, _, _ = createD3DDevice.Call(0, driver, 0, 0x20, uintptr(unsafe.Pointer(&levels[0])), 1, 7, uintptr(unsafe.Pointer(&renderer.device)), 0, uintptr(unsafe.Pointer(&renderer.context)))
-		if err := hresult(status); err != nil {
+		if err := renderer.acquireGraphicsDevice(driver); err != nil {
 			failure = err
-			release(&renderer.context)
-			release(&renderer.device)
 			continue
 		}
 		if err := renderer.createWindowSwapChain(); err != nil {
 			failure = err
-			release(&renderer.context)
-			release(&renderer.device)
 			release(&renderer.swap)
+			renderer.releaseGraphicsDevice()
 			continue
 		}
 		return renderer.createResources()
@@ -745,7 +741,8 @@ func (renderer *renderer) releaseDevice() {
 	renderer.labelPictures = labelPictureCache{}
 	renderer.capacity, renderer.width, renderer.height = 0, 0, 0
 	renderer.releaseComposition()
-	for _, object := range [...]*uintptr{&renderer.target, &renderer.swap, &renderer.view, &renderer.buffer, &renderer.constants, &renderer.blend, &renderer.textBlend, &renderer.raster, &renderer.sampler, &renderer.rectangleVertex, &renderer.rectangleFragment, &renderer.textVertex, &renderer.textFragment, &renderer.context, &renderer.device} {
+	for _, object := range [...]*uintptr{&renderer.target, &renderer.swap, &renderer.view, &renderer.buffer, &renderer.constants, &renderer.blend, &renderer.textBlend, &renderer.raster, &renderer.sampler, &renderer.rectangleVertex, &renderer.rectangleFragment, &renderer.textVertex, &renderer.textFragment} {
 		release(object)
 	}
+	renderer.releaseGraphicsDevice()
 }

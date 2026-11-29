@@ -455,6 +455,11 @@ func TestConfigHighlightThroughEditor(t *testing.T) {
 				m.active.htmlMode = "编辑"
 			}
 			s := openTestSession(t, m)
+			if sample.format == "CSV" || sample.format == "TSV" {
+				if err := s.ClickLabel("button:文本视图"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := s.Resize(1100, 640); err != nil {
 				t.Fatal(err)
 			}

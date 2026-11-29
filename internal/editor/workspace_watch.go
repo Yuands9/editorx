@@ -2,6 +2,7 @@ package editor
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 type projectWatchState struct {
 	watch        *app.DirectoryWatch
+	catalog      *projectFileCatalog
 	dirty, ready bool
 	attempted    bool
 	delay        *ui.EffectState[bool, int]
@@ -49,17 +51,17 @@ func (m *editorApp) updateProjectWatches(c ui.C) {
 		}
 		if state.watch == nil && (!state.attempted || m.checkFiles) {
 			state.attempted = true
-			state.watch, _ = app.WatchTree(root.path, func(name string) bool {
-				switch strings.ToLower(name) {
-				case ".git", ".hg", ".svn", ".dev", "node_modules":
-					return true
-				}
-				return false
-			}, m.invalidator.Invalidate)
+			state.watch, _ = app.WatchTree(root.path, projectCatalogExcluded, m.invalidator.Invalidate)
+			if state.watch != nil && state.catalog == nil {
+				state.catalog = newProjectFileCatalog(root.path)
+			}
 			// Failed watches retry on activation rather than every repaint.
 		}
 		if state.watch != nil {
 			changes := state.watch.Changes(nil)
+			if state.catalog != nil {
+				state.catalog.note(changes)
+			}
 			state.dirty = state.dirty || changes.Resync || len(changes.Names) > 0 || m.checkFiles
 			if changes.Resync {
 				state.watch.Close()
@@ -88,7 +90,7 @@ func (m *editorApp) updateProjectWatches(c ui.C) {
 				state.delay, state.ready = nil, ready
 			}
 		}
-		loading := false
+		loading := m.workspace.expansion != nil
 		for _, job := range m.workspace.loads {
 			if _, inside := aiRelativeTo(root.path, job.node.path); inside {
 				loading = true
@@ -97,7 +99,26 @@ func (m *editorApp) updateProjectWatches(c ui.C) {
 		}
 		if state.ready && !loading {
 			state.dirty, state.ready = false, false
-			m.workspace.queueDirectory(root, expandedProjectFolders(root), "", false)
+			m.workspace.queueDirectory(root, expandedProjectFolders(root), "")
+		}
+	}
+}
+
+func (m *editorApp) watchedProjectCatalog(root string) *projectFileCatalog {
+	if state := m.projectWatches[root]; state != nil && state.watch != nil {
+		return state.catalog
+	}
+	return nil
+}
+
+func (m *editorApp) noteSavedProjectFile(path string) {
+	for root, state := range m.projectWatches {
+		if state.catalog == nil || !gitPathWithin(root, path) || strings.EqualFold(root, path) {
+			continue
+		}
+		relative, err := filepath.Rel(root, path)
+		if err == nil {
+			state.catalog.note(app.DirectoryChanges{Names: []string{relative}})
 		}
 	}
 }

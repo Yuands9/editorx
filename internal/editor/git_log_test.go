@@ -91,7 +91,7 @@ func TestGitLogFiltersPaginationAndUI(t *testing.T) {
 	if err != nil || len(future.commits) != 0 {
 		t.Fatalf("date query returned %d commits: %v", len(future.commits), err)
 	}
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.openProjectGit(root)
 	session := openTestSession(t, m)
 	check := func(err error) {

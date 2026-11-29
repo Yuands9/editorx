@@ -146,6 +146,34 @@ type localHistoryDraft struct {
 	source    string
 	version   localHistoryVersion
 	epoch     uint64
+	automatic bool
+}
+
+func (s *localHistoryStore) automaticSnapshotDue(path string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.policy.Disabled {
+		return false
+	}
+	root, err := s.openRoot()
+	if err != nil {
+		return true
+	}
+	defer root.Close()
+	return automaticHistoryDue(root, localHistoryFileID(path), now)
+}
+
+func automaticHistoryDue(root *os.Root, id string, now time.Time) bool {
+	entries, err := fs.ReadDir(root.FS(), id)
+	if err != nil {
+		return true
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		if version, valid := parseHistoryVersion(id, entries[i].Name()); valid && entries[i].Type().IsRegular() {
+			return now.Sub(version.at) >= automaticHistoryInterval
+		}
+	}
+	return true
 }
 
 // stage returns the source's file info even when its size rules out a snapshot,
@@ -179,26 +207,31 @@ func (s *localHistoryStore) stage(ctx context.Context, source string, now time.T
 	if !sameTextFile(info, opened) {
 		return nil, nil, errDocumentChanged
 	}
+	draft, err := s.stageHistorySnapshot(ctx, source, now, input, info.Size(), epoch)
+	return draft, info, err
+}
+
+func (s *localHistoryStore) stageHistorySnapshot(ctx context.Context, source string, now time.Time, input io.Reader, size int64, epoch uint64) (*localHistoryDraft, error) {
 	if err := os.MkdirAll(s.directory, 0700); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	root, err := s.openRoot()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer root.Close()
 	temporary, err := os.CreateTemp(root.Name(), ".version-*.tmp")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	draft := &localHistoryDraft{temporary: temporary.Name(), source: source, epoch: epoch}
 	draft.version.fileID, draft.version.at = localHistoryFileID(source), now.UTC()
 	digest := sha256.New()
 	writer, err := gzip.NewWriterLevel(temporary, gzip.BestSpeed)
 	if err == nil {
-		reader := io.LimitReader(largeEditContextReader{ctx: ctx, Reader: input}, info.Size()+1)
+		reader := io.LimitReader(largeEditContextReader{ctx: ctx, Reader: input}, size+1)
 		copied, copyErr := io.Copy(io.MultiWriter(writer, digest), reader)
-		if copyErr == nil && copied != info.Size() {
+		if copyErr == nil && copied != size {
 			copyErr = errDocumentChanged
 		}
 		err = errors.Join(copyErr, writer.Close())
@@ -209,11 +242,11 @@ func (s *localHistoryStore) stage(ctx context.Context, source string, now time.T
 	err = errors.Join(err, temporary.Close())
 	if err != nil {
 		os.Remove(draft.temporary)
-		return nil, nil, err
+		return nil, err
 	}
 	copy(draft.version.digest[:], digest.Sum(nil))
 	draft.version.name = draft.version.at.Format(localHistoryTime) + "-" + hex.EncodeToString(draft.version.digest[:]) + ".gz"
-	return draft, info, nil
+	return draft, nil
 }
 
 func (s *localHistoryStore) commit(draft *localHistoryDraft) error {
@@ -228,6 +261,9 @@ func (s *localHistoryStore) commit(draft *localHistoryDraft) error {
 	}
 	defer root.Close()
 	id := draft.version.fileID
+	if draft.automatic && !automaticHistoryDue(root, id, draft.version.at) {
+		return nil
+	}
 	if err := root.Mkdir(id, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}

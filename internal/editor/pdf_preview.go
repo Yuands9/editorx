@@ -64,7 +64,7 @@ func (m *editorApp) openPDFPreview(t *editorTab) {
 		return
 	}
 	preview.server = server
-	options := url.Values{"title": {t.title()}, "lang": {string(currentUILanguage())}}
+	options := url.Values{"title": {t.title()}, "lang": {string(m.displayLanguage())}}
 	if t.doc.path == "" {
 		options.Set("temporary", "1")
 	}
@@ -91,7 +91,7 @@ func (m *editorApp) openPDFPreview(t *editorTab) {
 			case "ready":
 				preview.ready = true
 				preview.view.Eval(previewThemeJS(m.light))
-				preview.view.Eval(previewLanguageJS(currentUILanguage()))
+				preview.view.Eval(previewLanguageJS(m.displayLanguage()))
 				m.status = uiText("PDF 预览已就绪")
 			case "error":
 				preview.issue = message.Text

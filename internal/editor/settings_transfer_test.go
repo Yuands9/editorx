@@ -32,7 +32,7 @@ func TestSettingsJSONExportImport(t *testing.T) {
 	check(s.ClickLabel("导出配置"))
 	data, err := os.ReadFile(path)
 	check(err)
-	exported, err := decodeSettingsExport(data)
+	exported, _, err := decodeSettingsExport(data)
 	check(err)
 	if exported.Theme != themeSystem || !exported.ExitOnClose {
 		t.Fatalf("did not export current settings: %+v", exported)
@@ -40,7 +40,7 @@ func TestSettingsJSONExportImport(t *testing.T) {
 	exported.Theme = themeDark
 	exported.CNBRepository = "https://cnb.cool/group/repo"
 	exported.ExitOnClose = false
-	data, err = encodeSettingsExport(exported)
+	data, err = encodeSettingsExport(exported, settingsBothModes)
 	check(err)
 	check(os.WriteFile(path, data, 0600))
 
@@ -81,7 +81,7 @@ func TestSettingsJSONExportImport(t *testing.T) {
 	check(s.ClickLabel("确认恢复"))
 	saved, err = readApplicationPreferences(dir)
 	check(err)
-	if saved.Theme != themeSystem || !saved.ExitOnClose || saved.CNBRepository != "" || saved.updateSource() != updateSourceGitHub ||
+	if saved.Theme != themeSystem || saved.ExitOnClose || saved.CNBRepository != exported.CNBRepository || saved.updateSource() != updateSourceCNB ||
 		m.appSettings.draft.Theme != themeSystem || !s.HasText("已恢复默认配置。") {
 		t.Fatalf("default settings were not applied and saved: %+v", saved)
 	}

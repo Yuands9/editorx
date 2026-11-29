@@ -26,12 +26,14 @@ import (
 var errLegacyOfficeFormat = errors.New("请先用 Office 将旧格式另存为 .xlsx 或 .docx 后打开")
 
 type officeSession struct {
-	Kind     string
-	Original []byte
-	Snapshot []byte `json:",omitempty"`
-	Dirty    bool
+	Kind        string
+	Original    []byte
+	Snapshot    []byte `json:",omitempty"`
+	Dirty       bool
+	NativeTable bool `json:",omitempty"`
 }
 type officeDocument struct {
+	grid             *workbookGrid
 	state            officeSession
 	workbook         func() (*officeWorkbook, error)
 	view             *app.WebView
@@ -66,15 +68,15 @@ func readOffice(path string) (document, *officeDocument, error) {
 	if err != nil {
 		return document{}, nil, err
 	}
-	doc, office, err := decodeOffice(filepath.Base(path), data)
+	doc, office, err := decodeOffice(filepath.Base(path), officeKind(path), data)
 	if err == nil {
 		doc.path = path
 	}
 	return doc, office, err
 }
 
-func decodeOffice(name string, data []byte) (document, *officeDocument, error) {
-	office, err := restoreOffice(officeSession{Kind: officeKind(name), Original: data}, name)
+func decodeOffice(name, kind string, data []byte) (document, *officeDocument, error) {
+	office, err := restoreOffice(officeSession{Kind: kind, Original: data}, name)
 	if err != nil {
 		return document{}, nil, err
 	}
@@ -94,12 +96,18 @@ func restoreOffice(state officeSession, name string) (*officeDocument, error) {
 		office.workbook = sync.OnceValues(func() (*officeWorkbook, error) {
 			return readWorkbook(state.Original, name)
 		})
+		if state.NativeTable {
+			office.startWorkbookGrid()
+		}
 	} else if err := validateDocx(state.Original); err != nil {
 		return nil, err
 	}
 	return office, nil
 }
 func (office *officeDocument) output() ([]byte, error) {
+	if err := office.syncWorkbookGrid(); err != nil {
+		return nil, err
+	}
 	if len(office.state.Snapshot) == 0 {
 		return office.state.Original, nil
 	}
@@ -239,7 +247,7 @@ func (office *officeDocument) setLightMode(light bool) {
 
 func (m *editorApp) openOffice(t *editorTab) {
 	office := t.office
-	if !m.webReady || office == nil || office.view != nil {
+	if !m.webReady || office == nil || office.view != nil || office.grid != nil {
 		return
 	}
 	if !hasWordEditor && office.state.Kind == "docx" {
@@ -252,7 +260,7 @@ func (m *editorApp) openOffice(t *editorTab) {
 		}
 	}
 	office.post, office.invalidate = m.post, m.invalidator.Invalidate
-	options := url.Values{"lang": {string(currentUILanguage())}}
+	options := url.Values{"lang": {string(m.displayLanguage())}}
 	if m.light {
 		options.Set("theme", "light")
 	}
@@ -274,7 +282,7 @@ func (m *editorApp) openOffice(t *editorTab) {
 			case "ready":
 				office.ready = true
 				office.setLightMode(m.light)
-				office.view.Eval(previewLanguageJS(currentUILanguage()))
+				office.view.Eval(previewLanguageJS(m.displayLanguage()))
 				office.errorText = ""
 				m.status = uiText("Office 编辑器已就绪")
 			case "dirty":
@@ -398,8 +406,12 @@ func (m *editorApp) saveOfficeTabWithVersion(t *editorTab, saveAs bool, overwrit
 			return
 		}
 		path := t.doc.path
-		if saveAs || path == "" {
-			path, err = app.SaveFile(app.SaveFileOptions{Title: uiText("保存 ") + t.title(), SuggestedName: t.title(), Filters: []app.FileFilter{{Name: strings.ToUpper(office.state.Kind) + uiText(" 文档"), Pattern: "*." + office.state.Kind}}})
+		if saveAs || officeKind(path) != office.state.Kind {
+			suggested := t.title()
+			if officeKind(suggested) != office.state.Kind {
+				suggested = strings.TrimSuffix(suggested, filepath.Ext(suggested)) + "." + office.state.Kind
+			}
+			path, err = app.SaveFile(app.SaveFileOptions{Title: uiText("保存 ") + t.title(), SuggestedName: suggested, Filters: []app.FileFilter{{Name: strings.ToUpper(office.state.Kind) + uiText(" 文档"), Pattern: "*." + office.state.Kind}}})
 			if errors.Is(err, app.ErrCanceled) {
 				return
 			}
@@ -458,6 +470,9 @@ func saveOfficeFile(doc *document, office *officeDocument, path string, history 
 	}
 	doc.path, doc.diskHash = path, digest
 	office.state.Dirty = false
+	if office.grid != nil {
+		office.grid.saved = office.grid.revision
+	}
 	return nil
 }
 func (office *officeDocument) close() {
@@ -486,6 +501,34 @@ func (office *officeDocument) close() {
 }
 func (m *editorApp) officeView(c ui.C, t *editorTab, blocked bool) {
 	office := t.office
+	if office.state.Kind == "xlsx" {
+		if t.doc.path != "" && officeKind(t.doc.path) != "xlsx" {
+			ui.Wrap(c.Part("workbook-extension"), uiText("内容为 XLSX 工作簿，保存时请选择 .xlsx 文件名。")).
+				FillWidth().PadX(10).PadY(5).FontSize(12).Muted()
+		}
+		if office.grid == nil && (m.application == nil || office.errorText != "") && office.view == nil && !blocked {
+			office.startWorkbookGrid()
+		}
+		if office.grid != nil {
+			m.workbookGridView(c, t, blocked)
+			return
+		}
+		ui.Row(c.Part("view-mode")).FillWidth().PadX(10).Height(37).Items(ui.Center).Children(func() {
+			if ui.Button(c.Part("native"), uiText("原生表格")).Icon(tableViewIcon).Secondary().Height(29).Disabled(blocked || office.pending != nil).Clicked() {
+				c.After(func() {
+					office.flush(func(err error) {
+						if err != nil {
+							m.fail(err)
+							return
+						}
+						office.close()
+						office.startWorkbookGrid()
+						m.invalidator.Invalidate()
+					})
+				})
+			}
+		})
+	}
 	if !hasWordEditor && office.state.Kind == "docx" {
 		ui.Text(c, uiText("Word 文档请用系统关联的办公软件打开。")).FillWidth().Pad(24).Muted()
 		if ui.Button(c, uiText("在系统中打开")).MarginX(24).Disabled(blocked || t.doc.path == "").Clicked() {
@@ -534,7 +577,11 @@ func (m *editorApp) flushOfficeTabs(index int, done func(error)) {
 	done(nil)
 }
 func (office *officeDocument) snapshotSession() *officeSession {
+	if err := office.syncWorkbookGrid(); err != nil {
+		office.errorText = err.Error()
+	}
 	state := office.state
+	state.NativeTable = office.grid != nil
 	// A session owns slice headers, not a mutable backing buffer. Updates replace the
 	// entire validated export, so background serialization can safely share these bytes.
 	if state.Kind == "docx" && len(state.Snapshot) > 0 {

@@ -10,7 +10,9 @@
     "pdfjs-dist": "5.7.284",
     "superdoc": "2.33.0",
     "@univerjs/presets": "1.5.2",
-    "@univerjs/preset-sheets-core": "1.5.2"
+    "@univerjs/preset-sheets-core": "1.5.2",
+    "@univerjs/sheets": "1.5.2",
+    "@univerjs/sheets-ui": "1.5.2"
   },
   "devDependencies": {
     "esbuild": "0.27.7"

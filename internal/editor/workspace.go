@@ -32,16 +32,53 @@ type fileRow struct {
 	start, node *fileNode
 	label       string
 	depth       int
+	kind        projectFolderKind
+}
+
+type projectFolderKind uint8
+
+const (
+	ordinaryProjectFolder projectFolderKind = iota
+	sourceProjectFolder
+	resourceProjectFolder
+	testProjectFolder
+	buildProjectFolder
+)
+
+func (node *fileNode) folderKind() projectFolderKind {
+	switch strings.ToLower(node.name) {
+	case "resource", "resources", "assets", "static", "public", "res":
+		return resourceProjectFolder
+	case "tests", "test", "testfixtures":
+		return testProjectFolder
+	case "target", "build", "dist", "out":
+		return buildProjectFolder
+	case "main", "src", "source", "sources":
+		return sourceProjectFolder
+	case "java", "kotlin", "groovy", "scala":
+		switch strings.ToLower(filepath.Base(filepath.Dir(node.path))) {
+		case "main", "src":
+			return sourceProjectFolder
+		case "test", "tests", "testfixtures":
+			return testProjectFolder
+		}
+		return ordinaryProjectFolder
+	default:
+		return ordinaryProjectFolder
+	}
 }
 
 type folderTree struct {
-	roots      []*fileNode
-	nextID     int
-	rows       []fileRow
-	state      ui.TreeState
-	activePath string
-	blocked    bool
-	loads      []*projectDirectoryJob
+	roots        []*fileNode
+	nextID       int
+	rows         []fileRow
+	state        ui.TreeState
+	activePath   string
+	selectedPath string
+	showHidden   bool
+	blocked      bool
+	loads        []*projectDirectoryJob
+	expansion    *projectFolderExpansion
 }
 
 func newFolderTree() *folderTree {
@@ -51,8 +88,12 @@ func newFolderTree() *folderTree {
 	tree.state.Key = func(i int) int { return tree.rows[i].start.id }
 	tree.state.Node = func(i int) ui.TreeNode {
 		row := tree.rows[i]
+		selected := tree.selectedPath
+		if selected == "" {
+			selected = tree.activePath
+		}
 		node := ui.TreeNode{Depth: row.depth, Branch: row.node.directory, Expanded: row.node.expanded,
-			Selected: strings.EqualFold(row.node.path, tree.activePath), Disabled: tree.blocked}
+			Selected: strings.EqualFold(row.node.path, selected), Disabled: tree.blocked}
 		if row.depth == 0 {
 			node.Height = 34
 		}
@@ -90,7 +131,7 @@ func (tree *folderTree) readChildren(node *fileNode) error {
 		return err
 	}
 	for _, entry := range entries {
-		if isProjectTrashDirectory(entry) {
+		if !tree.visibleProjectEntry(entry) {
 			continue
 		}
 		node.children = append(node.children, tree.newFileNode(node, entry))
@@ -106,14 +147,19 @@ func (tree *folderTree) readChildren(node *fileNode) error {
 	return nil
 }
 
+func (tree *folderTree) visibleProjectEntry(entry os.DirEntry) bool {
+	return tree.showHidden || !strings.HasPrefix(entry.Name(), ".") && !projectEntryHidden(entry)
+}
+
 func (tree *folderTree) newFileNode(parent *fileNode, entry os.DirEntry) *fileNode {
 	tree.nextID++
 	return &fileNode{id: tree.nextID, name: entry.Name(), path: filepath.Join(parent.path, entry.Name()),
-		directory: entry.IsDir(), compactable: entry.Type() == os.ModeDir}
+		directory:   entry.IsDir(),
+		compactable: entry.Type() == os.ModeDir}
 }
 
 func (tree *folderTree) discoverCompactChild(node *fileNode) *fileNode {
-	if !node.compactable {
+	if !node.compactable || node.folderKind() != ordinaryProjectFolder {
 		return nil
 	}
 	if !node.loaded && !node.compactChecked {
@@ -122,23 +168,25 @@ func (tree *folderTree) discoverCompactChild(node *fileNode) *fileNode {
 		if directory, err := os.Open(node.path); err == nil {
 			entries, err := directory.ReadDir(2)
 			directory.Close()
-			if (err == nil || errors.Is(err, io.EOF)) && len(entries) == 1 && entries[0].Type() == os.ModeDir {
+			if (err == nil || errors.Is(err, io.EOF)) && len(entries) == 1 && entries[0].Type() == os.ModeDir && tree.visibleProjectEntry(entries[0]) {
 				node.children = []*fileNode{tree.newFileNode(node, entries[0])}
 				node.loaded = true
 			}
 		}
 	}
-	if len(node.children) == 1 && node.children[0].compactable {
-		return node.children[0]
-	}
-	return nil
+	return tree.compactChild(node)
 }
 
 func (tree *folderTree) compactChild(node *fileNode) *fileNode {
-	if node.compactable && len(node.children) == 1 && node.children[0].compactable {
-		return node.children[0]
+	if !node.compactable || len(node.children) != 1 || !node.children[0].compactable {
+		return nil
 	}
-	return nil
+	child := node.children[0]
+	// Keep conventional project directories visible at both ends of a compact path.
+	if node.folderKind() != ordinaryProjectFolder || child.folderKind() != ordinaryProjectFolder {
+		return nil
+	}
+	return child
 }
 
 func (tree *folderTree) toggle(node *fileNode) error {
@@ -178,13 +226,16 @@ func (tree *folderTree) flatten() {
 	var visit func(*fileNode, int)
 	visit = func(node *fileNode, depth int) {
 		start, label := node, node.name
-		if depth > 0 {
+		kind := ordinaryProjectFolder
+		if depth > 0 && node.directory {
+			kind = node.folderKind()
 			for child := tree.compactChild(node); child != nil; child = tree.compactChild(node) {
 				label += "." + child.name
+				kind = max(kind, child.folderKind())
 				node = child
 			}
 		}
-		tree.rows = append(tree.rows, fileRow{start: start, node: node, label: label, depth: depth})
+		tree.rows = append(tree.rows, fileRow{start: start, node: node, label: label, depth: depth, kind: kind})
 		if node.expanded {
 			for _, child := range node.children {
 				visit(child, depth+1)
@@ -263,6 +314,7 @@ func (m *editorApp) addProjects(paths ...string) {
 	tree := m.workspace
 	if tree == nil {
 		tree = newFolderTree()
+		tree.showHidden = m.sidebarPrefs.ShowHiddenProjectFiles
 	}
 	var failures []error
 	var firstAdded, firstExisting *fileNode
@@ -276,10 +328,11 @@ func (m *editorApp) addProjects(paths ...string) {
 		}
 		root := tree.project(path)
 		if root == nil {
+			m.stopProjectExpansion()
 			root = tree.newProject(path)
 			root.expanded = true
 			tree.roots = append(tree.roots, root)
-			tree.queueDirectory(root, []string{root.path}, "", false).newProject = true
+			tree.queueDirectory(root, []string{root.path}, "").newProject = true
 			added++
 			lastName = root.name
 			if firstAdded == nil {
@@ -298,6 +351,7 @@ func (m *editorApp) addProjects(paths ...string) {
 	}
 	if reveal != nil {
 		m.workspace, m.showFiles = tree, true
+		m.chooseToolbarProject(reveal.path)
 		if added > 0 {
 			tree.flatten()
 		}
@@ -319,11 +373,12 @@ func (m *editorApp) addProjects(paths ...string) {
 	}
 }
 
-func (m *editorApp) refreshProject(root *fileNode, reveal string) {
+func (m *editorApp) refreshProject(root *fileNode, reveal string) *projectDirectoryJob {
 	tree := m.workspace
 	if tree == nil || !slices.Contains(tree.roots, root) {
-		return
+		return nil
 	}
+	m.stopProjectExpansion()
 	folders := expandedProjectFolders(root)
 	if _, inside := aiRelativeTo(root.path, reveal); reveal != "" && inside {
 		for directory := filepath.Dir(reveal); ; directory = filepath.Dir(directory) {
@@ -334,9 +389,9 @@ func (m *editorApp) refreshProject(root *fileNode, reveal string) {
 		}
 	}
 	m.tools.repositories.refresh = true
-	tree.queueDirectory(root, folders, reveal, false).notice = uiText("已刷新项目 ") + root.name
+	job := tree.queueDirectory(root, folders, reveal)
 	m.invalidator.Invalidate()
-	m.status = uiText("正在刷新项目 ") + root.name
+	return job
 }
 
 func (m *editorApp) removeProject(root *fileNode) {
@@ -352,6 +407,14 @@ func (m *editorApp) removeProject(root *fileNode) {
 		git.watch.close()
 		*git = gitPanelState{}
 	}
+	if m.ide != nil {
+		state := &m.ide.java
+		if strings.EqualFold(state.root, root.path) || strings.EqualFold(state.warmRoot, root.path) {
+			state.stop()
+			state.status, state.panel = "", ""
+		}
+	}
+	m.stopProjectExpansion()
 	tree.roots = slices.Delete(tree.roots, index, index+1)
 	tree.flatten()
 	if len(tree.roots) == 0 {
@@ -366,26 +429,38 @@ var projectActionsIcon = gfx.Icon{ViewBox: 24, Stroke: 2.4, Cap: gfx.CapRound, C
 
 func (m *editorApp) filePanel(c ui.C, blocked bool) {
 	tree := m.workspace
-	ui.Row(c).FillWidth().Height(30).PadX(18).Items(ui.Center).Children(func() {
-		ui.Text(c, m.menuText("项目")).FontSize(12).Bold().Muted()
-		ui.Slot(c).Grow(1)
+	if tree == nil {
+		ui.Column(c.Part("empty")).FillWidth().Pad(16).Gap(10).Children(func() {
+			label := m.menuText("添加项目")
+			if ui.Button(c.Part("add"), label).Icon(folderOpenIcon).Secondary().Height(32).Disabled(blocked).Clicked() {
+				c.After(m.openFolder)
+			}
+		})
+		return
+	}
+	ui.Row(c.Part("tree-controls")).FillWidth().Height(34).PadX(14).Gap(2).Items(ui.Center).Children(func() {
+		label := m.menuText("项目文件")
+		if tree.expansion != nil {
+			label = fmt.Sprintf(uiText("已展开 %d 个目录"), tree.expansion.visited-tree.expansion.failed)
+		}
+		ui.Text(c, label).FontSize(12).Muted().Grow(1).MinWidth(0).Ellipsis()
 		if ui.Button(c, m.menuText("定位当前文件")).Icon(revealFileIcon).IconOnly().Ghost().Size(24, 24).Tooltip(m.shortcutHint(uiText("定位当前文件"), shortcutRevealProjectFile)).Disabled(blocked || m.active == nil || m.active.doc.path == "" || m.projectRoot(m.active.doc.path) == "").Clicked() {
 			path := m.active.doc.path
 			c.After(func() { m.revealProjectFile(path) })
 		}
-		expand, collapse := uiText("全部展开"), uiText("全部收起")
-		initialLoad := tree != nil && slices.ContainsFunc(tree.loads, func(job *projectDirectoryJob) bool { return job.newProject })
-		if ui.Button(c, expand).Icon(expandAllIcon).IconOnly().Ghost().Size(24, 24).Tooltip(expand).Disabled(blocked || tree == nil || initialLoad).Clicked() {
-			c.After(m.expandProjectFolders)
+		expand, icon, action := uiText("全部展开"), expandAllIcon, m.expandProjectFolders
+		if tree.expansion != nil {
+			expand, icon, action = uiText("停止展开"), stopExpandingIcon, m.stopProjectExpansion
 		}
-		if ui.Button(c, collapse).Icon(collapseAllIcon).IconOnly().Ghost().Size(24, 24).Tooltip(collapse).Disabled(blocked || tree == nil).Clicked() {
+		initialLoad := slices.ContainsFunc(tree.loads, func(job *projectDirectoryJob) bool { return job.newProject })
+		if ui.Button(c.Part("expand"), expand).Icon(icon).IconOnly().Ghost().Size(24, 24).Tooltip(expand).Disabled(blocked || initialLoad).Clicked() {
+			c.After(action)
+		}
+		collapse := uiText("全部收起")
+		if ui.Button(c.Part("collapse"), collapse).Icon(collapseAllIcon).IconOnly().Ghost().Size(24, 24).Tooltip(collapse).Disabled(blocked).Clicked() {
 			c.After(m.collapseProjectFolders)
 		}
 	})
-	if tree == nil {
-		ui.Text(c, m.menuText("用「添加项目」打开文件夹")).PadX(18).PadTop(7).FontSize(12).Muted()
-		return
-	}
 	tree.activePath, tree.blocked = "", blocked
 	if m.active != nil {
 		tree.activePath = m.active.doc.path
@@ -406,13 +481,10 @@ func (m *editorApp) filePanel(c ui.C, blocked bool) {
 		entry.Children(func() {
 			icon, color := m.fileAppearance(node.name)
 			if node.directory {
-				icon, color = folderIcon, m.theme.MutedForeground
+				icon, color = m.projectFolderAppearance(row)
 			}
-			ui.Icon(place, icon).Size(16, 16).Color(color)
+			ui.Icon(place, icon).Size(m.projectTreeIconSize(), m.projectTreeIconSize()).Color(color)
 			name := ui.Text(place, row.label).FontSize(13).Grow(1).MinWidth(0).Ellipsis().LabelFor(tree.state.RowID(i))
-			if node != row.start {
-				name.Tooltip(node.path).TooltipOn(ui.TooltipRight)
-			}
 			if !blocked {
 				ui.ContextMenu(place, name, func(menu *ui.MenuItems) {
 					m.projectPathActions(place, menu, node.path)
@@ -472,14 +544,49 @@ func (m *editorApp) filePanel(c ui.C, blocked bool) {
 	}
 	if index, ok := tree.state.Chosen(); ok {
 		node := tree.rows[index].node
+		double := m.sidebarPrefs.projectDoubleClick(m.ide != nil)
+		tree.selectedPath = node.path
+		m.invalidator.Invalidate()
+		if double {
+			if click, ok := c.Canvas().ClickInfo(); ok && click.Clicks < 2 {
+				return
+			}
+		}
 		c.After(func() {
 			if node.directory {
 				m.toggleProjectFolder(node)
+			} else if double {
+				m.loadTextFile(node.path, "", func(tab *editorTab) {
+					if tab != nil {
+						tab.projectPreview = false
+					}
+				})
 			} else {
 				m.previewProjectFile(node.path)
 			}
 		})
 	}
+}
+
+func (m *editorApp) projectFolderAppearance(row fileRow) (gfx.Icon, gfx.Color) {
+	switch row.kind {
+	case testProjectFolder:
+		color := gfx.RGB(189, 153, 235)
+		if m.light {
+			color = gfx.RGB(103, 65, 153)
+		}
+		return testFolderIcon, color
+	case resourceProjectFolder:
+		return resourceFolderIcon, m.theme.Success
+	case sourceProjectFolder:
+		return sourceFolderIcon, m.theme.Ring
+	case buildProjectFolder:
+		return ideBuildIcon, m.theme.MutedForeground
+	}
+	if row.node.expanded {
+		return folderOpenIcon, m.theme.MutedForeground
+	}
+	return folderIcon, m.theme.MutedForeground
 }
 
 func (m *editorApp) projectRow(c ui.C, rowID gfx.ID, root *fileNode, blocked bool) {
@@ -488,13 +595,11 @@ func (m *editorApp) projectRow(c ui.C, rowID gfx.ID, root *fileNode, blocked boo
 		color = m.theme.Danger
 	}
 	ui.Row(c).Fill().Items(ui.Center).PadRight(4).Gap(8).Children(func() {
-		ui.Icon(c, folderIcon).Size(16, 16).Shrink(0).Color(color)
-		description := root.path
+		ui.Icon(c, folderIcon).Size(m.projectTreeIconSize(), m.projectTreeIconSize()).Shrink(0).Color(color)
+		name := ui.Text(c, root.name).FontSize(13).Grow(1).MinWidth(0).Ellipsis().LabelFor(rowID)
 		if root.loadError != "" {
-			description += "\n" + root.loadError
+			name.Tooltip(root.loadError).TooltipOn(ui.TooltipRight)
 		}
-		name := ui.Text(c, root.name).FontSize(13).Grow(1).MinWidth(0).Ellipsis().
-			LabelFor(rowID).Tooltip(description).TooltipOn(ui.TooltipRight)
 		actions := ui.Button(c, uiText("项目操作 ")+root.path).Icon(projectActionsIcon).IconOnly().Ghost().Size(24, 24).Shrink(0).
 			Tooltip(uiText("项目操作")).Disabled(blocked)
 		if actions.Clicked() {
@@ -527,8 +632,24 @@ func (m *editorApp) projectActions(c ui.C, menu *ui.MenuItems, root *fileNode) {
 	if menu.Item(m.menuText("在终端中打开")).Icon(shellIcon).Clicked() {
 		c.After(func() { m.openLocalShell(root.path) })
 	}
+	if menu.Item(m.menuText("显示隐藏文件")).Icon(hiddenFileIcon).Checked(m.sidebarPrefs.ShowHiddenProjectFiles).Clicked() {
+		c.After(func() {
+			preferences, err := m.applicationPreferences()
+			if err != nil {
+				m.fail(err)
+				return
+			}
+			preferences.Sidebar.ShowHiddenProjectFiles = !m.sidebarPrefs.ShowHiddenProjectFiles
+			m.persistApplicationSettings(preferences)
+		})
+	}
 	if menu.Item(m.menuText("刷新项目")).Icon(refreshIcon).Clicked() {
-		c.After(func() { m.refreshProject(root, "") })
+		c.After(func() {
+			if job := m.refreshProject(root, ""); job != nil {
+				job.notice = uiText("已刷新项目 ") + root.name
+				m.status = uiText("正在刷新项目 ") + root.name
+			}
+		})
 	}
 	if menu.Item(m.menuText("移除项目")).Icon(closeIcon).Clicked() {
 		c.After(func() { m.projectRemoval = root })

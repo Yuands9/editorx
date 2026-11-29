@@ -277,7 +277,11 @@ func TestDefaultDataLocationPortableFolderAndExistingCopies(t *testing.T) {
 	if location, err := readEditorDataLocation(settings); err != nil || location.Directory != target || location.legacyTarget != "" {
 		t.Fatalf("an unrelated data folder was mistaken for EditorX data: %+v, %v", location, err)
 	}
-	putDataLocationFixture(t, filepath.Join(folder, "data"), templateLibraryFile, "older")
+	legacy := filepath.Join(folder, "data")
+	putDataLocationFixture(t, legacy, idePythonSettingsFile, "{}")
+	if location, err := readEditorDataLocation(settings); err != nil || location.Directory != legacy || location.legacyTarget != target {
+		t.Fatalf("the Python run settings did not identify portable EditorX data: %+v, %v", location, err)
+	}
 	putDataLocationFixture(t, target, templateLibraryFile, "copied")
 	settingsInAppFolder := filepath.Join(folder, applicationName, editorDataLocationFile)
 	for _, settingsPath := range []string{settings, settingsInAppFolder} {

@@ -40,7 +40,7 @@ func gitReviewFixture(t *testing.T) (string, func(...string) string) {
 }
 
 func TestGitConflictKeepsUndoBudget(t *testing.T) {
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	value := "<<<<<<< HEAD\n" + strings.Repeat("a", historyMergeUndoRunes/2) + "\n=======\n" + strings.Repeat("b", historyMergeUndoRunes/2) + "\n>>>>>>> incoming\n"
 	tab := m.addTab(document{path: filepath.Join(t.TempDir(), "conflict.txt"), saved: value}, "conflict.txt")
 	m.tools.git.conflict = tab
@@ -140,7 +140,7 @@ func TestGitReviewUIAndConflictUndo(t *testing.T) {
 	if err := os.WriteFile(path, []byte("one\nchanged\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.load(path)
 	m.openProjectGit(root)
 	session := openTestSession(t, m)

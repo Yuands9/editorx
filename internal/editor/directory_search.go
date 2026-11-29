@@ -44,6 +44,7 @@ type directorySearchState struct {
 	open, focus, caseSensitive, wholeWord, regularExpression bool
 	root, query, include, exclude                            ui.Field
 	list                                                     ui.ListState
+	scroll                                                   float32
 	result                                                   directorySearchResult
 	problem                                                  string
 	request                                                  *ui.EffectState[directorySearchResult, int]
@@ -58,7 +59,9 @@ func (m *editorApp) openDirectorySearch(root string) {
 	}
 	s := m.directorySearch
 	s.open, s.focus, s.replaceMode = true, true, false
-	m.tools.terminalOpen = false
+	if m.ide == nil {
+		m.tools.terminalOpen = false
+	}
 	if root == "" {
 		root = m.activeTextProject(m.active)
 	}
@@ -219,9 +222,15 @@ func (m *editorApp) startDirectorySearch() {
 	}
 	s.problem = ""
 	s.panelOpen, s.open = true, false
+	if m.ide != nil {
+		m.ide.dock.findInDocuments = false
+		m.results.open = false
+		m.showIDETool(ideFind)
+	}
 	s.plan = nil
 	s.result = directorySearchResult{}
 	s.list.Select(0)
+	s.scroll = 0
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	s.request = ui.NewEffect[directorySearchResult, int](func(effectContext context.Context) (directorySearchResult, error) {

@@ -18,6 +18,7 @@ import (
 type gitReviewState struct {
 	open, history, onlyChanges, reveal bool
 	root, revision, parent, problem    string
+	branch                             *gitBranchComparison
 	change                             gitChange
 	staged                             bool
 	wholeWorking                       bool
@@ -47,6 +48,15 @@ func (m *editorApp) openGitReview(change gitChange, staged bool) {
 	s := &gitReviewState{open: true, root: m.tools.git.snapshot.root, change: change, staged: staged}
 	m.tools.git.review = s
 	s.reload()
+}
+
+func (m *editorApp) openGitBranchComparison(root string, comparison gitBranchComparison) {
+	state := &gitReviewState{open: true, root: root, branch: &comparison, parent: comparison.base, revision: comparison.target}
+	m.tools.git.review = state
+	if len(comparison.changes) > 0 {
+		state.change = comparison.changes[0]
+		state.reload()
+	}
 }
 
 func (m *editorApp) openGitWorkingReview(change gitChange) {
@@ -198,13 +208,16 @@ func (m *editorApp) gitReviewModal(c ui.C, s *gitReviewState) {
 		}
 	}
 	title := uiText("Git 差异")
+	if s.branch != nil {
+		title = uiText("分支比对") + " · HEAD → " + s.branch.name
+	}
 	if s.history {
 		title = uiText("Git 提交记录") + " · " + filepath.Base(s.root)
 	}
 	ui.ModalWith(c, &s.open, title, ui.ModalSpec{Width: min(1560, c.Bounds().Width-24), Height: min(940, c.Bounds().Height-24), NoClose: s.apply != nil}, func() {
 		m.gitReviewBody(c, s, busy)
 	}, func() {
-		if !s.history && ui.Button(c.Part("refresh-diff"), uiText("刷新差异")).Icon(refreshIcon).Ghost().Disabled(busy || s.read != nil).Clicked() {
+		if !s.history && s.change.path != "" && ui.Button(c.Part("refresh-diff"), uiText("刷新差异")).Icon(refreshIcon).Ghost().Disabled(busy || s.read != nil).Clicked() {
 			c.After(s.reload)
 		}
 		if ui.Button(c.Part("close-git-review"), uiText("关闭")).Ghost().Disabled(s.apply != nil).Clicked() {
@@ -225,7 +238,30 @@ func (m *editorApp) gitReviewBody(c ui.C, s *gitReviewState, busy bool) {
 		c.After(func() { s.logDiff, s.data, s.read = false, nil, nil })
 	}
 	ui.Row(c).FillWidth().Grow(1).MinHeight(0).Gap(8).Children(func() {
+		if s.branch != nil && len(s.branch.changes) > 0 {
+			ui.List(c.Part("branch-files"), &s.fileList, len(s.branch.changes), func(row ui.ListRow) {
+				change := s.branch.changes[row.Index]
+				row.Element.Height(34).Children(func() {
+					button := ui.Button(row.C, change.status+"  "+change.path).FillWidth().Ghost().Height(30).Tooltip(change.path)
+					if s.change.path == change.path {
+						button.Secondary()
+					}
+					if button.Clicked() {
+						c.After(func() {
+							s.change = change
+							s.reload()
+						})
+					}
+				})
+			}).Width(225).Shrink(0).FillHeight().Scrollbars().Label(uiText("分支差异文件"))
+		}
 		ui.Column(c.Part("body")).Grow(1).MinWidth(0).FillHeight().Gap(6).Children(func() {
+			if s.branch != nil {
+				ui.Text(c, fmt.Sprintf(uiText("当前分支独有 %d 个提交 · 目标分支独有 %d 个提交"), s.branch.ahead, s.branch.behind)).FontSize(12).Muted()
+			}
+			if s.branch != nil && len(s.branch.changes) == 0 {
+				ui.Text(c, uiText("两个分支的文件内容相同")).Muted()
+			}
 			if s.problem != "" {
 				ui.Wrap(c, s.problem).FillWidth().Color(m.theme.Danger).FontSize(12)
 			}

@@ -201,6 +201,7 @@ func (m *editorApp) updateSearchBatch(c ui.C) {
 		r.groups = append(r.groups, group)
 	}
 	r.begin()
+	m.showDocumentSearchResults()
 	r.buildRows()
 	if s.open && !s.replacing && s.query.CommittedString() == job.query && s.options == job.options {
 		s.close()

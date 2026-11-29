@@ -79,7 +79,7 @@ func (m *editorApp) tabStrip(c ui.C, scroll ui.Box, blocked bool) {
 			var left float32
 			addTab := func(index int) {
 				tab := m.tabs[index]
-				modified := tab.modified()
+				modified := tab.modified() && !m.quietTextAutoSave(tab)
 				width := tabCardWidth(c.Canvas(), tab.tabTitle(), modified)
 				if tab == m.active {
 					activeLeft, activeRight = left, left+width

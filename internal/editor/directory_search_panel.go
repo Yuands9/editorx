@@ -14,7 +14,13 @@ func (m *editorApp) directoryResultsPanel(c ui.C, blocked bool) {
 		return
 	}
 	busy := s.request != nil || s.planRequest != nil || s.replacing || s.replaceJob != nil
-	ui.Column(c).FillWidth().Height(min(250, max(140, c.Bounds().Height/3))).Shrink(0).Pad(8).Gap(4).Background(m.theme.Card).Children(func() {
+	box := ui.Column(c).FillWidth().Pad(8).Gap(4).Background(m.theme.Card)
+	if m.ide != nil {
+		box.Grow(1).MinHeight(0)
+	} else {
+		box.Height(min(250, max(140, c.Bounds().Height/3))).Shrink(0)
+	}
+	box.Children(func() {
 		ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
 			ui.Text(c, fmt.Sprintf(uiText("目录搜索 · %d 个匹配"), len(s.result.hits))).FontSize(12).Bold()
 			ui.Text(c, s.root.Text()).FontSize(11).Muted().Grow(1).MinWidth(0).Ellipsis()
@@ -22,6 +28,10 @@ func (m *editorApp) directoryResultsPanel(c ui.C, blocked bool) {
 				c.After(func() { m.openDirectorySearch(s.root.Text()) })
 			}
 			if ui.Button(c, uiText("关闭目录搜索结果")).Icon(closeIcon).IconOnly().Ghost().Size(26, 26).Tooltip(uiText("关闭结果面板")).Clicked() {
+				if m.ide != nil {
+					c.After(m.hideIDETools)
+					return
+				}
 				s.panelOpen, s.replacing = false, false
 				if s.cancel != nil {
 					s.cancel()
@@ -52,7 +62,7 @@ func (m *editorApp) directoryResultsPanel(c ui.C, blocked bool) {
 			}
 		})
 		if s.plan != nil && s.plan.template == s.replacement.Text() {
-			ui.List(c.Part("plan"), &s.plan.list, len(s.plan.files), func(row ui.ListRow) {
+			area := ui.List(c.Part("plan"), &s.plan.list, len(s.plan.files), func(row ui.ListRow) {
 				file := &s.plan.files[row.Index]
 				row.Element.Height(46).PadX(4).Children(func() {
 					ui.Column(row.C).Fill().Children(func() {
@@ -64,12 +74,15 @@ func (m *editorApp) directoryResultsPanel(c ui.C, blocked bool) {
 					})
 				})
 			}).FillWidth().Grow(1).MinHeight(0)
+			if m.ide != nil {
+				preserveIDEToolScroll(area, &s.plan.scroll, nil)
+			}
 		} else {
 			s.list.Label = func(index int) string {
 				hit := s.result.hits[index]
 				return fmt.Sprintf("%s:%d:%d", filepath.Base(hit.path), hit.line, hit.column)
 			}
-			ui.List(c.Part("hits"), &s.list, len(s.result.hits), func(row ui.ListRow) {
+			area := ui.List(c.Part("hits"), &s.list, len(s.result.hits), func(row ui.ListRow) {
 				hit := s.result.hits[row.Index]
 				row.Element.Height(40).PadX(6).Children(func() {
 					ui.Column(row.C).Fill().Children(func() {
@@ -81,6 +94,9 @@ func (m *editorApp) directoryResultsPanel(c ui.C, blocked bool) {
 					c.After(func() { m.chooseDirectoryHit(row.Index) })
 				}
 			}).FillWidth().Grow(1).MinHeight(0)
+			if m.ide != nil {
+				preserveIDEToolScroll(area, &s.scroll, nil)
+			}
 			if index, ok := s.list.Submitted(); ok && !blocked {
 				c.After(func() { m.chooseDirectoryHit(index) })
 			}

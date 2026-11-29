@@ -73,6 +73,8 @@ func TestEditorSettingsApplyAcrossWindowsAndRestore(t *testing.T) {
 	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
 		check(session.Screenshot(filepath.Join(preview, "editor-settings.png")))
 	}
+	click("combobox:代码配色")
+	click("option:Darcula")
 	click("combobox:编辑区字号")
 	click("option:18 px")
 	click("combobox:Tab 宽度")
@@ -85,6 +87,9 @@ func TestEditorSettingsApplyAcrossWindowsAndRestore(t *testing.T) {
 	click("文件类型 · 1 项")
 	for _, size := range [][2]int{{1440, 900}, {900, 560}} {
 		check(session.Resize(size[0], size[1]))
+		if size[0] == 900 {
+			check(session.Scroll(gfx.ScrollEvent{X: 625, Y: 400, DeltaY: 150, Precise: true}))
+		}
 		control, err := session.Locate("switch:JSON")
 		check(err)
 		paired := false
@@ -113,7 +118,7 @@ func TestEditorSettingsApplyAcrossWindowsAndRestore(t *testing.T) {
 	if !m.appSettings.open || jsonTab.jsonIndent != 4 || !plain.source.view.Snapshot.Wrap {
 		t.Fatal("settings did not take effect immediately while the settings page was open")
 	}
-	want := editorPreferences{FontFamily: fontFamily, FontSize: 18, TabWidth: 8, HardTabs: true, WrapFileTypes: []string{"纯文本", "JSON"}, JSONIndent: 4, AutomaticCompletion: true}
+	want := editorPreferences{SyntaxScheme: "darcula", FontFamily: fontFamily, FontSize: 18, TabWidth: 8, HardTabs: true, WrapFileTypes: []string{"纯文本", "JSON"}, JSONIndent: 4, AutomaticCompletion: true}
 	saved, err := readApplicationPreferences(store.directory)
 	if err != nil || !saved.Editor.equal(want) {
 		t.Fatalf("saved editor settings = %+v, %v", saved.Editor, err)
@@ -124,7 +129,7 @@ func TestEditorSettingsApplyAcrossWindowsAndRestore(t *testing.T) {
 			snapshot := pane.view.Snapshot
 			code, _ := pane.text.Code()
 			face := gfx.MonoFamily(fontFamily)
-			if snapshot.MonoFace != face || pane.input.MonoFace != face || snapshot.FontSize != 18 ||
+			if pane.syntaxScheme != "darcula" || snapshot.MonoFace != face || pane.input.MonoFace != face || snapshot.FontSize != 18 ||
 				snapshot.TabWidth != 8 || snapshot.Wrap != wrap || code.TabWidth != 8 || !code.HardTabs {
 				t.Fatalf("%s editor options: font %v, size %v, wrap %v, tab %+v", tab.title(), snapshot.MonoFace, snapshot.FontSize, snapshot.Wrap, code)
 			}

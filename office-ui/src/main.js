@@ -161,21 +161,14 @@ try {
   setText(name, info.name);
   document.querySelector("#editor").dataset.kind = info.kind;
   if (info.kind === "xlsx") {
-    const { createUniver, LocaleType, CommandType, ICommandService, sheets, locale, englishLocale } = engine;
+    const { createUniver, LocaleType, CommandType, ICommandService, UniverSheetsCorePreset,
+      isUnsupportedSheetCommand, unsupportedSheetMenu, locale, englishLocale } = engine;
     const currentLocale = () => page.lang === "en" ? LocaleType.EN_US : LocaleType.ZH_CN;
-    const { UniverSheetsCorePreset } = sheets;
-    const unsupported = /^sheet\.command\.(insert-(row|col|multi|range|sheet|defined)|remove-(row|col|sheet|defined)|delete-(row|col|sheet|range)|move-|copy-sheet|duplicate-sheet|append-row|set-(worksheet-name|sheet-name|worksheet-order|worksheet-hide|worksheet-show|defined-name|protection|frozen|tab-color)|add-.*protection|delete-.*protection|cancel-frozen)/;
-    const menu = {};
-    for (const command of Object.values(sheets)) {
-      if (command?.id && unsupported.test(command.id)) {
-        menu[command.id] = { hidden: true, disabled: true };
-      }
-    }
     const { univer: instance, univerAPI } = createUniver({
       darkMode: !page.classList.contains("light"),
       locale: currentLocale(),
       locales: { [LocaleType.ZH_CN]: locale, [LocaleType.EN_US]: englishLocale },
-      presets: [UniverSheetsCorePreset({ container: "editor", menu })],
+      presets: [UniverSheetsCorePreset({ container: "editor", menu: unsupportedSheetMenu() })],
     });
     univer = instance;
     api = univerAPI;
@@ -184,7 +177,7 @@ try {
     const commands = injector.get(ICommandService);
     document.addEventListener("editorx-language", () => api.setLocale(currentLocale()));
     commands.beforeCommandExecuted((command) => {
-      if (unsupported.test(command.id)) {
+      if (isUnsupportedSheetCommand(command.id)) {
         failure(new Error(text("当前版本暂不支持此工作表结构操作", "This workbook structure operation is unavailable")));
         throw new Error(text("当前版本支持单元格、公式和格式编辑；暂不支持增删或移动工作表、行列。", "You can edit cells, formulas, and formatting. Sheet, row, and column structure changes are unavailable."));
       }

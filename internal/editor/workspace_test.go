@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/vivaui/viva/gfx"
 )
 
 func TestMultipleProjectsThroughUIAndSession(t *testing.T) {
@@ -238,9 +241,9 @@ func TestLegacyFolderSessionMigrationAndPartialProjectAdd(t *testing.T) {
 
 func TestProjectCreateOnCompactFolder(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "项目")
-	top := filepath.Join(root, "src")
-	middle := filepath.Join(top, "main")
-	deep := filepath.Join(middle, "java")
+	top := filepath.Join(root, "pkg")
+	middle := filepath.Join(top, "features")
+	deep := filepath.Join(middle, "widgets")
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -255,11 +258,11 @@ func TestProjectCreateOnCompactFolder(t *testing.T) {
 	s := openTestSession(t, m)
 	check(s.Resize(1080, 675))
 	click := func(label string) { t.Helper(); check(s.ClickLabel(label)); waitProjectLoads(t, m, s) }
-	if len(m.workspace.rows) != 2 || m.workspace.rows[1].node.path != deep || m.workspace.rows[1].label != "src.main.java" {
+	if len(m.workspace.rows) != 2 || m.workspace.rows[1].node.path != deep || m.workspace.rows[1].label != "pkg.features.widgets" {
 		t.Fatal("expected the whole single-directory chain to appear as one row under the project")
 	}
 
-	check(s.RightClickLabel("src.main.java"))
+	check(s.RightClickLabel("pkg.features.widgets"))
 	click("menuitem:新建文件")
 	if m.templateDialog == nil || m.templateDialog.directory != deep || m.projectFolder != nil {
 		t.Fatal("new file did not target the last directory")
@@ -285,7 +288,7 @@ func TestProjectCreateOnCompactFolder(t *testing.T) {
 	check(err)
 
 	for _, filename := range []string{"app.custom", "Makefile", ".env", "placeholder.png"} {
-		check(s.RightClickLabel("src.main.java"))
+		check(s.RightClickLabel("pkg.features.widgets"))
 		click("menuitem:新建文件")
 		if choice := m.templateDialog.choices[m.templateDialog.selected]; choice.label() != "自定义" {
 			t.Fatal("new file should default to the custom filename")
@@ -311,7 +314,7 @@ func TestProjectCreateOnCompactFolder(t *testing.T) {
 		check(err)
 	}
 
-	check(s.RightClickLabel("src.main.java"))
+	check(s.RightClickLabel("pkg.features.widgets"))
 	click("menuitem:新建文件")
 	click("button:模板")
 	click("button:接口响应示例 · 内置")
@@ -323,7 +326,7 @@ func TestProjectCreateOnCompactFolder(t *testing.T) {
 		t.Fatal("template did not create the rendered file in the selected directory")
 	}
 
-	check(s.RightClickLabel("src.main.java"))
+	check(s.RightClickLabel("pkg.features.widgets"))
 	click("menuitem:新建文件夹")
 	if m.projectFolder == nil || m.projectFolder.directory != deep || m.templateDialog != nil {
 		t.Fatal("new folder did not use the independent name dialog")
@@ -342,7 +345,7 @@ func TestProjectCreateOnCompactFolder(t *testing.T) {
 		t.Fatal("creation did not produce a directory")
 	}
 
-	check(s.RightClickLabel("src.main.java"))
+	check(s.RightClickLabel("pkg.features.widgets"))
 	click("menuitem:新建文件夹")
 	check(s.Type("app.yaml"))
 	click("button:创建文件夹")
@@ -356,22 +359,22 @@ func TestProjectCreateOnCompactFolder(t *testing.T) {
 	}
 	check(s.Keys("escape"))
 
-	check(s.RightClickLabel("src.main.java"))
+	check(s.RightClickLabel("pkg.features.widgets"))
 	click("menuitem:上级目录")
-	click("menuitem:main")
+	click("menuitem:features")
 	click("menuitem:新建文件夹")
 	if m.projectFolder == nil || m.projectFolder.directory != middle {
 		t.Fatal("the ancestor action did not preserve access to a merged directory")
 	}
 	check(s.Type("test"))
 	click("button:创建文件夹")
-	_, err = s.Locate("src.main")
+	_, err = s.Locate("pkg.features")
 	check(err)
-	_, err = s.Locate("java")
+	_, err = s.Locate("widgets")
 	check(err)
 	_, err = s.Locate("test")
 	check(err)
-	if _, err := s.Locate("src.main.java"); err == nil {
+	if _, err := s.Locate("pkg.features.widgets"); err == nil {
 		t.Fatal("the tree kept merging through a directory with a sibling")
 	}
 
@@ -392,7 +395,7 @@ func TestProjectRenameThroughContextMenu(t *testing.T) {
 	}
 	directory := t.TempDir()
 	root := filepath.Join(directory, "项目")
-	folder := filepath.Join(root, "src", "main")
+	folder := filepath.Join(root, "pkg", "features")
 	file := filepath.Join(folder, "readme.txt")
 	existing := filepath.Join(folder, "existing.txt")
 	check(os.MkdirAll(folder, 0700))
@@ -405,7 +408,7 @@ func TestProjectRenameThroughContextMenu(t *testing.T) {
 	m.addProjects(root)
 	s := openTestSession(t, m)
 	check(s.Resize(1080, 675))
-	check(s.ClickLabel("src.main"))
+	check(s.ClickLabel("pkg.features"))
 	waitProjectLoads(t, m, s)
 	check(s.ClickLabel("readme.txt"))
 	tab := m.active
@@ -451,13 +454,13 @@ func TestProjectRenameThroughContextMenu(t *testing.T) {
 	file = filepath.Join(folder, "README.txt")
 	_, err = s.Locate("README.txt")
 	check(err)
-	rename("src.main", folder, "lib")
-	folder = filepath.Join(root, "src", "lib")
-	_, err = s.Locate("src.lib")
+	rename("pkg.features", folder, "lib")
+	folder = filepath.Join(root, "pkg", "lib")
+	_, err = s.Locate("pkg.lib")
 	check(err)
 	rename("项目", root, "项目归档")
 	newRoot := filepath.Join(directory, "项目归档")
-	newFile := filepath.Join(newRoot, "src", filepath.Base(folder), filepath.Base(file))
+	newFile := filepath.Join(newRoot, "pkg", filepath.Base(folder), filepath.Base(file))
 	if m.workspace.project(newRoot) == nil || m.workspace.project(root) != nil ||
 		m.active != tab || tab.doc.path != newFile || !tab.modified() {
 		t.Fatal("rename did not preserve the project and the unsaved open tab")
@@ -490,7 +493,7 @@ func TestProjectDeleteConfirmation(t *testing.T) {
 		}
 	}
 	root := filepath.Join(t.TempDir(), "删除测试")
-	folder := filepath.Join(root, "src", "main", "java")
+	folder := filepath.Join(root, "pkg", "features", "widgets")
 	projectFile := filepath.Join(root, "main.txt")
 	nestedFile := filepath.Join(folder, "nested.txt")
 	check(os.MkdirAll(folder, 0700))
@@ -543,7 +546,7 @@ func TestProjectDeleteConfirmation(t *testing.T) {
 	}
 	contentIs(projectFile, "original")
 
-	openDelete("src.main.java", folder, "删除文件夹？")
+	openDelete("pkg.features.widgets", folder, "删除文件夹？")
 	check(s.Keys("escape"))
 	if m.projectDelete != nil {
 		t.Fatal("dismissing the dialog removed the folder or recorded a deletion")
@@ -552,7 +555,7 @@ func TestProjectDeleteConfirmation(t *testing.T) {
 
 	deleteEntry("main.txt", projectFile, "删除文件？")
 	notOnDisk(projectFile)
-	deleteEntry("src.main.java", folder, "删除文件夹？")
+	deleteEntry("pkg.features.widgets", folder, "删除文件夹？")
 	notOnDisk(folder)
 	deleteEntry("删除测试", root, "删除文件夹？")
 	notOnDisk(root)
@@ -595,6 +598,17 @@ func TestProjectTreeToolbarExpandsCollapsesAndReveals(t *testing.T) {
 	click("全部展开")
 	if !m.workspace.project(second).expanded || !hasRow(firstFile) || !hasRow(secondFile) {
 		t.Fatal("expand all did not load nested directories from both projects")
+	}
+	for _, label := range []string{"nested-project", "src", "notes.txt"} {
+		hit, err := s.Locate(label)
+		workflowCheck(t, err)
+		workflowCheck(t, s.Move(hit.Bounds.X+hit.Bounds.Width/2, hit.Bounds.Y+hit.Bounds.Height/2))
+		workflowCheck(t, s.Driver().Advance(time.Second))
+		for _, text := range s.Snapshot().Texts {
+			if text.Layer == gfx.TooltipLayer && strings.Contains(text.Value, first) {
+				t.Fatalf("project tree still displays a path tooltip: %s", text.Value)
+			}
+		}
 	}
 	workflowScreenshot(t, s, "project-toolbar-expanded")
 	click("全部收起")

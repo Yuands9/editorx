@@ -286,7 +286,7 @@ func (m *editorApp) historyComparisonBody(c ui.C, state *historyCompareState, bl
 }
 
 func (m *editorApp) highlightHistoryLine(language, line string, runs []components.CodeEditorRun) []components.CodeEditorRun {
-	highlight := syntaxLine{syntaxPalette: syntaxColors(m.light), runs: runs}
+	highlight := syntaxLine{syntaxPalette: editorSyntaxColors(m.editorPrefs.SyntaxScheme, m.light), runs: runs}
 	highlight.scan(language, line, configLexState{})
 	return highlight.runs
 }

@@ -53,32 +53,37 @@ func (status gitStatus) hasStaged() bool {
 type gitAction string
 
 const (
-	gitRefresh        gitAction = "刷新"
-	gitInit           gitAction = "初始化"
-	gitStage          gitAction = "暂存"
-	gitStageAll       gitAction = "全部暂存"
-	gitUnstage        gitAction = "取消暂存"
-	gitCommit         gitAction = "提交"
-	gitAmend          gitAction = "修改上次提交"
-	gitCommitSelected gitAction = "提交所选文件"
-	gitAmendSelected  gitAction = "用所选文件修改上次提交"
-	gitListMessages   gitAction = "读取提交说明"
-	gitListIgnored    gitAction = "读取忽略文件"
-	gitListStashes    gitAction = "读取贮藏"
-	gitStashSave      gitAction = "贮藏变更"
-	gitStashApply     gitAction = "应用贮藏"
-	gitStashPop       gitAction = "弹出贮藏"
-	gitFetch          gitAction = "获取"
-	gitPull           gitAction = "拉取"
-	gitPush           gitAction = "推送"
-	gitAddRemote      gitAction = "添加远程"
-	gitListBranches   gitAction = "读取分支"
-	gitCreateBranch   gitAction = "新建分支"
-	gitSwitchBranch   gitAction = "切换分支"
+	gitRefresh         gitAction = "刷新"
+	gitInit            gitAction = "初始化"
+	gitStage           gitAction = "暂存"
+	gitStageAll        gitAction = "全部暂存"
+	gitUnstage         gitAction = "取消暂存"
+	gitCommit          gitAction = "提交"
+	gitAmend           gitAction = "修改上次提交"
+	gitCommitSelected  gitAction = "提交所选文件"
+	gitAmendSelected   gitAction = "用所选文件修改上次提交"
+	gitListMessages    gitAction = "读取提交说明"
+	gitListIgnored     gitAction = "读取忽略文件"
+	gitListStashes     gitAction = "读取贮藏"
+	gitStashSave       gitAction = "贮藏变更"
+	gitStashApply      gitAction = "应用贮藏"
+	gitStashPop        gitAction = "弹出贮藏"
+	gitFetch           gitAction = "获取"
+	gitPull            gitAction = "拉取"
+	gitPush            gitAction = "推送"
+	gitAddRemote       gitAction = "添加远程"
+	gitListBranches    gitAction = "读取分支"
+	gitCreateBranch    gitAction = "新建分支"
+	gitSwitchBranch    gitAction = "切换分支"
+	gitSwitchBranchRef gitAction = "签出分支"
+	gitSwitchRevision  gitAction = "签出版本"
+	gitSwitchBranches  gitAction = "批量切换分支"
+	gitCompareBranch   gitAction = "比对分支"
 )
 
 func (action gitAction) updatesOpenFiles() bool {
-	return action == gitPull || action == gitSwitchBranch || action == gitStashSave || action == gitStashApply || action == gitStashPop
+	return action == gitPull || action == gitSwitchBranch || action == gitSwitchBranchRef || action == gitSwitchRevision ||
+		action == gitStashSave || action == gitStashApply || action == gitStashPop
 }
 
 type gitResult struct {
@@ -86,7 +91,9 @@ type gitResult struct {
 	action                       gitAction
 	updated                      map[string]document
 	missing                      []string
-	branches                     []string
+	branches                     []gitBranchRef
+	branchComparison             gitBranchComparison
+	switched                     []string
 	items                        []string
 	fail                         string
 	committed                    bool
@@ -381,12 +388,15 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		}
 		return result
 	}
-	if action == gitListBranches {
-		names, err := runGitCommand(ctx, git, repo, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads")
+	if action == gitListBranches || action == gitCompareBranch {
+		if action == gitListBranches {
+			result.branches, err = readGitBranches(ctx, git, repo)
+		} else {
+			name := strings.TrimPrefix(strings.TrimPrefix(input, "refs/heads/"), "refs/remotes/")
+			result.branchComparison, err = compareGitBranch(ctx, git, repo, gitBranchRef{name: name, ref: input})
+		}
 		if err != nil {
 			result.fail = err.Error()
-		} else {
-			result.branches = strings.Fields(names)
 		}
 		return result
 	}
@@ -424,6 +434,19 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 			return result
 		}
 		args = []string{"switch", "--no-guess", "--", input}
+	case gitSwitchBranchRef:
+		args, err = gitBranchSwitchArgs(ctx, git, repo, gitBranchRef{ref: input})
+		if err != nil {
+			result.fail = err.Error()
+			return result
+		}
+	case gitSwitchRevision:
+		revision, err := gitBranchCommit(ctx, git, repo, input)
+		if err != nil {
+			result.fail = err.Error()
+			return result
+		}
+		args = []string{"switch", "--detach", "--", revision}
 	case gitStage, gitUnstage:
 		for _, name := range paths {
 			if filepath.IsAbs(name) || !gitPathWithin(repo, filepath.Join(repo, name)) {
@@ -471,7 +494,7 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 			args = []string{"stash", "pop", "--", ref}
 		}
 	case gitFetch:
-		args = []string{"fetch", "--all"}
+		args = []string{"fetch", "--all", "--prune"}
 	case gitPull:
 		if result.status.tracking == "" {
 			result.fail = "当前分支没有上游，请先推送此分支或在终端设置上游"
@@ -527,7 +550,7 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 			}
 			if doc, err := readDocument(file); err == nil {
 				result.updated[file] = doc
-			} else if (action == gitSwitchBranch || action == gitStashSave) && errors.Is(err, os.ErrNotExist) {
+			} else if (action == gitSwitchBranch || action == gitSwitchBranchRef || action == gitSwitchRevision || action == gitStashSave) && errors.Is(err, os.ErrNotExist) {
 				result.missing = append(result.missing, file)
 			}
 		}

@@ -92,7 +92,7 @@ func TestPDFAndMindMapOpenReadOnlyAndRestore(t *testing.T) {
 		t.Fatal("a modern or legacy branch was not decoded")
 	}
 	var html bytes.Buffer
-	if err := xmindTemplate.Execute(&html, struct{ Sheets []mindMapSheet }{newMap}); err != nil {
+	if err := xmindTemplate().Execute(&html, struct{ Sheets []mindMapSheet }{newMap}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(html.String(), "根&lt;script&gt;") {
@@ -164,7 +164,7 @@ func TestProjectGitStageCommitPushFetchAndPull(t *testing.T) {
 		t.Fatal("Git file was not unstaged on the initial branch")
 	}
 	action(gitStageAll, "", nil, nil)
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.load(file)
 	m.openProjectGit(work)
 	session := openTestSession(t, m)

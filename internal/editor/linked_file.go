@@ -327,7 +327,9 @@ func decodeLinkedFile(name string, data []byte) (openedEditorFile, error) {
 			file.preview.mindMap, err = decodeMindMap(book)
 		}
 	case officeKind(name) != "":
-		file.doc, file.office, err = decodeOffice(name, data)
+		file.doc, file.office, err = decodeOffice(name, officeKind(name), data)
+	case delimitedFileName(name) && isWorkbookPackage(bytes.NewReader(data), int64(len(data))):
+		file.doc, file.office, err = decodeOffice(name, "xlsx", data)
 	case ext == ".xls" || ext == ".doc":
 		err = errLegacyOfficeFormat
 	case isImageFile(name):

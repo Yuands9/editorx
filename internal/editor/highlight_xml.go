@@ -32,7 +32,7 @@ var htmlRawTags = [...]string{
 	"iframe", "xmp", "noembed", "noframes",
 }
 
-func (h *syntaxLine) markup(line string, state configLexState, html bool) configLexState {
+func (h *syntaxLine) markup(line string, state configLexState, html, vue bool) configLexState {
 	for at := 0; at < len(line); {
 		if state.xmlMode == htmlHighlightRawText {
 			end := at + htmlRawTextEnd(line[at:], htmlRawTags[state.htmlRawTag])
@@ -40,7 +40,11 @@ func (h *syntaxLine) markup(line string, state configLexState, html bool) config
 			case htmlRawTitle, htmlRawTextarea:
 				h.markupValue(line, at, end)
 			case htmlRawScript:
-				state = h.scanSegment("JavaScript", line[at:end], state, at)
+				language := "JavaScript"
+				if state.vueTypeScript {
+					language = "TypeScript"
+				}
+				state = h.scanSegment(language, line[at:end], state, at)
 			case htmlRawStyle:
 				state = h.scanSegment("CSS", line[at:end], state, at)
 			}
@@ -55,6 +59,7 @@ func (h *syntaxLine) markup(line string, state configLexState, html bool) config
 		start := at
 		if state.xmlMode == xmlHighlightText && line[at] == '<' && (!html || htmlTagStart(line[at+1:])) {
 			state.xmlValue, state.xmlName = false, true
+			state.vueLanguageAttribute, state.vueTypeScript = false, false
 			switch {
 			case strings.HasPrefix(line[at:], "<!--"):
 				state.xmlMode, at = xmlHighlightComment, at+4
@@ -150,6 +155,9 @@ func (h *syntaxLine) markup(line string, state configLexState, html bool) config
 					at++
 				}
 				h.markupValue(line, start, at)
+				if state.vueLanguageAttribute {
+					state.setVueScriptLanguage(line[start:at])
+				}
 				state.xmlValue = false
 				continue
 			}
@@ -162,6 +170,9 @@ func (h *syntaxLine) markup(line string, state configLexState, html bool) config
 				quote := line[at]
 				at++
 				if offset := strings.IndexByte(line[at:], quote); offset >= 0 {
+					if state.vueLanguageAttribute && state.xmlValue {
+						state.setVueScriptLanguage(line[at : at+offset])
+					}
 					at += offset + 1
 					state.xmlValue = false
 				} else {
@@ -199,12 +210,21 @@ func (h *syntaxLine) markup(line string, state configLexState, html bool) config
 					h.markupValue(line, start, at)
 					state.xmlValue = false
 				default:
+					state.vueLanguageAttribute = vue && state.htmlRawTag == htmlRawScript && strings.EqualFold(line[start:at], "lang")
 					h.add(start, at, h.key)
 				}
 			}
 		}
 	}
 	return state
+}
+
+func (state *configLexState) setVueScriptLanguage(value string) {
+	state.vueLanguageAttribute = false
+	switch strings.ToLower(value) {
+	case "ts", "tsx", "typescript":
+		state.vueTypeScript = true
+	}
 }
 
 func (h *syntaxLine) markupValue(line string, start, end int) {

@@ -2,11 +2,13 @@ package editor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 )
 
@@ -18,10 +20,20 @@ type textOpenJob struct {
 	complete []func(*editorTab)
 }
 type textSaveJob struct {
-	path     string
-	doc      document
-	request  *ui.EffectState[document, int]
-	complete func(bool)
+	path      string
+	doc       document
+	request   *ui.EffectState[textSaveResult, int]
+	complete  func(bool)
+	finished  func(error)
+	automatic bool
+	editor    *text.Editor
+	revision  uint64
+}
+
+type textSaveResult struct {
+	doc         document
+	formatted   bool
+	formatError error
 }
 
 func (m *editorApp) loadTextFile(path string, enc textEncoding, complete func(*editorTab)) {
@@ -56,7 +68,7 @@ func (m *editorApp) loadTextFile(path string, enc textEncoding, complete func(*e
 		m.fail(fmt.Errorf(uiText("打开 %s 失败\n%w"), path, err))
 		return
 	}
-	if (info.Size() < backgroundTextBytes || largeTextFile(path)) && len(m.textOpens) == 0 {
+	if (info.Size() < backgroundTextBytes || largeTextFile(path) && (enc != "" || !delimitedFileName(path))) && len(m.textOpens) == 0 {
 		file, err := readEditorFile(path, enc)
 		if err != nil {
 			m.fail(fmt.Errorf(uiText("打开 %s 失败\n%w"), path, err))
@@ -94,7 +106,7 @@ func (m *editorApp) saveTextTabWithCallback(t *editorTab, saveAs bool, complete 
 		}
 		return ok
 	}
-	if t.savingText != nil {
+	if t.savingText != nil || !m.commitTableCell(t) {
 		return finish(false)
 	}
 	path, ok := m.textSavePath(t, saveAs)
@@ -110,7 +122,7 @@ func (m *editorApp) saveTextSnapshot(t *editorTab, path, value string, overwrite
 	if overwrite != nil {
 		doc.diskHash, doc.formatDirty = *overwrite, true
 	}
-	if max(len(value), len(doc.saved)) < backgroundTextBytes && overwrite == nil {
+	if max(len(value), len(doc.saved)) < backgroundTextBytes && overwrite == nil && m.frontendFormatRoot(t, path, value) == "" {
 		if err := doc.save(path, value, history); err != nil {
 			m.reportSaveError(t, path, err)
 			if complete != nil {
@@ -119,34 +131,63 @@ func (m *editorApp) saveTextSnapshot(t *editorTab, path, value string, overwrite
 			return false
 		}
 		t.doc = doc
-		m.finishTextSave(t, path)
+		m.finishTextSave(t, path, false)
 		if complete != nil {
 			complete(true)
 		}
 		return true
 	}
-	job := &textSaveJob{path: path, doc: doc, complete: complete}
-	job.request = ui.NewEffect[document, int](func(ctx context.Context) (document, error) {
-		if err := ctx.Err(); err != nil {
-			return doc, err
-		}
-		err := doc.save(path, value, history)
-		return doc, err
-	})
-	t.savingText = job
-	m.invalidator.Invalidate()
-	m.status = uiText("正在保存 ") + filepath.Base(path) + "…"
+	m.queueTextSave(t, path, value, doc, history, complete, false)
 	return false
 }
 
-func (m *editorApp) finishTextSave(t *editorTab, path string) {
+func (m *editorApp) queueTextSave(t *editorTab, path, value string, doc document, history *localHistoryStore, complete func(bool), automatic bool) {
+	job := &textSaveJob{path: path, doc: doc, complete: complete, automatic: automatic}
+	root := m.frontendFormatRoot(t, path, value)
+	if root != "" {
+		job.editor, job.revision = t.source.text, t.source.text.TrackEdits()
+	}
+	job.request = ui.NewEffect[textSaveResult, int](func(ctx context.Context) (textSaveResult, error) {
+		result := textSaveResult{doc: doc}
+		snapshot := value
+		if root != "" {
+			formatted, err := formatFrontend(ctx, root, path, value)
+			if err == nil {
+				snapshot, result.formatted = formatted, formatted != value
+			} else if !errors.Is(err, errFrontendToolMissing) {
+				result.formatError = err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		err := result.doc.saveWithHistory(ctx, path, snapshot, history, automatic)
+		return result, err
+	})
+	t.savingText = job
+	m.invalidator.Invalidate()
+	if !automatic {
+		m.status = uiText("正在保存 ") + filepath.Base(path) + "…"
+	}
+}
+
+func (m *editorApp) finishTextSave(t *editorTab, path string, automatic bool) {
 	m.debug.record("document.save", nil)
 	m.markDiskSaved(t)
+	m.noteSavedProjectFile(path)
+	if m.ide != nil && strings.EqualFold(filepath.Base(path), "package.json") {
+		if root := m.currentToolbarProject(); root != "" && gitPathWithin(root, path) {
+			m.ide.projectType.root = ""
+			m.ide.build.refresh, m.ide.build.nodeScripts.directory = true, ""
+		}
+	}
 	m.rememberPath(path, false)
 	if t.html.view != nil {
 		m.refreshHTML(t)
 	}
-	m.status = uiText("已保存 ") + filepath.Base(path)
+	if !automatic {
+		m.status = uiText("已保存 ") + filepath.Base(path)
+	}
 }
 
 func (m *editorApp) updateTextIO(c ui.C) {
@@ -178,20 +219,35 @@ func (m *editorApp) updateTextIO(c ui.C) {
 			continue
 		}
 		ui.Effect(c.Part("save").KeyInt(tab.id), job.request, 0)
-		if doc, err, done := job.request.Take(); done {
+		if result, err, done := job.request.Take(); done {
 			tab.savingText = nil
+			doc := result.doc
 			if err != nil {
-				m.reportSaveError(tab, job.path, err)
+				if job.automatic {
+					m.reportAutoSaveError(tab, job.path, err)
+				} else {
+					m.reportSaveError(tab, job.path, err)
+				}
 			} else {
+				if result.formatted && tab.source.text == job.editor && tab.source.text.TrackEdits() == job.revision &&
+					!tab.source.text.CompositionActive() {
+					putFrontendFormatting(tab, doc.saved)
+				}
 				// Edits made during the write remain dirty against the saved snapshot.
 				tab.doc.path, tab.doc.saved, tab.doc.diskHash = doc.path, doc.saved, doc.diskHash
 				if tab.doc.encoding == job.doc.encoding && tab.doc.bom == job.doc.bom && tab.doc.eol == job.doc.eol {
 					tab.doc.formatDirty = false
 				}
-				m.finishTextSave(tab, job.path)
+				m.finishTextSave(tab, job.path, job.automatic)
+				if result.formatError != nil {
+					m.status = uiText("文件已保存，Prettier 格式化失败") + " · " + result.formatError.Error()
+				}
 			}
 			if job.complete != nil {
 				completions = append(completions, func() { job.complete(err == nil && !tab.modified()) })
+			}
+			if job.finished != nil {
+				completions = append(completions, func() { job.finished(err) })
 			}
 		}
 	}

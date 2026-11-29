@@ -168,6 +168,9 @@ func (t *editorTab) openReplace() {
 }
 
 func (t *editorTab) showSearch(replacing bool, pane *editorPane) {
+	if t.table != nil && t.table.editing {
+		return
+	}
 	large := t.hasLargeEdit()
 	if !t.canSearchText() && !large {
 		return
@@ -354,7 +357,7 @@ func (m *editorApp) searchView(c ui.C, t *editorTab, blocked bool) {
 		}
 	}
 	if !s.open {
-		if m.results.open {
+		if m.results.open && (m.ide == nil || m.ideToolVisible(ideFind) && !m.ide.dock.findUsages && m.ide.dock.findInDocuments) {
 			for _, group := range m.results.groups {
 				if group.tab == t && group.pane != nil && group.source == group.pane.text.String() {
 					group.pane.view.Snapshot.Marks = group.matches

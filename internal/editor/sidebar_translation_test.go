@@ -43,7 +43,7 @@ func TestSidebarPreferencesAndTemplatePanel(t *testing.T) {
 	click("button:关闭设置页")
 	preferences, err := readApplicationPreferences(m.dataDirectory)
 	check(err)
-	if preferences.Sidebar.Position != "left" || !preferences.Sidebar.Templates || !preferences.Sidebar.HideGit || !preferences.TranslationEnabled || m.translation != nil {
+	if preferences.Sidebar.Position != "left" || !preferences.Sidebar.Templates || !preferences.TranslationEnabled || m.translation != nil {
 		t.Fatal("sidebar choices were not saved without starting translation")
 	}
 	if _, err := s.Locate("button:Git"); err == nil {
@@ -109,26 +109,26 @@ func TestSidebarPreferencesAndTemplatePanel(t *testing.T) {
 	check(err)
 	reopened := newEditorApp()
 	check(reopened.applyApplicationPreferences(preferences))
-	if reopened.sidebarPrefs.Position != "right" || !reopened.sidebarPrefs.HideGit || reopened.sidebarPrefs.Templates || reopened.translationEnabled {
+	if reopened.sidebarPrefs.Position != "right" || reopened.sidebarPrefs.Templates || reopened.translationEnabled {
 		t.Fatal("sidebar preferences were not restored")
 	}
 }
 
 func TestSidebarButtonsWithoutDocumentAndAlignment(t *testing.T) {
-	m := newEditorApp()
+	m := newIDEEditorApp()
 	m.dataDirectory = t.TempDir()
 	s := openTestSession(t, m)
-	for _, label := range []string{"保存文件", "查找内容", "自动折行", "AI 助手", "Git", "终端"} {
+	for _, label := range []string{"项目工具窗口", "结构", "在文件中查找", "AI 助手", "版本控制", "终端"} {
 		hit, err := s.Locate("button:" + label)
 		if err != nil {
 			t.Fatal("selected button missing without a document", label, err)
 		}
-		if (label == "保存文件" || label == "查找内容" || label == "自动折行") != hit.Disabled {
+		if (label == "结构") != hit.Disabled {
 			t.Fatal("wrong button availability", label)
 		}
 	}
 	m.showSettings(settingsSidebar)
-	rows := [][2]string{{"保存文件", "查找内容"}, {"自动折行", "AI 助手"}, {"Git", "终端"}, {"翻译", "密码本"}, {"模板库", "颜色主题"}}
+	rows := [][2]string{{"项目工具窗口", "结构"}, {"在文件中查找", "AI 助手"}, {"版本控制", "翻译"}, {"密码本", "模板库"}, {"颜色主题", "设置"}}
 	for _, width := range []int{900, 1440} {
 		if err := s.Resize(width, 900); err != nil {
 			t.Fatal(err)
@@ -164,15 +164,15 @@ func TestSidebarButtonsWithoutDocumentAndAlignment(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var previousY float32 = -1
-	for _, row := range rows {
-		for _, label := range row {
-			if label == "颜色主题" {
-				label = "切换颜色主题"
-			}
+	for index, labels := range [][]string{
+		{"项目工具窗口", "在文件中查找", "版本控制"},
+		{"结构", "AI 助手", "翻译", "密码本", "模板库", "切换颜色主题", "关闭设置"},
+	} {
+		var previousY float32 = -1
+		for _, label := range labels {
 			hit, err := s.Locate("button:" + label)
-			if err != nil || hit.Bounds.Y <= previousY {
-				t.Fatal("sidebar buttons do not follow the settings order", label, hit.Bounds, err)
+			if err != nil || hit.Bounds.Y <= previousY || index == 0 && hit.Bounds.X > 44 || index == 1 && hit.Bounds.X < 1390 {
+				t.Fatal("sidebar button is not in the expected rail and order", label, hit.Bounds, err)
 			}
 			previousY = hit.Bounds.Y
 		}
@@ -210,7 +210,7 @@ func TestSidebarCollapsesWithoutVisibleButtons(t *testing.T) {
 	withRail := editorBounds()
 	click("button:设置")
 	click("button:侧栏")
-	for _, label := range []string{"保存文件", "查找内容", "自动折行", "AI 助手", "Git", "终端", "颜色主题"} {
+	for _, label := range []string{"保存文件", "查找内容", "自动折行", "AI 助手", "终端", "颜色主题"} {
 		click("switch:" + label)
 	}
 	if _, err := s.Locate("button:关闭设置"); err != nil {

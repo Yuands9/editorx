@@ -14,6 +14,17 @@ var themeOptions = []struct{ id, label string }{
 }
 
 var editorControlStyles = ui.Styles{
+	Button: func(theme gfx.Theme, variant components.ButtonVariant, state gfx.State) components.ButtonLook {
+		look := components.ButtonRecipe(theme, variant, state)
+		look.Shadow = gfx.ShadowNone
+		if variant == components.ButtonLink {
+			look.Foreground, look.Underlined = theme.Ring, true
+			if state.Disabled {
+				look.Foreground.Alpha *= .5
+			}
+		}
+		return look
+	},
 	TextEntry: func(theme gfx.Theme, state gfx.State) components.TextEntryLook {
 		fill := theme.Muted
 		if state.Focused && !state.Disabled {
@@ -28,17 +39,17 @@ var editorControlStyles = ui.Styles{
 	},
 	Switch: func(theme gfx.Theme, state gfx.State, progress float32) components.SwitchLook {
 		theme.Input = theme.MutedForeground
+		theme.Primary = theme.Ring
 		return components.SwitchRecipe(theme, state, progress)
 	},
 }
 
+func settingsAction(c ui.C, label string) ui.Box {
+	return ui.Button(c, label).Secondary().Height(34).PadX(12).Shrink(0)
+}
+
 func settingsExternalLink(c ui.C, label string) ui.Box {
-	return ui.Button(c, label).Icon(externalLinkIcon).Link().Height(32).Shrink(0).
-		ButtonRecipe(func(theme gfx.Theme, variant components.ButtonVariant, state gfx.State) components.ButtonLook {
-			look := components.ButtonRecipe(theme, variant, state)
-			look.Foreground, look.Underlined = theme.Ring, true
-			return look
-		})
+	return ui.Button(c, label).Icon(externalLinkIcon).Link().Height(32).Shrink(0)
 }
 
 func (m *editorApp) themeButton(c ui.C, blocked bool) {
@@ -74,7 +85,7 @@ func editorTheme() gfx.Theme {
 	theme.Metrics = theme.Metrics.WithDensity(gfx.DensityCompact)
 	theme.Metrics.FontSizeM = 14
 	theme.Metrics.FontSizeS = 12
-	theme.Metrics.RadiusControl = 12
+	theme.Metrics.RadiusControl = 8
 	theme.Metrics.RadiusSurface = 18
 	// 编辑器控件直接响应状态变化，不等待颜色过渡。
 	theme.Transition = gfx.Motion{}
@@ -136,11 +147,8 @@ func (m *editorApp) applyThemePreference(theme string) {
 }
 
 func (d *editorDesktop) refreshSystemTheme() {
-	if d.preferences.Theme != themeSystem {
-		return
-	}
 	for _, window := range d.store.windows {
-		if !window.windowClosed {
+		if !window.windowClosed && d.preferences.forMode(window.ide != nil).Theme == themeSystem {
 			window.applyThemePreference(themeSystem)
 			window.invalidator.Invalidate()
 		}
