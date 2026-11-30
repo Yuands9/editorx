@@ -158,6 +158,10 @@ type CodeEditorSnapshot struct {
 	LineNumbers bool
 	// LineNumberOffset is added to line numbers when Value is a document window.
 	LineNumberOffset int
+	// LineAnnotations provides labels indexed by zero-based source line.
+	// AnnotationLine names the one-based line to annotate. Zero hides the annotation.
+	LineAnnotations []string
+	AnnotationLine  int
 	// MarkerGutter reserves the marker lane even when no markers are present.
 	MarkerGutter bool
 	// GutterMarkers paint in a lane before the line numbers, or on their own.
@@ -577,12 +581,22 @@ func (editor *CodeEditor) Paint(canvas *gfx.Canvas, theme gfx.Theme, bounds gfx.
 	}
 	canvas.Clip(gfx.Rect{X: content.X, Y: content.Y, Width: content.Width, Height: content.Height})
 	paint.markCursor = paint.firstMark(firstRow)
+	annotationLine := snapshot.AnnotationLine - 1
 	for index := firstRow; index < len(editor.rows); index++ {
 		y := content.Y + float32(index)*lineHeight - editor.scrollY
 		if y >= content.Y+content.Height {
 			break
 		}
 		paint.row(index, y)
+		if row := editor.rows[index]; int(row.line) == annotationLine && annotationLine < len(snapshot.LineAnnotations) && !editor.softWrapped(index) {
+			if label := snapshot.LineAnnotations[row.line]; label != "" {
+				x := content.X - editor.scrollX + float32(row.cells+3)*cellWidth
+				width := content.X + content.Width - x
+				if x >= content.X && width >= 40 {
+					canvas.Label(label, gfx.Rect{X: x, Y: y, Width: width, Height: lineHeight}, gfx.TextStyle{Size: size * .80, Color: theme.MutedForeground})
+				}
+			}
+		}
 	}
 	canvas.Unclip()
 	canvas.Unclip()

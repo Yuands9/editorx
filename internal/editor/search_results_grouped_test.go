@@ -49,13 +49,80 @@ func TestSearchResultsLineGroupingAndScroll(t *testing.T) {
 		t.Fatal("file heading did not fold its rows")
 	}
 	check(s.ClickLabel("结果分组 sample.log"))
-	check(s.ClickLabel("结果 sample.log 行 1 列 2"))
+	check(s.DoubleClickLabel("结果 sample.log 行 1 列 2"))
 	if got := m.active.source.text.Selection(); got.Start != 1 || got.End != len("<fee_type") {
-		t.Fatalf("row click did not select the first hit: %+v", got)
+		t.Fatalf("row double-click did not select the first hit: %+v", got)
 	}
 	check(s.ClickLabel("复制搜索结果"))
 	if report := s.Driver().Clipboard(); strings.Count(report, "行 1:") != 1 || !strings.Contains(report, "<fee_type>USD</fee_type>") {
 		t.Fatal("the clipboard should include one source line with both matches")
+	}
+}
+
+func TestSearchResultsSelectionAndClipboard(t *testing.T) {
+	m := newEditorApp()
+	source := "\t甲 中文一\n乙 中文二\n" + strings.Repeat("中文填充\n", 45) + "最后一行 中文\n"
+	tab := m.addTab(document{saved: source}, "select.log")
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	shortcut := func(key rune) {
+		t.Helper()
+		handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, key)
+		check(err)
+		if !handled {
+			t.Fatalf("Ctrl+%c was not handled", key)
+		}
+	}
+	openSearchForTest(t, s, "中文")
+	check(s.ClickLabel("查找当前文档全部"))
+	tab.source.text.MoveTo(0, false)
+	check(s.Frame())
+	first, err := s.Locate("结果 select.log 行 1 列 4")
+	check(err)
+	second, err := s.Locate("结果 select.log 行 2 列 3")
+	check(err)
+	cell := m.results.cellWidth
+	excerptX := first.Bounds.X + 40 + float32(m.results.lineDigits+4)*cell
+	y1, y2 := first.Bounds.Y+first.Bounds.Height/2, second.Bounds.Y+second.Bounds.Height/2
+	x1, x2 := excerptX+7*cell, excerptX+11*cell // after tab+'甲 ', then after '中文'
+	drag := func(startX, startY, endX, endY float32) {
+		t.Helper()
+		check(s.Driver().Press(startX, startY, gfx.PointerButtonPrimary))
+		check(s.Driver().Move(endX, endY))
+		check(s.Driver().Release(endX, endY, gfx.PointerButtonPrimary))
+	}
+	drag(x1, y1, x2, y1)
+	shortcut('c')
+	if got := s.Driver().Clipboard(); got != "中文" {
+		t.Fatalf("mouse selection copied %q, want 中文 (selection: %+v)", got, m.results.selection)
+	}
+	drag(excerptX+3*cell, y2, x1, y1)
+	shortcut('c')
+	if got := s.Driver().Clipboard(); got != "中文一\n行 2\t乙 " {
+		t.Fatalf("reverse multiline selection copied %q (selection: %+v)", got, m.results.selection)
+	}
+	check(s.ClickLabel("结果 select.log 行 1 列 4"))
+	if tab.source.text.Caret() != 0 || !m.results.list.HasFocus() {
+		t.Fatal("a single click must leave focus on the results without moving the source caret")
+	}
+	shortcut('a')
+	shortcut('c')
+	if report := s.Driver().Clipboard(); !strings.Contains(report, "\t甲 中文一") || !strings.Contains(report, "最后一行 中文") {
+		t.Fatalf("select all did not copy the full result report: %q", report)
+	}
+	check(s.DoubleClickLabel("结果 select.log 行 2 列 3"))
+	if result := tab.source.text.Selection(); result.Start == result.End || tab.search.current != 1 {
+		t.Fatalf("double-click did not reveal the second match: %+v", result)
+	}
+	shortcut('a')
+	shortcut('c')
+	if got := s.Driver().Clipboard(); got != source {
+		t.Fatalf("after navigation Ctrl+A and Ctrl+C should act on the editor, got %q", got)
 	}
 }
 
@@ -101,7 +168,7 @@ func TestLargeEditGroupedSearchResultsReveal(t *testing.T) {
 	if len(first.marks) != 2 {
 		t.Fatal("both hits on the first result row should be marked")
 	}
-	check(s.ClickLabel(fmt.Sprintf("结果 %s 行 %d 列 %d", tab.title(), first.number, first.column)))
+	check(s.DoubleClickLabel(fmt.Sprintf("结果 %s 行 %d 列 %d", tab.title(), first.number, first.column)))
 	check(s.Frame())
 	begin, end := edit.position.rangeOffsets()
 	hit := g.stream.hits[0]
@@ -113,7 +180,7 @@ func TestLargeEditGroupedSearchResultsReveal(t *testing.T) {
 		t.Fatalf("selected result line %d is outside the visible editor rows %d–%d", first.number, edit.viewport.line+top+1, edit.viewport.line+bottom+1)
 	}
 	check(s.Driver().Key(gfx.KeyEnd, gfx.ModifierControl))
-	check(s.ClickLabel(fmt.Sprintf("结果 %s 行 %d 列 %d", tab.title(), first.number, first.column)))
+	check(s.DoubleClickLabel(fmt.Sprintf("结果 %s 行 %d 列 %d", tab.title(), first.number, first.column)))
 	if index, _ := edit.position.rangeOffsets(); index != int64(hit.span.Start) {
 		t.Fatal("clicking the already selected result should reveal it again")
 	}

@@ -30,7 +30,7 @@ func (m *editorApp) settingsScopeLabel(scope settingsScope) string {
 	case settingsIDEMode:
 		return applicationIDEName
 	default:
-		return m.menuText("EditorX 和 EditorX IDE")
+		return applicationName + " & " + applicationIDEName
 	}
 }
 
@@ -123,12 +123,9 @@ func (m *editorApp) configurationTransferSettings(c ui.C) {
 	ui.Column(c).FillWidth().Pad(14).Gap(8).Radius(12).Border(1, m.theme.Border).
 		Background(m.theme.Background).Children(func() {
 		ui.Text(c, uiText("应用配置")).FontSize(14).Bold()
-		ui.Wrap(c, uiText("JSON 备份包含所选模式的设置。选择两种模式时也包含应用通用设置。")).
-			FillWidth().FontSize(12).Muted()
-		ui.Wrap(c, uiText("EditorX IDE 备份包含本机工具路径和项目运行参数。")).FillWidth().FontSize(12).Muted()
 		ui.Row(c.Part("transfer-actions")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 			ui.Select(c.Part("scope"), &settings.transferScope, []settingsScope{settingsBothModes, settingsTextMode, settingsIDEMode}, m.settingsScopeLabel).
-				Label(uiText("导入与导出范围")).Width(156).Height(32).Shrink(0)
+				Label(uiText("导入与导出范围")).Width(174).Height(32).Shrink(0)
 			ui.Slot(c).Grow(1)
 			if ui.Button(c.Part("export"), uiText("导出配置")).Secondary().Height(32).Shrink(0).Clicked() {
 				c.After(m.exportConfiguration)

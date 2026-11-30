@@ -27,7 +27,7 @@ func (m *editorApp) rememberClosedTab(tab *editorTab) {
 	}
 	item := closedEditorTab{doc: document{path: tab.doc.path, encoding: tab.doc.encoding}, name: tab.name,
 		displayName: tab.displayName, language: tab.languageOverride}
-	if tab.largeText == nil && tab.office == nil && !tab.readOnlyPreview() {
+	if tab.protection == nil && tab.largeText == nil && tab.office == nil && !tab.readOnlyPreview() {
 		content := tab.source.text.CommittedString()
 		if len(content)+len(tab.doc.saved) <= closedTabTextLimit {
 			source := snapshotPane(tab.source)

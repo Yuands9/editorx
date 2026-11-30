@@ -59,7 +59,7 @@ func TestSearchResultsRenderWideLineAtHighDPI(t *testing.T) {
 	if !visible || !highlighted {
 		t.Fatal("the Unicode text and highlighted match at the far end should be visible after scrolling")
 	}
-	if err := s.ClickLabel(rowName); err != nil {
+	if err := s.DoubleClickLabel(rowName); err != nil {
 		t.Fatal(err)
 	}
 	if selection := tab.source.text.Selection(); selection.Start != 0 || selection.End != len(term) {

@@ -154,6 +154,9 @@ func (s *documentSearch) replaceCurrent() {
 }
 
 func (m *editorApp) replaceAll(t *editorTab, allOpen bool) {
+	if t.protection != nil && (allOpen || t.protection.pane == nil) {
+		return
+	}
 	if t.hasLargeEdit() && !allOpen {
 		t.replaceInLargeEdit(true)
 		return
@@ -182,10 +185,14 @@ func (m *editorApp) replaceAll(t *editorTab, allOpen bool) {
 	var count int
 	var matches []find.Edit
 	for _, tab := range tabs {
-		if !tab.canSearchText() || tab.source.readOnly {
+		if allOpen && tab.protection != nil {
 			continue
 		}
-		editor := tab.source.text
+		pane := tab.localSearchPane()
+		if pane == nil || pane.readOnly {
+			continue
+		}
+		editor := pane.text
 		if _, composing := editor.Composition(); composing {
 			s.message = uiText("请先完成中文输入，再替换")
 			return

@@ -153,6 +153,7 @@ type searchResults struct {
 	resetHorizontal          bool
 	scroll, scrollX          float32
 	list                     ui.ListState
+	selection                searchResultSelection
 	split                    ui.SplitterState
 }
 
@@ -167,6 +168,9 @@ func (r *searchResults) begin() {
 }
 
 func (m *editorApp) findAll(t *editorTab, allOpen bool) {
+	if t.protection != nil {
+		return
+	}
 	if m.startLargeDocumentSearch(t, allOpen, false) {
 		return
 	}
@@ -261,6 +265,7 @@ func (r *searchResults) refresh(m *editorApp) {
 }
 
 func (r *searchResults) buildRows() {
+	r.selection = searchResultSelection{}
 	r.rows = r.rows[:0]
 	r.files, r.lineDigits, r.previewCells = 0, 1, 0
 	if r.total == 0 {
@@ -391,7 +396,11 @@ func (m *editorApp) copySearchResults() {
 	if r.truncated {
 		out.WriteString("仅包含前 10,000 个匹配。\n")
 	}
-	if err := app.SetClipboardText(out.String()); err != nil {
+	m.setSearchResultsClipboard(out.String())
+}
+
+func (m *editorApp) setSearchResultsClipboard(value string) {
+	if err := app.SetClipboardText(value); err != nil {
 		m.fail(err)
 		return
 	}

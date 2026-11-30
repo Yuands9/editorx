@@ -14,17 +14,18 @@ type ideJavaConfig struct {
 	open       bool
 	problem    string
 	projectJDK ideAutomaticPath
+	picker     ideRuntimePicker
 }
 
 func (m *editorApp) openIDEJavaSettings() {
 	prefs, err := m.javaSettings()
-	d := &ideJavaConfig{open: true}
+	d := &ideJavaConfig{open: true, picker: newIDERuntimePicker("JDK", m.currentToolbarProject())}
 	d.projectJDK.load(prefs.ProjectJDK)
-	d.projectJDK.setDefault(ideProjectJDKPath(defaultProjectJavaPath()))
 	if err != nil {
 		d.problem = err.Error()
 	}
 	m.ide.java.config = d
+	m.invalidator.Invalidate()
 }
 
 func (m *editorApp) ideJavaSettingsDialog(c ui.C) {
@@ -33,9 +34,10 @@ func (m *editorApp) ideJavaSettingsDialog(c ui.C) {
 	if d == nil {
 		return
 	}
+	d.picker.update(c.Part("detect"), &d.projectJDK)
 	closeDialog := func() { state.config = nil }
 	if ui.ModalWith(c, &d.open, uiText("JDK 设置"), ui.ModalSpec{Width: 610}, func() {
-		m.ideToolPath(c.Part("project-jdk"), "项目 JDK", "未找到可用路径", &d.projectJDK.Field, true, &d.problem)
+		m.ideToolPathRow(c.Part("project-jdk"), "项目 JDK", "未找到可用路径", &d.projectJDK.Field, true, &d.problem, &d.projectJDK, &d.picker)
 		if d.problem != "" {
 			ui.Wrap(c, d.problem).FontSize(12).Color(m.theme.Danger).FillWidth()
 		}
@@ -105,9 +107,16 @@ func ideResolvedPath(c ui.C, label string, field *ui.Field) {
 }
 
 func (m *editorApp) ideToolPath(c ui.C, label, hint string, field *ui.Field, directory bool, problem *string) {
+	m.ideToolPathRow(c, label, hint, field, directory, problem, nil, nil)
+}
+
+func (m *editorApp) ideToolPathRow(c ui.C, label, hint string, field *ui.Field, directory bool, problem *string, automatic *ideAutomaticPath, picker *ideRuntimePicker) {
 	ui.Text(c, uiText(label)).FontSize(12).Bold()
 	ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
 		ui.TextField(c.Part("path"), field, uiText(label), uiText(hint)).Grow(1).MinWidth(0).Height(31)
+		if picker != nil {
+			picker.menu(c.Part("picker"), automatic)
+		}
 		if ui.Button(c.Part("browse"), uiText("浏览…")).Icon(folderOpenIcon).Secondary().Height(30).Clicked() {
 			c.After(func() {
 				title := fmt.Sprintf(uiText("选择 %s"), uiText(label))

@@ -21,6 +21,7 @@ const (
 )
 
 type applicationPreferences struct {
+	TodoXExecutable          string                  `json:"todoxExecutable,omitempty"`
 	ShowTrayIcon             bool                    `json:"showTrayIcon"`
 	ExitOnClose              bool                    `json:"exitOnClose"`
 	OpenMode                 string                  `json:"openMode,omitempty"`

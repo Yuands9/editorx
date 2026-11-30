@@ -86,7 +86,7 @@ func frontendLanguageID(path string) string {
 }
 
 func (m *editorApp) frontendTab(tab *editorTab) bool {
-	return tab != nil && tab.doc.path != "" && frontendLanguageID(tab.doc.path) != "" &&
+	return tab != nil && tab.protection == nil && tab.doc.path != "" && frontendLanguageID(tab.doc.path) != "" &&
 		tab.largeText == nil && tab.office == nil && !tab.readOnlyPreview() && len(tab.source.text.CommittedString()) <= 4<<20
 }
 

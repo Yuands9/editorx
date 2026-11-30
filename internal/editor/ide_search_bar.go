@@ -9,7 +9,7 @@ import (
 func (m *editorApp) ideSearchBar(c ui.C, tab *editorTab, blocked bool) {
 	search := &tab.search
 	large := tab.hasLargeEdit()
-	if !search.open || !large && !tab.canSearchText() {
+	if !search.open || !large && tab.localSearchPane() == nil {
 		return
 	}
 	if large {
@@ -65,7 +65,7 @@ func (m *editorApp) ideSearchControls(c ui.C, tab *editorTab, blocked, disabled 
 			if ui.Button(c.Part("next"), uiText("下一个匹配")).Icon(historyDownIcon).IconOnly().Ghost().Size(28, 29).Disabled(disabled).Clicked() {
 				c.After(func() { m.stepSearch(tab, 1) })
 			}
-			if ui.Button(c.Part("all"), uiText("查找当前文档全部")).Icon(searchIcon).IconOnly().Ghost().Size(28, 29).Disabled(disabled).Clicked() {
+			if tab.protection == nil && ui.Button(c.Part("all"), uiText("查找当前文档全部")).Icon(searchIcon).IconOnly().Ghost().Size(28, 29).Disabled(disabled).Clicked() {
 				c.After(func() { m.findAll(tab, false) })
 			}
 			if ui.Button(c.Part("close"), uiText("关闭搜索")).Icon(closeIcon).IconOnly().Ghost().Size(28, 29).Disabled(blocked).Clicked() {

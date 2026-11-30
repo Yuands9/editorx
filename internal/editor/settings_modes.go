@@ -1,8 +1,10 @@
 package editor
 
 import (
-	"errors"
+	"fmt"
 	"maps"
+	"reflect"
+	"strings"
 )
 
 type modePreferences struct {
@@ -36,21 +38,48 @@ func (m *editorApp) saveIDEToolPreferences(java *ideJavaSettings, python map[str
 		return err
 	}
 	mode := preferences.forMode(true).modeSettings()
+	previous := preferences.ideTools()
 	tools := ideToolPreferences{}
-	if current := preferences.ideTools(); current != nil {
-		tools = *current
+	if previous != nil {
+		tools = *previous
 	}
-	if java != nil {
+	javaChanged := java != nil && (tools.Java == nil || !reflect.DeepEqual(*tools.Java, *java))
+	pythonChanged := python != nil && !maps.Equal(tools.Python, python)
+	if !javaChanged && !pythonChanged {
+		return nil
+	}
+	if javaChanged {
 		tools.Java = java
 	}
-	if python != nil {
+	if pythonChanged {
 		tools.Python = python
 	}
 	mode.Tools = &tools
 	preferences.IDE = &mode
-	if !m.persistAllApplicationSettings(preferences) {
-		return errors.New(m.appSettings.problem)
+	if err := preferences.save(m.dataDirectory); err != nil {
+		return fmt.Errorf(uiText("无法保存设置：%w"), err)
 	}
+	windows := []*editorApp{m}
+	if m.desktop != nil {
+		m.desktop.preferences = preferences
+		windows = m.desktop.store.windows
+	}
+	for _, window := range windows {
+		if window.ide == nil || window.windowClosed {
+			continue
+		}
+		if javaChanged {
+			window.ide.java.settings, window.ide.java.settingsRead = *java, true
+		}
+		if pythonChanged && window.ide.python.root != "" {
+			key := strings.ToLower(window.ide.python.root)
+			if previous == nil || previous.Python == nil || previous.Python[key].Interpreter != python[key].Interpreter {
+				window.ide.python.stopLanguage()
+			}
+		}
+		window.invalidator.Invalidate()
+	}
+	m.status = m.menuText("设置已保存")
 	return nil
 }
 

@@ -696,7 +696,22 @@ func TestPasswordVaultOptionalMasterPassword(t *testing.T) {
 	if !bytes.Equal(current, unchanged) {
 		t.Fatal("failed master setup changed the encrypted file")
 	}
-	v.dialog.masterConfirmation.SetText(master)
+	click("textfield:主密码")
+	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'a')
+	check(err)
+	check(s.Type(master + " "))
+	if s.HasText("两次输入的密码不同") || v.dialog.problem != "" {
+		t.Fatal("editing the master password left the mismatch visible")
+	}
+	v.dialog.master.SetText(master)
+	click("button:完成")
+	click("textfield:确认主密码")
+	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'a')
+	check(err)
+	check(s.Type(master))
+	if s.HasText("两次输入的密码不同") || v.dialog.problem != "" {
+		t.Fatal("editing confirmation left the mismatch visible")
+	}
 	click("button:完成")
 	assertEntry()
 	if v.dialog != nil || v.windowsProtected || passwordVaultUsesWindows(v.store.header) {

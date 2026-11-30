@@ -367,13 +367,7 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 	case shortcutGit:
 		m.useTool("Git")
 	case shortcutGitCommit:
-		if !m.tools.gitOpen {
-			m.useTool("Git")
-		} else {
-			m.leavePasswordVault()
-		}
-		m.tools.git.stashPage = ""
-		m.tools.git.focusCommit = true
+		m.openGitCommitPanel()
 	case shortcutTerminal:
 		m.useTool("终端")
 	default:
@@ -381,6 +375,7 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 		if tab == nil {
 			return false
 		}
+		protectedPane := tab.protection != nil && tab.protection.pane != nil
 		switch action {
 		case shortcutRevealProjectFile:
 			m.revealProjectFile(tab.doc.path)
@@ -389,7 +384,7 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 				return false
 			}
 			pane := m.splitEditingPane()
-			if pane.readOnly {
+			if pane == nil || pane.readOnly {
 				return false
 			}
 			if action == shortcutComplete {
@@ -410,7 +405,7 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 				pane.foldAll(action == shortcutFoldAll)
 			}
 		case shortcutSelectNext, shortcutSelectAllMatches, shortcutSplitSelection, shortcutCaretAbove, shortcutCaretBelow:
-			if !editableTextSource(tab) || tab.largeText != nil {
+			if !editableTextSource(tab) && !protectedPane || tab.largeText != nil {
 				return false
 			}
 			pane := m.splitEditingPane()
@@ -467,7 +462,7 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 		case shortcutNextBookmark, shortcutPreviousBookmark:
 			m.stepTextBookmark(tab, action == shortcutNextBookmark)
 		case shortcutDuplicateLine, shortcutDuplicateLineAbove, shortcutDeleteLine:
-			if m.editorSplit == nil && !editableTextSource(tab) && (tab.largeText == nil || tab.largeText.editing == nil) {
+			if m.editorSplit == nil && !editableTextSource(tab) && !protectedPane && (tab.largeText == nil || tab.largeText.editing == nil) {
 				return false
 			}
 			command := components.CodeEditorDuplicateLinesDown
@@ -479,7 +474,7 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 			}
 			return m.runLineCommand(tab, m.splitEditingPane(), command)
 		case shortcutWrap:
-			if !tab.canSearchText() && (tab.largeText == nil || tab.largeText.editing == nil) {
+			if tab.localSearchPane() == nil && (tab.largeText == nil || tab.largeText.editing == nil) {
 				return false
 			}
 			if m.leavePasswordVault() {
@@ -498,7 +493,7 @@ func (m *editorApp) runLineCommand(tab *editorTab, pane *editorPane, command com
 		tab.largeEditCodeCommand(command)
 		return true
 	}
-	if pane.readOnly || pane.text.CompositionActive() {
+	if pane == nil || pane.readOnly || pane.text.CompositionActive() {
 		return false
 	}
 	command.Apply(pane.text)

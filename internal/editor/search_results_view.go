@@ -105,19 +105,27 @@ func (m *editorApp) searchResultsView(c ui.C) {
 		numberWidth := float32(r.lineDigits+4) * cell
 		contentWidth := 40 + numberWidth + float32(r.previewCells)*cell
 		clicked := -1
+		ignoreRepeatedHeadingClick := false
 		list := ui.List(c, &r.list, len(r.rows), func(item ui.ListRow) {
-			if item.Element.Clicked() {
-				clicked = item.Index
-			}
 			row := r.rows[item.Index]
-			item.Element.Height(20).MinWidth(contentWidth).Items(ui.Center).Clip()
-			switch {
-			case row.group < 0:
-				searchResultHeading(item, r.summary(), r.collapsed, 6, colors.query, colors.queryText)
-			case row.line < 0:
-				group := r.groups[row.group]
-				searchResultHeading(item, group.name()+"  ("+searchResultCount(group.count())+" 处匹配)", group.collapsed, 22, colors.file, colors.fileText)
-			default:
+			item.Element.Height(20).MinWidth(contentWidth).Items(ui.Center).Clip().DrawOver(func(d *ui.DrawContext) {
+				r.drawSelection(d, item.Index, face, cell, numberWidth, m.theme.Selection.WithAlpha(0.65))
+			})
+			if row.line < 0 {
+				if item.Element.Clicked() {
+					if item.Element.DoubleClicked() {
+						ignoreRepeatedHeadingClick = true
+					} else {
+						clicked = item.Index
+					}
+				}
+				label, collapsed, indent := r.heading(row)
+				background, foreground := colors.file, colors.fileText
+				if row.group < 0 {
+					background, foreground = colors.query, colors.queryText
+				}
+				searchResultHeading(item, label, collapsed, indent, background, foreground)
+			} else {
 				line := r.groups[row.group].lines[row.line]
 				if item.Selected() {
 					item.Element.Background(m.theme.CardElevated)
@@ -146,14 +154,23 @@ func (m *editorApp) searchResultsView(c ui.C) {
 			list.ScrollState().ScrollToX(0)
 			r.resetHorizontal = false
 		}
+		scroll := list.ScrollState()
+		list.DrawOver(func(d *ui.DrawContext) { r.selectWithPointer(d, scroll, face, cell, numberWidth) })
+		if list.Shortcut(ui.Ctrl, "a") {
+			r.selection = searchResultSelection{all: true}
+		}
+		if list.Shortcut(ui.Ctrl, "c") {
+			if r.selection.all {
+				c.After(m.copySearchResults)
+			} else if value := r.selectedText(); value != "" {
+				c.After(func() { m.setSearchResultsClipboard(value) })
+			}
+		}
 		index, submitted := r.list.Submitted()
 		if clicked >= 0 {
 			index, submitted = clicked, true
-		} else if !submitted && r.list.Changed() {
-			index = r.list.Selected()
-			submitted = index >= 0 && r.rows[index].line >= 0
 		}
-		if submitted {
+		if submitted && !ignoreRepeatedHeadingClick {
 			c.After(func() { m.chooseSearchResult(index) })
 		}
 	})

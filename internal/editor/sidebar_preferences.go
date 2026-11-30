@@ -17,10 +17,13 @@ type sidebarPreferences struct {
 	HideSave               bool   `json:"hideSave,omitempty"`
 	HideSearch             bool   `json:"hideSearch,omitempty"`
 	HideWrap               bool   `json:"hideWrap,omitempty"`
+	ShowTodoX              bool   `json:"showTodoX,omitempty"`
 	HideAI                 bool   `json:"hideAI,omitempty"`
 	HideProject            bool   `json:"hideProject,omitempty"`
 	HideStructure          bool   `json:"hideStructure,omitempty"`
 	HideGit                bool   `json:"hideGit,omitempty"`
+	HideCommit             bool   `json:"hideCommit,omitempty"`
+	HiddenIDETools         uint16 `json:"hiddenIdeTools,omitempty"`
 	HideTerminal           bool   `json:"hideTerminal,omitempty"`
 	HideTheme              bool   `json:"hideTheme,omitempty"`
 	HideSettings           bool   `json:"hideSettings,omitempty"`
@@ -89,6 +92,9 @@ func (preferences sidebarPreferences) withChanges(before, after sidebarPreferenc
 	if before.HideWrap != after.HideWrap {
 		preferences.HideWrap = after.HideWrap
 	}
+	if before.ShowTodoX != after.ShowTodoX {
+		preferences.ShowTodoX = after.ShowTodoX
+	}
 	if before.HideAI != after.HideAI {
 		preferences.HideAI = after.HideAI
 	}
@@ -101,6 +107,11 @@ func (preferences sidebarPreferences) withChanges(before, after sidebarPreferenc
 	if before.HideGit != after.HideGit {
 		preferences.HideGit = after.HideGit
 	}
+	if before.HideCommit != after.HideCommit {
+		preferences.HideCommit = after.HideCommit
+	}
+	changedTools := before.HiddenIDETools ^ after.HiddenIDETools
+	preferences.HiddenIDETools = preferences.HiddenIDETools&^changedTools | after.HiddenIDETools&changedTools
 	if before.HideTerminal != after.HideTerminal {
 		preferences.HideTerminal = after.HideTerminal
 	}
@@ -121,6 +132,9 @@ func (preferences sidebarPreferences) withChanges(before, after sidebarPreferenc
 
 func (m *editorApp) applySidebarPreferences(preferences sidebarPreferences) {
 	preferences = preferences.normalized()
+	if m.ide != nil {
+		preferences.Position = "right"
+	}
 	if preferences.horizontal() && m.sidebarPrefs.Position != preferences.Position {
 		ratio := float32(.64)
 		if preferences.Position == "top" {
@@ -208,65 +222,122 @@ func (m *editorApp) toggleToolRailVisibility() {
 	m.persistApplicationSettings(preferences)
 }
 
-func (m *editorApp) sidebarSettings(c ui.C) {
+func (m *editorApp) ideSidebarButtonSettings(c ui.C) {
 	draft := &m.appSettings.draft
-	m.applicationSetting(c.Part("position"), uiText("侧栏位置"), uiText("工具栏与 AI、Git 等面板放在选定的边缘。"), func() {
-		ui.Row(c).Gap(5).Children(func() {
-			for _, option := range []struct{ value, label string }{{"left", "左侧"}, {"right", "右侧"}, {"top", "顶部"}, {"bottom", "底部"}} {
-				button := ui.Button(c.Key(option.value), uiText(option.label)).Ghost()
-				if draft.Sidebar.Position == option.value {
-					button.Secondary()
+	p := &draft.Sidebar
+	ui.Row(c).FillWidth().Gap(12).Children(func() {
+		for _, edge := range []string{"left", "right"} {
+			scope := c.Key(edge)
+			ui.Column(scope).Grow(1).Basis(0).MinWidth(0).Pad(12).Gap(5).Radius(12).
+				Border(1, m.theme.Border).Children(func() {
+				toggle := func(label string, flag *bool, inverted bool) {
+					visible := *flag != inverted
+					if settingsSwitchRow(scope.Key(label), label, &visible) {
+						*flag = visible != inverted
+						c.After(m.saveApplicationSettings)
+					}
 				}
-				if button.Clicked() {
-					draft.Sidebar.Position = option.value
-					c.After(m.saveApplicationSettings)
+				title := "左侧侧栏"
+				if edge == "right" {
+					title = "右侧侧栏"
 				}
-			}
-		})
-	})
-	ui.Text(c, uiText("显示的按钮")).Bold().FontSize(14)
-	type sidebarToggle struct {
-		label    string
-		value    *bool
-		inverted bool
-	}
-	options := []sidebarToggle{
-		{"保存文件", &draft.Sidebar.HideSave, true}, {"查找内容", &draft.Sidebar.HideSearch, true},
-		{"自动折行", &draft.Sidebar.HideWrap, true}, {"AI 助手", &draft.Sidebar.HideAI, true},
-		{"Git", &draft.Sidebar.HideGit, true}, {"终端", &draft.Sidebar.HideTerminal, true},
-	}
-	if m.ide != nil {
-		options = []sidebarToggle{
-			{"项目工具窗口", &draft.Sidebar.HideProject, true}, {"结构", &draft.Sidebar.HideStructure, true},
-			{"在文件中查找", &draft.Sidebar.HideSearch, true}, {"AI 助手", &draft.Sidebar.HideAI, true},
-			{"版本控制", &draft.Sidebar.HideGit, true},
-		}
-	}
-	options = append(options,
-		sidebarToggle{"翻译", &draft.TranslationEnabled, false},
-		sidebarToggle{"密码本", &draft.Sidebar.PasswordVault, false},
-		sidebarToggle{"模板库", &draft.Sidebar.Templates, false},
-		sidebarToggle{"颜色主题", &draft.Sidebar.HideTheme, true},
-		sidebarToggle{"设置", &draft.Sidebar.HideSettings, true},
-	)
-	ui.Column(c).FillWidth().Pad(12).Gap(8).Radius(12).Border(1, m.theme.Border).Children(func() {
-		for row := 0; row < len(options); row += 2 {
-			ui.Row(c.KeyInt(row)).FillWidth().Gap(16).Children(func() {
-				for _, item := range options[row:min(row+2, len(options))] {
-					ui.Column(c.Key(item.label)).Grow(1).Basis(0).MinWidth(0).Children(func() {
-						visible := *item.value != item.inverted
-						if settingsSwitchRow(c, item.label, &visible) {
-							*item.value = visible != item.inverted
-							c.After(m.saveApplicationSettings)
-						}
-					})
+				ui.Text(scope, uiText(title)).Bold().FontSize(13)
+				if edge == "left" {
+					toggle("项目工具窗口", &p.HideProject, true)
+					toggle("Commit", &p.HideCommit, true)
+					toggle("在文件中查找", &p.HideSearch, true)
+					toggle("版本控制", &p.HideGit, true)
+				} else {
+					toggle("结构", &p.HideStructure, true)
 				}
-				if row+1 == len(options) {
-					ui.Slot(c).Grow(1).Basis(0)
+				for _, entry := range ideToolEntries {
+					if ideToolButtonEdge(entry.tool) != edge {
+						continue
+					}
+					if entry.tool == ideTerminal {
+						toggle(entry.label, &p.HideTerminal, true)
+						continue
+					}
+					mask := uint16(1) << entry.tool
+					visible := p.HiddenIDETools&mask == 0
+					if settingsSwitchRow(scope.Key(entry.label), entry.label, &visible) {
+						p.HiddenIDETools ^= mask
+						c.After(m.saveApplicationSettings)
+					}
+				}
+				if edge == "right" {
+					toggle("AI 助手", &p.HideAI, true)
+					toggle("翻译", &draft.TranslationEnabled, false)
+					toggle("密码本", &p.PasswordVault, false)
+					toggle("模板库", &p.Templates, false)
+					toggle("TodoX", &p.ShowTodoX, false)
+					toggle("颜色主题", &p.HideTheme, true)
+					toggle("设置", &p.HideSettings, true)
 				}
 			})
 		}
 	})
+}
+
+func (m *editorApp) sidebarSettings(c ui.C) {
+	draft := &m.appSettings.draft
+	if m.ide == nil {
+		m.applicationSetting(c.Part("position"), uiText("侧栏位置"), uiText("工具栏与 AI、Git 等面板放在选定的边缘。"), func() {
+			ui.Row(c).Gap(5).Children(func() {
+				for _, option := range []struct{ value, label string }{{"left", "左侧"}, {"right", "右侧"}, {"top", "顶部"}, {"bottom", "底部"}} {
+					button := ui.Button(c.Key(option.value), uiText(option.label)).Ghost()
+					if draft.Sidebar.Position == option.value {
+						button.Secondary()
+					}
+					if button.Clicked() {
+						draft.Sidebar.Position = option.value
+						c.After(m.saveApplicationSettings)
+					}
+				}
+			})
+		})
+	}
+	ui.Text(c, uiText("显示的按钮")).Bold().FontSize(14)
+	if m.ide != nil {
+		m.ideSidebarButtonSettings(c.Part("ide-toolbar"))
+	} else {
+		type sidebarToggle struct {
+			label    string
+			value    *bool
+			inverted bool
+		}
+		options := []sidebarToggle{
+			{"保存文件", &draft.Sidebar.HideSave, true}, {"查找内容", &draft.Sidebar.HideSearch, true},
+			{"自动折行", &draft.Sidebar.HideWrap, true}, {"AI 助手", &draft.Sidebar.HideAI, true},
+			{"Git", &draft.Sidebar.HideGit, true}, {"终端", &draft.Sidebar.HideTerminal, true},
+		}
+		options = append(options,
+			sidebarToggle{"翻译", &draft.TranslationEnabled, false},
+			sidebarToggle{"密码本", &draft.Sidebar.PasswordVault, false},
+			sidebarToggle{"模板库", &draft.Sidebar.Templates, false},
+			sidebarToggle{"TodoX", &draft.Sidebar.ShowTodoX, false},
+			sidebarToggle{"颜色主题", &draft.Sidebar.HideTheme, true},
+			sidebarToggle{"设置", &draft.Sidebar.HideSettings, true},
+		)
+		ui.Column(c).FillWidth().Pad(12).Gap(8).Radius(12).Border(1, m.theme.Border).Children(func() {
+			for row := 0; row < len(options); row += 2 {
+				ui.Row(c.KeyInt(row)).FillWidth().Gap(16).Children(func() {
+					for _, item := range options[row:min(row+2, len(options))] {
+						ui.Column(c.Key(item.label)).Grow(1).Basis(0).MinWidth(0).Children(func() {
+							visible := *item.value != item.inverted
+							if settingsSwitchRow(c, item.label, &visible) {
+								*item.value = visible != item.inverted
+								c.After(m.saveApplicationSettings)
+							}
+						})
+					}
+					if row+1 == len(options) {
+						ui.Slot(c).Grow(1).Basis(0)
+					}
+				})
+			}
+		})
+	}
 	if m.applicationSettingSwitch(c.Part("hidden"), uiText("隐藏工具栏"),
 		uiText("工具栏平时隐藏，鼠标移到窗口边缘时显示。"), &draft.Sidebar.Hidden) {
 		c.After(m.saveApplicationSettings)

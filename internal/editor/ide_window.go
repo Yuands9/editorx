@@ -12,6 +12,8 @@ import (
 const ideSessionFile = "ide-session.json"
 
 type ideWindowState struct {
+	gitBlame       gitBlameState
+	gitCommitRail  bool
 	lastShiftTap   time.Time
 	restore        *ui.EffectState[*sessionStore, int]
 	seedRoot       string
@@ -200,6 +202,7 @@ func (m *editorApp) updateIDE(c ui.C) {
 			m.tools.git.stashPage = ""
 			m.tools.git.focusCommit = true
 		}
+		m.updateGitBlame(c.Part("git-blame"))
 		m.updateIDEProjectType(c.Part("project-type"))
 		m.updateIDEBuild(c.Part("build"))
 		m.updateMavenTools(c.Part("maven"))

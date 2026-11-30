@@ -20,6 +20,7 @@ const applicationName = "EditorX"
 const applicationIDEName = applicationName + " IDE"
 
 type editorTab struct {
+	protection        *protectedFileState
 	projectPreview    bool
 	autoSave          textAutoSaveState
 	diskChange        *diskChangeState
@@ -175,7 +176,7 @@ func documentFormat(name string) string {
 }
 
 func (t *editorTab) readOnlyPreview() bool {
-	return t.picture != nil || t.preview != nil || t.largeText != nil && t.largeText.editing == nil
+	return t.protection != nil && t.protection.pane == nil || t.picture != nil || t.preview != nil || t.largeText != nil && t.largeText.editing == nil
 }
 
 func (t *editorTab) isTemporaryLink() bool {
@@ -184,6 +185,9 @@ func (t *editorTab) isTemporaryLink() bool {
 }
 
 func (t *editorTab) modified() bool {
+	if t.protection != nil {
+		return t.protection.dirty()
+	}
 	if t.table != nil && t.table.editing && t.table.field.Text() != t.table.original {
 		return true
 	}
@@ -201,6 +205,8 @@ func (t *editorTab) modified() bool {
 }
 
 type editorApp struct {
+	todoX            todoXLauncher
+	protectedDialog  *protectedFileDialog
 	workspaceToolbar workspaceToolbarState
 	debug            editorDebugLog
 	projectWatches   map[string]*projectWatchState
@@ -322,8 +328,16 @@ func newEditorApp() *editorApp {
 
 func (m *editorApp) addTab(doc document, name string) *editorTab {
 	m.nextID++
-	t := &editorTab{
-		id: m.nextID, name: name, doc: doc, source: newEditorPane(doc.saved, false),
+	t := &editorTab{}
+	m.initializeTab(t, doc, name, m.nextID)
+	m.tabs = append(m.tabs, t)
+	m.activate(t)
+	return t
+}
+
+func (m *editorApp) initializeTab(t *editorTab, doc document, name string, id int) {
+	*t = editorTab{
+		id: id, name: name, doc: doc, source: newEditorPane(doc.saved, false),
 		result: newEditorPane("", false), split: ui.SplitterState{Ratio: 0.5},
 		jsonAction: "格式化", comparison: newEditorPane("", false), diffSplit: ui.SplitterState{Ratio: 0.74},
 		markdownMode: "分屏", htmlMode: "分屏", outlineCollapsed: map[int]bool{}, previewJump: -1,
@@ -347,9 +361,7 @@ func (m *editorApp) addTab(doc document, name string) *editorTab {
 		t.markdown.Offset = max(0, min(t.markdown.Offset+event.StepY(48), max(0, t.markdown.Height()-t.previewHeight)))
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
-	m.tabs = append(m.tabs, t)
-	m.activate(t)
-	return t
+
 }
 
 func (m *editorApp) newDocument() {
@@ -438,6 +450,12 @@ func (m *editorApp) activate(t *editorTab) {
 
 func (m *editorApp) focusActiveSource() {
 	if t := m.active; t != nil {
+		if t.protection != nil {
+			if pane := t.protection.pane; pane != nil {
+				pane.focus = true
+			}
+			return
+		}
 		format := t.format()
 		t.source.focus = t.largeText != nil || !t.readOnlyPreview() && t.office == nil &&
 			(format != "Markdown" || t.markdownMode != "预览" || t.showingDocumentTranslation()) &&
@@ -472,6 +490,10 @@ func (m *editorApp) requestTab(t *editorTab, action func()) {
 }
 
 func (m *editorApp) saveBeforeClosing(tab *editorTab, complete func(bool)) {
+	if tab.protection != nil {
+		complete(m.saveProtectedFile(tab, false))
+		return
+	}
 	if !m.commitTableCell(tab) {
 		complete(false)
 		return
@@ -582,6 +604,12 @@ func (m *editorApp) removeTab(t *editorTab) {
 		return
 	}
 	m.rememberClosedTab(t)
+	if t.protection != nil {
+		if t.protection.dirty() {
+			m.removeProtectedDraft(t)
+		}
+		t.protection.dropPlaintext()
+	}
 	t.html.close()
 	t.office.close()
 	t.preview.close()
@@ -612,6 +640,10 @@ func (m *editorApp) requestClose(allow func()) {
 		return
 	}
 	if m.savingAll || m.windowClosePending || m.largeEditOperationPending() {
+		return
+	}
+	if err := m.lockProtectedDocuments(); err != nil {
+		m.fail(err)
 		return
 	}
 	m.windowClosePending = true
@@ -727,6 +759,7 @@ func (m *editorApp) ideWorkspaceFile(path string, enc textEncoding) bool {
 }
 
 type openedEditorFile struct {
+	protected       bool
 	name            string
 	doc             document
 	picture         *imageDocument
@@ -739,6 +772,9 @@ type openedEditorFile struct {
 func readEditorFile(path string, enc textEncoding) (openedEditorFile, error) {
 	var file openedEditorFile
 	var err error
+	if protectedFileOnDisk(path) {
+		return openedEditorFile{protected: true, doc: document{path: path}}, nil
+	}
 	if enc == "" && delimitedFileName(path) {
 		file.doc, file.office, err = readRenamedWorkbook(path)
 		if err != nil || file.office != nil {
@@ -775,6 +811,9 @@ func (m *editorApp) openLoadedFile(file openedEditorFile) *editorTab {
 		name = filepath.Base(path)
 	}
 	tab := m.addTab(file.doc, name)
+	if file.protected {
+		m.installProtectedTab(tab, file.doc)
+	}
 	tab.suggestedFormat = file.suggestedFormat
 	tab.formatPromptOpen = file.suggestedFormat != ""
 	tab.linked = path == "" && file.name != ""
@@ -802,6 +841,9 @@ func (m *editorApp) openLoadedFile(file openedEditorFile) *editorTab {
 }
 
 func (m *editorApp) saveTab(t *editorTab, saveAs bool) bool {
+	if t.protection != nil {
+		return m.saveProtectedFile(t, saveAs)
+	}
 	if !m.commitTableCell(t) {
 		return false
 	}
@@ -1144,7 +1186,7 @@ func (m *editorApp) interactionBlocked() bool {
 }
 
 func (m *editorApp) otherInteractionsBlocked() bool {
-	return m.ide != nil && (m.ide.restore != nil || m.ide.java.config != nil || m.ide.mavenConfig != nil || m.ide.maven.batch != nil || m.ide.build.pythonConfig != nil || m.ide.runtime != nil || m.ide.java.assistance != nil || m.ide.java.refactor != nil || m.ide.maven.goalInput != nil || len(m.ide.openProjects) > 0 || m.ide.recentOpen) || m.comparePicker != nil || m.workflow != nil || m.directorySearch != nil && m.directorySearch.open || m.palette != nil || m.savingAll || m.windowClosed || m.windowClosePending || m.linkedFile.open || m.imageOCR != nil || m.imageAI != nil || m.confirm || m.showError || m.saveConflict != nil || m.showHistory || m.rename.open || m.gotoLine.open || m.update.open ||
+	return m.todoX.open || m.protectedDialog != nil || m.ide != nil && (m.ide.restore != nil || m.ide.java.config != nil || m.ide.mavenConfig != nil || m.ide.maven.batch != nil || m.ide.build.pythonConfig != nil || m.ide.runtime != nil || m.ide.java.assistance != nil || m.ide.java.refactor != nil || m.ide.maven.goalInput != nil || len(m.ide.openProjects) > 0 || m.ide.recentOpen) || m.comparePicker != nil || m.workflow != nil || m.directorySearch != nil && m.directorySearch.open || m.palette != nil || m.savingAll || m.windowClosed || m.windowClosePending || m.linkedFile.open || m.imageOCR != nil || m.imageAI != nil || m.confirm || m.showError || m.saveConflict != nil || m.showHistory || m.rename.open || m.gotoLine.open || m.update.open ||
 		m.templateDialog != nil || m.projectFolder != nil || m.projectRename != nil || m.projectDelete != nil || m.projectRemoval != nil || m.workspaceToolbar.clone != nil || m.workspaceToolbar.git.task != nil || (m.passwordVault != nil && m.passwordVault.dialog != nil) ||
 		m.tools.git.review != nil || m.tools.git.commitAttempt != nil && m.tools.git.commitAttempt.open || m.tools.git.branches.creating || m.tools.git.branches.switching || m.tools.git.stashConfirm ||
 		m.ai.reviewOpen || m.ai.conversationEdit.open || m.ai.settings.discardPending ||
@@ -1196,6 +1238,7 @@ func (m *editorApp) releaseWindowState() {
 	if m.windowClosed {
 		return
 	}
+	_ = m.lockProtectedDocuments()
 	if m.passwordVault != nil {
 		m.closePasswordVault()
 	}

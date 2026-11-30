@@ -76,6 +76,7 @@ type documentSearch struct {
 }
 
 func (t *editorTab) initSearch(m *editorApp) {
+	t.search = documentSearch{}
 	s := &t.search
 	s.query, s.replacement = text.NewEditor(""), text.NewEditor("")
 	s.field.Bind(s.query)
@@ -117,6 +118,9 @@ func (t *editorTab) initSearch(m *editorApp) {
 func (t *editorTab) bindSearchWindow(m *editorApp) {
 	s := &t.search
 	s.inputKey = func(event gfx.KeyEvent) gfx.EventResult {
+		if state := t.protection; state != nil && state.pane != nil {
+			state.touch()
+		}
 		if result := m.searchFieldShortcut(event); result.Handled {
 			return result
 		}
@@ -125,7 +129,14 @@ func (t *editorTab) bindSearchWindow(m *editorApp) {
 		}
 		return m.functionShortcut(event)
 	}
-	for _, pane := range []*editorPane{t.source, t.result, t.comparison} {
+	var privatePane *editorPane
+	if t.protection != nil {
+		privatePane = t.protection.pane
+	}
+	for _, pane := range []*editorPane{t.source, t.result, t.comparison, privatePane} {
+		if pane == nil {
+			continue
+		}
 		pane.searchKey = func(event gfx.KeyEvent) gfx.EventResult {
 			if result := m.searchNavigation(t, event, pane); result.Handled {
 				return result
@@ -135,11 +146,22 @@ func (t *editorTab) bindSearchWindow(m *editorApp) {
 	}
 }
 
+// Shared search results must never reference the decrypted pane.
 func (t *editorTab) canSearchText() bool {
-	return t.office == nil && t.largeText == nil && !t.readOnlyPreview()
+	return t.protection == nil && t.office == nil && t.largeText == nil && !t.readOnlyPreview()
 }
 
-func (t *editorTab) canFind() bool { return t.largeText != nil || t.canSearchText() }
+func (t *editorTab) localSearchPane() *editorPane {
+	if t.protection != nil {
+		return t.protection.pane
+	}
+	if t.canSearchText() {
+		return t.source
+	}
+	return nil
+}
+
+func (t *editorTab) canFind() bool { return t.largeText != nil || t.localSearchPane() != nil }
 
 func (t *editorTab) openSearch() { t.openSearchIn(nil) }
 
@@ -172,11 +194,14 @@ func (t *editorTab) showSearch(replacing bool, pane *editorPane) {
 		return
 	}
 	large := t.hasLargeEdit()
-	if !t.canSearchText() && !large {
+	target := t.localSearchPane()
+	if large {
+		target = t.source
+	}
+	if target == nil {
 		return
 	}
 	s := &t.search
-	target := t.source
 	if pane != nil && t.searchPaneVisible(pane) {
 		target = pane
 	} else if !replacing && !large {
@@ -211,6 +236,11 @@ func (t *editorTab) showSearch(replacing bool, pane *editorPane) {
 	s.query.SetSelection(text.Range{Start: 0, End: s.query.RuneCount()})
 	s.centerOnOpen = !s.open
 	s.target, s.open, s.focus, s.ready, s.replacing = target, true, true, false, replacing
+	target.focus = false
+	if t.protection != nil {
+		t.protection.touch()
+		return
+	}
 	if !large && t.format() == "HTML" && t.htmlMode == "预览" {
 		t.htmlMode = "分屏"
 	}
@@ -223,6 +253,9 @@ func (t *editorTab) showSearch(replacing bool, pane *editorPane) {
 }
 
 func (t *editorTab) searchPaneVisible(p *editorPane) bool {
+	if t.protection != nil {
+		return p != nil && p == t.protection.pane
+	}
 	return t.canSearchText() && (p == t.source || t.format() == "JSON" && (p == t.comparison && t.jsonCompare || p == t.result && !t.jsonCompare))
 }
 
@@ -265,6 +298,12 @@ func (m *editorApp) stepSearch(t *editorTab, direction int) {
 	if t.largeText != nil {
 		m.stepLargeSearch(t, direction)
 		return
+	}
+	if t.protection != nil {
+		if t.protection.pane == nil || t.search.query.String() == "" {
+			return
+		}
+		t.protection.touch()
 	}
 	t.search.step(direction)
 }
@@ -350,6 +389,15 @@ func (m *editorApp) searchView(c ui.C, t *editorTab, blocked bool) {
 		return
 	}
 	s := &t.search
+	if t.protection != nil {
+		if s.open && t.protection.pane != nil {
+			if s.pattern != s.query.String() {
+				t.protection.touch()
+			}
+			s.refresh()
+		}
+		return
+	}
 	for _, p := range []*editorPane{t.source, t.result, t.comparison} {
 		if !s.open || p != s.target {
 			p.view.Snapshot.Marks = nil

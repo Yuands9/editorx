@@ -3,7 +3,9 @@ package editor
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/vivaui/viva/ui"
 )
@@ -19,6 +21,9 @@ type ideMavenConfig struct {
 	programHint, settingsHint       string
 	ready                           bool
 	request                         *ui.EffectState[ideJavaDefaults, int]
+	picker                          ideRuntimePicker
+	targets                         []ideBuildTarget
+	due                             time.Time
 	offline, skipTests              bool
 }
 
@@ -28,6 +33,8 @@ func (m *editorApp) openIDEMavenSettings() {
 	if selected := m.ide.maven.selected; selected.directory != "" && gitPathWithin(d.context.root, selected.directory) {
 		d.context.selected = selected
 	}
+	d.picker = newIDERuntimePicker("Maven", firstRuntimePath(d.context.selected.directory, d.context.root))
+	d.targets = slices.Clone(m.ide.maven.tree.modules)
 	d.maven.load(prefs.Maven)
 	d.mavenSettings.load(prefs.MavenSettings)
 	d.mavenRepo.load(prefs.MavenRepo)
@@ -36,6 +43,7 @@ func (m *editorApp) openIDEMavenSettings() {
 		d.problem = err.Error()
 	}
 	m.ide.mavenConfig = d
+	m.invalidator.Invalidate()
 }
 
 func (m *editorApp) ideMavenSettingsDialog(c ui.C) {
@@ -43,17 +51,25 @@ func (m *editorApp) ideMavenSettingsDialog(c ui.C) {
 	if d == nil {
 		return
 	}
+	d.picker.update(c.Part("detect"), nil)
 	program, settings := d.maven.override(), d.mavenSettings.override()
-	if program != d.programHint || settings != d.settingsHint || d.request == nil && !d.ready {
+	now := time.Now()
+	if program != d.programHint || settings != d.settingsHint {
 		d.programHint, d.settingsHint = program, settings
-		runtime := d.context
+		d.request, d.ready, d.due = nil, false, now.Add(180*time.Millisecond)
+	}
+	if d.request == nil && !d.ready && !now.Before(d.due) {
+		runtime, targets, directory := d.context, d.targets, d.defaults.directory
 		d.request = ui.NewEffect[ideJavaDefaults, int](func(ctx context.Context) (ideJavaDefaults, error) {
-			target := runtime.selected
-			if target.tool != "Maven" || target.directory == "" || !gitPathWithin(runtime.root, target.directory) {
-				target = runtime.target(runtime.buildTargets(ctx), "Maven")
+			target := ideBuildTarget{directory: directory, tool: "Maven"}
+			if directory == "" {
+				target = runtime.mavenSettingsTarget(ctx, targets)
 			}
 			return resolveIDEJavaDefaults(target, program, settings), ctx.Err()
 		})
+	}
+	if d.request == nil && !d.ready && c.Canvas() != nil {
+		c.Canvas().RequestFrameIn(max(time.Millisecond, d.due.Sub(now)))
 	}
 	if d.request != nil {
 		ui.Effect(c.Part("defaults"), d.request, 0)
@@ -82,7 +98,11 @@ func (m *editorApp) ideMavenSettingsDialog(c ui.C) {
 					{"Maven settings.xml", &d.mavenSettings, false},
 					{"本地仓库（localRepository）", &d.mavenRepo, true},
 				} {
-					m.ideToolPath(c.Key(row.label), row.label, hint, &row.field.Field, row.directory, &d.problem)
+					if row.field == &d.maven {
+						m.ideToolPathRow(c.Key(row.label), row.label, hint, &row.field.Field, row.directory, &d.problem, row.field, &d.picker)
+					} else {
+						m.ideToolPath(c.Key(row.label), row.label, hint, &row.field.Field, row.directory, &d.problem)
+					}
 				}
 				if d.defaults.globalSettings != "" {
 					ideResolvedPath(c.Part("global-settings"), "Maven 全局设置", &d.globalSettings)
@@ -112,6 +132,7 @@ func (m *editorApp) ideMavenSettingsDialog(c ui.C) {
 					d.problem = err.Error()
 					return
 				}
+				previous := p
 				p.Maven, p.MavenSettings, p.MavenRepo = d.maven.override(), d.mavenSettings.override(), d.mavenRepo.override()
 				p.MavenProfiles, p.MavenOffline, p.SkipTests = strings.TrimSpace(d.profiles.Text()), d.offline, d.skipTests
 				for _, path := range []string{p.Maven, p.MavenSettings, p.MavenRepo} {
@@ -125,7 +146,10 @@ func (m *editorApp) ideMavenSettingsDialog(c ui.C) {
 					return
 				}
 				m.ide.mavenConfig = nil
-				m.refreshMavenSettings()
+				if p.Maven != previous.Maven || p.MavenSettings != previous.MavenSettings || p.MavenRepo != previous.MavenRepo ||
+					p.MavenProfiles != previous.MavenProfiles || p.MavenOffline != previous.MavenOffline {
+					m.refreshMavenSettings()
+				}
 			})
 		}
 	})

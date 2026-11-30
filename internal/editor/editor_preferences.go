@@ -24,6 +24,7 @@ var editorWrapLanguages = func() []string {
 }()
 
 type editorPreferences struct {
+	DisableGitLineHistory      bool     `json:"disableGitLineHistory,omitempty"`
 	SyntaxScheme               string   `json:"syntaxScheme,omitempty"`
 	FontFamily                 string   `json:"fontFamily,omitempty"`
 	FontSize                   int      `json:"fontSize"`
@@ -104,6 +105,9 @@ func (p editorPreferences) withChanges(original, draft editorPreferences) editor
 	if draft.DisableIDEAutoSave != original.DisableIDEAutoSave {
 		p.DisableIDEAutoSave = draft.DisableIDEAutoSave
 	}
+	if draft.DisableGitLineHistory != original.DisableGitLineHistory {
+		p.DisableGitLineHistory = draft.DisableGitLineHistory
+	}
 	if draft.DisableFrontendDiagnostics != original.DisableFrontendDiagnostics {
 		p.DisableFrontendDiagnostics = draft.DisableFrontendDiagnostics
 	}
@@ -128,7 +132,7 @@ func (p editorPreferences) equal(other editorPreferences) bool {
 	return p.SyntaxScheme == other.SyntaxScheme && p.FontFamily == other.FontFamily && p.FontSize == other.FontSize &&
 		p.TabWidth == other.TabWidth && p.HardTabs == other.HardTabs &&
 		p.AutomaticCompletion == other.AutomaticCompletion && p.AutoSaveText == other.AutoSaveText && p.DisableIDEAutoSave == other.DisableIDEAutoSave &&
-		p.DisableFrontendDiagnostics == other.DisableFrontendDiagnostics && p.FrontendFormatOnSave == other.FrontendFormatOnSave &&
+		p.DisableGitLineHistory == other.DisableGitLineHistory && p.DisableFrontendDiagnostics == other.DisableFrontendDiagnostics && p.FrontendFormatOnSave == other.FrontendFormatOnSave &&
 		p.JSONIndent == other.JSONIndent && slices.Equal(p.WrapFileTypes, other.WrapFileTypes)
 }
 
@@ -190,6 +194,9 @@ func (t *editorTab) setWrap(wrap bool) {
 	t.source.view.Snapshot.Wrap = wrap
 	t.result.view.Snapshot.Wrap = wrap
 	t.comparison.view.Snapshot.Wrap = wrap
+	if t.protection != nil && t.protection.pane != nil {
+		t.protection.pane.view.Snapshot.Wrap = wrap
+	}
 }
 
 func (t *editorTab) toggleWrap() {

@@ -71,8 +71,21 @@ func (m *editorApp) ideSidebarTools(c ui.C, edge string, lower, blocked bool) {
 		run                      func()
 	}{
 		{"left", "项目工具窗口", folderIcon, p.HideProject, m.showFiles && !m.appSettings.open, false, m.toggleFiles},
+		{"left", "Commit", gitCommitIcon, p.HideCommit, m.tools.gitOpen && m.ide.gitCommitRail && m.tools.git.stashPage == "", false, func() {
+			if m.tools.gitOpen && m.ide.gitCommitRail && m.tools.git.stashPage == "" && !m.vaultActive() {
+				m.useTool("Git")
+				return
+			}
+			m.openGitCommitPanel()
+		}},
 		{"left", "在文件中查找", searchIcon, p.HideSearch, false, false, func() { m.openDirectorySearch(m.currentToolbarProject()) }},
-		{"left", "版本控制", gitBranchIcon, p.HideGit, m.tools.gitOpen, false, func() { m.useTool("Git") }},
+		{"left", "版本控制", gitBranchIcon, p.HideGit, m.tools.gitOpen && (!m.ide.gitCommitRail || m.tools.git.stashPage != ""), false, func() {
+			if m.tools.gitOpen && m.ide.gitCommitRail && !m.vaultActive() {
+				m.ide.gitCommitRail = false
+				return
+			}
+			m.useTool("Git")
+		}},
 		{"right", "结构", codeIcon, p.HideStructure, m.ide.java.structureOpen && m.javaTab(m.active), !m.javaTab(m.active) || m.editorSplit != nil, m.toggleJavaStructure},
 	} {
 		if item.hidden || item.edge != edge || lower != (item.label == "版本控制") {

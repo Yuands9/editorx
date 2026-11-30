@@ -53,6 +53,9 @@ func (m *editorApp) mainMenu(c ui.C, t *editorTab, blocked bool) {
 			if m.shortcutMenu(items.Item(m.menuText("另存为…")).Icon(blankMenuIcon).Disabled(t == nil || t.readOnlyPreview()), shortcutSaveAs).Clicked() {
 				c.After(func() { m.saveTab(t, true) })
 			}
+			if t != nil {
+				m.protectedFileMenu(c, items, t)
+			}
 			if m.shortcutMenu(items.Item(m.menuText("关闭当前标签")).Icon(closeIcon).Disabled(t == nil && !m.vaultActive()), shortcutCloseTab).Clicked() {
 				c.After(func() { m.runEditorShortcut(shortcutCloseTab) })
 			}

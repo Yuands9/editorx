@@ -17,6 +17,7 @@ func (m *editorApp) tabContextMenu(c ui.C, target ui.Box, index int, tab *editor
 		if tab.projectPreview && menu.Item(m.menuText("保留此标签")).Icon(pinStateIcon(false)).Clicked() {
 			c.After(func() { tab.projectPreview = false })
 		}
+		m.protectedFileMenu(c, menu, tab)
 		if tab.doc.path != "" {
 			m.projectPathActions(c, menu, tab.doc.path)
 			m.projectGitActions(c, menu, tab.doc.path, false)
@@ -47,7 +48,7 @@ func (m *editorApp) tabContextMenu(c ui.C, target ui.Box, index int, tab *editor
 		if menu.Item(m.menuText("打开所在文件夹")).Icon(folderOpenIcon).Disabled(tab.doc.path == "").Clicked() {
 			c.After(func() { m.openExplorerFolder(filepath.Dir(tab.doc.path)) })
 		}
-		if tab.doc.path != "" && !tab.readOnlyPreview() && menu.Item(m.menuText("比对历史…")).Icon(historyCompareIcon).Clicked() {
+		if tab.doc.path != "" && historyEditableTab(tab) && menu.Item(m.menuText("比对历史…")).Icon(historyCompareIcon).Clicked() {
 			c.After(func() { m.openHistoryComparison(tab.doc.path, localHistoryVersion{}) })
 		}
 		menu.Separator()

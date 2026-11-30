@@ -91,7 +91,7 @@ func (state *ideJavaState) stop() {
 }
 
 func (m *editorApp) javaTab(tab *editorTab) bool {
-	return tab != nil && tab.doc.path != "" && strings.EqualFold(filepath.Ext(tab.doc.path), ".java") &&
+	return tab != nil && tab.protection == nil && tab.doc.path != "" && strings.EqualFold(filepath.Ext(tab.doc.path), ".java") &&
 		tab.largeText == nil && tab.office == nil && !tab.readOnlyPreview() && len(tab.source.text.CommittedString()) <= 4<<20
 }
 
@@ -405,7 +405,8 @@ func (m *editorApp) controlClickSource(tab *editorTab, offset int) bool {
 			}
 		}
 	}
-	if !m.javaTab(tab) {
+	python := m.pythonTab(tab)
+	if !python && !m.javaTab(tab) {
 		return false
 	}
 	value := editor.CommittedString()
@@ -416,12 +417,19 @@ func (m *editorApp) controlClickSource(tab *editorTab, offset int) bool {
 		return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '$'
 	}
 	next, _ := utf8.DecodeRuneInString(value[offset:])
-	prior, _ := utf8.DecodeLastRuneInString(value[:offset])
+	prior, priorSize := utf8.DecodeLastRuneInString(value[:offset])
 	if !symbolRune(next) && !symbolRune(prior) {
 		return false
 	}
+	if python && !symbolRune(next) {
+		offset -= priorSize
+	}
 	editor.MoveTo(editor.RuneIndex(offset), false)
 	tab.source.focus = true
+	if python {
+		m.requestPython("definition")
+		return true
+	}
 	m.requestJava("definition")
 	return true
 }

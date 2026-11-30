@@ -65,9 +65,45 @@ func TestIDEToolWindowsRetainStateAndEditorSpace(t *testing.T) {
 	check(err)
 	endpoints, err := session.Locate("button:接口")
 	check(err)
-	if projectButton.Bounds.X > 44 || endpoints.Bounds.X < 1090 {
+	commit, err := session.Locate("button:Commit")
+	check(err)
+	if projectButton.Bounds.X > 44 || endpoints.Bounds.X < 1090 || commit.Bounds.X != projectButton.Bounds.X || commit.Bounds.Y <= projectButton.Bounds.Y {
 		t.Fatal("project and endpoints are not on opposite sides")
 	}
+	click("Commit")
+	if !m.tools.gitOpen || !m.tools.git.focusCommit && m.tools.git.stashPage != "" {
+		t.Fatal("Commit did not open the Git commit panel")
+	}
+	click("Commit")
+	if m.tools.gitOpen {
+		t.Fatal("Commit did not close the commit panel on the second click")
+	}
+	m.showSettings(settingsSidebar)
+	check(session.Frame())
+	if !session.HasText("左侧侧栏") || !session.HasText("右侧侧栏") || session.HasText("侧栏位置") {
+		t.Fatal("IDE sidebar settings did not show fixed left/right groups")
+	}
+	commitSetting, err := session.Locate("switch:Commit")
+	check(err)
+	endpointSetting, err := session.Locate("switch:接口")
+	check(err)
+	projectSetting, err := session.Locate("switch:项目工具窗口")
+	check(err)
+	if commitSetting.Bounds.X != projectSetting.Bounds.X || commitSetting.Bounds.Y <= projectSetting.Bounds.Y ||
+		endpointSetting.Bounds.X <= commitSetting.Bounds.X {
+		t.Fatal("settings order did not match the left and right rails")
+	}
+	check(session.ClickLabel("switch:接口"))
+	m.closeSettings()
+	check(session.Frame())
+	if _, err := session.Locate("button:接口"); err == nil {
+		t.Fatal("right rail still showed Endpoints after disabling it")
+	}
+	m.showSettings(settingsSidebar)
+	check(session.Frame())
+	check(session.ClickLabel("switch:接口"))
+	m.closeSettings()
+	check(session.Frame())
 	fullEditor := editorBounds().Height
 	for _, label := range []string{"查找", "问题", "构建输出", "终端"} {
 		button, err := session.Locate("button:" + label)
@@ -197,8 +233,8 @@ func TestIDEToolWindowsRetainStateAndEditorSpace(t *testing.T) {
 	check(session.ClickLabel("顶部"))
 	top, err := session.Locate("button:查找")
 	check(err)
-	if top.Bounds.Y > 45 || m.ide.dock.edges[ideFind] != "top" {
-		t.Fatal("moving Find to the top did not relocate its button")
+	if top.Bounds.X >= toolRailWidth || m.ide.dock.edges[ideFind] != "top" {
+		t.Fatal("moving Find to the top did not keep its button in the left rail")
 	}
 	click("收起工具窗口")
 	if m.snapshotSession().IDEToolEdges[ideFind] != "top" || editorBounds().Height < fullEditor-50 {

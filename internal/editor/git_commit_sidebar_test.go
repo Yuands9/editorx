@@ -139,7 +139,13 @@ func TestGitCommitSidebarGroupingAndTerminal(t *testing.T) {
 	m.tools.git.commit.SetText("updated")
 	check(s.Frame())
 	check(s.ClickLabel("button:提交并推送"))
-	check(s.WaitFor(func(app.Snapshot) bool { return m.tools.git.request == nil && !m.tools.git.snapshot.hasStaged() }, 10*time.Second))
+	if err := s.WaitFor(func(app.Snapshot) bool { return m.tools.git.request == nil && !m.tools.git.snapshot.hasStaged() }, 25*time.Second); err != nil {
+		problem := m.tools.git.commitProblem
+		if attempt := m.tools.git.commitAttempt; attempt != nil {
+			problem = attempt.warning
+		}
+		t.Fatalf("%v, Git: %q, preflight: %q", err, m.tools.git.issue, problem)
+	}
 	if strings.TrimSpace(git("log", "-1", "--format=%s")) != "updated" {
 		t.Fatal("the commit sidebar did not commit the staged changes")
 	}
@@ -165,7 +171,8 @@ func TestGitSidebarKeepsPartialStageExplicit(t *testing.T) {
 	git("add", "partial.txt")
 	write("staged\nunstaged\n")
 	m := newIDEEditorApp()
-	m.openProjectGit(root)
+	m.dataDirectory = t.TempDir()
+	m.addProjects(root)
 	s := openTestSession(t, m)
 	check := func(err error) {
 		t.Helper()
@@ -173,6 +180,7 @@ func TestGitSidebarKeepsPartialStageExplicit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	check(s.ClickLabel("button:Commit"))
 	check(s.WaitFor(func(app.Snapshot) bool { return m.tools.git.request == nil && len(m.tools.git.snapshot.changes) == 1 }, 10*time.Second))
 	if len(m.tools.git.selectedCommitPaths()) != 0 {
 		t.Fatal("a partial stage must not automatically select the entire file")

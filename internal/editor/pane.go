@@ -156,13 +156,17 @@ func (p *editorPane) pointer(event gfx.PointerEvent) gfx.EventResult {
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
 	}
+	snapshot := &p.view.Snapshot
+	line := p.view.Code.LineAtY(event.Y) + 1
+	repaint := len(snapshot.LineAnnotations) != 0 && snapshot.AnnotationLine != line
+	snapshot.AnnotationLine = line
 	if p.onControlClick != nil && event.Modifiers == gfx.ModifierControl && !p.text.CompositionActive() {
 		offset, virtual, ok := p.view.Code.OffsetWithVirtualAt(gfx.Point{X: event.X, Y: event.Y})
 		if ok && virtual == 0 && p.onControlClick(offset) {
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
 	}
-	return gfx.EventResult{}
+	return gfx.EventResult{Repaint: repaint}
 }
 
 func (p *editorPane) replace(value string) {

@@ -14,6 +14,11 @@ func (m *editorApp) sourceEditor(c ui.C, tab *editorTab, blocked bool) ui.Box {
 	if m.ide != nil && !blocked {
 		tab.source.onControlClick = func(offset int) bool { return m.controlClickSource(tab, offset) }
 	}
+	snapshot := &tab.source.view.Snapshot
+	snapshot.LineAnnotations = nil
+	if !blocked {
+		snapshot.LineAnnotations = m.gitBlameLines(tab)
+	}
 	box := tab.source.declare(c, "代码编辑区", !blocked)
 	if !blocked {
 		m.editorContextMenu(c, box, tab, tab.source)
@@ -136,6 +141,10 @@ func (m *editorApp) editorContextMenu(c ui.C, box ui.Box, tab *editorTab, pane *
 		}
 		if !source {
 			return
+		}
+		if canProtectFile(tab) {
+			menu.Separator()
+			m.protectedFileMenu(c, menu, tab)
 		}
 		if historyEditableTab(tab) && menu.Item(m.menuText("与其他文本对比…")).Icon(historyCompareIcon).Clicked() {
 			c.After(m.openTextComparePicker)

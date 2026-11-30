@@ -60,6 +60,9 @@ type historyCompareState struct {
 }
 
 func (m *editorApp) openHistoryComparison(path string, version localHistoryVersion) {
+	if protectedFileOnDisk(path) {
+		return
+	}
 	if m.dataDirectory == "" {
 		directory, err := editorDataDirectory()
 		if err != nil {

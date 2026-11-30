@@ -49,6 +49,9 @@ func decodeDocument(path string, data []byte) (document, error) {
 }
 
 func decodeDocumentAs(path string, data []byte, requested textEncoding) (document, error) {
+	if hasProtectedMagic(data) {
+		return document{}, errFileProtected
+	}
 	enc, bom, err := detectTextEncoding(data, true, requested)
 	if err != nil {
 		return document{}, err

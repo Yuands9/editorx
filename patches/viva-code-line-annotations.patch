@@ -1,0 +1,62 @@
+diff --git a/vendor/github.com/vivaui/viva/components/code_editor.go b/vendor/github.com/vivaui/viva/components/code_editor.go
+index b6fd05e..19bdb46 100644
+--- a/vendor/github.com/vivaui/viva/components/code_editor.go
++++ b/vendor/github.com/vivaui/viva/components/code_editor.go
+@@ -158,6 +158,10 @@ type CodeEditorSnapshot struct {
+ 	LineNumbers bool
+ 	// LineNumberOffset is added to line numbers when Value is a document window.
+ 	LineNumberOffset int
++	// LineAnnotations provides labels indexed by zero-based source line.
++	// AnnotationLine names the one-based line to annotate. Zero hides the annotation.
++	LineAnnotations []string
++	AnnotationLine  int
+ 	// MarkerGutter reserves the marker lane even when no markers are present.
+ 	MarkerGutter bool
+ 	// GutterMarkers paint in a lane before the line numbers, or on their own.
+@@ -577,12 +581,22 @@ func (editor *CodeEditor) Paint(canvas *gfx.Canvas, theme gfx.Theme, bounds gfx.
+ 	}
+ 	canvas.Clip(gfx.Rect{X: content.X, Y: content.Y, Width: content.Width, Height: content.Height})
+ 	paint.markCursor = paint.firstMark(firstRow)
++	annotationLine := snapshot.AnnotationLine - 1
+ 	for index := firstRow; index < len(editor.rows); index++ {
+ 		y := content.Y + float32(index)*lineHeight - editor.scrollY
+ 		if y >= content.Y+content.Height {
+ 			break
+ 		}
+ 		paint.row(index, y)
++		if row := editor.rows[index]; int(row.line) == annotationLine && annotationLine < len(snapshot.LineAnnotations) && !editor.softWrapped(index) {
++			if label := snapshot.LineAnnotations[row.line]; label != "" {
++				x := content.X - editor.scrollX + float32(row.cells+3)*cellWidth
++				width := content.X + content.Width - x
++				if x >= content.X && width >= 40 {
++					canvas.Label(label, gfx.Rect{X: x, Y: y, Width: width, Height: lineHeight}, gfx.TextStyle{Size: size * .80, Color: theme.MutedForeground})
++				}
++			}
++		}
+ 	}
+ 	canvas.Unclip()
+ 	canvas.Unclip()
+diff --git a/vendor/github.com/vivaui/viva/components/code_editor_layout.go b/vendor/github.com/vivaui/viva/components/code_editor_layout.go
+index f4c1b73..45b2f08 100644
+--- a/vendor/github.com/vivaui/viva/components/code_editor_layout.go
++++ b/vendor/github.com/vivaui/viva/components/code_editor_layout.go
+@@ -693,6 +693,19 @@ func (editor *CodeEditor) OffsetAtY(y float32) (int, bool) {
+ // LineCount is the number of logical lines of the text last painted.
+ func (editor *CodeEditor) LineCount() int { return editor.lineCount }
+ 
++// LineAtY returns the logical source line at a window Y coordinate, or -1
++// outside the rows of the last layout. It leaves the caret and wrapping state alone.
++func (editor *CodeEditor) LineAtY(y float32) int {
++	if !editor.painted || editor.lineHeight <= 0 || y < editor.content.Y || y >= editor.content.Bottom() {
++		return -1
++	}
++	index := int((y - editor.content.Y + editor.scrollY) / editor.lineHeight)
++	if index < 0 || index >= len(editor.rows) {
++		return -1
++	}
++	return int(editor.rows[index].line)
++}
++
+ // VisibleLines is the first and last logical lines (from zero) that the last
+ // paint showed at least in part, for a status bar or a minimap.
+ func (editor *CodeEditor) VisibleLines() (first, last int) {

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
@@ -139,9 +140,25 @@ func (m *editorApp) toolDirectory() string {
 	return paths[0]
 }
 
+func (m *editorApp) openGitCommitPanel() {
+	if !m.tools.gitOpen {
+		m.useTool("Git")
+	} else {
+		m.leavePasswordVault()
+	}
+	m.tools.git.stashPage = ""
+	m.tools.git.focusCommit = true
+	if m.ide != nil {
+		m.ide.gitCommitRail = true
+	}
+}
+
 func (m *editorApp) useTool(name string) {
 	returningFromVault := m.leavePasswordVault()
 	if name == "Git" {
+		if m.ide != nil {
+			m.ide.gitCommitRail = false
+		}
 		if m.tools.gitOpen && !returningFromVault {
 			m.tools.gitOpen = false
 			m.focusActiveSource()
@@ -426,6 +443,9 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		return
 	}
 	if result.action == gitCommit || result.action == gitAmend || result.action == gitCommitSelected || result.action == gitAmendSelected {
+		if m.ide != nil {
+			m.ide.gitBlame.next = time.Time{}
+		}
 		git.commit.SetText("")
 		git.amend, git.commitMessages = false, nil
 		remote, branch := git.pushAfterCommit, git.pushBranch

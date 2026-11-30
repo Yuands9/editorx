@@ -54,7 +54,7 @@ func (p *idePythonLanguage) releaseLanguage() {
 }
 
 func (m *editorApp) pythonTab(t *editorTab) bool {
-	if t == nil || t.doc.path == "" || t.largeText != nil || t.office != nil || t.readOnlyPreview() {
+	if t == nil || t.protection != nil || t.doc.path == "" || t.largeText != nil || t.office != nil || t.readOnlyPreview() {
 		return false
 	}
 	switch strings.ToLower(filepath.Ext(t.doc.path)) {

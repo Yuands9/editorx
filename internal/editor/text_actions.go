@@ -36,7 +36,12 @@ func (m *editorApp) gotoLineDialog(c ui.C) {
 	}
 	total, hint := 0, uiText("正在读取行号…")
 	if large := tab.largeText; large == nil {
-		total = text.LineCount(tab.source.text.String())
+		pane := tab.localSearchPane()
+		if pane == nil {
+			state.open = false
+			return
+		}
+		total = text.LineCount(pane.text.String())
 	} else if large.editing != nil {
 		total = large.editing.revision.breaks + 1
 	} else if len(large.lines.breaks) > 0 {
@@ -82,6 +87,12 @@ func (m *editorApp) gotoLineDialog(c ui.C) {
 
 func (m *editorApp) revealTextLine(tab *editorTab, line int) error {
 	pane := tab.source
+	if tab.protection != nil {
+		pane = tab.protection.pane
+		if pane == nil {
+			return errFileProtected
+		}
+	}
 	offset := 0
 	if state := tab.largeText; state != nil {
 		if edit := state.editing; edit != nil {

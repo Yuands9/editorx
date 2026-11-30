@@ -100,11 +100,11 @@ func (m *editorApp) passwordGate(c ui.C, v *passwordVaultView, blocked bool) {
 			submitted := false
 			switch {
 			case creating && v.useMaster:
-				submitted = m.passwordPair(c.Part("create-master"), &v.password, &v.confirmation, "主密码", blocked)
+				submitted = m.passwordPair(c.Part("create-master"), &v.password, &v.confirmation, "主密码", blocked, &v.problem)
 			case v.backupSource != "":
-				submitted = m.passwordInput(c.Part("restore-password"), &v.password, "备份密码", "输入备份密码", 36, blocked).AutoFocus().Submitted()
+				submitted = m.passwordInput(c.Part("restore-password"), &v.password, "备份密码", "输入备份密码", 36, blocked, &v.problem).AutoFocus().Submitted()
 			case v.exists && !v.windowsProtected:
-				submitted = m.passwordInput(c.Part("unlock-password"), &v.password, "主密码", "输入主密码", 36, blocked).AutoFocus().Submitted()
+				submitted = m.passwordInput(c.Part("unlock-password"), &v.password, "主密码", "输入主密码", 36, blocked, &v.problem).AutoFocus().Submitted()
 			}
 			if v.backupSource == "" && (v.exists && !v.windowsProtected || len(v.archives) > 0) {
 				ui.Flow(c.Part("vault-recovery")).FillWidth().Gap(4).LineGap(4).Children(func() {
@@ -142,20 +142,23 @@ func (m *editorApp) passwordGate(c ui.C, v *passwordVaultView, blocked bool) {
 	})
 }
 
-func (m *editorApp) passwordPair(c ui.C, field, confirmation *ui.Field, label string, blocked bool) bool {
+func (m *editorApp) passwordPair(c ui.C, field, confirmation *ui.Field, label string, blocked bool, problem *string) bool {
 	label = uiText(label)
-	first := m.passwordInput(c.Part("password"), field, label, fmt.Sprintf(uiText("输入%s"), label), 36, blocked).AutoFocus()
-	second := m.passwordInput(c.Part("confirmation"), confirmation, fmt.Sprintf(uiText("确认%s"), label), fmt.Sprintf(uiText("再次输入%s"), label), 36, blocked)
+	first := m.passwordInput(c.Part("password"), field, label, fmt.Sprintf(uiText("输入%s"), label), 36, blocked, problem).AutoFocus()
+	second := m.passwordInput(c.Part("confirmation"), confirmation, fmt.Sprintf(uiText("确认%s"), label), fmt.Sprintf(uiText("再次输入%s"), label), 36, blocked, problem)
 	return first.Submitted() || second.Submitted()
 }
 
-func (m *editorApp) passwordInput(c ui.C, field *ui.Field, label, placeholder string, height float32, blocked bool) ui.Box {
+func (m *editorApp) passwordInput(c ui.C, field *ui.Field, label, placeholder string, height float32, blocked bool, problem *string) ui.Box {
 	icon, caption := showSecretIcon, fmt.Sprintf(uiText("显示%s"), uiText(label))
 	if !field.Secure {
 		icon, caption = hideSecretIcon, fmt.Sprintf(uiText("隐藏%s"), uiText(label))
 	}
 	input := ui.TextField(c, field, uiText(label), uiText(placeholder)).FillWidth().MinWidth(0).Height(height).
 		Disabled(blocked).Action(icon, caption)
+	if input.Changed() {
+		*problem = ""
+	}
 	skipButtonTabStop(input, input.ActionID())
 	if input.ActionClicked() {
 		c.After(func() {

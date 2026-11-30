@@ -33,6 +33,7 @@ type idePythonConfig struct {
 	open                   bool
 	root, problem, runner  string
 	interpreter, directory ideAutomaticPath
+	picker                 ideRuntimePicker
 	module, arguments      ui.Field
 }
 
@@ -182,14 +183,12 @@ func (m *editorApp) openIDEPythonConfig(root string) {
 	}
 	settings, err := readIDEPythonSettings(m.dataDirectory)
 	p := settings[strings.ToLower(root)]
-	d := &idePythonConfig{open: true, root: root, runner: p.TestRunner}
-	defaultPython, _, _ := (idePythonSettings{}).interpreter(root)
+	d := &idePythonConfig{open: true, root: root, runner: p.TestRunner, picker: newIDERuntimePicker("Python", root)}
 	if d.runner != "unittest" {
 		d.runner = "pytest"
 	}
 	d.interpreter.load(p.Interpreter)
 	d.directory.load(p.Directory)
-	d.interpreter.setDefault(defaultPython)
 	d.directory.setDefault(root)
 	d.module.SetText(p.Module)
 	d.arguments.SetText(p.Arguments)
@@ -197,6 +196,7 @@ func (m *editorApp) openIDEPythonConfig(root string) {
 		d.problem = err.Error()
 	}
 	m.ide.build.pythonConfig = d
+	m.invalidator.Invalidate()
 }
 
 func (m *editorApp) idePythonConfigDialog(c ui.C) {
@@ -204,11 +204,12 @@ func (m *editorApp) idePythonConfigDialog(c ui.C) {
 	if d == nil {
 		return
 	}
+	d.picker.update(c.Part("detect"), &d.interpreter)
 	dismiss := func() { m.ide.build.pythonConfig = nil }
 	if ui.ModalWith(c, &d.open, uiText("Python 运行配置"), ui.ModalSpec{Width: 580}, func() {
 		ui.Column(c.Part("fields")).FillWidth().Gap(6).Children(func() {
 			ui.Text(c, d.root).FontSize(12).Muted().Ellipsis()
-			m.ideToolPath(c.Part("interpreter"), "Python 解释器", "未找到可用路径", &d.interpreter.Field, false, &d.problem)
+			m.ideToolPathRow(c.Part("interpreter"), "Python 解释器", "未找到可用路径", &d.interpreter.Field, false, &d.problem, &d.interpreter, &d.picker)
 			ui.Row(c.Part("runner-row")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 				ui.Text(c, uiText("测试运行器")).FontSize(12).Bold().Grow(1)
 				ui.Select(c.Part("runner"), &d.runner, []string{"pytest", "unittest"}, func(name string) string { return name }).Label(uiText("测试运行器")).Width(136).Height(30)

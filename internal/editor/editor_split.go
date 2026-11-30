@@ -41,6 +41,9 @@ func (m *editorApp) splitEditingPane() *editorPane {
 	if m.active == nil {
 		return nil
 	}
+	if m.active.protection != nil {
+		return m.active.protection.pane
+	}
 	if m.active.format() == "JSON" && m.active.result.focused && m.editorSplit == nil {
 		return m.active.result
 	}

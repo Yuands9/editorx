@@ -38,6 +38,7 @@ type paneSession struct {
 	Collapsed map[int]bool
 }
 type tabSession struct {
+	Protected                  bool `json:",omitempty"`
 	FormatDirty                bool `json:",omitempty"`
 	Name, Path, Saved, EOL     string
 	DisplayName                string `json:",omitempty"`
@@ -344,8 +345,7 @@ func (m *editorApp) snapshotSession() windowSession {
 		item := tabSession{FormatDirty: tab.doc.formatDirty, Name: tab.name, DisplayName: tab.displayName, LanguageOverride: tab.languageOverride, Path: tab.doc.path, Saved: tab.doc.saved, EOL: tab.doc.eol, BOM: tab.doc.bom, Encoding: tab.doc.encoding, DiskHash: tab.doc.diskHash,
 			Picture: tab.picture != nil, Pinned: tab.pinned, Source: snapshotPane(tab.source), Comparison: snapshotPane(tab.comparison), Result: snapshotPane(tab.result),
 			SplitPos: tab.split.Pos, SplitRatio: tab.split.Ratio, JSONAction: tab.jsonAction, JSONCompare: tab.jsonCompare, JSONDiffRatio: tab.diffSplit.Ratio,
-			MarkdownMode: tab.markdownMode, HTMLMode: tab.htmlMode, MarkdownOffset: tab.markdown.Offset, HTMLScroll: tab.html.scroll, OutlineCollapsed: maps.Clone(tab.outlineCollapsed), SyncScroll: tab.scroll.enabled,
-			SearchQuery: tab.search.query.CommittedString(), SearchOptions: tab.search.options.findOptions(), SearchEscapes: tab.search.options.mode == searchEscapes, SearchOpen: tab.search.open, SearchWrap: tab.search.wrap, SearchBounds: tab.search.bounds}
+			MarkdownMode: tab.markdownMode, HTMLMode: tab.htmlMode, MarkdownOffset: tab.markdown.Offset, HTMLScroll: tab.html.scroll, OutlineCollapsed: maps.Clone(tab.outlineCollapsed), SyncScroll: tab.scroll.enabled}
 		if tab.indentOverride {
 			item.JSONIndentOverride = tab.jsonIndent
 		}
@@ -360,6 +360,13 @@ func (m *editorApp) snapshotSession() windowSession {
 			}
 		}
 		previousGroup = tab.group
+		if tab.protection != nil {
+			state.Tabs = append(state.Tabs, item.protectedMetadata())
+			continue
+		}
+		item.SearchQuery, item.SearchOptions = tab.search.query.CommittedString(), tab.search.options.findOptions()
+		item.SearchEscapes, item.SearchOpen = tab.search.options.mode == searchEscapes, tab.search.open
+		item.SearchWrap, item.SearchBounds = tab.search.wrap, tab.search.bounds
 		tab.syncBookmarks()
 		item.Bookmarks = slices.Clone(tab.bookmarks.lines)
 		if tab.largeText != nil {
@@ -452,6 +459,16 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 	for _, item := range state.Tabs {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if item.Protected || protectedFileOnDisk(item.Path) {
+			doc := document{path: item.Path}
+			tab := m.addTab(doc, item.Name)
+			tab.displayName, tab.pinned, tab.group = item.DisplayName, item.Pinned, groups[item.GroupID]
+			m.installProtectedTab(tab, doc)
+			if restoredTab != nil {
+				restoredTab()
+			}
+			continue
 		}
 		if item.SavedMatchesSource {
 			item.Saved = item.Source.Content
@@ -709,6 +726,7 @@ func (store *sessionStore) write(saved savedSession, generation uint64) error {
 	if generation < store.written {
 		return nil
 	}
+	saved, _ = redactProtectedSession(saved, registeredProtectedPath)
 	for _, draft := range saved.largeDrafts() {
 		if draft.patchError != "" {
 			return errors.New(draft.patchError)

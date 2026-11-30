@@ -152,6 +152,11 @@ func (d *editorDesktop) close(window *editorApp, allow func()) {
 		window.invalidator.Invalidate()
 		return
 	}
+	if err := window.lockProtectedDocuments(); err != nil {
+		window.fail(err)
+		window.invalidator.Invalidate()
+		return
+	}
 	d.lastActive = window
 	if len(d.store.windows) == 1 {
 		if window.ide != nil {
@@ -185,6 +190,8 @@ func (d *editorDesktop) close(window *editorApp, allow func()) {
 
 func (d *editorDesktop) lockPasswordVaults() {
 	for _, window := range d.store.windows {
+		_ = window.lockProtectedDocuments()
+		window.invalidator.Invalidate()
 		if window.passwordVault != nil {
 			window.passwordVault.lock()
 			window.invalidator.Invalidate()
@@ -285,6 +292,10 @@ func (d *editorDesktop) flushForExit(index int) {
 		index++
 		if window.windowClosed {
 			continue
+		}
+		if err := window.lockProtectedDocuments(); err != nil {
+			d.cancelExit(window, err)
+			return
 		}
 		if window.largeEditOperationPending() {
 			d.cancelExit(window, fmt.Errorf("%s", uiText("请等待大文件保存完成")))

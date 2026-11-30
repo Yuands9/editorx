@@ -128,32 +128,31 @@ func TestSidebarButtonsWithoutDocumentAndAlignment(t *testing.T) {
 		}
 	}
 	m.showSettings(settingsSidebar)
-	rows := [][2]string{{"项目工具窗口", "结构"}, {"在文件中查找", "AI 助手"}, {"版本控制", "翻译"}, {"密码本", "模板库"}, {"颜色主题", "设置"}}
+	columns := [][]string{
+		{"项目工具窗口", "Commit", "在文件中查找", "版本控制", "查找", "问题", "构建输出", "调试", "终端"},
+		{"结构", "接口", "Maven", "AI 助手", "翻译", "密码本", "模板库", "颜色主题", "设置"},
+	}
 	for _, width := range []int{900, 1440} {
 		if err := s.Resize(width, 900); err != nil {
 			t.Fatal(err)
 		}
-		var leftX, rightX float32
-		var previousY float32 = -1
-		for index, labels := range rows {
-			left, err := s.Locate("switch:" + labels[0])
-			if err != nil {
-				t.Fatal(err)
+		var previousX float32 = -1
+		for _, labels := range columns {
+			var x, previousY float32 = 0, -1
+			for index, label := range labels {
+				hit, err := s.Locate("switch:" + label)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if index == 0 {
+					x = hit.Bounds.X
+				}
+				if hit.Bounds.X != x || hit.Bounds.Y <= previousY || x <= previousX {
+					t.Fatal("switch is not aligned in the expected rail order", label, hit.Bounds)
+				}
+				previousY = hit.Bounds.Y
 			}
-			right, err := s.Locate("switch:" + labels[1])
-			if err != nil {
-				t.Fatal(err)
-			}
-			if index == 0 {
-				leftX, rightX = left.Bounds.X, right.Bounds.X
-			}
-			if left.Bounds.X != leftX || right.Bounds.X != rightX || leftX >= rightX {
-				t.Fatal("switch columns do not align", labels, left.Bounds, right.Bounds)
-			}
-			if left.Bounds.Y != right.Bounds.Y || left.Bounds.Y <= previousY {
-				t.Fatal("switches are out of order", labels, left.Bounds, right.Bounds)
-			}
-			previousY = left.Bounds.Y
+			previousX = x
 		}
 	}
 	if err := s.ClickLabel("switch:翻译"); err != nil {
@@ -165,7 +164,7 @@ func TestSidebarButtonsWithoutDocumentAndAlignment(t *testing.T) {
 		}
 	}
 	for index, labels := range [][]string{
-		{"项目工具窗口", "在文件中查找", "版本控制"},
+		{"项目工具窗口", "Commit", "在文件中查找", "版本控制"},
 		{"结构", "AI 助手", "翻译", "密码本", "模板库", "切换颜色主题", "关闭设置"},
 	} {
 		var previousY float32 = -1

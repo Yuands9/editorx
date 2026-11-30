@@ -97,14 +97,14 @@ func (m *editorApp) passwordArchiveModal(c ui.C, v *passwordVaultView, d *passwo
 					d.master, d.problem = ui.Field{Secure: true}, ""
 				}
 				if !d.archive.windowsProtected {
-					m.passwordInput(c.Part("archive-password"), &d.master, "旧密码本主密码", "输入旧密码本主密码", 36, false).AutoFocus()
+					m.passwordInput(c.Part("archive-password"), &d.master, "旧密码本主密码", "输入旧密码本主密码", 36, false, &d.problem).AutoFocus()
 				}
 				if v.exists {
 					if settingsSwitchRow(c.Part("merge-current"), "合并当前密码本的分组和条目", &d.mergeCurrent) {
 						d.currentMaster, d.problem = ui.Field{Secure: true}, ""
 					}
 					if needsCurrentPassword() {
-						m.passwordInput(c.Part("current-master"), &d.currentMaster, "当前密码本主密码", "输入当前密码本主密码", 36, false)
+						m.passwordInput(c.Part("current-master"), &d.currentMaster, "当前密码本主密码", "输入当前密码本主密码", 36, false, &d.problem)
 					}
 					ui.Wrap(c, uiText("恢复后，当前密码本会加密归档。")).FillWidth().Muted().FontSize(12)
 				}

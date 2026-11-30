@@ -48,7 +48,7 @@ func (m *editorApp) closeFileWatches() {
 }
 
 func watchedTextTab(tab *editorTab) bool {
-	return tab != nil && tab.doc.path != "" && tab.office == nil && tab.picture == nil && tab.preview == nil
+	return tab != nil && tab.protection == nil && tab.doc.path != "" && tab.office == nil && tab.picture == nil && tab.preview == nil
 }
 
 func (m *editorApp) updateFileWatches(c ui.C) {

@@ -218,30 +218,30 @@ func (m *editorApp) ideToolAvailable(tool ideToolWindow) bool {
 }
 
 func (m *editorApp) ideToolButtonVisible(tool ideToolWindow) bool {
-	if !m.ideToolAvailable(tool) || tool == ideTerminal && m.sidebarPrefs.HideTerminal {
+	if !m.ideToolAvailable(tool) || m.sidebarPrefs.HiddenIDETools&(1<<tool) != 0 ||
+		tool == ideTerminal && m.sidebarPrefs.HideTerminal {
 		return false
 	}
-	return tool != ideFind || !m.sidebarPrefs.HideSearch && (m.ideToolVisible(ideFind) || m.results.query != "" ||
+	return tool != ideFind || m.ideToolVisible(ideFind) || m.results.query != "" ||
 		m.directorySearch != nil && m.directorySearch.panelOpen || len(m.ide.java.locations) != 0 ||
-		len(m.ide.python.locations) != 0 || len(m.ide.frontend.locations) != 0)
+		len(m.ide.python.locations) != 0 || len(m.ide.frontend.locations) != 0
 }
 
-func (dock *ideToolWindows) buttonEdge(tool ideToolWindow) string {
-	edge := dock.edge(tool)
-	if edge == "bottom" {
-		return "left"
+func ideToolButtonEdge(tool ideToolWindow) string {
+	if tool == ideEndpoints || tool == ideMaven {
+		return "right"
 	}
-	return edge
+	return "left"
 }
 
 func (m *editorApp) ideToolEdgeAvailable(edge string) bool {
 	p := m.sidebarPrefs
-	if edge == "left" && (!p.HideProject || !p.HideSearch || !p.HideGit) ||
+	if edge == "left" && (!p.HideProject || !p.HideCommit || !p.HideSearch || !p.HideGit) ||
 		edge == "right" && !p.HideStructure {
 		return true
 	}
 	for _, entry := range ideToolEntries {
-		if m.ide.dock.buttonEdge(entry.tool) == edge && m.ideToolButtonVisible(entry.tool) {
+		if ideToolButtonEdge(entry.tool) == edge && m.ideToolButtonVisible(entry.tool) {
 			return true
 		}
 	}
@@ -250,7 +250,7 @@ func (m *editorApp) ideToolEdgeAvailable(edge string) bool {
 
 func (m *editorApp) ideToolWindowButtons(c ui.C, edge string, blocked bool) {
 	for _, entry := range ideToolEntries {
-		if m.ide.dock.buttonEdge(entry.tool) != edge || !m.ideToolButtonVisible(entry.tool) {
+		if ideToolButtonEdge(entry.tool) != edge || !m.ideToolButtonVisible(entry.tool) {
 			continue
 		}
 		label := m.menuText(entry.label)

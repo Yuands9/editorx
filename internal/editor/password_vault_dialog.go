@@ -74,7 +74,7 @@ func (m *editorApp) passwordVaultModal(c ui.C) {
 				}
 			case passwordBackupExportMode:
 				ui.Wrap(c, fmt.Sprintf(uiText("恢复备份时需要此密码，至少 %d 个字符。"), passwordVaultMinMasterLength)).FillWidth().Muted().FontSize(12)
-				submitted = m.passwordPair(c.Part("backup-password"), &d.master, &d.masterConfirmation, "备份密码", false)
+				submitted = m.passwordPair(c.Part("backup-password"), &d.master, &d.masterConfirmation, "备份密码", false, &d.problem)
 			case "import":
 				m.passwordImportForm(c.Part("import-form"), v, d)
 			}
@@ -268,9 +268,8 @@ func (m *editorApp) passwordEntryForm(c ui.C, v *passwordVaultView, d *passwordV
 }
 
 func (m *editorApp) passwordSecretInput(c ui.C, d *passwordVaultDialog, field *ui.Field, label string) ui.Box {
-	input := m.passwordInput(c, field, label, "输入"+label, 34, false)
+	input := m.passwordInput(c, field, label, "输入"+label, 34, false, &d.problem)
 	if input.Changed() {
-		d.problem = ""
 		m.vaultTouch()
 	}
 	return input
@@ -285,7 +284,7 @@ func (m *editorApp) passwordSettingsForm(c ui.C, v *passwordVaultView, d *passwo
 	submitted := false
 	if d.useMaster && v.windowsProtected {
 		ui.Wrap(c, fmt.Sprintf(uiText("设置至少 %d 个字符的主密码。"), passwordVaultMinMasterLength)).FillWidth().Muted().FontSize(12)
-		submitted = m.passwordPair(c.Part("new-master"), &d.master, &d.masterConfirmation, "主密码", false)
+		submitted = m.passwordPair(c.Part("new-master"), &d.master, &d.masterConfirmation, "主密码", false, &d.problem)
 	}
 	idleSubmitted := m.passwordDurationSetting(c.Part("idle"), d, "闲置自动锁定", "闲置锁定时间", "分钟", &d.idleLock, &d.idleMinutes)
 	clipboardSubmitted := m.passwordDurationSetting(c.Part("clipboard"), d, "复制后清理剪贴板", "剪贴板清理时间", "秒", &d.clearClipboard, &d.clipboardSeconds)

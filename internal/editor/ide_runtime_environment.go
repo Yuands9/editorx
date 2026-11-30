@@ -54,6 +54,30 @@ func (r ideRuntimeContext) target(targets []ideBuildTarget, tool string) ideBuil
 	return ideBuildTarget{directory: r.root, tool: tool}
 }
 
+func (r ideRuntimeContext) mavenSettingsTarget(ctx context.Context, targets []ideBuildTarget) ideBuildTarget {
+	if r.selected.tool == "Maven" && r.selected.directory != "" && gitPathWithin(r.root, r.selected.directory) {
+		return r.selected
+	}
+	if len(targets) == 0 && r.file != "" {
+		for folder := filepath.Dir(r.file); folder != "" && (r.root == "" || gitPathWithin(r.root, folder)); {
+			if info, err := os.Stat(filepath.Join(folder, "pom.xml")); err == nil && info.Mode().IsRegular() {
+				return ideBuildTarget{directory: folder, tool: "Maven"}
+			}
+			parent := filepath.Dir(folder)
+			if parent == folder {
+				break
+			}
+			folder = parent
+		}
+	}
+	if len(targets) == 0 && r.root != "" {
+		if info, err := os.Stat(filepath.Join(r.root, "pom.xml")); err != nil || !info.Mode().IsRegular() {
+			targets = r.buildTargets(ctx)
+		}
+	}
+	return r.target(targets, "Maven")
+}
+
 func (r ideRuntimeContext) buildTargets(ctx context.Context) []ideBuildTarget {
 	if r.root == "" {
 		return nil

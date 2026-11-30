@@ -48,7 +48,7 @@ func TestLargeFindAllNavigatesAndHighlights(t *testing.T) {
 		t.Fatalf("unexpected source positions: first=%d:%d last=%d:%d", first.line, first.column, last.line, last.column)
 	}
 	check(s.Frame())
-	check(s.ClickLabel(fmt.Sprintf("结果 sample.out 行 %d 列 %d", last.line, last.column)))
+	check(s.DoubleClickLabel(fmt.Sprintf("结果 sample.out 行 %d 列 %d", last.line, last.column)))
 	if len(tab.source.view.Snapshot.Marks) != 2 || tab.source.view.Snapshot.LineNumberOffset == 0 {
 		t.Fatalf("missing hit highlights or document line offset: %+v, %d, page=%d status=%s selected=%d", tab.source.view.Snapshot.Marks, tab.source.view.Snapshot.LineNumberOffset, tab.largeText.index, m.status, m.results.list.Selected())
 	}
@@ -60,7 +60,7 @@ func TestLargeFindAllNavigatesAndHighlights(t *testing.T) {
 	if tab.largeText.selectedResult != 1 {
 		t.Fatal("Shift+F3 did not go to the previous matching result")
 	}
-	check(s.ClickLabel(fmt.Sprintf("结果 sample.out 行 %d 列 %d", first.line, first.column)))
+	check(s.DoubleClickLabel(fmt.Sprintf("结果 sample.out 行 %d 列 %d", first.line, first.column)))
 	pane := tab.source
 	sel := pane.text.Selection()
 	if got := pane.text.String()[pane.text.ByteOffset(sel.Start):pane.text.ByteOffset(sel.End)]; got != query {

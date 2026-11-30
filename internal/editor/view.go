@@ -32,6 +32,7 @@ func (m *editorApp) workspacePanel(c ui.C) ui.Box {
 
 func (m *editorApp) page(c ui.C) {
 	defer m.useWindowLanguage()()
+	m.updateProtectedFiles(c.Part("protected-files"))
 	m.observeNavigation()
 	m.updateProjectWatches(c.Part("project-watches"))
 	m.updateProjectDirectories(c.Part("project-directories"))
@@ -62,6 +63,9 @@ func (m *editorApp) page(c ui.C) {
 	m.updateImageAI(c.Part("image-ai-job"))
 	var afterLargeSaves []func()
 	for _, tab := range m.tabs {
+		if tab.protection != nil {
+			continue
+		}
 		if tab.projectPreview && (tab.modified() || tab.pinned || tab.group != nil || tab.hasResultDraft()) {
 			tab.projectPreview = false
 		}
@@ -176,6 +180,8 @@ func (m *editorApp) page(c ui.C) {
 	m.gitCommitCheckDialog(c.Part("git-commit-check"))
 	m.gitReviewDialog(c.Part("git-review-dialog"))
 	m.passwordVaultModal(c.Part("password-vault-dialog"))
+	m.protectedFileModal(c.Part("protected-file-dialog"))
+	m.todoXLaunchDialog(c.Part("todox-launch-dialog"))
 	m.fileFormatDialog(c.Part("file-format-dialog"))
 	m.exitConfirmationDialog(c.Part("exit-confirmation"))
 	m.navigationPaletteDialog(c.Part("navigation-palette"))
@@ -384,6 +390,10 @@ func (m *editorApp) toolPanelDivider(c ui.C, split *ui.SplitterState, left bool)
 }
 
 func (m *editorApp) documentPanes(c ui.C, t *editorTab, blocked bool) {
+	if t.protection != nil {
+		m.protectedFileView(c.Part("protected"), t, blocked)
+		return
+	}
 	ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		showOutline := !m.ai.open && m.activeAssetSplit() == nil
 		javaStructure := showOutline && m.ide != nil && m.ide.java.structureOpen && m.javaTab(t) && m.editorSplit == nil
@@ -437,7 +447,7 @@ func (m *editorApp) toolRailAvailable(edge string) bool {
 	}
 	textTools := m.ide == nil && (!p.HideSave || !p.HideSearch || !p.HideWrap || !p.HideTerminal)
 	utilities := p.Position == edge && (!p.HideAI || !p.HideTheme || !p.HideSettings ||
-		p.PasswordVault || p.Templates || m.translationEnabled || m.editorUpdates().available())
+		p.PasswordVault || p.Templates || p.ShowTodoX || m.translationEnabled || m.editorUpdates().available())
 	return textTools || utilities || m.ide != nil && m.ideToolEdgeAvailable(edge)
 }
 
@@ -661,6 +671,9 @@ func (m *editorApp) paintToolRail(c ui.C, edge string, blocked, floating bool) {
 			if button.Clicked() {
 				c.After(func() { m.closeSettings(); m.toggleTemplates() })
 			}
+		}
+		if preferences.ShowTodoX {
+			m.todoXRailButton(c.Part("todox"), blocked)
 		}
 		ui.Slot(c).Grow(1)
 		if edge == "left" && m.ide != nil {
@@ -913,6 +926,10 @@ func (m *editorApp) documentHeader(c ui.C, t *editorTab, blocked bool) {
 }
 
 func (m *editorApp) documentView(c ui.C, t *editorTab, blocked bool) {
+	if t.protection != nil {
+		m.protectedFileView(c.Part("protected"), t, blocked)
+		return
+	}
 	if t.largeText == nil {
 		m.updateBookmarkMarkers(t)
 		if m.ide != nil && (m.javaTab(t) || m.pythonTab(t) || m.frontendTab(t)) {

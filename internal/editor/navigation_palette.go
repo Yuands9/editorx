@@ -171,9 +171,9 @@ func (m *editorApp) navigationCommandEnabled(action editorShortcut) bool {
 	case shortcutSave, shortcutSaveAs:
 		return !tab.readOnlyPreview()
 	case shortcutSelectNext, shortcutSelectAllMatches, shortcutSplitSelection, shortcutCaretAbove, shortcutCaretBelow:
-		return editableTextSource(tab) && tab.largeText == nil
+		return (editableTextSource(tab) || tab.protection != nil && tab.protection.pane != nil) && tab.largeText == nil
 	case shortcutDuplicateLine, shortcutDuplicateLineAbove, shortcutDeleteLine:
-		return m.editorSplit != nil || editableTextSource(tab) || tab.largeText != nil && tab.largeText.editing != nil
+		return m.editorSplit != nil || editableTextSource(tab) || tab.protection != nil && tab.protection.pane != nil || tab.largeText != nil && tab.largeText.editing != nil
 	case shortcutComplete:
 		return m.editorSplit != nil || editableTextSource(tab)
 	case shortcutRevealProjectFile:

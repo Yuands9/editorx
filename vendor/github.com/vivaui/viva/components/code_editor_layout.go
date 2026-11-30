@@ -693,6 +693,19 @@ func (editor *CodeEditor) OffsetAtY(y float32) (int, bool) {
 // LineCount is the number of logical lines of the text last painted.
 func (editor *CodeEditor) LineCount() int { return editor.lineCount }
 
+// LineAtY returns the logical source line at a window Y coordinate, or -1
+// outside the rows of the last layout. It leaves the caret and wrapping state alone.
+func (editor *CodeEditor) LineAtY(y float32) int {
+	if !editor.painted || editor.lineHeight <= 0 || y < editor.content.Y || y >= editor.content.Bottom() {
+		return -1
+	}
+	index := int((y - editor.content.Y + editor.scrollY) / editor.lineHeight)
+	if index < 0 || index >= len(editor.rows) {
+		return -1
+	}
+	return int(editor.rows[index].line)
+}
+
 // VisibleLines is the first and last logical lines (from zero) that the last
 // paint showed at least in part, for a status bar or a minimap.
 func (editor *CodeEditor) VisibleLines() (first, last int) {

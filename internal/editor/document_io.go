@@ -44,7 +44,7 @@ func (m *editorApp) loadTextFile(path string, enc textEncoding, complete func(*e
 	}
 	if tab := m.tabAtPath(path); tab != nil {
 		m.activate(tab)
-		if enc != "" && tab.canFind() {
+		if enc != "" && tab.protection == nil && tab.canFind() {
 			m.reopenTextEncoding(tab, enc)
 		}
 		m.rememberPath(path, false)
@@ -105,6 +105,9 @@ func (m *editorApp) saveTextTabWithCallback(t *editorTab, saveAs bool, complete 
 			complete(ok)
 		}
 		return ok
+	}
+	if t.protection != nil {
+		return finish(m.saveProtectedFile(t, saveAs))
 	}
 	if t.savingText != nil || !m.commitTableCell(t) {
 		return finish(false)

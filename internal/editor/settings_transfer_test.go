@@ -27,6 +27,9 @@ func TestSettingsJSONExportImport(t *testing.T) {
 		}
 	}
 	check(s.Frame())
+	if !s.HasText("EditorX & EditorX IDE") || s.HasText("JSON 备份包含") || s.HasText("备份包含本机工具路径") {
+		t.Fatal("configuration transfer did not show a concise scope selector")
+	}
 	path := filepath.Join(dir, "portable.json")
 	check(s.Driver().QueueSaveFile(path, nil))
 	check(s.ClickLabel("导出配置"))

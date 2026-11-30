@@ -432,5 +432,5 @@ func largeEditSearchSelection(tab *editorTab) string {
 }
 
 func (t *editorTab) canReplace() bool {
-	return t.canSearchText() || t.largeText != nil && t.largeText.editing != nil && !t.largeText.busyEditing()
+	return t.localSearchPane() != nil || t.largeText != nil && t.largeText.editing != nil && !t.largeText.busyEditing()
 }

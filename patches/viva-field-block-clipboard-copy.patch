@@ -1,0 +1,16 @@
+diff --git a/vendor/github.com/vivaui/viva/base/field.go b/vendor/github.com/vivaui/viva/base/field.go
+index def7d1d..0db894d 100644
+--- a/vendor/github.com/vivaui/viva/base/field.go
++++ b/vendor/github.com/vivaui/viva/base/field.go
+@@ -111,6 +111,11 @@ func (field *Field) SetText(Value string) {
+ 	field.seen = editor.String() // the program's own change is not an edit
+ }
+ 
++// BlockClipboardCopy keeps Copy and Cut from exporting the field's contents.
++func (field *Field) BlockClipboardCopy() {
++	field.input.CopyOverride = true
++}
++
+ // Select selects the runes [start, end) of the field, placing the caret at end,
+ // as a drag or Shift-click does. A field painted read-only shows the selection
+ // without offering an editor. Like SetText, it must run on the window thread.

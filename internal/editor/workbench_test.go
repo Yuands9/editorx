@@ -51,7 +51,7 @@ func TestFindDialogResultsAndNavigation(t *testing.T) {
 	if !m.results.open || first.search.open || m.results.total != 3 || len(m.results.groups) != 2 {
 		t.Fatalf("results failed: total=%d groups=%d", m.results.total, len(m.results.groups))
 	}
-	if err := s.ClickLabel("结果 readme.md 行 1 列 3"); err != nil {
+	if err := s.DoubleClickLabel("结果 readme.md 行 1 列 3"); err != nil {
 		t.Fatal(err)
 	}
 	if m.active != second {

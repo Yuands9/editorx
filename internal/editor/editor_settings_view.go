@@ -93,6 +93,11 @@ func (m *editorApp) editorSettings(c ui.C) {
 			uiText("在后台保存已命名文件，先前版本可在本地历史查看。遇到磁盘改动时保留草稿。"), &ideAutoSave) {
 			draft.DisableIDEAutoSave = !ideAutoSave
 		}
+		lineHistory := !draft.DisableGitLineHistory
+		if m.applicationSettingSwitch(c.Part("git-line-history"), uiText("Git 行提交信息"),
+			uiText("点击代码行，在行尾显示最近提交的时间、作者和说明。"), &lineHistory) {
+			draft.DisableGitLineHistory = !lineHistory
+		}
 		frontendChecks := !draft.DisableFrontendDiagnostics
 		if m.applicationSettingSwitch(c.Part("frontend-checks"), uiText("前端实时检查"),
 			uiText("编辑 Vue、JavaScript 或 TypeScript 文件时检查类型和项目 ESLint 规则。"), &frontendChecks) {

@@ -15,6 +15,7 @@ const (
 	settingsShortcuts  = "快捷键"
 	settingsAI         = "AI"
 	settingsUpdate     = "更新"
+	settingsOther      = "其他"
 	settingsAbout      = "关于"
 	settingsProject    = "项目与构建"
 )
@@ -33,6 +34,7 @@ var settingSections = []settingSection{
 	{settingsAI, "服务商、模型配置、对话字号、AI 助手", aiIcon},
 	{settingsUpdate, "检查更新、自动检查更新、更新日志、版本历史、下载源、GitHub、CNB", updateAvailableIcon},
 	{settingsAbout, "EditorX、版本、构建、运行平台、运行时、导入配置、导出配置、恢复默认配置、JSON、调试日志、Windows 打开方式、GitHub", infoIcon},
+	{settingsOther, "TodoX、待办、提醒、专注、下载", externalLinkIcon},
 }
 
 func (m *editorApp) settingsSections() []settingSection {
@@ -275,6 +277,8 @@ func (m *editorApp) settingsPage(c ui.C) {
 							m.aiSettingsContent(c, &submitted)
 						case settingsUpdate:
 							m.updateSettings(c)
+						case settingsOther:
+							m.todoXSettings(c.Part("todox"))
 						case settingsAbout:
 							m.aboutSettings(c)
 						}

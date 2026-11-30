@@ -10,7 +10,7 @@ import (
 func (m *editorApp) searchDialog(c ui.C, t *editorTab) {
 	s := &t.search
 	large := t.hasLargeEdit()
-	if !s.open || !large && !t.canSearchText() {
+	if !s.open || !large && t.localSearchPane() == nil {
 		return
 	}
 	if large {
@@ -110,7 +110,7 @@ func (m *editorApp) searchDialog(c ui.C, t *editorTab) {
 						if ui.Button(c, uiText("替换当前文件全部")).Outline().FillWidth().Height(32).FontSize(12).Disabled(disabled || s.target.readOnly).Clicked() {
 							c.After(func() { m.replaceAll(t, false) })
 						}
-						if ui.Button(c, uiText("替换全部已打开文档")).Outline().FillWidth().Height(32).FontSize(12).Disabled(disabled).Clicked() {
+						if t.protection == nil && ui.Button(c, uiText("替换全部已打开文档")).Outline().FillWidth().Height(32).FontSize(12).Disabled(disabled).Clicked() {
 							c.After(func() { m.replaceAll(t, true) })
 						}
 					} else {
@@ -124,10 +124,10 @@ func (m *editorApp) searchDialog(c ui.C, t *editorTab) {
 								}
 							})
 						}
-						if ui.Button(c, uiText("查找当前文档全部")).Outline().FillWidth().Height(32).FontSize(12).Disabled(disabled).Clicked() {
+						if t.protection == nil && ui.Button(c, uiText("查找当前文档全部")).Outline().FillWidth().Height(32).FontSize(12).Disabled(disabled).Clicked() {
 							c.After(func() { m.findAll(t, false) })
 						}
-						if ui.Button(c, uiText("查找全部已打开文档")).Outline().FillWidth().Height(32).FontSize(12).Disabled(disabled).Clicked() {
+						if t.protection == nil && ui.Button(c, uiText("查找全部已打开文档")).Outline().FillWidth().Height(32).FontSize(12).Disabled(disabled).Clicked() {
 							c.After(func() { m.findAll(t, true) })
 						}
 					}
