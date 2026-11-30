@@ -36,6 +36,7 @@ func (change gitChange) paths() []string {
 
 type gitStatus struct {
 	root, branch, tracking string
+	operation              string
 	remotes                []string
 	changes                []gitChange
 	hasCommit              bool
@@ -79,10 +80,23 @@ const (
 	gitSwitchRevision  gitAction = "签出版本"
 	gitSwitchBranches  gitAction = "批量切换分支"
 	gitCompareBranch   gitAction = "比对分支"
+	gitCompareWorking  gitAction = "比对工作区"
+	gitSwitchUpdate    gitAction = "签出并更新"
+	gitUpdateBranch    gitAction = "更新分支"
+	gitSwitchRebase    gitAction = "签出并变基"
+	gitMergeBranch     gitAction = "合并分支"
+	gitRebaseBranch    gitAction = "变基分支"
+	gitRenameBranch    gitAction = "重命名分支"
+	gitDeleteBranch    gitAction = "删除分支"
+	gitPushBranch      gitAction = "推送分支"
+	gitContinueBranch  gitAction = "继续 Git 操作"
+	gitAbortBranch     gitAction = "中止 Git 操作"
 )
 
 func (action gitAction) updatesOpenFiles() bool {
-	return action == gitPull || action == gitSwitchBranch || action == gitSwitchBranchRef || action == gitSwitchRevision ||
+	return action == gitPull || action == gitCreateBranch || action == gitSwitchBranch || action == gitSwitchBranchRef ||
+		action == gitSwitchRevision || action == gitSwitchUpdate || action == gitUpdateBranch || action == gitSwitchRebase ||
+		action == gitMergeBranch || action == gitRebaseBranch || action == gitContinueBranch || action == gitAbortBranch ||
 		action == gitStashSave || action == gitStashApply || action == gitStashPop
 }
 
@@ -204,6 +218,7 @@ func readGitStatus(ctx context.Context, git, directory string) (gitStatus, error
 		return status, remote.err
 	}
 	status.remotes = strings.Fields(remote.text)
+	status.operation = gitBranchOperation(ctx, git, root)
 	return status, nil
 }
 
@@ -388,12 +403,17 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		}
 		return result
 	}
-	if action == gitListBranches || action == gitCompareBranch {
+	if action == gitListBranches || action == gitCompareBranch || action == gitCompareWorking {
 		if action == gitListBranches {
 			result.branches, err = readGitBranches(ctx, git, repo)
 		} else {
 			name := strings.TrimPrefix(strings.TrimPrefix(input, "refs/heads/"), "refs/remotes/")
-			result.branchComparison, err = compareGitBranch(ctx, git, repo, gitBranchRef{name: name, ref: input})
+			ref := gitBranchRef{name: name, ref: input}
+			if action == gitCompareWorking {
+				result.branchComparison, err = compareGitWorkingTree(ctx, git, repo, ref)
+			} else {
+				result.branchComparison, err = compareGitBranch(ctx, git, repo, ref)
+			}
 		}
 		if err != nil {
 			result.fail = err.Error()
@@ -403,7 +423,7 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 	if action == gitInit {
 		repo = directory
 	}
-	var args []string
+	var args, follow []string
 	switch action {
 	case gitCommitSelected, gitAmendSelected:
 		result.committed, err = commitSelectedGitFiles(ctx, git, repo, input, paths, action == gitAmendSelected, result.status.hasCommit)
@@ -428,6 +448,14 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 			return result
 		}
 		args = []string{"switch", "-c", input}
+		if len(paths) > 0 {
+			base, err := gitBranchCommit(ctx, git, repo, paths[0])
+			if err != nil {
+				result.fail = err.Error()
+				return result
+			}
+			args = append(args, base)
+		}
 	case gitSwitchBranch:
 		if input == "" || strings.HasPrefix(input, "-") {
 			result.fail = "请选择要切换的本地分支"
@@ -436,6 +464,12 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		args = []string{"switch", "--no-guess", "--", input}
 	case gitSwitchBranchRef:
 		args, err = gitBranchSwitchArgs(ctx, git, repo, gitBranchRef{ref: input})
+		if err != nil {
+			result.fail = err.Error()
+			return result
+		}
+	case gitSwitchUpdate, gitUpdateBranch, gitSwitchRebase, gitMergeBranch, gitRebaseBranch, gitRenameBranch, gitDeleteBranch, gitPushBranch, gitContinueBranch, gitAbortBranch:
+		args, follow, err = gitSelectedBranchCommands(ctx, git, repo, action, input, paths)
 		if err != nil {
 			result.fail = err.Error()
 			return result
@@ -530,7 +564,12 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		result.fail = fmt.Sprintf(uiText("缺少%s所需的参数"), action)
 		return result
 	}
-	if _, err := runGitCommand(ctx, git, repo, args...); err != nil {
+	_, err = runGitCommandEnvironment(ctx, git, repo, "", 4<<20, []string{"GIT_EDITOR=true"}, args...)
+	executed := err == nil
+	if executed && len(follow) > 0 {
+		_, err = runGitCommandEnvironment(ctx, git, repo, "", 4<<20, []string{"GIT_EDITOR=true"}, follow...)
+	}
+	if err != nil {
 		result.fail = err.Error()
 	} else if action == gitCommit || action == gitAmend {
 		result.committed = true
@@ -542,7 +581,7 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 	} else if result.fail == "" {
 		result.fail = "操作完成，刷新状态失败：" + refreshErr.Error()
 	}
-	if action.updatesOpenFiles() && result.fail == "" {
+	if action.updatesOpenFiles() && (executed || result.status.operation != "") {
 		result.updated = make(map[string]document)
 		for _, file := range openFiles {
 			if !gitPathWithin(repo, file) {
@@ -550,7 +589,7 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 			}
 			if doc, err := readDocument(file); err == nil {
 				result.updated[file] = doc
-			} else if (action == gitSwitchBranch || action == gitSwitchBranchRef || action == gitSwitchRevision || action == gitStashSave) && errors.Is(err, os.ErrNotExist) {
+			} else if errors.Is(err, os.ErrNotExist) {
 				result.missing = append(result.missing, file)
 			}
 		}

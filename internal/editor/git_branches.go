@@ -18,6 +18,7 @@ type gitBranchDialogs struct {
 	creating, switching   bool
 	focusName, focusQuery bool
 	name                  ui.Field
+	startRef              string
 	available             []gitBranchRef
 	query                 ui.Field
 	list                  ui.ListState
@@ -50,7 +51,7 @@ func (m *editorApp) gitBranchControls(c ui.C, busy bool) {
 	if ui.Button(c.Part("create"), uiText("新建分支")).Icon(gitNewBranchIcon).IconOnly().
 		Ghost().Size(28, 28).Shrink(0).Tooltip(uiText("新建分支")).Disabled(busy).Clicked() {
 		c.After(func() {
-			git.branches.creating, git.branches.focusName = true, true
+			git.branches.creating, git.branches.focusName, git.branches.startRef = true, true, ""
 			git.branches.name.SetText("")
 			git.issue = ""
 		})
@@ -82,6 +83,9 @@ func (m *editorApp) gitCreateBranchDialog(c ui.C) {
 	busy := git.request != nil
 	submitted := false
 	ui.ModalWith(c, &state.creating, uiText("新建分支"), ui.ModalSpec{Width: 382}, func() {
+		if state.startRef != "" {
+			ui.Text(c, uiText("起始分支")+" · "+strings.TrimPrefix(strings.TrimPrefix(state.startRef, "refs/heads/"), "refs/remotes/")).Muted().Ellipsis()
+		}
 		field := ui.TextField(c, &state.name, uiText("分支名称"), uiText("输入分支名称")).FillWidth().Disabled(busy)
 		if state.focusName {
 			field.AutoFocus()
@@ -99,7 +103,13 @@ func (m *editorApp) gitCreateBranchDialog(c ui.C) {
 		_, composing := state.name.GetEditor().Composition()
 		ready := !busy && !composing && name != ""
 		if ui.Button(c, uiText("创建并切换")).Disabled(!ready).Clicked() || ready && submitted {
-			c.After(func() { m.startGit(gitCreateBranch, name, nil) })
+			c.After(func() {
+				var base []string
+				if state.startRef != "" {
+					base = []string{state.startRef}
+				}
+				m.startGit(gitCreateBranch, name, base)
+			})
 		}
 	})
 }

@@ -149,7 +149,10 @@ func (m *editorApp) updateDialog(c ui.C) {
 			case state.check != nil:
 				ui.Text(c, uiText("正在检查新版本…")).Muted()
 			case release.comparison > 0:
-				description := fmt.Sprintf(uiText("当前版本 %s · 下载 %.1f MiB"), version.Number, float64(release.Size)/(1<<20))
+				description := uiText("当前版本 ") + version.Number
+				if release.Size > 0 {
+					description = fmt.Sprintf(uiText("当前版本 %s · 下载 %.1f MiB"), version.Number, float64(release.Size)/(1<<20))
+				}
 				if release.PageOnly {
 					description = uiText("已从 GitHub 公开发布页确认新版本。可打开发布页下载。")
 				}
@@ -167,8 +170,12 @@ func (m *editorApp) updateDialog(c ui.C) {
 				}
 				if state.download != nil {
 					received := state.progress.received.Load()
-					ui.Text(c, fmt.Sprintf(uiText("正在下载并校验 · %.1f / %.1f MiB"), float64(received)/(1<<20), float64(release.Size)/(1<<20))).Muted().FontSize(12)
-					ui.Progress(c, float32(received)/float32(release.Size)).FillWidth().Height(5)
+					if release.Size > 0 {
+						ui.Text(c, fmt.Sprintf(uiText("正在下载并校验 · %.1f / %.1f MiB"), float64(received)/(1<<20), float64(release.Size)/(1<<20))).Muted().FontSize(12)
+						ui.Progress(c, float32(received)/float32(release.Size)).FillWidth().Height(5)
+					} else {
+						ui.Text(c, fmt.Sprintf(uiText("正在下载并校验 · %.1f MiB"), float64(received)/(1<<20))).Muted().FontSize(12)
+					}
 				} else if state.staged != "" {
 					ui.Text(c, uiText("更新已下载并校验，可以重启安装。")).FontSize(12).Color(m.theme.Success)
 				}
@@ -230,7 +237,11 @@ func (m *editorApp) updateDialog(c ui.C) {
 		case hasWordEditor:
 			if ui.Button(c, uiText("下载公开版")).FontSize(12).Clicked() {
 				c.After(func() {
-					if err := app.OpenURL(release.Download); err != nil {
+					address := release.Download
+					if release.CNB {
+						address = cnbReleaseAsset(officialCNBRepository, release)
+					}
+					if err := app.OpenURL(address); err != nil {
 						state.problem = uiText("无法打开下载链接：") + err.Error()
 					}
 				})

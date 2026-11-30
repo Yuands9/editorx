@@ -2,7 +2,6 @@ package editor
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -13,7 +12,7 @@ import (
 
 type todoXPreferencesForm struct {
 	focus, snooze, quietStart, quietEnd ui.Field
-	hotkey, capture, backupKeep         ui.Field
+	backupKeep                          ui.Field
 	autoBackup                          string
 	problem                             string
 }
@@ -24,8 +23,6 @@ func newTodoXPreferences(settings todo.Settings) *todoXPreferencesForm {
 	form.snooze.SetText(strconv.Itoa(settings.SnoozeMinutes))
 	form.quietStart.SetText(settings.QuietStart)
 	form.quietEnd.SetText(settings.QuietEnd)
-	form.hotkey.SetText(settings.Hotkey)
-	form.capture.SetText(settings.CaptureHotkey)
 	form.backupKeep.SetText(strconv.Itoa(settings.BackupKeep))
 	return form
 }
@@ -46,13 +43,15 @@ func (m *editorApp) todoXPreferences(c ui.C, p *todoXPanel, blocked bool) {
 	}
 	ui.Scroll(c.Part("preferences")).FillWidth().Grow(1).MinHeight(0).Scrollbars().Children(func() {
 		ui.Column(c).FillWidth().Gap(8).PadRight(5).Children(func() {
+			if ui.Button(c.Part("shortcuts"), uiText("设置快捷键…")).Icon(keyboardIcon).Ghost().Height(30).Disabled(blocked).Clicked() {
+				c.After(m.showTodoXShortcutSettings)
+			}
 			for _, field := range []struct {
 				key, name string
 				value     *ui.Field
 			}{
 				{"focus", "专注分钟数", &form.focus}, {"snooze", "稍后提醒分钟数", &form.snooze},
 				{"quiet-start", "免打扰开始 · HH:MM", &form.quietStart}, {"quiet-end", "免打扰结束 · HH:MM", &form.quietEnd},
-				{"hotkey", "全局打开待办", &form.hotkey}, {"capture", "全局快速添加", &form.capture},
 				{"backup-keep", "保留备份数", &form.backupKeep},
 			} {
 				ui.Column(c.Part(field.key)).FillWidth().Gap(3).Children(func() {
@@ -101,24 +100,9 @@ func (m *editorApp) saveTodoXPreferences(p *todoXPanel, form *todoXPreferencesFo
 		form.problem = "请填写免打扰的开始和结束时间。"
 		return
 	}
-	hotkey, capture := strings.TrimSpace(form.hotkey.Text()), strings.TrimSpace(form.capture.Text())
-	if hotkey != "" && strings.EqualFold(hotkey, capture) {
-		form.problem = "两个全局快捷键需要使用不同组合。"
-		return
-	}
-	for _, value := range []string{hotkey, capture} {
-		if value == "" {
-			continue
-		}
-		if chord, err := parseTodoXShortcut(value); err != nil || chord.Modifiers == 0 || chord.Key == "" {
-			form.problem = fmt.Sprintf("快捷键 %s 无效。示例 Ctrl+Alt+T。", value)
-			return
-		}
-	}
 	settings := m.todoWorkbench().current.settings
 	settings.FocusMinutes, settings.SnoozeMinutes, settings.BackupKeep = focus, snooze, keep
 	settings.QuietStart, settings.QuietEnd, settings.AutoBackup = start, end, form.autoBackup
-	settings.Hotkey, settings.CaptureHotkey = hotkey, capture
 	form.problem = ""
 	m.submitTodoX(func(_ context.Context, store *todo.Store) error { return store.SaveSettings(settings) }, func(err error) {
 		if err == nil {

@@ -12,11 +12,13 @@ import (
 )
 
 type gitWorkspaceRepository struct {
-	root, head, tracking, aheadBehind, remote string
-	remotes                                   []string
-	branches                                  []gitBranchRef
-	detached                                  bool
-	issue                                     string
+	root, head, tracking, aheadBehind string
+	operation                         string
+	recent                            []string
+	remotes                           []string
+	branches                          []gitBranchRef
+	detached                          bool
+	issue                             string
 }
 
 type gitWorkspaceState struct {
@@ -27,18 +29,20 @@ type gitWorkspaceState struct {
 	queryText              string
 	highlight              int
 	branches, repositories ui.ListState
-	roots                  []string
+	roots, catalogRoots    []string
 	data                   []gitWorkspaceRepository
 	commonRefs             map[string]int
 	request                *ui.EffectState[[]gitWorkspaceRepository, int]
-	toolRoot               string
 	task                   *gitReferenceDialog
+	confirm                *gitBranchActionDialog
+	branchMenu             string
+	branchMenuOpen         bool
 }
 
 func readGitWorkspaceRepository(ctx context.Context, git, root string) gitWorkspaceRepository {
 	result := gitWorkspaceRepository{root: root}
 	output, err := runGitCommand(ctx, git, root, "for-each-ref",
-		"--format=%(HEAD)%00%(refname)%00%(symref)%00%(upstream)%00%(upstream:trackshort)%00%(upstream:remotename)",
+		"--format=%(HEAD)%00%(refname)%00%(symref)%00%(upstream)%00%(upstream:trackshort)",
 		"refs/heads", "refs/remotes")
 	if err != nil {
 		result.issue = err.Error()
@@ -46,7 +50,7 @@ func readGitWorkspaceRepository(ctx context.Context, git, root string) gitWorksp
 	}
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Split(strings.TrimSuffix(line, "\r"), "\x00")
-		if len(fields) != 6 || fields[2] != "" {
+		if len(fields) != 5 || fields[2] != "" {
 			continue
 		}
 		ref, upstream := fields[1], fields[3]
@@ -55,7 +59,7 @@ func readGitWorkspaceRepository(ctx context.Context, git, root string) gitWorksp
 		if fields[0] == "*" {
 			result.head = name
 			result.tracking = strings.TrimPrefix(upstream, "refs/remotes/")
-			result.aheadBehind, result.remote = fields[4], fields[5]
+			result.aheadBehind = fields[4]
 		}
 	}
 	if result.head == "" {
@@ -67,6 +71,17 @@ func readGitWorkspaceRepository(ctx context.Context, git, root string) gitWorksp
 	}
 	if remotes, err := runGitCommand(ctx, git, root, "remote"); err == nil {
 		result.remotes = strings.Fields(remotes)
+	}
+	result.operation = gitBranchOperation(ctx, git, root)
+	if log, err := runGitCommand(ctx, git, root, "reflog", "-n", "35", "--format=%gs", "HEAD"); err == nil {
+		for line := range strings.SplitSeq(log, "\n") {
+			if line, ok := strings.CutPrefix(line, "checkout: moving from "); ok {
+				_, name, ok := strings.Cut(line, " to ")
+				if ok && !slices.Contains(result.recent, name) {
+					result.recent = append(result.recent, name)
+				}
+			}
+		}
 	}
 	return result
 }
@@ -111,6 +126,21 @@ func (m *editorApp) updateGitWorkspace(c ui.C) {
 		if len(roots) < 2 {
 			state.common = false
 		}
+		state.setRepositories(state.data)
+	}
+	var catalogRoots []string
+	for _, directory := range m.projectDirectories() {
+		for _, root := range m.tools.repositories.byProject[directory] {
+			if !slices.Contains(catalogRoots, root) {
+				catalogRoots = append(catalogRoots, root)
+			}
+		}
+	}
+	if len(roots) == 1 && !slices.Contains(catalogRoots, roots[0]) {
+		catalogRoots = append(catalogRoots, roots[0])
+	}
+	if !slices.Equal(catalogRoots, state.catalogRoots) {
+		state.catalogRoots = catalogRoots
 		state.refresh = true
 	}
 	if state.root == "" && len(roots) > 0 {
@@ -129,10 +159,10 @@ func (m *editorApp) updateGitWorkspace(c ui.C) {
 	if state.refresh {
 		state.refresh = false
 		state.request = nil
-		if len(roots) == 0 {
+		if len(catalogRoots) == 0 {
 			state.setRepositories(nil)
 		} else {
-			targets := slices.Clone(roots)
+			targets := slices.Clone(catalogRoots)
 			state.request = ui.NewEffect[[]gitWorkspaceRepository, int](func(ctx context.Context) ([]gitWorkspaceRepository, error) {
 				return readGitWorkspace(ctx, targets)
 			})
@@ -146,7 +176,7 @@ func (m *editorApp) updateGitWorkspace(c ui.C) {
 				state.setRepositories(data)
 			} else {
 				var failures []gitWorkspaceRepository
-				for _, root := range state.roots {
+				for _, root := range state.catalogRoots {
 					failures = append(failures, gitWorkspaceRepository{root: root, issue: err.Error()})
 				}
 				state.setRepositories(failures)
@@ -161,6 +191,7 @@ func (s *gitWorkspaceState) selectRepository(root string) {
 	}
 	s.root = root
 	s.highlight = 0
+	s.branchMenu = ""
 	s.branches = ui.ListState{}
 }
 
@@ -168,6 +199,9 @@ func (s *gitWorkspaceState) setRepositories(data []gitWorkspaceRepository) {
 	s.data = data
 	s.commonRefs = make(map[string]int)
 	for _, repo := range data {
+		if !slices.Contains(s.roots, repo.root) {
+			continue
+		}
 		for _, branch := range repo.branches {
 			s.commonRefs[branch.ref]++
 		}
@@ -181,10 +215,15 @@ func (s *gitWorkspaceState) repository(path string) gitWorkspaceRepository {
 	return gitWorkspaceRepository{root: path}
 }
 
+func (s *gitWorkspaceState) matches(text string) bool {
+	return strings.Contains(strings.ToLower(text), s.queryText) || strings.Contains(strings.ToLower(uiText(text)), s.queryText)
+}
+
 func (s *gitWorkspaceState) visibleBranches(repo gitWorkspaceRepository) []gitBranchRef {
 	var result []gitBranchRef
 	for _, branch := range repo.branches {
 		if s.kind == "local" && branch.remote() || s.kind == "remote" && !branch.remote() ||
+			s.kind == "recent" && (branch.remote() || !slices.Contains(repo.recent, branch.name)) ||
 			!strings.Contains(strings.ToLower(branch.name), s.queryText) {
 			continue
 		}
@@ -203,6 +242,9 @@ func (s *gitWorkspaceState) visibleBranches(repo gitWorkspaceRepository) []gitBr
 		}
 		if current(b) {
 			return 1
+		}
+		if s.kind == "recent" {
+			return slices.Index(repo.recent, a.name) - slices.Index(repo.recent, b.name)
 		}
 		return 0
 	})

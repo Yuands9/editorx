@@ -69,7 +69,7 @@ func (d *editorDesktop) syncTray() error {
 					}
 				}},
 			}
-			if d.todoWorkbench.current != nil || d.preferences.TodoXBackground || d.preferences.TodoXFloatingBall {
+			if d.preferences.TodoXEnabled {
 				items = append(items, app.MenuItem{Title: language.text("打开 TodoX"), Disabled: d.exiting, OnSelect: func() { d.presentTodoX(false, false) }},
 					app.MenuItem{Title: language.text("快速添加待办"), Disabled: d.exiting, OnSelect: func() { d.presentTodoX(true, false) }})
 			}

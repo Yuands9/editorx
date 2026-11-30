@@ -83,8 +83,7 @@ func (m *editorApp) todoXPaste(p *todoXPanel, f *todoXTaskForm, explicit bool) b
 				f.problem = uiText("截图超出任务的剩余附件空间")
 				return true
 			}
-			name := "截图-" + time.Now().Format("20060102-150405.000") + ".png"
-			f.task.Attachments = append(f.task.Attachments, todo.Attachment{Name: name, Size: int64(len(picture)), Data: picture})
+			f.task.Attachments = append(f.task.Attachments, todoXClipboardAttachment(picture))
 		}
 		return true
 	}
@@ -93,6 +92,11 @@ func (m *editorApp) todoXPaste(p *todoXPanel, f *todoXTaskForm, explicit bool) b
 	}
 	f.problem = uiText("剪贴板里没有可用的图片或文件。")
 	return true
+}
+
+func todoXClipboardAttachment(picture []byte) todo.Attachment {
+	name := "截图-" + time.Now().Format("20060102-150405.000") + ".png"
+	return todo.Attachment{Name: name, Size: int64(len(picture)), Data: picture}
 }
 
 func todoXIsPictureAttachment(file todo.Attachment) bool {

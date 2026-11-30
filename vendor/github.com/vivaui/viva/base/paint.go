@@ -98,7 +98,8 @@ func (f *Frame) PaintChild(i int32) {
 		canvas.NativeView(extra.nativeView, r)
 	}
 	var hits gfx.Mark // where the element's own hits start, for its Tooltip
-	if extra.tooltip != "" {
+	hasTooltip := extra.tooltip != "" && (!extra.tooltipClipped || r.Width < n.Natural)
+	if hasTooltip {
 		hits = canvas.Mark()
 	}
 	var group gfx.Mark // where the hits of a FocusGroup start
@@ -160,7 +161,7 @@ func (f *Frame) PaintChild(i int32) {
 	if extra.focusGroup != 0 && canvas != nil {
 		f.groupFn(f, i, extra.focusGroup, group)
 	}
-	if extra.tooltip != "" {
+	if hasTooltip {
 		// The element's hit, which a container, a control or its Draw declared.
 		f.Surface.HintSince(hits, n.ID, extra.tooltip)
 	}

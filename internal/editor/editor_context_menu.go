@@ -142,7 +142,7 @@ func (m *editorApp) editorContextMenu(c ui.C, box ui.Box, tab *editorTab, pane *
 		if !source {
 			return
 		}
-		if tab.doc.path != "" && tab.protection == nil && tab.largeText == nil &&
+		if m.todoXEnabled && tab.doc.path != "" && tab.protection == nil && tab.largeText == nil &&
 			menu.Item(m.menuText("新建关联待办…")).Icon(plusIcon).Clicked() {
 			c.After(func() { m.todoXTaskFromFile(tab) })
 		}

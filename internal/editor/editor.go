@@ -207,6 +207,8 @@ func (t *editorTab) modified() bool {
 type editorApp struct {
 	todoX              todoXLauncher
 	todoXDownload      downloadFallback
+	todoXEnabled       bool
+	todoXEnablePrompt  *todoXEnablePrompt
 	todoPanel          *todoXPanel
 	localTodoWorkbench todoXWorkbench
 	protectedDialog    *protectedFileDialog
@@ -1088,6 +1090,7 @@ func runEditor(paths []string) (installedEditorUpdate, bool, error) {
 	desktop.update.initialize(directory, time.Now())
 	defer desktop.update.close()
 	defer desktop.todoWorkbench.close()
+	defer desktop.closeTodoXBall()
 	for _, window := range store.windows {
 		desktop.configureWindow(window)
 	}
@@ -1141,7 +1144,7 @@ func runEditor(paths []string) (installedEditorUpdate, bool, error) {
 			}
 		}
 		firstWindow := store.windows[0]
-		if preferences.TodoXBackground || preferences.TodoXFloatingBall {
+		if preferences.TodoXEnabled {
 			firstWindow.submitTodoX(nil, nil)
 		}
 		if settingsErr != nil {
@@ -1199,7 +1202,7 @@ func (m *editorApp) interactionBlocked() bool {
 }
 
 func (m *editorApp) otherInteractionsBlocked() bool {
-	return m.todoX.open || m.todoXDownload.open || m.protectedDialog != nil || m.ide != nil && (m.ide.restore != nil || m.ide.java.config != nil || m.ide.mavenConfig != nil || m.ide.maven.batch != nil || m.ide.build.pythonConfig != nil || m.ide.runtime != nil || m.ide.java.assistance != nil || m.ide.java.refactor != nil || m.ide.maven.goalInput != nil || len(m.ide.openProjects) > 0 || m.ide.recentOpen) || m.comparePicker != nil || m.workflow != nil || m.directorySearch != nil && m.directorySearch.open || m.palette != nil || m.savingAll || m.windowClosed || m.windowClosePending || m.linkedFile.open || m.imageOCR != nil || m.imageAI != nil || m.confirm || m.showError || m.saveConflict != nil || m.showHistory || m.rename.open || m.gotoLine.open || m.update.open ||
+	return m.todoX.open || m.todoXEnablePrompt != nil || m.todoXDownload.open || m.protectedDialog != nil || m.ide != nil && (m.ide.restore != nil || m.ide.java.config != nil || m.ide.mavenConfig != nil || m.ide.maven.batch != nil || m.ide.build.pythonConfig != nil || m.ide.runtime != nil || m.ide.java.assistance != nil || m.ide.java.refactor != nil || m.ide.maven.goalInput != nil || len(m.ide.openProjects) > 0 || m.ide.recentOpen) || m.comparePicker != nil || m.workflow != nil || m.directorySearch != nil && m.directorySearch.open || m.palette != nil || m.savingAll || m.windowClosed || m.windowClosePending || m.linkedFile.open || m.imageOCR != nil || m.imageAI != nil || m.confirm || m.showError || m.saveConflict != nil || m.showHistory || m.rename.open || m.gotoLine.open || m.update.open ||
 		m.templateDialog != nil || m.projectFolder != nil || m.projectRename != nil || m.projectDelete != nil || m.projectRemoval != nil || m.workspaceToolbar.clone != nil || m.workspaceToolbar.git.task != nil || (m.passwordVault != nil && m.passwordVault.dialog != nil) ||
 		m.tools.git.review != nil || m.tools.git.commitAttempt != nil && m.tools.git.commitAttempt.open || m.tools.git.branches.creating || m.tools.git.branches.switching || m.tools.git.stashConfirm ||
 		m.ai.reviewOpen || m.ai.conversationEdit.open || m.ai.settings.discardPending ||

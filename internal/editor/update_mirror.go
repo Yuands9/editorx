@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -65,18 +66,39 @@ var editorCNBHTTP = func() *http.Client {
 }()
 
 func downloadPreferredEditorUpdate(ctx context.Context, official, mirror *http.Client, repository string, release editorRelease, path string, progress *dictionaryProgress) error {
-	if address := cnbReleaseAsset(repository, release); address != "" {
-		mirrored := release
-		mirrored.Download = address
-		attempt, cancel := context.WithTimeout(ctx, time.Minute)
-		err := receiveEditorUpdate(attempt, mirror, mirrored, path, progress)
-		cancel()
-		if err == nil {
-			return nil
-		}
-		progress.received.Store(0)
+	mirrorFirst := repository != "" || release.CNB
+	if repository == "" {
+		repository = officialCNBRepository
 	}
-	return downloadEditorUpdate(ctx, official, release, path, progress)
+	mirrorURL := cnbReleaseAsset(repository, release)
+	if mirrorURL == "" {
+		return downloadEditorUpdate(ctx, official, release, path, progress)
+	}
+	mirrored := release
+	mirrored.Download = mirrorURL
+	firstClient, firstRelease := official, release
+	lastClient, lastRelease := mirror, mirrored
+	timeout := editorUpdateTimeout
+	if mirrorFirst {
+		firstClient, firstRelease = mirror, mirrored
+		lastClient, lastRelease = official, release
+		timeout = time.Minute
+	}
+	attempt, cancel := context.WithTimeout(ctx, timeout)
+	firstErr := receiveEditorUpdate(attempt, firstClient, firstRelease, path, progress)
+	cancel()
+	if firstErr == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		os.Remove(path)
+		return ctx.Err()
+	}
+	progress.received.Store(0)
+	if err := downloadEditorUpdate(ctx, lastClient, lastRelease, path, progress); err != nil {
+		return errors.Join(firstErr, err)
+	}
+	return nil
 }
 
 func (preferences applicationPreferences) updateSource() string {
@@ -105,7 +127,7 @@ func (m *editorApp) updateMirrorSettings(c ui.C) {
 	}
 	selected := settings.draft.updateSource()
 	m.applicationSetting(c, uiText("更新下载源"),
-		uiText("选择更新包的下载来源。CNB 下载或校验失败时回退到 GitHub。"), func() {
+		uiText("选择优先下载源。下载或校验失败时自动尝试另一来源。"), func() {
 			previous := selected
 			ui.Select(c.Part("source"), &selected, []string{updateSourceGitHub, updateSourceCNB}, func(source string) string {
 				if source == updateSourceCNB {

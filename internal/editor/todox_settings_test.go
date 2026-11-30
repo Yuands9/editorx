@@ -8,9 +8,157 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"path/filepath"
 	"testing"
 )
+
+func TestTodoXSidebarEnablePrompt(t *testing.T) {
+	for _, mode := range []string{"EditorX", "EditorX IDE"} {
+		t.Run(mode, func(t *testing.T) {
+			m := newEditorApp()
+			if mode == "EditorX IDE" {
+				m = newIDEEditorApp()
+			}
+			m.dataDirectory = t.TempDir()
+			t.Setenv("LOCALAPPDATA", t.TempDir())
+			t.Cleanup(m.localTodoWorkbench.close)
+			session := openTestSession(t, m)
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			click := func(label string) {
+				t.Helper()
+				check(session.ClickLabel(label))
+			}
+			check(session.Resize(1120, 760))
+			m.showSettings(settingsSidebar)
+			check(session.Frame())
+			if _, err := session.Locate("button:内置 TodoX 设置"); err == nil {
+				t.Fatal("obsolete sidebar settings button is still present")
+			}
+			click("switch:TodoX（内置版）")
+			if m.todoXEnablePrompt == nil || !m.todoXEnablePrompt.enabled || m.todoXEnabled ||
+				m.appSettings.draft.Sidebar.ShowTodoX || m.todoWorkbench().pending != nil {
+				t.Fatal("prompt changed settings before confirmation")
+			}
+			click("switch:桌面浮球")
+			click("button:取消")
+			preferences, err := m.applicationPreferences()
+			check(err)
+			if m.todoXEnablePrompt != nil || preferences.TodoXEnabled || !preferences.TodoXFloatingBall || preferences.Sidebar.ShowTodoX {
+				t.Fatal("canceling the prompt wrote its draft")
+			}
+			click("switch:TodoX（内置版）")
+			click("switch:桌面浮球")
+			click("button:启用")
+			preferences, err = m.applicationPreferences()
+			check(err)
+			if m.todoXEnablePrompt != nil || !preferences.TodoXEnabled || !preferences.Sidebar.ShowTodoX || preferences.TodoXFloatingBall {
+				t.Fatal("confirming the prompt did not save the selected options")
+			}
+
+			m.showSettings(settingsOther)
+			check(session.Frame())
+			click("switch:启用内置 TodoX")
+			click("button:关闭设置页")
+			click("button:TodoX")
+			if m.todoXEnablePrompt == nil || m.todoPanel != nil {
+				t.Fatal("the visible TodoX icon should offer to enable the disabled feature")
+			}
+			click("button:启用")
+			check(session.WaitFor(func(app.Snapshot) bool { return m.todoPanel != nil && m.todoWorkbench().current != nil }, time.Second))
+		})
+	}
+}
+
+func TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference(t *testing.T) {
+	m := newEditorApp()
+	m.dataDirectory = t.TempDir()
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Cleanup(m.localTodoWorkbench.close)
+	session := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(session.Resize(1040, 760))
+	m.showSettings(settingsOther)
+	check(session.Frame())
+	if _, err := session.Locate("switch:桌面浮球"); err == nil {
+		t.Fatal("floating settings should be hidden while TodoX is disabled")
+	}
+	m.openTodoXPanel()
+	if m.todoPanel != nil || m.todoWorkbench().pending != nil {
+		t.Fatal("disabled TodoX started a workbench")
+	}
+	check(session.ClickLabel("switch:启用内置 TodoX"))
+	preferences, err := readApplicationPreferences(m.dataDirectory)
+	check(err)
+	if !preferences.TodoXEnabled || !preferences.TodoXFloatingBall || !m.todoXEnabled {
+		t.Fatal("enabling TodoX did not apply its floating preference")
+	}
+	check(session.ClickLabel("switch:桌面浮球"))
+	check(session.ClickLabel("button:打开待办"))
+	check(session.WaitFor(func(app.Snapshot) bool { return m.todoPanel != nil && m.todoWorkbench().current != nil }, time.Second))
+	m.showSettings(settingsOther)
+	check(session.Frame())
+	check(session.ClickLabel("switch:启用内置 TodoX"))
+	preferences, err = readApplicationPreferences(m.dataDirectory)
+	check(err)
+	if preferences.TodoXEnabled || preferences.TodoXFloatingBall || m.todoPanel != nil || m.todoWorkbench().database != nil {
+		t.Fatal("disabling TodoX did not close the workbench or retain its settings")
+	}
+	if _, err := session.Locate("button:打开独立版"); err != nil {
+		t.Fatal("the standalone app should remain available")
+	}
+	check(session.ClickLabel("switch:启用内置 TodoX"))
+	preferences, err = readApplicationPreferences(m.dataDirectory)
+	check(err)
+	if !preferences.TodoXEnabled || preferences.TodoXFloatingBall {
+		t.Fatal("re-enabling TodoX lost the manual floating-ball preference")
+	}
+	check(session.ClickLabel("button:设置快捷键…"))
+	if err := session.WaitFor(func(app.Snapshot) bool {
+		_, err := session.Locate("button:Ctrl+Alt+T")
+		return m.appSettings.section == settingsShortcuts && err == nil
+	}, 2*time.Second); err != nil {
+		service := m.todoWorkbench()
+		t.Fatalf("shortcut page %q, query %q, enabled=%t, ready=%t, pending=%t, error=%v: %v (%v)",
+			m.appSettings.section, m.appSettings.query.Text(), m.todoXEnabled, service.current != nil,
+			service.pending != nil, service.problem, err, session.Texts())
+	}
+	check(session.ClickLabel("button:Ctrl+Alt+T"))
+	_, err = session.Driver().ShortcutChord(gfx.ModifierControl|gfx.ModifierAlt, 'y')
+	check(err)
+	if !session.HasText("Ctrl+Alt+Y 已用于「全局快速添加」。") {
+		t.Fatal("duplicate TodoX shortcuts must show a conflict")
+	}
+	_, err = session.Driver().ShortcutChord(gfx.ModifierControl|gfx.ModifierShift, 't')
+	check(err)
+	check(session.WaitFor(func(app.Snapshot) bool { return session.HasText("Ctrl+Shift+T") }, time.Second))
+	check(session.ClickLabel("button:Ctrl+Alt+Y"))
+	check(session.ClickLabel("button:清除"))
+	check(session.WaitFor(func(app.Snapshot) bool { return session.HasText("未绑定") }, time.Second))
+	config, err := m.todoWorkbench().database.Settings()
+	check(err)
+	if config.Hotkey != "Ctrl+Shift+T" || config.CaptureHotkey != "" {
+		t.Fatalf("shortcut settings were not saved: %q, %q", config.Hotkey, config.CaptureHotkey)
+	}
+	check(session.ClickLabel("button:未绑定"))
+	check(session.ClickLabel("button:恢复默认"))
+	check(session.WaitFor(func(app.Snapshot) bool { return session.HasText("Ctrl+Alt+Y") }, time.Second))
+	check(session.ClickLabel("button:Ctrl+Shift+T"))
+	check(session.Driver().Key(gfx.KeyEscape, 0))
+	if !m.appSettings.open || m.appSettings.shortcutEdit.recording() || !session.HasText("Ctrl+Shift+T") {
+		t.Fatal("canceling shortcut recording should keep the previous binding and settings page")
+	}
+}
 
 func TestTodoXDownloadEntry(t *testing.T) {
 	stubTodoXDownload(t, http.StatusPartialContent)

@@ -834,6 +834,8 @@ const (
 	// whatever is under it still gets every event. Adapters that cannot make
 	// one refuse it. WindowMover moves it.
 	WindowPreview
+	// WindowNotification is a topmost Windows popup that accepts pointer input without taking focus.
+	WindowNotification
 )
 
 // DefaultTitlebarHeight is the custom titlebar strip, in logical pixels, of a

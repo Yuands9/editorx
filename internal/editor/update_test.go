@@ -5,11 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,7 +37,7 @@ func TestUpdateChecksPublicPageWhenAPIIsLimited(t *testing.T) {
 	defer server.Close()
 	cache := editorUpdateCache{}
 	for range 2 {
-		release, err := checkEditorRelease(context.Background(), server.Client(), server.URL+"/api", server.URL+"/releases/latest", "0.40.0", &cache)
+		release, err := checkEditorRelease(context.Background(), server.Client(), unavailableUpdateMirror(), server.URL+"/api", server.URL+"/releases/latest", "0.40.0", &cache)
 		if err != nil || !release.PageOnly || release.comparison != 1 || release.Version != "0.41.0" || release.Download != "" {
 			t.Fatalf("unexpected fallback result: %+v, %v", release, err)
 		}
@@ -54,6 +56,77 @@ func TestUpdateChecksPublicPageWhenAPIIsLimited(t *testing.T) {
 	}
 	if saved, err := readEditorUpdateCache(dir, "0.40.0"); err != nil || !saved.Release.PageOnly || saved.Release.comparison != 1 {
 		t.Fatalf("cached fallback could not be restored: %+v, %v", saved, err)
+	}
+}
+
+func unavailableUpdateMirror() *http.Client {
+	return &http.Client{Transport: updateTestTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})}
+}
+
+func TestUpdateUsesPublicAttachmentDigestAfterGitHub403(t *testing.T) {
+	checksum := sha256.Sum256([]byte("release fixture"))
+	const path = "/Yuands9/editorx/releases/download/v0.45.0/EditorX.exe"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api":
+			w.WriteHeader(http.StatusForbidden)
+		case "/releases/latest":
+			http.Redirect(w, r, "/releases/tag/v0.45.0", http.StatusFound)
+		case "/releases/expanded_assets/v0.45.0":
+			fmt.Fprintf(w, `<ul><li><a href="https://example.org%s">EditorX.exe</a>
+			<clipboard-copy value="sha256:%064d"></clipboard-copy></li>
+			<li><a href="%s">EditorX.exe</a>
+			<clipboard-copy value="sha256:%x"></clipboard-copy></li></ul>`, path, 0, path, checksum)
+		default:
+			t.Errorf("unexpected request: %v", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	var cache editorUpdateCache
+	release, err := checkEditorRelease(context.Background(), server.Client(), unavailableUpdateMirror(),
+		server.URL+"/api", server.URL+"/releases/latest", "0.43.0", &cache)
+	if err != nil || release.PageOnly || release.Size != 0 || release.Checksum != checksum ||
+		release.Download != "https://github.com"+path || release.comparison <= 0 {
+		t.Fatalf("expected downloadable update after HTTP 403: %+v, %v", release, err)
+	}
+	cache.Release = release
+	directory := t.TempDir()
+	if err := (&editorUpdateState{cache: cache}).save(directory); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := readEditorUpdateCache(directory, "0.43.0"); err != nil || saved.Release.Checksum != checksum {
+		t.Fatalf("verified public attachment was not cached: %+v, %v", saved.Release, err)
+	}
+}
+
+func TestUpdateChecksOfficialCNBWhenGitHubIsUnavailable(t *testing.T) {
+	github := &http.Client{Transport: updateTestTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})}
+	checksum := sha256.Sum256([]byte("CNB release fixture"))
+	const tag = "v0.45.0"
+	mirror := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+		switch request.URL.String() {
+		case officialCNBRepository + "/-/badge/release.link":
+			return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {officialCNBRepository + "/-/releases/tag/" + tag}},
+				Body: io.NopCloser(strings.NewReader(""))}, nil
+		case officialCNBRepository + "/-/releases/tag/" + tag:
+			body := fmt.Sprintf(`<script id="__NEXT_DATA__" type="application/json">
+			{"props":{"pageProps":{"releasesDetailData":{"release":{"tagRef":"refs/tags/%s",
+			"assets":[{"name":"EditorX.exe","path":"/yuands9/editorx/-/releases/download/%s/EditorX.exe",
+			"hashAlgo":"sha256","hashValue":"%x","sizeInByte":100}]}}}}}
+			</script>`, tag, tag, checksum)
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		default:
+			return nil, fmt.Errorf("unexpected CNB request: %s", request.URL)
+		}
+	})}
+	release, err := checkEditorRelease(context.Background(), github, mirror, latestReleaseAPI, latestReleasePage, "0.43.0", &editorUpdateCache{})
+	if err != nil || !release.CNB || release.PageOnly || release.Version != "0.45.0" || release.Checksum != checksum || release.Size != 100 {
+		t.Fatalf("official CNB release: %+v, %v", release, err)
 	}
 }
 
@@ -80,7 +153,7 @@ func TestUpdateDownloadsVerifiedExecutableAndPreservesPrevious(t *testing.T) {
 	if err != nil || release.comparison != 1 || release.Checksum != checksum {
 		t.Fatalf("release = %+v, %v", release, err)
 	}
-	release.Download = server.URL + "/file"
+	release.Download, release.Size = server.URL+"/file", 0
 	directory := t.TempDir()
 	current := filepath.Join(directory, updateExecutable)
 	staged := filepath.Join(directory, "verified.exe")

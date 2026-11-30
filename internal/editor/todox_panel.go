@@ -14,21 +14,21 @@ import (
 )
 
 type todoXPanel struct {
-	split              ui.SplitterState
-	page               string
-	entry, search      ui.Field
-	focusEntry         bool
-	list               ui.ListState
-	date               time.Time
-	calendarDay        string
-	detail             *todoXTaskForm
-	project            *todoXProjectForm
-	preferences        *todoXPreferencesForm
-	toolsMenu          bool
-	restore            string
-	aiProblem, aiInput string
-	ai                 *ui.EffectState[todoXDraft, int]
-	aiForm             *todoXTaskForm
+	split       ui.SplitterState
+	page        string
+	search      ui.Field
+	showSearch  bool
+	focusSearch bool
+	list        ui.ListState
+	date        time.Time
+	calendarDay string
+	detail      *todoXTaskForm
+	project     *todoXProjectForm
+	preferences *todoXPreferencesForm
+	toolsMenu   bool
+	restore     string
+	ai          *ui.EffectState[todoXDraft, int]
+	aiForm      *todoXTaskForm
 }
 
 func (m *editorApp) toggleTodoXPanel() {
@@ -41,7 +41,7 @@ func (m *editorApp) toggleTodoXPanel() {
 }
 
 func (m *editorApp) openTodoXPanel() {
-	if m.todoPanel != nil {
+	if !m.todoXEnabled || m.todoPanel != nil {
 		return
 	}
 	m.leavePasswordVault()
@@ -107,9 +107,6 @@ func (m *editorApp) todoXPanelView(c ui.C, blocked bool) {
 		m.todoXReminderView(c.Part("reminder"), p, busy)
 		m.todoXRestoreView(c.Part("restore"), p, busy)
 		m.todoXAIResult(c.Part("ai"), p)
-		if p.detail == nil && p.aiProblem != "" {
-			ui.Wrap(c, p.aiProblem).FillWidth().Color(m.theme.Danger).FontSize(12)
-		}
 		if p.preferences != nil {
 			m.todoXPreferences(c.Part("preferences"), p, busy)
 			return
@@ -122,18 +119,6 @@ func (m *editorApp) todoXPanelView(c ui.C, blocked bool) {
 			m.todoXProjectDetails(c.Part("project-details"), p, data, busy)
 			return
 		}
-		ui.Row(c.Part("capture")).FillWidth().Gap(6).Children(func() {
-			entry := ui.TextField(c.Part("entry"), &p.entry, uiText("快速添加待办"), uiText("添加待办，如“明天 9 点写周报”")).
-				Grow(1).MinWidth(0).Height(32).Disabled(blocked)
-			if p.focusEntry {
-				entry.AutoFocus()
-				p.focusEntry = false
-			}
-			if ui.Button(c.Part("add"), uiText("添加待办")).Icon(plusIcon).IconOnly().Size(32, 32).
-				Disabled(busy || strings.TrimSpace(p.entry.Text()) == "").Clicked() || entry.Submitted() && !busy {
-				c.After(func() { m.todoXQuickAdd(p) })
-			}
-		})
 		ui.Flow(c.Part("pages")).FillWidth().Gap(3).LineGap(4).Children(func() {
 			for _, page := range []struct{ id, name string }{{"today", "今天"}, {"open", "待办"}, {"done", "已完成"}, {"calendar", "日历"}, {"projects", "项目"}} {
 				button := ui.Button(c.Key(page.id), uiText(page.name)).Ghost().Height(28).PadX(8).FontSize(12).Disabled(blocked)
@@ -147,6 +132,19 @@ func (m *editorApp) todoXPanelView(c ui.C, blocked bool) {
 					})
 				}
 			}
+			if p.page != "calendar" && p.page != "projects" {
+				search := ui.Button(c.Part("search-toggle"), uiText("搜索待办")).Icon(searchIcon).IconOnly().Ghost().Size(28, 28).Disabled(blocked)
+				if p.showSearch {
+					search.Secondary()
+				}
+				if search.Clicked() {
+					p.showSearch = !p.showSearch
+					p.focusSearch = p.showSearch
+					if !p.showSearch {
+						p.search.SetText("")
+					}
+				}
+			}
 		})
 		if p.page == "projects" {
 			m.todoXProjects(c.Part("projects"), p, data, busy)
@@ -157,37 +155,15 @@ func (m *editorApp) todoXPanelView(c ui.C, blocked bool) {
 			if p.calendarDay == "" {
 				return
 			}
-		} else {
-			ui.TextField(c.Part("search"), &p.search, uiText("搜索待办"), uiText("搜索待办")).FillWidth().Height(30).Disabled(blocked)
+		} else if p.showSearch {
+			field := ui.TextField(c.Part("search"), &p.search, uiText("搜索待办"), uiText("标题、来源或备注")).
+				Icon(searchIcon).FillWidth().Height(32).Disabled(blocked)
+			if p.focusSearch && !blocked {
+				field.AutoFocus()
+				p.focusSearch = false
+			}
 		}
 		m.todoXTaskList(c.Part("tasks"), p, data, busy)
-	})
-}
-
-func (m *editorApp) todoXQuickAdd(p *todoXPanel) {
-	value := strings.TrimSpace(p.entry.Text())
-	if value == "" {
-		return
-	}
-	now := time.Now()
-	task := todo.Task{Title: value, Source: "EditorX", Due: p.calendarDay}
-	if p.page == "today" {
-		task.Due = now.Format(todo.DateLayout)
-	}
-	if parsed, ok := todo.ParseQuickEntry(value, now); ok {
-		task.Title, task.Due = parsed.Title, parsed.Due
-		if !parsed.Reminder.IsZero() {
-			task.ReminderAt = parsed.Reminder.Unix()
-		}
-	}
-	m.submitTodoX(func(_ context.Context, repo *todo.Store) error {
-		_, err := repo.Save(task, now)
-		return err
-	}, func(err error) {
-		if err == nil && strings.TrimSpace(p.entry.Text()) == value {
-			p.entry.SetText("")
-			p.focusEntry = true
-		}
 	})
 }
 
@@ -244,7 +220,8 @@ func (m *editorApp) todoXTaskList(c ui.C, p *todoXPanel, data *todoXSnapshot, bl
 		task := tasks[row.Index]
 		place := row.C.Key(fmt.Sprint(task.ID))
 		done := task.State == todo.Done
-		ui.Row(place).FillWidth().PadX(4).Gap(6).Items(ui.Center).Children(func() {
+		ui.Row(place).FillWidth().MarginBottom(5).PadX(8).PadY(5).Gap(6).Items(ui.Center).
+			Radius(8).Background(m.theme.CardElevated).Children(func() {
 			if ui.Checkbox(place.Part("done"), &done, "").Label(uiText("切换完成状态") + " · " + task.Title).Disabled(blocked).Changed() {
 				next := todo.Pending
 				if done {
@@ -256,43 +233,99 @@ func (m *editorApp) todoXTaskList(c ui.C, p *todoXPanel, data *todoXSnapshot, bl
 					}, nil)
 				})
 			}
-			button := ui.Row(place.Part("open")).Grow(1).MinWidth(0).Height(32).PadX(4).Radius(6).Items(ui.Center).
+			button := ui.Column(place.Part("open")).Grow(1).MinWidth(0).MinHeight(34).PadX(4).Gap(3).Radius(6).Justify(ui.Center).
 				HitWith(ui.ID(place), task.Title, gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked}).
 				Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover))
-			button.Children(func() { ui.Text(place, task.Title).FontSize(13).Shrink(1).MinWidth(0).Ellipsis() })
+			button.Children(func() {
+				title := ui.Text(place, task.Title).FillWidth().FontSize(13).MinWidth(0).Ellipsis()
+				if done {
+					title.Muted()
+				}
+				todoXTaskMetadata(place.Part("metadata"), task, data.stages, p.page != "calendar")
+			})
 			if button.Clicked() {
 				row.C.After(func() { m.todoXOpenTask(p, task.ID) })
 			}
-			if task.StepCount > 0 && !task.ProjectFollowUp {
-				m.todoXStepAction(place.Part("step"), task, data.stages, blocked)
-			}
-			if len(task.Due) == 10 && p.page != "calendar" {
-				ui.Text(place.Part("due"), task.Due[5:]).Shrink(0).Muted().FontSize(11)
+			action := nextTodoXTaskAction(task, data.stages)
+			if action.label != "" && ui.Button(place.Part("action"), uiText(action.label)).
+				Ghost().PadX(7).Height(26).FontSize(11).Shrink(0).Disabled(blocked).Clicked() {
+				c.After(func() {
+					m.submitTodoX(action.run(task.ID), nil)
+				})
 			}
 		})
 	}).FillWidth().Grow(1).MinHeight(0).Scrollbars()
 }
 
-func (m *editorApp) todoXStepAction(c ui.C, task todo.Task, stages []todo.Stage, blocked bool) {
-	ui.Text(c.Part("progress"), fmt.Sprintf("%d/%d", task.DoneStepCount, task.StepCount)).Shrink(0).Muted().FontSize(11)
-	switch {
-	case task.State == todo.Pending && len(stages) > 0:
-		if ui.Button(c, uiText("开始任务")).Icon(chevronRightIcon).IconOnly().Ghost().Size(26, 26).Disabled(blocked).Clicked() {
-			c.After(func() {
-				m.submitTodoX(func(_ context.Context, store *todo.Store) error {
-					return store.SetState(task.ID, todo.Active, stages[0].ID, time.Now())
-				}, nil)
-			})
+func todoXTaskMetadata(c ui.C, task todo.Task, stages []todo.Stage, showDate bool) {
+	var labels []string
+	if showDate && len(task.Due) == len(todo.DateLayout) {
+		labels = append(labels, task.Due[5:])
+	}
+	if task.StepCount > 0 {
+		labels = append(labels, fmt.Sprintf("%d/%d", task.DoneStepCount, task.StepCount))
+	}
+	if task.State == todo.Active {
+		for _, stage := range stages {
+			if stage.ID == task.StageID {
+				labels = append(labels, stage.Name)
+				break
+			}
 		}
-	case task.State == todo.Active && task.DoneStepCount < task.StepCount:
-		if ui.Button(c, uiText("下一步")).Icon(chevronRightIcon).IconOnly().Ghost().Size(26, 26).Disabled(blocked).Clicked() {
-			c.After(func() {
-				m.submitTodoX(func(_ context.Context, store *todo.Store) error {
-					_, _, err := store.CompleteNextStep(task.ID)
-					return err
-				}, nil)
-			})
+	}
+	if len(labels) > 0 {
+		ui.Text(c, strings.Join(labels, " · ")).FillWidth().MinWidth(0).Ellipsis().Muted().FontSize(11)
+	}
+}
+
+type todoXTaskAction struct {
+	label string
+	state todo.State
+	stage int64
+	step  bool
+}
+
+func nextTodoXTaskAction(task todo.Task, stages []todo.Stage) todoXTaskAction {
+	if task.Archived || task.State == todo.Done {
+		return todoXTaskAction{}
+	}
+	if task.ProjectFollowUp {
+		return todoXTaskAction{label: "完成跟进", state: todo.Done}
+	}
+	index := slices.IndexFunc(stages, func(stage todo.Stage) bool { return stage.ID == task.StageID })
+	switch task.State {
+	case todo.Pending:
+		if len(stages) > 0 || task.StepCount > 0 {
+			action := todoXTaskAction{label: "开始任务", state: todo.Active}
+			if len(stages) > 0 {
+				action.stage = stages[0].ID
+			}
+			return action
 		}
+	case todo.Paused:
+		action := todoXTaskAction{label: "恢复进行", state: todo.Active}
+		if len(stages) > 0 {
+			action.stage = stages[max(0, index)].ID
+		}
+		return action
+	case todo.Active:
+		if task.DoneStepCount < task.StepCount {
+			return todoXTaskAction{label: "下一步", step: true}
+		}
+		if index+1 < len(stages) {
+			return todoXTaskAction{label: "下一阶段", state: todo.Active, stage: stages[index+1].ID}
+		}
+	}
+	return todoXTaskAction{label: "完成任务", state: todo.Done}
+}
+
+func (action todoXTaskAction) run(id int64) func(context.Context, *todo.Store) error {
+	return func(_ context.Context, store *todo.Store) error {
+		if action.step {
+			_, _, err := store.CompleteNextStep(id)
+			return err
+		}
+		return store.SetState(id, action.state, action.stage, time.Now())
 	}
 }
 
@@ -308,7 +341,7 @@ func (p *todoXPanel) newTaskForm() *todoXTaskForm {
 }
 
 func (m *editorApp) todoXTaskFromFile(tab *editorTab) {
-	if tab == nil || tab.doc.path == "" || tab.protection != nil || tab.largeText != nil {
+	if !m.todoXEnabled || tab == nil || tab.doc.path == "" || tab.protection != nil || tab.largeText != nil {
 		return
 	}
 	line := lspPositionAt(tab.source.text.CommittedString(), tab.source.text.ByteOffset(tab.source.text.Caret())).Line + 1

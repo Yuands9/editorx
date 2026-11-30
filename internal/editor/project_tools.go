@@ -231,6 +231,8 @@ func (m *editorApp) startGit(action gitAction, input string, paths []string) {
 	directory := git.directory
 	var openFiles []string
 	if action.updatesOpenFiles() {
+		requiresSavedFiles := action == gitSwitchRebase || action == gitMergeBranch || action == gitRebaseBranch ||
+			action == gitContinueBranch || action == gitAbortBranch
 		git.fileHashes = make(map[string][32]byte)
 		for _, tab := range m.tabs {
 			owner := m.gitRepositoryAt(tab.doc.path)
@@ -238,7 +240,11 @@ func (m *editorApp) startGit(action gitAction, input string, paths []string) {
 				owner == "" && !gitPathWithin(git.snapshot.root, tab.doc.path) {
 				continue
 			}
-			if aiTextTab(tab) && !tab.modified() && !tab.hasResultDraft() && tab.doc.path != "" {
+			if requiresSavedFiles && tab.doc.path != "" && (tab.modified() || tab.hasResultDraft()) {
+				git.issue = uiText("请先保存或关闭有未保存修改的标签：") + tab.title()
+				return
+			}
+			if aiTextTab(tab) && tab.doc.path != "" {
 				openFiles = append(openFiles, tab.doc.path)
 				git.fileHashes[tab.doc.path] = tab.doc.diskHash
 			}
@@ -310,7 +316,7 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		return
 	}
 	git.request = nil
-	if result.action != gitListBranches && result.action != gitCompareBranch && result.action != gitListStashes && result.action != gitListIgnored && result.action != gitListMessages {
+	if result.action != gitListBranches && result.action != gitCompareBranch && result.action != gitCompareWorking && result.action != gitListStashes && result.action != gitListIgnored && result.action != gitListMessages {
 		m.workspaceToolbar.git.refresh = true
 	}
 	if attempt := git.commitAttempt; attempt != nil && !attempt.open {
@@ -379,7 +385,7 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		git.branches.available = result.branches
 		git.branches.list = ui.ListState{}
 		return
-	case gitCompareBranch:
+	case gitCompareBranch, gitCompareWorking:
 		if result.fail == "" {
 			git.branches.switching = false
 			m.workspaceToolbar.git.open = false
@@ -433,6 +439,18 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 			git.issue = uiText("已提交，但推送失败：") + result.fail
 		}
 	}
+	if result.action.updatesOpenFiles() {
+		m.refreshGitFiles(result, fileHashes)
+	}
+	if dialog := m.workspaceToolbar.git.confirm; dialog != nil && dialog.working {
+		dialog.working = false
+		if result.fail == "" || result.status.operation != "" && result.action.updatesOpenFiles() {
+			m.workspaceToolbar.git.confirm = nil
+		}
+		if result.status.operation != "" && result.action.updatesOpenFiles() {
+			m.showProjectGitPanel()
+		}
+	}
 	if result.fail != "" {
 		if result.action == gitCommit || result.action == gitAmend || result.action == gitCommitSelected || result.action == gitAmendSelected {
 			git.pushAfterCommit, git.pushBranch = "", ""
@@ -474,16 +492,14 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		git.commitSelection = nil
 		git.branches.creating = false
 	}
-	if result.action == gitSwitchBranch || result.action == gitSwitchBranchRef || result.action == gitSwitchRevision {
+	if result.action == gitSwitchBranch || result.action == gitSwitchBranchRef || result.action == gitSwitchRevision ||
+		result.action == gitSwitchUpdate || result.action == gitSwitchRebase {
 		if result.action == gitSwitchRevision {
 			m.workspaceToolbar.git.task = nil
 		}
 		git.commitSelection = nil
 		git.branches.switching = false
 		m.workspaceToolbar.git.open = false
-	}
-	if result.action.updatesOpenFiles() {
-		m.refreshGitFiles(result, fileHashes)
 	}
 	if result.action == gitFetch && git.branches.switching {
 		m.startGit(gitListBranches, "", nil)
@@ -630,6 +646,7 @@ func (m *editorApp) gitPanel(c ui.C, blocked bool) {
 			return
 		}
 		m.gitRemoteControls(c.Part("remotes"), busy)
+		m.gitBranchOperationControls(c.Part("operation"), snapshot.root, snapshot.operation, busy)
 		m.gitConflictToolbar(c.Part("conflicts"), busy)
 		m.gitCommitTools(c.Part("changes-toolbar"), busy)
 		if git.stashPage != "" {
@@ -637,7 +654,7 @@ func (m *editorApp) gitPanel(c ui.C, blocked bool) {
 			return
 		}
 		m.gitChangesView(c.Part("changes"), blocked || git.projectScope.path != "" || git.request != nil && git.requestAction != gitRefresh)
-		m.gitCommitComposer(c.Part("commit"), busy)
+		m.gitCommitComposer(c.Part("commit"), busy || snapshot.operation != "")
 	})
 }
 

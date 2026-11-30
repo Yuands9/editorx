@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"io"
 	"net/http"
@@ -44,6 +46,7 @@ func TestTodoXProjectCalendarAndAttachment(t *testing.T) {
 		t.Helper()
 		check(session.WaitFor(func(app.Snapshot) bool { return service.pending == nil && ready() }, 4*time.Second))
 	}
+	m.todoXEnabled = true
 	m.openTodoXPanel()
 	wait(func() bool { return service.current != nil })
 	p := m.todoPanel
@@ -97,6 +100,74 @@ func TestTodoXProjectCalendarAndAttachment(t *testing.T) {
 	}
 }
 
+func TestTodoXDatePickerAndDeleteConfirmation(t *testing.T) {
+	m := newIDEEditorApp()
+	m.menuLanguage = menuChinese
+	m.localTodoWorkbench.directory = t.TempDir()
+	t.Cleanup(m.localTodoWorkbench.close)
+	session := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	click := func(label string) {
+		t.Helper()
+		check(session.ClickLabel("button:" + label))
+	}
+	service := m.todoWorkbench()
+	wait := func(ready func() bool) {
+		t.Helper()
+		check(session.WaitFor(func(app.Snapshot) bool { return service.pending == nil && ready() }, 4*time.Second))
+	}
+	m.todoXEnabled = true
+	m.openTodoXPanel()
+	wait(func() bool { return service.current != nil })
+	p := m.todoPanel
+	click("新建任务")
+	p.detail.title.SetText("验证待办排期")
+	check(session.Frame())
+	click("日期与提醒")
+	click("选择截止日期")
+	click("下个月")
+	click("15")
+	click("确定")
+	now := time.Now()
+	expected := time.Date(now.Year(), now.Month()+1, 15, 0, 0, 0, 0, time.Local)
+	if p.detail.due.Text() != expected.Format(todo.DateLayout) {
+		t.Fatalf("date picker did not select the 15th: %s", p.detail.due.Text())
+	}
+	p.detail.reminder.SetText(expected.Format(todo.DateLayout) + " 14:25")
+	check(session.Frame())
+	click("选择提醒时间")
+	if p.detail.datePicker == nil || p.detail.datePicker.hour != 14 || p.detail.datePicker.minute != 25 {
+		t.Fatal("the reminder picker did not restore the selected time")
+	}
+	click("确定")
+	click("保存任务")
+	wait(func() bool { return p.detail == nil && len(service.current.tasks) == 1 })
+	task := service.current.tasks[0]
+	if task.Due != expected.Format(todo.DateLayout) || time.Unix(task.ReminderAt, 0).Format(todo.TimestampLayout) != task.Due+" 14:25" {
+		t.Fatalf("schedule did not save: %+v", task)
+	}
+
+	m.todoXOpenTask(p, task.ID)
+	wait(func() bool { return p.detail != nil })
+	remove := func() {
+		click("任务操作")
+		check(session.ClickLabel("menuitem:删除任务…"))
+	}
+	remove()
+	click("取消")
+	if len(service.current.tasks) != 1 {
+		t.Fatal("cancel deleted the task")
+	}
+	remove()
+	click("确认删除")
+	wait(func() bool { return p.detail == nil && len(service.current.tasks) == 0 })
+}
+
 func TestTodoXNewTaskClipboardAndDrop(t *testing.T) {
 	var calls atomic.Int32
 	canceled := make(chan struct{})
@@ -133,6 +204,7 @@ func TestTodoXNewTaskClipboardAndDrop(t *testing.T) {
 		}
 	}
 	session := openTestSession(t, m)
+	m.todoXEnabled = true
 	m.openTodoXPanel()
 	wait := func(ready func() bool) {
 		t.Helper()
@@ -145,12 +217,19 @@ func TestTodoXNewTaskClipboardAndDrop(t *testing.T) {
 		t.Fatal("new task button did not open the form")
 	}
 	var screenshot bytes.Buffer
-	check(png.Encode(&screenshot, image.NewRGBA(image.Rect(0, 0, 2, 1))))
+	pictureFixture := image.NewRGBA(image.Rect(0, 0, 672, 336))
+	draw.Draw(pictureFixture, pictureFixture.Bounds(), image.NewUniform(color.RGBA{R: 32, G: 105, B: 156, A: 255}), image.Point{}, draw.Src)
+	draw.Draw(pictureFixture, image.Rect(52, 56, 320, 280), image.NewUniform(color.RGBA{R: 244, G: 201, B: 84, A: 255}), image.Point{}, draw.Src)
+	check(png.Encode(&screenshot, pictureFixture))
 	check(session.Driver().SetClipboardImage(screenshot.Bytes()))
 	check(session.ClickLabel("button:粘贴图片"))
 	if len(form.task.Attachments) != 1 || calls.Load() != 0 {
 		t.Fatal("paste image should attach it without calling AI")
 	}
+	wait(func() bool {
+		bitmap := form.thumbnails[todoXImageKey(form.task.Attachments[0])]
+		return bitmap.Width == 560 && slices.ContainsFunc(session.Snapshot().Labels, func(label app.Label) bool { return label.BitmapID == bitmap.ID })
+	})
 	control := func(key rune) {
 		t.Helper()
 		handled, err := session.Driver().ShortcutChord(gfx.ModifierControl, key)
@@ -222,6 +301,22 @@ func TestTodoXNewTaskClipboardAndDrop(t *testing.T) {
 		t.Fatal("saved task lost its image")
 	}
 	attachment := savedForm.task.Attachments[picture]
+	wait(func() bool {
+		bitmap := savedForm.thumbnails[todoXImageKey(attachment)]
+		return bitmap.Width == 560 && slices.ContainsFunc(session.Snapshot().Labels, func(label app.Label) bool { return label.BitmapID == bitmap.ID })
+	})
+	if output := os.Getenv("VIVA_PREVIEW_DIR"); output != "" {
+		check(session.Screenshot(filepath.Join(output, "TodoX-Inline-Attachment.png")))
+	}
+	check(session.ClickLabel("button:查看原图 " + attachment.Name))
+	wait(func() bool { return savedForm.imagePreview != nil && savedForm.imagePreview.picture != nil })
+	if bitmap := savedForm.imagePreview.picture.bitmap; bitmap.Width != 672 || bitmap.Height != 336 {
+		t.Fatalf("wrong image preview dimensions: %dx%d", bitmap.Width, bitmap.Height)
+	}
+	if output := os.Getenv("VIVA_PREVIEW_DIR"); output != "" {
+		check(session.Screenshot(filepath.Join(output, "TodoX-Attachment.png")))
+	}
+	check(session.ClickLabel("button:关闭"))
 	check(session.ClickLabel("button:AI 整理附件"))
 	wait(func() bool { return calls.Load() == 4 })
 	check(session.ClickLabel("button:移除附件 " + attachment.Name))
@@ -254,6 +349,7 @@ func TestTodoXAdvancesOneStepAtATime(t *testing.T) {
 		t.Helper()
 		check(session.WaitFor(func(app.Snapshot) bool { return ready() }, 4*time.Second))
 	}
+	m.todoXEnabled = true
 	m.openTodoXPanel()
 	service := m.todoWorkbench()
 	wait(func() bool { return service.current != nil })
@@ -317,6 +413,7 @@ func TestTodoXImportsAndExportsStandaloneZIP(t *testing.T) {
 	m.localTodoWorkbench.directory = filepath.Join(directory, "embedded")
 	t.Cleanup(m.localTodoWorkbench.close)
 	session := openTestSession(t, m)
+	m.todoXEnabled = true
 	m.openTodoXPanel()
 	service := m.todoWorkbench()
 	wait := func(ready func() bool) {
@@ -324,8 +421,9 @@ func TestTodoXImportsAndExportsStandaloneZIP(t *testing.T) {
 		check(session.WaitFor(func(app.Snapshot) bool { return service.pending == nil && ready() }, 4*time.Second))
 	}
 	wait(func() bool { return service.current != nil })
-	m.todoPanel.entry.SetText("导入前的内置待办")
-	m.todoXQuickAdd(m.todoPanel)
+	m.todoPanel.detail = m.todoPanel.newTaskForm()
+	m.todoPanel.detail.title.SetText("导入前的内置待办")
+	m.todoXSaveTask(m.todoPanel, m.todoPanel.detail)
 	wait(func() bool { return len(service.current.tasks) == 1 })
 	check(session.Driver().QueueOpenFiles([]string{input}, nil))
 	check(session.ClickLabel("button:待办操作"))
@@ -403,7 +501,7 @@ func TestTodoXAIScreenshotUsesConfiguredModelAndCreatesDraft(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		request, err := io.ReadAll(r.Body)
 		if err != nil || r.URL.Path != "/v1/chat/completions" ||
-			!bytes.Contains(request, []byte("data:image/png;base64,")) || !bytes.Contains(request, []byte("报表说明")) ||
+			!bytes.Contains(request, []byte("data:image/png;base64,")) ||
 			bytes.Contains(request, []byte("私有文件正文")) {
 			t.Error("wrong screenshot request")
 		}
@@ -425,6 +523,7 @@ func TestTodoXAIScreenshotUsesConfiguredModelAndCreatesDraft(t *testing.T) {
 	}
 	m.addTab(document{saved: "私有文件正文"}, "private.txt")
 	session := openTestSession(t, m)
+	m.todoXEnabled = true
 	m.openTodoXPanel()
 	if err := session.WaitFor(func(app.Snapshot) bool { return m.todoWorkbench().current != nil }, 4*time.Second); err != nil {
 		t.Fatal(err)
@@ -437,27 +536,27 @@ func TestTodoXAIScreenshotUsesConfiguredModelAndCreatesDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := m.todoPanel
-	p.entry.SetText("报表说明")
 	if err := session.ClickLabel("button:待办操作"); err != nil {
 		t.Fatal(err)
 	}
 	if err := session.ClickLabel("menuitem:AI 整理剪贴板截图"); err != nil {
 		t.Fatal(err)
 	}
-	if err := session.WaitFor(func(app.Snapshot) bool { return p.detail != nil }, 4*time.Second); err != nil {
-		t.Fatal(err, p.aiProblem)
+	if err := session.WaitFor(func(app.Snapshot) bool { return p.detail != nil && p.detail.title.Text() == "核对报表" }, 4*time.Second); err != nil {
+		t.Fatal(err)
 	}
-	if p.detail.title.Text() != "核对报表" || len(p.detail.task.Steps) != 1 || len(m.todoWorkbench().current.tasks) != 0 {
+	if p.detail.title.Text() != "核对报表" || len(p.detail.task.Steps) != 1 || len(p.detail.task.Attachments) != 1 || len(m.todoWorkbench().current.tasks) != 0 {
 		t.Fatalf("AI response did not become an unsaved draft: %s", p.detail.title.Text())
 	}
 }
 
 func TestEditorUpdate403OffersOfficialCNB(t *testing.T) {
-	old := editorUpdateHTTP
+	old, oldMirror := editorUpdateHTTP, editorCNBHTTP
+	editorCNBHTTP = unavailableUpdateMirror()
 	editorUpdateHTTP = &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader("")), Request: request}, nil
 	})}
-	t.Cleanup(func() { editorUpdateHTTP = old })
+	t.Cleanup(func() { editorUpdateHTTP, editorCNBHTTP = old, oldMirror })
 	m := newEditorApp()
 	m.menuLanguage, m.dataDirectory = menuChinese, t.TempDir()
 	session := openTestSession(t, m)

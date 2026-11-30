@@ -103,7 +103,7 @@ func readEditorUpdateCache(directory, current string) (editorUpdateCache, error)
 	if release.PageOnly {
 		cache.ETag = ""
 		release.Download, release.Size, release.Checksum = "", 0, [sha256.Size]byte{}
-	} else if release.comparison > 0 && (release.Download != editorRepositoryURL+"/releases/download/"+tag+"/"+updateExecutable || release.Size <= 0 || release.Size > maxUpdateBytes || release.Checksum == [sha256.Size]byte{}) {
+	} else if release.comparison > 0 && (release.Download != editorRepositoryURL+"/releases/download/"+tag+"/"+updateExecutable || release.Size < 0 || release.Size > maxUpdateBytes || release.Checksum == [sha256.Size]byte{}) {
 		return editorUpdateCache{}, errors.New(uiText("更新缓存的下载信息无效"))
 	}
 	return cache, nil
@@ -172,13 +172,13 @@ func (m *editorApp) startEditorUpdateCheck(manual bool) {
 		return
 	}
 	state.problem, state.manual, state.mirrorOffered = "", manual, false
-	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 26*time.Second)
 	job := &editorUpdateCheck{cancel: cancel, result: make(chan editorUpdateCheckResult, 1)}
 	state.check = job
 	cache := state.cache
 	go func() {
 		defer cancel()
-		release, err := checkEditorRelease(ctx, editorUpdateHTTP, latestReleaseAPI, latestReleasePage, version.Number, &cache)
+		release, err := checkEditorRelease(ctx, editorUpdateHTTP, editorCNBHTTP, latestReleaseAPI, latestReleasePage, version.Number, &cache)
 		job.result <- editorUpdateCheckResult{release: release, etag: cache.ETag, apiRetryAfter: cache.APIRetryAfter, err: err}
 		m.notifyEditorUpdate()
 	}()

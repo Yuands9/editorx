@@ -49,6 +49,91 @@ func TestGitRemoteBranchCheckoutAndComparison(t *testing.T) {
 	}
 }
 
+func TestGitSelectedBranchOperations(t *testing.T) {
+	root, git := gitReviewFixture(t)
+	ctx := context.Background()
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(action gitAction, ref string, values ...string) gitResult {
+		t.Helper()
+		result := runProjectGit(ctx, root, action, ref, values, nil)
+		if result.fail != "" {
+			t.Fatalf("%s: %s", action, result.fail)
+		}
+		return result
+	}
+
+	write("shared.txt", "base")
+	git("add", ".")
+	git("commit", "-m", "base")
+	git("switch", "-c", "feature")
+	write("feature.txt", "feature")
+	git("add", ".")
+	git("commit", "-m", "feature")
+	git("switch", "main")
+	write("main.txt", "main")
+	git("add", ".")
+	git("commit", "-m", "main")
+
+	const feature = "refs/heads/feature"
+	if result := run(gitSwitchRebase, feature); result.status.branch != "feature" {
+		t.Fatalf("wrong branch after checkout and rebase: %s", result.status.branch)
+	}
+	git("merge-base", "--is-ancestor", "main", "feature")
+	run(gitSwitchBranch, "main")
+	run(gitMergeBranch, feature)
+	run(gitRenameBranch, feature, "merged")
+	run(gitDeleteBranch, "refs/heads/merged")
+
+	remote := t.TempDir()
+	git("init", "--bare", remote)
+	git("remote", "add", "origin", remote)
+	git("branch", "publish")
+	const publish = "refs/heads/publish"
+	run(gitPushBranch, publish, "origin")
+	git("commit", "--allow-empty", "-m", "remote fast-forward")
+	git("push", "origin", "main:publish")
+	if result := run(gitUpdateBranch, publish); result.status.branch != "main" {
+		t.Fatalf("updating a noncurrent branch changed the checkout: %s", result.status.branch)
+	}
+	if got, want := git("rev-parse", "publish"), git("rev-parse", "main"); got != want {
+		t.Fatalf("branch update kept an old revision: %s want %s", got, want)
+	}
+	if result := run(gitSwitchUpdate, publish); result.status.tracking != "origin/publish" {
+		t.Fatalf("checkout and update lost upstream: %s", result.status.tracking)
+	}
+	write("shared.txt", "changed")
+	write("untracked.txt", "untracked")
+	if result := run(gitCompareWorking, publish); !result.branchComparison.working || len(result.branchComparison.changes) != 2 {
+		t.Fatalf("working comparison did not include both edits: %+v", result.branchComparison)
+	}
+	git("add", ".")
+	git("commit", "-m", "conflicting update")
+	run(gitSwitchBranch, "main")
+	write("shared.txt", "other change")
+	git("commit", "-am", "other change")
+	conflict := runProjectGit(ctx, root, gitRebaseBranch, publish, nil, nil)
+	if conflict.fail == "" || conflict.status.operation != "rebase" {
+		t.Fatalf("expected conflicted rebase: %+v", conflict)
+	}
+	if result := runProjectGit(ctx, root, gitContinueBranch, "", nil, nil); result.fail == "" {
+		t.Fatal("continue accepted an unresolved conflict")
+	}
+	if result := run(gitAbortBranch, ""); result.status.operation != "" || result.status.branch != "main" {
+		t.Fatalf("abort did not restore main: %+v", result)
+	}
+	for _, ref := range []string{"refs/heads/main", publish} {
+		if result := runProjectGit(ctx, root, gitDeleteBranch, ref, nil, nil); result.fail == "" {
+			t.Fatalf("accepted deletion of a checked-out or unmerged branch: %s", ref)
+		}
+		git("show-ref", "--verify", ref)
+	}
+}
+
 func TestGitBatchBranchesPreflightBeforeSwitching(t *testing.T) {
 	first, firstGit := gitReviewFixture(t)
 	second, secondGit := gitReviewFixture(t)

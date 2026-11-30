@@ -536,7 +536,7 @@ func (state *windowState) placeOnScreen() {
 }
 
 // placeAtOrigin puts the content area's top-left at a screen point given in
-// logical pixels, kept where the user can reach it on the monitor it lands on.
+// logical pixels (physical for a notification), kept inside the work area.
 func (state *windowState) placeAtOrigin(origin gfx.Point) {
 	var bounds rect
 	getWindowRect.Call(state.window, uintptr(unsafe.Pointer(&bounds)))
@@ -544,8 +544,12 @@ func (state *windowState) placeAtOrigin(origin gfx.Point) {
 	clientToScreen.Call(state.window, uintptr(unsafe.Pointer(&client)))
 	width, height := bounds.Right-bounds.Left, bounds.Bottom-bounds.Top
 	// The frame around the content area, which the requested point leaves out.
-	x := int32(origin.X*state.scale) - (client.X - bounds.Left)
-	y := int32(origin.Y*state.scale) - (client.Y - bounds.Top)
+	originScale := state.scale
+	if state.config.WindowMode == platform.WindowNotification {
+		originScale = 1
+	}
+	x := int32(origin.X*originScale) - (client.X - bounds.Left)
+	y := int32(origin.Y*originScale) - (client.Y - bounds.Top)
 	var info monitorInfo
 	info.Size = uint32(unsafe.Sizeof(info))
 	monitor, _, _ := monitorFromPoint.Call(uintptr(uint32(x+width/2))|uintptr(uint32(y+height/2))<<32, monitorNearest)

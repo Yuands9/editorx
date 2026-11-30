@@ -11,27 +11,35 @@ import (
 
 type shortcutEditState struct {
 	action  editorShortcut
+	todoX   todoXShortcut
 	id      gfx.ID
 	input   ui.Handlers
 	focus   bool
 	problem string
 }
 
+func (edit shortcutEditState) recording() bool {
+	return edit.action != shortcutNone || edit.todoX != todoXShortcutNone
+}
+
 var shortcutSearchKey = strings.NewReplacer(" ", "", "\t", "", "control", "ctrl", "↑", "up", "↓", "down", "←", "left", "→", "right")
 
 func (m *editorApp) shortcutMatches(action editorShortcut, query string) bool {
-	if action == shortcutJavaSymbols && m.ide == nil {
+	if m.ide == nil && (action == shortcutJavaSymbols || action == shortcutGitPush || action == shortcutGitNewBranch) {
 		return false
 	}
 	if query == "" {
 		return true
 	}
 	spec := editorShortcutSpecs[action]
-	caption := strings.ToLower(spec.label + " " + menuEnglish.text(spec.label) + " " + spec.id)
-	if strings.Contains(caption, query) {
+	return shortcutSearchMatches(query, spec.label+" "+menuEnglish.text(spec.label)+" "+spec.id, m.keyBindings.chord(action).Label())
+}
+
+func shortcutSearchMatches(query, caption, binding string) bool {
+	if strings.Contains(strings.ToLower(caption), query) {
 		return true
 	}
-	binding := shortcutSearchKey.Replace(strings.ToLower(m.keyBindings.chord(action).Label()))
+	binding = shortcutSearchKey.Replace(strings.ToLower(binding))
 	key := shortcutSearchKey.Replace(query)
 	if !strings.ContainsRune(key, '+') {
 		binding = strings.ReplaceAll(binding, "+", "")
@@ -40,6 +48,10 @@ func (m *editorApp) shortcutMatches(action editorShortcut, query string) bool {
 }
 
 func (m *editorApp) hasMatchingShortcut(query string) bool {
+	return m.hasMatchingEditorShortcut(query) || m.todoXEnabled && len(m.matchingTodoXShortcuts(query)) > 0
+}
+
+func (m *editorApp) hasMatchingEditorShortcut(query string) bool {
 	for action := shortcutNewFile; action < editorShortcutCount; action++ {
 		if m.shortcutMatches(action, query) {
 			return true
@@ -50,24 +62,27 @@ func (m *editorApp) hasMatchingShortcut(query string) bool {
 
 func (m *editorApp) shortcutSettings(c ui.C, query string) {
 	edit := &m.appSettings.shortcutEdit
-	current := shortcutPresetName(m.keyBindings, m.keyPreset)
-	ui.Row(c.Part("presets")).FillWidth().Gap(12).Items(ui.Center).Children(func() {
-		label := m.menuText("快捷键预设")
-		ui.Text(c, label).Bold().Grow(1)
-		choices := shortcutPresetNames[:]
-		if current == "自定义" {
-			choices = append(choices, current)
-		}
-		selected := current
-		ui.Select(c, &selected, choices, m.menuText).Label(label).Width(170).Height(32)
-		if selected != current && selected != "自定义" {
-			c.After(func() { m.applyShortcutPreset(selected) })
-		}
-	})
-	ui.Wrap(c, m.menuText("切换预设会替换当前快捷键，之后仍可逐项修改。补全使用独立按键，避开输入法的 Ctrl+Space。")).FillWidth().FontSize(12).Muted()
+	editorMatches := m.hasMatchingEditorShortcut(query)
+	if editorMatches {
+		current := shortcutPresetName(m.keyBindings, m.keyPreset)
+		ui.Row(c.Part("presets")).FillWidth().Gap(12).Items(ui.Center).Children(func() {
+			label := m.menuText("快捷键预设")
+			ui.Text(c, label).Bold().Grow(1)
+			choices := shortcutPresetNames[:]
+			if current == "自定义" {
+				choices = append(choices, current)
+			}
+			selected := current
+			ui.Select(c, &selected, choices, m.menuText).Label(label).Width(170).Height(32)
+			if selected != current && selected != "自定义" {
+				c.After(func() { m.applyShortcutPreset(selected) })
+			}
+		})
+		ui.Wrap(c, m.menuText("切换预设会替换当前快捷键，之后仍可逐项修改。补全使用独立按键，避开输入法的 Ctrl+Space。")).FillWidth().FontSize(12).Muted()
+	}
 	ui.Row(c.Part("help")).FillWidth().Gap(12).Items(ui.Center).Children(func() {
 		ui.Wrap(c, m.menuText("点击快捷键后，按下新的组合键。")).Grow(1).FontSize(12).Muted()
-		if ui.Button(c.Part("reset-all"), m.menuText("恢复默认快捷键")).Ghost().Height(30).
+		if editorMatches && ui.Button(c.Part("reset-all"), m.menuText("恢复默认快捷键")).Ghost().Height(30).
 			Disabled(len(m.keyBindings) == 0).Clicked() {
 			c.After(m.resetEditorShortcuts)
 		}
@@ -99,41 +114,54 @@ func (m *editorApp) shortcutSettings(c ui.C, query string) {
 					ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
 				}
 				spec := editorShortcutSpecs[action]
-				ui.Row(c.Key(spec.id)).FillWidth().Height(38).PadX(12).Gap(8).Items(ui.Center).Children(func() {
-					ui.Text(c, m.menuText(spec.label)).Grow(1).MinWidth(0).Ellipsis()
-					if edit.action == action {
-						m.shortcutRecordingRow(c, action)
-						return
-					}
-					label := m.keyBindings.chord(action).Label()
-					if label == "" {
-						label = m.menuText("未绑定")
-					}
-					if ui.Button(c.Part("change"), label).Ghost().Height(28).MinWidth(88).FontSize(12).
-						Radius(7).Background(m.theme.Card).Border(1, m.theme.Border).
-						Hover(ui.Look{}.Background(m.theme.Hover)).Tooltip(m.menuText("修改快捷键") + " · " + m.menuText(spec.label)).Clicked() {
-						*edit = shortcutEditState{
-							action: action, focus: true,
-							input: ui.Handlers{Role: gfx.RoleButton, Key: m.recordShortcut},
-						}
-					}
-				})
-				if edit.action == action && edit.problem != "" {
-					ui.Wrap(c, edit.problem).Color(m.theme.Danger).FillWidth().PadX(12).PadBottom(8).FontSize(12)
-				}
+				m.shortcutBindingRow(c.Key(spec.id), spec.label, m.keyBindings.chord(action).Label(), edit.action == action, false,
+					func() { m.startShortcutRecording(action, todoXShortcutNone) },
+					func() { m.changeEditorShortcut(action, keymap.Chord{}) },
+					func() { m.changeEditorShortcut(action, spec.chord) })
 			}
 		})
 	}
-	if !found {
+	todoXFound := m.todoXShortcutSettings(c.Part("todox"), query)
+	if !found && !todoXFound {
 		ui.Text(c, uiText("没有匹配的快捷键")).Muted().FontSize(13)
 	}
 }
 
-func (m *editorApp) shortcutRecordingRow(c ui.C, action editorShortcut) {
+func (m *editorApp) startShortcutRecording(action editorShortcut, todoX todoXShortcut) {
+	m.appSettings.shortcutEdit = shortcutEditState{
+		action: action, todoX: todoX, focus: true,
+		input: ui.Handlers{Role: gfx.RoleButton, Key: m.recordShortcut},
+	}
+}
+
+func (m *editorApp) shortcutBindingRow(c ui.C, label, binding string, recording, busy bool, start, clear, reset func()) {
+	label = m.menuText(label)
+	ui.Row(c).FillWidth().Height(38).PadX(12).Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(c, label).Grow(1).MinWidth(0).Ellipsis()
+		if recording {
+			m.shortcutRecordingRow(c, busy, clear, reset)
+			return
+		}
+		if binding == "" {
+			binding = m.menuText("未绑定")
+		}
+		if ui.Button(c.Part("change"), binding).Ghost().Height(28).MinWidth(88).FontSize(12).
+			Radius(7).Background(m.theme.Card).Border(1, m.theme.Border).
+			Hover(ui.Look{}.Background(m.theme.Hover)).Tooltip(m.menuText("修改快捷键") + " · " + label).
+			Disabled(busy).Clicked() {
+			start()
+		}
+	})
+	if edit := m.appSettings.shortcutEdit; recording && edit.problem != "" {
+		ui.Wrap(c.Part("problem"), edit.problem).Color(m.theme.Danger).FillWidth().PadX(12).PadBottom(8).FontSize(12)
+	}
+}
+
+func (m *editorApp) shortcutRecordingRow(c ui.C, busy bool, clear, reset func()) {
 	edit := &m.appSettings.shortcutEdit
 	label := m.menuText("按下新快捷键")
 	input := ui.Control(c.Part("capture"), label, &edit.input).MinWidth(122).Height(28).Radius(7).
-		Background(m.theme.Secondary).Focus(ui.Look{}.Border(m.theme.Ring)).Draw(func(d *ui.DrawContext) {
+		Background(m.theme.Secondary).Focus(ui.Look{}.Border(m.theme.Ring)).Disabled(busy).Draw(func(d *ui.DrawContext) {
 		d.Canvas.Label(label, d.Rect.Inset(gfx.Insets{Left: 8, Right: 8}), gfx.TextStyle{Size: 12, Color: m.theme.Foreground})
 	})
 	edit.id = input.N().ID
@@ -141,11 +169,11 @@ func (m *editorApp) shortcutRecordingRow(c ui.C, action editorShortcut) {
 		input.AutoFocus()
 		edit.focus = false
 	}
-	if ui.Button(c.Part("clear"), m.menuText("清除")).Ghost().Height(28).FontSize(12).Clicked() {
-		c.After(func() { m.changeEditorShortcut(action, keymap.Chord{}) })
+	if ui.Button(c.Part("clear"), m.menuText("清除")).Ghost().Height(28).FontSize(12).Disabled(busy).Clicked() {
+		c.After(clear)
 	}
-	if ui.Button(c.Part("reset"), m.menuText("恢复默认")).Ghost().Height(28).FontSize(12).Clicked() {
-		c.After(func() { m.changeEditorShortcut(action, editorShortcutSpecs[action].chord) })
+	if ui.Button(c.Part("reset"), m.menuText("恢复默认")).Ghost().Height(28).FontSize(12).Disabled(busy).Clicked() {
+		c.After(reset)
 	}
 	if ui.Button(c.Part("cancel"), m.menuText("取消录入快捷键")).Icon(closeIcon).IconOnly().Ghost().Size(26, 28).Clicked() {
 		*edit = shortcutEditState{}
@@ -154,7 +182,7 @@ func (m *editorApp) shortcutRecordingRow(c ui.C, action editorShortcut) {
 
 func (m *editorApp) recordShortcut(event gfx.KeyEvent) gfx.EventResult {
 	edit := &m.appSettings.shortcutEdit
-	if !m.appSettings.open || edit.action == shortcutNone || event.Target != edit.id || event.Release {
+	if !m.appSettings.open || !edit.recording() || event.Target != edit.id || event.Release {
 		return gfx.EventResult{}
 	}
 	if event.Key == gfx.KeyTab && event.Modifiers&^ui.Shift == 0 {
@@ -163,7 +191,19 @@ func (m *editorApp) recordShortcut(event gfx.KeyEvent) gfx.EventResult {
 	if event.Repeat {
 		return gfx.EventResult{Handled: true}
 	}
+	if edit.todoX != todoXShortcutNone && event.Key == gfx.KeyEscape && event.Modifiers == 0 {
+		*edit = shortcutEditState{}
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
 	chord, ok := keymap.FromEvent(event)
+	if edit.todoX != todoXShortcutNone {
+		if ok && assignableTodoXShortcut(chord) {
+			m.changeTodoXShortcut(edit.todoX, chord.Label())
+		} else {
+			edit.problem = uiText("请输入受支持的全局组合键，例如 Ctrl+Alt+T。")
+		}
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
 	if !ok || !assignableEditorShortcut(edit.action, chord) {
 		edit.problem = uiText("请使用 Ctrl 或 Alt 组合键，或使用 F1–F12。系统和常用编辑键保留原用途。")
 	} else {

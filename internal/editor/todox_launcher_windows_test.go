@@ -60,6 +60,7 @@ func TestTodoXSidebarKeepsBuiltInAndOtherOpensStandalone(t *testing.T) {
 	check(s.ClickLabel("button:设置"))
 	check(s.ClickLabel("button:侧栏"))
 	check(s.ClickLabel("switch:TodoX（内置版）"))
+	check(s.ClickLabel("button:启用"))
 	check(s.ClickLabel("button:关闭设置页"))
 	button, err := s.Locate("button:TodoX")
 	check(err)
@@ -238,12 +239,14 @@ func TestTodoXLaunchAndRestoreFromTray(t *testing.T) {
 	if _, restored := waitForWorkspace(); restored != process {
 		t.Fatal("EditorX created a new instance instead of restoring the running TodoX")
 	}
+	m.todoXEnabled = true
 	m.openTodoXPanel()
 	check(s.WaitFor(func(app.Snapshot) bool {
 		return m.localTodoWorkbench.current != nil
 	}, 4*time.Second))
-	m.todoPanel.entry.SetText("独立版运行期间的内置待办")
-	m.todoXQuickAdd(m.todoPanel)
+	m.todoPanel.detail = m.todoPanel.newTaskForm()
+	m.todoPanel.detail.title.SetText("独立版运行期间的内置待办")
+	m.todoXSaveTask(m.todoPanel, m.todoPanel.detail)
 	check(s.WaitFor(func(app.Snapshot) bool {
 		return len(m.localTodoWorkbench.current.tasks) == 1
 	}, 4*time.Second))

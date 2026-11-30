@@ -170,9 +170,6 @@ func (m *editorApp) applySidebarPreferences(preferences sidebarPreferences) {
 	if m.sidebarPrefs.Templates && !preferences.Templates {
 		m.templatePanel = nil
 	}
-	if m.sidebarPrefs.ShowTodoX && !preferences.ShowTodoX {
-		m.todoPanel = nil
-	}
 	if m.sidebarPrefs.Transparency != preferences.Transparency {
 		m.appSettings.sidebarTransparency.Value = float32(preferences.transparencyPercent())
 	}
@@ -279,7 +276,7 @@ func (m *editorApp) ideSidebarButtonSettings(c ui.C) {
 					toggle("翻译", &draft.TranslationEnabled, false)
 					toggle("密码本", &p.PasswordVault, false)
 					toggle("模板库", &p.Templates, false)
-					toggle("TodoX（内置版）", &p.ShowTodoX, false)
+					m.todoXSidebarSwitch(scope.Key(todoXBuiltInLabel))
 					toggle("颜色主题", &p.HideTheme, true)
 					toggle("设置", &p.HideSettings, true)
 				}
@@ -324,7 +321,7 @@ func (m *editorApp) sidebarSettings(c ui.C) {
 			sidebarToggle{"翻译", &draft.TranslationEnabled, false},
 			sidebarToggle{"密码本", &draft.Sidebar.PasswordVault, false},
 			sidebarToggle{"模板库", &draft.Sidebar.Templates, false},
-			sidebarToggle{"TodoX（内置版）", &draft.Sidebar.ShowTodoX, false},
+			sidebarToggle{label: todoXBuiltInLabel},
 			sidebarToggle{"颜色主题", &draft.Sidebar.HideTheme, true},
 			sidebarToggle{"设置", &draft.Sidebar.HideSettings, true},
 		)
@@ -333,6 +330,10 @@ func (m *editorApp) sidebarSettings(c ui.C) {
 				ui.Row(c.KeyInt(row)).FillWidth().Gap(16).Children(func() {
 					for _, item := range options[row:min(row+2, len(options))] {
 						ui.Column(c.Key(item.label)).Grow(1).Basis(0).MinWidth(0).Children(func() {
+							if item.label == todoXBuiltInLabel {
+								m.todoXSidebarSwitch(c)
+								return
+							}
 							visible := *item.value != item.inverted
 							if settingsSwitchRow(c, item.label, &visible) {
 								*item.value = visible != item.inverted

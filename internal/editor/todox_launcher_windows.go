@@ -297,6 +297,10 @@ func (m *editorApp) todoXRailButton(c ui.C, blocked bool) {
 	button.Children(func() { ui.Image(c.Part("logo"), todoXLogo(m.light)).Size(20, 20) })
 	if button.Clicked() {
 		c.After(func() {
+			if !m.todoXEnabled {
+				m.promptTodoXEnable(true)
+				return
+			}
 			if m.appSettings.open {
 				m.closeSettings()
 			}

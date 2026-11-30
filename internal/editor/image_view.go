@@ -57,6 +57,10 @@ func readImage(path string) (*imageDocument, error) {
 }
 
 func decodeImage(source io.ReadSeeker, size int64) (*imageDocument, error) {
+	return decodeImageAtSize(source, size, image.Point{})
+}
+
+func decodeImageAtSize(source io.ReadSeeker, size int64, target image.Point) (*imageDocument, error) {
 	config, kind, err := image.DecodeConfig(source)
 	if err != nil {
 		return nil, fmt.Errorf(uiText("无法识别图片或图片已损坏：%w"), err)
@@ -71,6 +75,21 @@ func decodeImage(source io.ReadSeeker, size int64) (*imageDocument, error) {
 	decoded, _, err := image.Decode(source)
 	if err != nil {
 		return nil, fmt.Errorf(uiText("图片解码失败：%w"), err)
+	}
+	if target.X > 0 && target.Y > 0 {
+		scale := min(float64(target.X)/float64(config.Width), float64(target.Y)/float64(config.Height))
+		if scale < 1 {
+			thumbnail := image.NewRGBA(image.Rect(0, 0, max(1, int(float64(config.Width)*scale)), max(1, int(float64(config.Height)*scale))))
+			bounds := decoded.Bounds()
+			for y := range thumbnail.Bounds().Dy() {
+				sourceY := bounds.Min.Y + (2*y+1)*bounds.Dy()/(2*thumbnail.Bounds().Dy())
+				for x := range thumbnail.Bounds().Dx() {
+					sourceX := bounds.Min.X + (2*x+1)*bounds.Dx()/(2*thumbnail.Bounds().Dx())
+					thumbnail.Set(x, y, decoded.At(sourceX, sourceY))
+				}
+			}
+			decoded = thumbnail
+		}
 	}
 	picture := &imageDocument{
 		bitmap: imageToVivaBitmap(decoded),
@@ -180,6 +199,10 @@ func (m *editorApp) imageView(c ui.C, t *editorTab, blocked bool) {
 		}
 		ui.Text(c, uiText("滚轮缩放 · 拖动查看")).FontSize(12).Muted()
 	})
+	m.imageViewport(c.Part("viewport"), picture)
+}
+
+func (m *editorApp) imageViewport(c ui.C, picture *imageDocument) {
 	control := ui.Control(c, uiText("图片查看区"), &picture.handlers).FillWidth().Grow(1).MinHeight(0)
 	cursor := gfx.PointerCursorHand
 	if picture.dragging {

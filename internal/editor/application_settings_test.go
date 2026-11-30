@@ -9,6 +9,27 @@ import (
 	"github.com/vivaui/viva/gfx"
 )
 
+func TestTodoXDesktopPreferencesDefaultOffAndPreserveOptions(t *testing.T) {
+	directory := t.TempDir()
+	preferences, err := readApplicationPreferences(directory)
+	if err != nil || preferences.TodoXEnabled || !preferences.TodoXBackground || !preferences.TodoXFloatingBall {
+		t.Fatalf("fresh preferences: %+v, %v", preferences, err)
+	}
+	preferences, err = decodeApplicationPreferences([]byte(`{"todoxBackground":false,"ide":{"sidebar":{"showTodoX":true}}}`))
+	if err != nil || !preferences.TodoXEnabled || preferences.TodoXBackground || !preferences.TodoXFloatingBall {
+		t.Fatalf("legacy preferences: %+v, %v", preferences, err)
+	}
+	preferences.TodoXEnabled = false
+	preferences.TodoXFloatingBall = false
+	if err := preferences.save(directory); err != nil {
+		t.Fatal(err)
+	}
+	preferences, err = readApplicationPreferences(directory)
+	if err != nil || preferences.TodoXEnabled || preferences.TodoXBackground || preferences.TodoXFloatingBall || !preferences.IDE.Sidebar.ShowTodoX {
+		t.Fatalf("saved opt-out: %+v, %v", preferences, err)
+	}
+}
+
 func TestApplicationSettingsPersistFromMenu(t *testing.T) {
 	store, err := openSessionStore(t.TempDir())
 	if err != nil {

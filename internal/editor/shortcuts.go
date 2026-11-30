@@ -62,6 +62,8 @@ const (
 	shortcutNavigateForward
 	shortcutOrdinarySplit
 	shortcutJavaSymbols
+	shortcutGitPush
+	shortcutGitNewBranch
 	editorShortcutCount
 )
 
@@ -117,6 +119,8 @@ var editorShortcutSpecs = [editorShortcutCount]struct {
 	shortcutJavaSymbols:        {"javaSymbols", "搜索 Java 类和方法", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Char: 'n'}},
 	shortcutOutline:            {"outline", "文档大纲 / 文件结构", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Char: 'b'}},
 	shortcutGit:                {"git", "Git", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'g'}},
+	shortcutGitPush:            {"gitPush", "推送 Git 分支", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'k'}},
+	shortcutGitNewBranch:       {"gitNewBranch", "新建 Git 分支", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt | ui.Shift, Char: 'n'}},
 	shortcutGitCommit:          {"gitCommit", "打开 Git 提交面板", keymap.Chord{Modifiers: ui.Ctrl, Char: 'k'}},
 	shortcutTerminal:           {"terminal", "终端", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Char: 't'}},
 	shortcutOpenSettings:       {"settings", "设置", keymap.Chord{Modifiers: ui.Ctrl, Char: ','}},
@@ -302,7 +306,7 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 		return false
 	}
 	if action == shortcutOpenSettings {
-		if m.appSettings.shortcutEdit.action != shortcutNone {
+		if m.appSettings.shortcutEdit.recording() {
 			return false
 		}
 		m.toggleApplicationSettings()
@@ -368,6 +372,17 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 		m.useTool("Git")
 	case shortcutGitCommit:
 		m.openGitCommitPanel()
+	case shortcutGitPush, shortcutGitNewBranch:
+		state := &m.workspaceToolbar.git
+		repo := state.repository(state.root)
+		if m.ide == nil || repo.head == "" || m.tools.git.request != nil {
+			return false
+		}
+		if action == shortcutGitPush {
+			m.openToolbarGitPush(repo)
+		} else if repo.operation == "" {
+			m.openCreateToolbarBranch(repo, "")
+		}
 	case shortcutTerminal:
 		m.useTool("终端")
 	default:

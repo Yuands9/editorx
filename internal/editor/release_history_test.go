@@ -156,6 +156,40 @@ func TestUpdateSettingsAndDiagnosticsControls(t *testing.T) {
 	}
 }
 
+func TestUpdateHistoryUsesPublicFeedAfterGitHub403(t *testing.T) {
+	previous := editorUpdateHTTP
+	editorUpdateHTTP = &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+		switch request.URL.Host {
+		case "api.github.com":
+			return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(""))}, nil
+		case "github.com":
+			if request.URL.String() != editorReleasesPage+".atom" {
+				return nil, fmt.Errorf("unexpected feed request: %s", request.URL)
+			}
+			body := `<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+			<link rel="alternate" href="https://github.com/Yuands9/editorx/releases/tag/v0.45.0"/>
+			<content type="html">&lt;h3&gt;本次更新&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;修复更新。&lt;/li&gt;&lt;/ul&gt;
+			&lt;h3&gt;SHA-256&lt;/h3&gt;&lt;pre&gt;checksum&lt;/pre&gt;</content>
+			</entry></feed>`
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		default:
+			return nil, fmt.Errorf("unexpected request: %s", request.URL)
+		}
+	})}
+	defer func() { editorUpdateHTTP = previous }()
+	m := newEditorApp()
+	m.dataDirectory = t.TempDir()
+	session := openTestSession(t, m)
+	m.showSettings(settingsUpdate)
+	if err := session.WaitFor(func(app.Snapshot) bool { return len(m.appSettings.releases.entries) == 1 }, time.Second); err != nil {
+		t.Fatal(m.appSettings.releases.problem, err)
+	}
+	history := m.appSettings.releases
+	if history.problem != "" || history.nextPage != -1 || history.entries[0].notes != "- 修复更新。" {
+		t.Fatalf("public history did not recover from 403: %+v", history.entries)
+	}
+}
+
 func TestEditorReleaseHistoryPagination(t *testing.T) {
 	client := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
 		if request.URL.Query().Get("per_page") != "5" || request.Header.Get("Accept") != "application/vnd.github+json" {
@@ -188,6 +222,40 @@ func TestEditorReleaseHistoryPagination(t *testing.T) {
 	second, err := fetchEditorReleaseHistory(context.Background(), client, editorReleasesAPI, 2)
 	if err != nil || second.more || len(second.versions) != 1 || second.versions[0].tag != "v0.40.0" {
 		t.Fatalf("unexpected second page: %+v, %v", second, err)
+	}
+}
+
+func TestUpdateDefaultsToOfficialCNBWhenGitHubDownloadIsBlocked(t *testing.T) {
+	binary, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := testEditorRelease(t, 1)
+	release.Size, release.Checksum = 0, sha256.Sum256(binary)
+	github := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+		if request.URL.String() != release.Download {
+			t.Errorf("wrong GitHub download: %s", request.URL)
+		}
+		return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})}
+	mirror := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+		expected := officialCNBRepository + "/-/releases/download/v" + release.Version + "/EditorX.exe"
+		if request.URL.String() != expected {
+			t.Errorf("wrong official mirror download: %s", request.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(binary))}, nil
+	})}
+	file, err := os.CreateTemp(t.TempDir(), "*.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	progress := &dictionaryProgress{invalidate: func() {}}
+	if err := downloadPreferredEditorUpdate(context.Background(), github, mirror, "", release, file.Name(), progress); err != nil {
+		t.Fatal(err)
+	}
+	if progress.received.Load() != int64(len(binary)) {
+		t.Fatal("the official mirror did not supply the verified executable")
 	}
 }
 

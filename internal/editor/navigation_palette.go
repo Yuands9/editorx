@@ -148,6 +148,11 @@ func (m *editorApp) navigationCommandEnabled(action editorShortcut) bool {
 	switch action {
 	case shortcutJavaSymbols:
 		return m.javaSymbolRoot() != ""
+	case shortcutGitPush, shortcutGitNewBranch:
+		state := &m.workspaceToolbar.git
+		repo := state.repository(state.root)
+		return m.ide != nil && repo.head != "" && m.tools.git.request == nil &&
+			(action == shortcutGitNewBranch && repo.operation == "" || action == shortcutGitPush && !repo.detached && len(repo.remotes) > 0)
 	case shortcutNewWindow:
 		return m.newWindow != nil
 	case shortcutReopenTab:

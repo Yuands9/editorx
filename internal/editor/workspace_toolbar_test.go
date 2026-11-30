@@ -111,6 +111,61 @@ func TestGitWorkspaceToolbarCommonBranchesKeyboard(t *testing.T) {
 	}
 }
 
+func TestGitWorkspaceToolbarRenamesAndDeletesBranch(t *testing.T) {
+	root, git := gitReviewFixture(t)
+	git("commit", "--allow-empty", "-m", "initial")
+	git("switch", "-c", "feature")
+	git("switch", "main")
+	m := newIDEEditorApp()
+	m.addProjects(root)
+	session := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := &m.workspaceToolbar.git
+	check(session.WaitFor(func(app.Snapshot) bool { return len(state.data) == 1 && state.request == nil }, 15*time.Second))
+	check(session.ClickLabel("button:Git 分支"))
+	check(session.ClickLabel("button:最近"))
+	check(session.ClickLabel("button:分支操作 feature"))
+	check(session.ClickLabel("menuitem:重命名分支…"))
+	if state.confirm == nil {
+		t.Fatal("branch action did not open the rename dialog")
+	}
+	state.confirm.name.SetText("renamed")
+	check(session.Frame())
+	check(session.ClickLabel("button:" + string(gitRenameBranch)))
+	check(session.WaitFor(func(app.Snapshot) bool { return state.confirm == nil && m.tools.git.request == nil }, 15*time.Second))
+	git("show-ref", "--verify", "refs/heads/renamed")
+	check(session.WaitFor(func(app.Snapshot) bool { return state.request == nil }, 15*time.Second))
+	check(session.ClickLabel("button:Git 分支"))
+	check(session.ClickLabel("button:本地"))
+	check(session.RightClickLabel("button:renamed"))
+	check(session.ClickLabel("menuitem:删除分支…"))
+	check(session.ClickLabel("button:取消"))
+	git("show-ref", "--verify", "refs/heads/renamed")
+
+	check(session.ClickLabel("button:Git 分支"))
+	check(session.ClickLabel("button:分支操作 renamed"))
+	check(session.ClickLabel("menuitem:删除分支…"))
+	check(session.ClickLabel("button:" + string(gitDeleteBranch)))
+	check(session.WaitFor(func(app.Snapshot) bool { return state.confirm == nil && state.request == nil }, 15*time.Second))
+	if strings.Contains(git("branch", "--list"), "renamed") {
+		t.Fatal("confirmed deletion left the branch in Git")
+	}
+	for _, label := range session.Snapshot().Texts {
+		if label.Value == "删除分支已完成" {
+			t.Fatal("Git action result was displayed beside the branch picker")
+		}
+	}
+	check(session.ClickLabel("button:Git 分支"))
+	if _, err := session.Locate("button:renamed"); err == nil {
+		t.Fatal("deleted branch was still visible in the branch list")
+	}
+}
+
 func TestWorkspaceToolbarCloneRevisionAndWorktree(t *testing.T) {
 	root, run := gitReviewFixture(t)
 	run("commit", "--allow-empty", "-m", "initial")

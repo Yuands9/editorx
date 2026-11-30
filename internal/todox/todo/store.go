@@ -247,8 +247,12 @@ func (store *Store) CompleteNextStep(taskID int64) (int, bool, error) {
 }
 
 func (store *Store) Attachment(taskID, id int64) (Attachment, error) {
+	return store.AttachmentContext(context.Background(), taskID, id)
+}
+
+func (store *Store) AttachmentContext(ctx context.Context, taskID, id int64) (Attachment, error) {
 	attachment := Attachment{ID: id}
-	err := store.db.QueryRow(`SELECT name,data FROM attachments WHERE task_id=? AND id=?`, taskID, id).Scan(&attachment.Name, &attachment.Data)
+	err := store.db.QueryRowContext(ctx, `SELECT name,data FROM attachments WHERE task_id=? AND id=?`, taskID, id).Scan(&attachment.Name, &attachment.Data)
 	attachment.Size = int64(len(attachment.Data))
 	return attachment, err
 }

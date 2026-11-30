@@ -3,6 +3,7 @@ package editor
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	uimarkdown "github.com/vivaui/viva/ui/markdown"
+	"golang.org/x/net/html"
 )
 
 const editorReleasesAPI = "https://api.github.com/repos/Yuands9/editorx/releases"
@@ -81,13 +83,91 @@ func fetchEditorReleaseHistory(ctx context.Context, client *http.Client, endpoin
 	return result, nil
 }
 
+func fetchEditorReleaseFeed(ctx context.Context, client *http.Client) (editorReleaseHistoryPage, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, editorReleasesPage+".atom", nil)
+	if err != nil {
+		return editorReleaseHistoryPage{}, err
+	}
+	request.Header.Set("User-Agent", applicationName+"/"+version.Number)
+	response, err := client.Do(request)
+	if err != nil {
+		return editorReleaseHistoryPage{}, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return editorReleaseHistoryPage{}, &githubUpdateResponseError{status: response.StatusCode}
+	}
+	var feed struct {
+		XMLName xml.Name `xml:"http://www.w3.org/2005/Atom feed"`
+		Entries []struct {
+			Content string `xml:"content"`
+			Links   []struct {
+				Rel  string `xml:"rel,attr"`
+				Href string `xml:"href,attr"`
+			} `xml:"link"`
+		} `xml:"entry"`
+	}
+	if err := xml.NewDecoder(io.LimitReader(response.Body, 2<<20)).Decode(&feed); err != nil {
+		return editorReleaseHistoryPage{}, err
+	}
+	var result editorReleaseHistoryPage
+	for _, entry := range feed.Entries {
+		for _, link := range entry.Links {
+			tag, ok := strings.CutPrefix(link.Href, editorReleasesPage+"/tag/")
+			if _, err := editorVersionParts(tag); link.Rel != "alternate" || !ok || err != nil {
+				continue
+			}
+			result.versions = append(result.versions, editorReleasedVersion{
+				tag: tag, page: link.Href, notes: editorFeedNotes(entry.Content),
+			})
+			break
+		}
+	}
+	return result, nil
+}
+
+func editorFeedNotes(content string) string {
+	tokens := html.NewTokenizer(strings.NewReader(content))
+	var notes strings.Builder
+	for {
+		switch tokens.Next() {
+		case html.ErrorToken:
+			return editorReleaseNotes(notes.String())
+		case html.TextToken:
+			notes.Write(tokens.Text())
+		case html.StartTagToken:
+			tag, _ := tokens.TagName()
+			switch string(tag) {
+			case "li":
+				notes.WriteString("\n- ")
+			case "p", "br":
+				notes.WriteString("\n")
+			case "h1", "h2", "h3", "h4":
+				notes.WriteString("\n## ")
+			}
+		case html.EndTagToken:
+			tag, _ := tokens.TagName()
+			switch string(tag) {
+			case "p", "li", "h1", "h2", "h3", "h4":
+				notes.WriteString("\n")
+			}
+		}
+	}
+}
+
 func (history *editorReleaseHistory) load(page int) {
 	history.problem, history.loadingPage = "", page
 	client := editorUpdateHTTP
 	history.loading = ui.NewEffect[editorReleaseHistoryPage, int](func(ctx context.Context) (editorReleaseHistoryPage, error) {
 		ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
 		defer cancel()
-		return fetchEditorReleaseHistory(ctx, client, editorReleasesAPI, page)
+		attempt, stop := context.WithTimeout(ctx, 6*time.Second)
+		result, err := fetchEditorReleaseHistory(attempt, client, editorReleasesAPI, page)
+		stop()
+		if page == 1 && githubUnavailable(err) && ctx.Err() == nil {
+			return fetchEditorReleaseFeed(ctx, client)
+		}
+		return result, err
 	})
 }
 

@@ -136,6 +136,7 @@ func TestTodoXWorkbenchSidebarQuickEntryAndFileLink(t *testing.T) {
 				m = newIDEEditorApp()
 			}
 			m.menuLanguage, m.dataDirectory = menuChinese, t.TempDir()
+			m.todoXEnabled = true
 			m.sidebarPrefs.ShowTodoX = true
 			directory := filepath.Join(t.TempDir(), "TodoX")
 			m.localTodoWorkbench.directory = directory
@@ -159,9 +160,10 @@ func TestTodoXWorkbenchSidebarQuickEntryAndFileLink(t *testing.T) {
 			service := m.todoWorkbench()
 			wait(func() bool { return service.current != nil && service.pending == nil })
 			p := m.todoPanel
-			p.entry.SetText("今天 完成待办验证")
+			check(session.ClickLabel("button:新建任务"))
+			p.detail.title.SetText("今天 完成待办验证")
 			check(session.Frame())
-			check(session.ClickLabel("button:添加待办"))
+			check(session.ClickLabel("button:保存任务"))
 			wait(func() bool { return len(service.current.tasks) == 1 })
 			if service.current.tasks[0].Title != "完成待办验证" {
 				t.Fatalf("quick entry saved %q", service.current.tasks[0].Title)

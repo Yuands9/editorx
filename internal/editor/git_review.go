@@ -120,6 +120,10 @@ func readGitReview(ctx context.Context, root string, change gitChange, staged bo
 }
 
 func readGitWorkingReview(ctx context.Context, root string, change gitChange) (gitReviewData, error) {
+	return readGitWorkingReviewFrom(ctx, root, change, "HEAD")
+}
+
+func readGitWorkingReviewFrom(ctx context.Context, root string, change gitChange, base string) (gitReviewData, error) {
 	data := gitReviewData{root: root, path: change.path, change: change, wholeWorking: true}
 	git, err := exec.LookPath("git.exe")
 	if err != nil {
@@ -130,7 +134,7 @@ func readGitWorkingReview(ctx context.Context, root string, change gitChange) (g
 	if change.conflicted() {
 		return data, errors.New(uiText("此文件存在冲突，请打开冲突处理"))
 	}
-	left, leftPath := "HEAD", change.path
+	left, leftPath := base, change.path
 	if change.original != "" {
 		leftPath = change.original
 	}

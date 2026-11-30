@@ -16,6 +16,8 @@ import (
 
 type todoXDesktop struct {
 	ball                    *tododesktop.Ball
+	ballVisible             bool
+	preview                 *todoXBallPreview
 	bindings                [2]string
 	stop                    [2]func()
 	problem                 string
@@ -39,6 +41,12 @@ func (d *editorDesktop) todoXWindow(present bool) *editorApp {
 			return window
 		}
 	}
+	if window := d.ide; window != nil && !window.windowClosed && window.nativeWindow != nil {
+		if present {
+			window.nativeWindow.Show()
+		}
+		return window
+	}
 	if present {
 		return d.presentFromTray()
 	}
@@ -46,7 +54,7 @@ func (d *editorDesktop) todoXWindow(present bool) *editorApp {
 }
 
 func (d *editorDesktop) presentTodoX(capture, toggle bool) {
-	if d.exiting {
+	if d.exiting || !d.preferences.TodoXEnabled {
 		return
 	}
 	window := d.todoXWindow(true)
@@ -65,7 +73,7 @@ func (d *editorDesktop) presentTodoX(capture, toggle bool) {
 		window.openTodoXPanel()
 	}
 	if p := window.todoPanel; capture && p != nil && p.detail == nil && p.project == nil && p.preferences == nil {
-		p.focusEntry = true
+		p.detail = p.newTaskForm()
 	}
 	window.invalidator.Invalidate()
 }
@@ -74,9 +82,7 @@ func (m *editorApp) setTodoXDesktopPreferences(background, ball bool) {
 	d := m.desktop
 	preferences := d.preferences
 	preferences.TodoXBackground, preferences.TodoXFloatingBall = background, ball
-	if m.persistAllApplicationSettings(preferences) {
-		d.syncTodoXDesktop()
-	} else {
+	if !m.persistAllApplicationSettings(preferences) {
 		d.todoDesktop.problem = m.appSettings.problem
 	}
 }
@@ -95,6 +101,7 @@ func (d *editorDesktop) refreshTodoXBallTheme() {
 	if ball := d.todoDesktop.ball; ball != nil && d.todoWorkbench.current != nil {
 		light, appearance := d.todoXBallAppearance()
 		ball.SetAppearance(light, appearance)
+		d.refreshTodoXPreview()
 	}
 }
 
@@ -102,10 +109,23 @@ func (d *editorDesktop) syncTodoXDesktop() {
 	state := &d.todoDesktop
 	data := d.todoWorkbench.current
 	state.problem = ""
-	if data == nil || d.exiting || !d.preferences.TodoXFloatingBall {
-		if state.ball != nil {
-			state.ball.Close()
-			state.ball = nil
+	enabled := d.preferences.TodoXEnabled && !d.exiting
+	if !enabled {
+		d.closeTodoXBall()
+		d.todoBallPlacement = nil
+		state.reminder = todo.Task{}
+		state.retryTimer, state.retryBackup = time.Time{}, time.Time{}
+		if d.todoWorkbench.pending != nil {
+			// 已提交的操作完成后释放数据，跳过过期的界面和提醒回调。
+			d.todoWorkbench.current, d.todoWorkbench.after = nil, nil
+		} else {
+			d.todoWorkbench.close()
+		}
+	} else if data == nil || !d.preferences.TodoXFloatingBall {
+		d.closeTodoXPreview()
+		if state.ballVisible {
+			state.ball.Show(false)
+			state.ballVisible = false
 		}
 	} else {
 		settings := data.settings
@@ -113,11 +133,16 @@ func (d *editorDesktop) syncTodoXDesktop() {
 		dock := tododesktop.DockOptions{Opacity: settings.BallOpacity, AutoHide: settings.BallAutoHide, DisableAnimation: !settings.BallAnimations}
 		if state.ball == nil {
 			var err error
-			state.ball, err = tododesktop.NewBall(true, light, appearance, data.placement, dock, func(action tododesktop.Action, _ tododesktop.Anchor) {
-				d.application.Post(func() { d.handleTodoXBall(action) })
+			state.ball, err = tododesktop.NewBall(true, light, appearance, data.placement, dock, func(action tododesktop.Action, anchor tododesktop.Anchor) {
+				d.application.Post(func() { d.handleTodoXBall(action, anchor) })
 			}, func(placement tododesktop.Placement) {
-				d.application.Post(func() { d.todoBallPlacement = &placement })
+				d.application.Post(func() {
+					if d.preferences.TodoXEnabled {
+						d.todoBallPlacement = &placement
+					}
+				})
 			})
+			state.ballVisible = err == nil
 			if err != nil {
 				state.problem = err.Error()
 			}
@@ -126,11 +151,15 @@ func (d *editorDesktop) syncTodoXDesktop() {
 			state.ball.SetDockOptions(dock)
 		}
 		if state.ball != nil {
+			if !state.ballVisible {
+				state.ball.Show(true)
+				state.ballVisible = true
+			}
 			state.ball.Focus(settings.FocusEnd > time.Now().Unix())
 		}
 	}
 	var active [2]string
-	if data != nil && !d.exiting && d.preferences.TodoXBackground {
+	if enabled && data != nil && d.preferences.TodoXBackground {
 		active = [2]string{data.settings.Hotkey, data.settings.CaptureHotkey}
 	}
 	for index, binding := range active {
@@ -146,13 +175,31 @@ func (d *editorDesktop) syncTodoXDesktop() {
 			continue
 		}
 		stop, err := registerTodoXShortcut(binding, func() {
-			d.application.Post(func() { d.presentTodoX(index == 1, false) })
+			d.application.Post(func() {
+				if window := d.lastActive; window != nil && !window.windowClosed && window.appSettings.open &&
+					window.appSettings.section == settingsShortcuts && window.appSettings.shortcutEdit.recording() {
+					if action := window.appSettings.shortcutEdit.todoX; action != todoXShortcutNone {
+						window.changeTodoXShortcut(action, binding)
+						window.invalidator.Invalidate()
+					}
+					return
+				}
+				d.presentTodoX(index == 1, false)
+			})
 		})
 		if err != nil {
 			state.problem = fmt.Sprintf("无法注册 TodoX 快捷键 %s", binding)
 			continue
 		}
 		state.stop[index] = stop
+	}
+}
+
+func (d *editorDesktop) closeTodoXBall() {
+	d.closeTodoXPreview()
+	if ball := d.todoDesktop.ball; ball != nil {
+		d.todoDesktop.ball, d.todoDesktop.ballVisible = nil, false
+		ball.Close()
 	}
 }
 
@@ -167,6 +214,9 @@ func registerTodoXShortcut(binding string, pressed func()) (func(), error) {
 func parseTodoXShortcut(binding string) (app.GlobalShortcut, error) {
 	parts := strings.Split(strings.ToUpper(binding), "+")
 	chord := app.GlobalShortcut{Key: strings.TrimSpace(parts[len(parts)-1])}
+	if chord.Key == "ESC" {
+		chord.Key = "ESCAPE"
+	}
 	for _, modifier := range parts[:len(parts)-1] {
 		switch strings.TrimSpace(modifier) {
 		case "CTRL":
@@ -182,16 +232,23 @@ func parseTodoXShortcut(binding string) (app.GlobalShortcut, error) {
 	return chord, nil
 }
 
-func (d *editorDesktop) handleTodoXBall(action tododesktop.Action) {
-	if d.exiting || d.todoDesktop.ball == nil {
+func (d *editorDesktop) handleTodoXBall(action tododesktop.Action, anchor tododesktop.Anchor) {
+	if d.exiting || d.todoDesktop.ball == nil || !d.todoDesktop.ballVisible && action != tododesktop.ClockChanged {
 		return
 	}
 	switch action {
+	case tododesktop.PreviewBall:
+		d.showTodoXPreview(anchor)
+	case tododesktop.DragBall:
+		d.closeTodoXPreview()
 	case tododesktop.TogglePanel:
+		d.closeTodoXPreview()
 		d.presentTodoX(false, true)
 	case tododesktop.NewTask:
+		d.closeTodoXPreview()
 		d.presentTodoX(true, false)
 	case tododesktop.OpenWorkbench, tododesktop.BallContextMenu:
+		d.closeTodoXPreview()
 		d.presentTodoX(false, false)
 	case tododesktop.ToggleFocus:
 		if window := d.todoXWindow(false); window != nil {
@@ -209,7 +266,7 @@ func (d *editorDesktop) handleTodoXBall(action tododesktop.Action) {
 func (d *editorDesktop) tickTodoX(now time.Time) {
 	service := &d.todoWorkbench
 	data := service.current
-	if d.exiting || data == nil || service.pending != nil {
+	if d.exiting || !d.preferences.TodoXEnabled || data == nil || service.pending != nil {
 		return
 	}
 	window := d.todoXWindow(false)

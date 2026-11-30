@@ -44,6 +44,7 @@ func readGitBranches(ctx context.Context, git, root string) ([]gitBranchRef, err
 type gitBranchComparison struct {
 	name, base, target string
 	ahead, behind      int
+	working            bool
 	changes            []gitChange
 }
 
@@ -70,13 +71,54 @@ func compareGitBranch(ctx context.Context, git, root string, branch gitBranchRef
 	if err != nil {
 		return comparison, err
 	}
+	comparison.changes = parseGitBranchChanges(output)
+	return comparison, nil
+}
+
+func compareGitWorkingTree(ctx context.Context, git, root string, branch gitBranchRef) (gitBranchComparison, error) {
+	comparison := gitBranchComparison{name: branch.name, working: true}
+	base, err := gitBranchCommit(ctx, git, root, branch.ref)
+	if err != nil {
+		return comparison, err
+	}
+	comparison.base = base
+	output, err := runGitCommand(ctx, git, root, "diff", "--name-status", "-z", "--no-renames", base, "--")
+	if err != nil {
+		return comparison, err
+	}
+	comparison.changes = parseGitBranchChanges(output)
+	existing := make(map[string]int, len(comparison.changes))
+	for index, change := range comparison.changes {
+		existing[change.path] = index
+	}
+	untracked, err := runGitCommand(ctx, git, root, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil {
+		return comparison, err
+	}
+	for path := range strings.SplitSeq(untracked, "\x00") {
+		if path == "" {
+			continue
+		}
+		if index, found := existing[path]; found {
+			if comparison.changes[index].status == "D" {
+				comparison.changes[index].status = "M"
+			}
+			continue
+		}
+		comparison.changes = append(comparison.changes, gitChange{status: "A", path: path})
+	}
+	return comparison, nil
+}
+
+func parseGitBranchChanges(output string) []gitChange {
+	var changes []gitChange
 	parts := strings.Split(output, "\x00")
 	for i := 0; i+1 < len(parts); i += 2 {
 		if parts[i] != "" && parts[i+1] != "" {
-			comparison.changes = append(comparison.changes, gitChange{status: parts[i], path: parts[i+1]})
+			changes = append(changes, gitChange{status: parts[i], path: parts[i+1]})
 		}
 	}
-	return comparison, nil
+	return changes
 }
 
 func gitBranchCommit(ctx context.Context, git, root, ref string) (string, error) {

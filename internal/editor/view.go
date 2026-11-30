@@ -90,7 +90,7 @@ func (m *editorApp) page(c ui.C) {
 	m.updateSearchBatch(c.Part("search-batch"))
 	m.updateHistoryWindow(c.Part("history-window"))
 	blocked := m.interactionBlocked()
-	if !blocked && m.appSettings.shortcutEdit.action == shortcutNone && m.shortcutPressed(c, shortcutOpenSettings) {
+	if !blocked && !m.appSettings.shortcutEdit.recording() && m.shortcutPressed(c, shortcutOpenSettings) {
 		c.After(m.toggleApplicationSettings)
 	}
 	content := func() {
@@ -160,6 +160,7 @@ func (m *editorApp) page(c ui.C) {
 	m.showProjectFolderDialog(c.Part("project-folder-dialog"))
 	m.showCloneProjectDialog(c.Part("project-clone-dialog"))
 	m.showGitReferenceDialog(c.Part("git-reference-dialog"))
+	m.showGitBranchAction(c.Part("git-branch-action"))
 	if m.ide != nil {
 		m.javaAssistanceDialog(c.Part("java-assistance"))
 		m.javaRefactorWindow(c.Part("java-refactor"))
@@ -182,6 +183,7 @@ func (m *editorApp) page(c ui.C) {
 	m.passwordVaultModal(c.Part("password-vault-dialog"))
 	m.protectedFileModal(c.Part("protected-file-dialog"))
 	m.todoXLaunchDialog(c.Part("todox-launch-dialog"))
+	m.todoXEnableDialog(c.Part("todox-enable-dialog"))
 	m.downloadFallbackDialog(c.Part("download-fallback"))
 	m.fileFormatDialog(c.Part("file-format-dialog"))
 	m.exitConfirmationDialog(c.Part("exit-confirmation"))

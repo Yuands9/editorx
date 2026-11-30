@@ -28,6 +28,7 @@ const (
 	latestReleasePage   = editorRepositoryURL + "/releases/latest"
 	updateExecutable    = "EditorX.exe"
 	maxUpdateBytes      = 200 << 20
+	editorUpdateTimeout = 3 * time.Minute
 )
 
 type githubReleaseAsset struct {
@@ -53,6 +54,7 @@ type editorRelease struct {
 	Size       int64             `json:"size,omitempty"`
 	Checksum   [sha256.Size]byte `json:"checksum"`
 	PageOnly   bool              `json:"pageOnly,omitempty"`
+	CNB        bool              `json:"cnb,omitempty"`
 	comparison int
 }
 
@@ -63,7 +65,7 @@ var editorUpdateHTTP = func() *http.Client {
 	}
 	return &http.Client{
 		Transport: transport,
-		Timeout:   3 * time.Minute,
+		Timeout:   editorUpdateTimeout,
 		CheckRedirect: func(request *http.Request, previous []*http.Request) error {
 			if len(previous) >= 6 || request.URL.Scheme != "https" {
 				return errors.New("更新链接跳转无效")
@@ -139,35 +141,57 @@ func githubUpdateRetry(header http.Header, now time.Time) time.Time {
 	return deadline
 }
 
-func checkEditorRelease(ctx context.Context, client *http.Client, api, page, current string, cache *editorUpdateCache) (editorRelease, error) {
-	now := time.Now()
-	var apiError *githubUpdateResponseError
-	if !now.Before(cache.APIRetryAfter) {
-		release, err := fetchEditorRelease(ctx, client, api, current, cache)
+func checkEditorRelease(ctx context.Context, client, mirror *http.Client, api, page, current string, cache *editorUpdateCache) (editorRelease, error) {
+	var apiErr error
+	if !time.Now().Before(cache.APIRetryAfter) {
+		attempt, cancel := context.WithTimeout(ctx, 6*time.Second)
+		release, err := fetchEditorRelease(attempt, client, api, current, cache)
+		cancel()
 		if err == nil {
 			cache.APIRetryAfter = time.Time{}
 			return release, nil
 		}
-		if !errors.As(err, &apiError) || apiError.status != http.StatusForbidden && apiError.status != http.StatusTooManyRequests {
+		if !githubUnavailable(err) || ctx.Err() != nil {
 			return editorRelease{}, err
 		}
-		cache.APIRetryAfter = apiError.retryAfter
-	}
-	release, err := fetchEditorReleasePage(ctx, client, page, current)
-	if err != nil {
-		if apiError != nil {
-			return editorRelease{}, fmt.Errorf(uiText("%v，公开发布页也无法访问：%w"), apiError, err)
+		apiErr = err
+		var responseErr *githubUpdateResponseError
+		if errors.As(err, &responseErr) && (responseErr.status == http.StatusForbidden || responseErr.status == http.StatusTooManyRequests) {
+			cache.APIRetryAfter = responseErr.retryAfter
 		}
-		return editorRelease{}, err
 	}
-	if release.Version == cache.Release.Version && !cache.Release.PageOnly {
+
+	attempt, cancel := context.WithTimeout(ctx, 8*time.Second)
+	release, pageErr := fetchEditorReleasePage(attempt, client, page, current)
+	if pageErr == nil && release.Version == cache.Release.Version && !cache.Release.PageOnly {
+		cancel()
 		return cache.Release, nil
 	}
 	cache.ETag = ""
-	return release, nil
+	var assetErr error
+	if pageErr == nil && release.comparison > 0 {
+		assetErr = fetchEditorReleaseDigest(attempt, client, page, current, &release)
+	}
+	cancel()
+	if pageErr == nil && assetErr == nil {
+		return release, nil
+	}
+
+	mirrored, mirrorErr := fetchCNBEditorRelease(ctx, mirror, current, release)
+	if mirrorErr == nil {
+		return mirrored, nil
+	}
+	if pageErr == nil {
+		return release, nil
+	}
+	return editorRelease{}, errors.Join(apiErr, pageErr, mirrorErr)
 }
 
 func fetchEditorReleasePage(ctx context.Context, client *http.Client, endpoint, current string) (editorRelease, error) {
+	return fetchEditorReleaseRedirect(ctx, client, endpoint, strings.TrimSuffix(endpoint, "/latest")+"/tag/", current)
+}
+
+func fetchEditorReleaseRedirect(ctx context.Context, client *http.Client, endpoint, tagPrefix, current string) (editorRelease, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return editorRelease{}, err
@@ -187,8 +211,7 @@ func fetchEditorReleasePage(ctx context.Context, client *http.Client, endpoint, 
 	if err != nil || location.Scheme != request.URL.Scheme || !strings.EqualFold(location.Host, request.URL.Host) || location.User != nil {
 		return editorRelease{}, errors.New(uiText("公开发布页跳转无效"))
 	}
-	prefix := strings.TrimSuffix(request.URL.Path, "/latest") + "/tag/"
-	tag, ok := strings.CutPrefix(location.Path, prefix)
+	tag, ok := strings.CutPrefix(location.Scheme+"://"+location.Host+location.Path, tagPrefix)
 	if !ok {
 		return editorRelease{}, errors.New(uiText("公开发布页没有返回稳定版标签"))
 	}
@@ -241,23 +264,33 @@ func fetchEditorRelease(ctx context.Context, client *http.Client, endpoint, curr
 		if asset.Name != updateExecutable || asset.State != "uploaded" || asset.URL != download {
 			continue
 		}
-		digest, valid := strings.CutPrefix(asset.Digest, "sha256:")
-		checksum, err := hex.DecodeString(digest)
-		if !valid || err != nil || len(checksum) != sha256.Size || asset.Size <= 0 || asset.Size > maxUpdateBytes {
+		if !release.setDownload(asset.Digest, asset.Size) || asset.Size == 0 {
 			return editorRelease{}, errors.New(uiText("更新文件的大小或 SHA-256 无效"))
 		}
-		release.Download, release.Size = asset.URL, asset.Size
-		copy(release.Checksum[:], checksum)
 		cache.ETag = response.Header.Get("ETag")
 		return release, nil
 	}
 	return editorRelease{}, errors.New(uiText("发布页没有可下载的 EditorX.exe"))
 }
 
+func (release *editorRelease) setDownload(digest string, size int64) bool {
+	digest, valid := strings.CutPrefix(digest, "sha256:")
+	checksum, err := hex.DecodeString(digest)
+	if !valid || err != nil || len(checksum) != sha256.Size || [sha256.Size]byte(checksum) == [sha256.Size]byte{} ||
+		size < 0 || size > maxUpdateBytes {
+		return false
+	}
+	tag := strings.TrimPrefix(release.Page, editorRepositoryURL+"/releases/tag/")
+	release.Download = editorRepositoryURL + "/releases/download/" + tag + "/" + updateExecutable
+	release.Size, release.Checksum, release.PageOnly = size, [sha256.Size]byte(checksum), false
+	return true
+}
+
 func editorReleaseNotes(body string) string {
 	if _, notes, ok := strings.Cut(body, "## 本次更新"); ok {
 		body = notes
 	}
+	body, _, _ = strings.Cut(body, "\n### SHA-256")
 	notes, _, _ := strings.Cut(body, "## SHA-256")
 	return strings.TrimSpace(notes)
 }
@@ -293,11 +326,15 @@ func receiveEditorUpdate(ctx context.Context, client *http.Client, release edito
 	}
 	defer file.Close()
 	digest := sha256.New()
-	size, err := io.Copy(io.MultiWriter(file, digest, progress), io.LimitReader(response.Body, release.Size+1))
+	limit := int64(maxUpdateBytes)
+	if release.Size > 0 {
+		limit = release.Size
+	}
+	size, err := io.Copy(io.MultiWriter(file, digest, progress), io.LimitReader(response.Body, limit+1))
 	if err != nil {
 		return err
 	}
-	if size != release.Size || [sha256.Size]byte(digest.Sum(nil)) != release.Checksum {
+	if size <= 0 || size > limit || (release.Size > 0 && size != release.Size) || [sha256.Size]byte(digest.Sum(nil)) != release.Checksum {
 		return errors.New(uiText("更新文件的大小或 SHA-256 校验失败"))
 	}
 	if err := file.Sync(); err != nil {

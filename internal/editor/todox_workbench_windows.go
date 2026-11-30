@@ -51,12 +51,8 @@ func (m *editorApp) todoWorkbench() *todoXWorkbench {
 }
 
 func (m *editorApp) refreshTodoXWindows() {
-	if m.desktop != nil {
-		for _, window := range m.desktop.store.windows {
-			if !window.windowClosed && window.todoPanel != nil {
-				window.invalidator.Invalidate()
-			}
-		}
+	if desktop := m.desktop; desktop != nil {
+		desktop.refreshTodoXViews()
 	}
 	if !m.windowClosed {
 		m.invalidator.Invalidate()
@@ -64,29 +60,59 @@ func (m *editorApp) refreshTodoXWindows() {
 }
 
 func (m *editorApp) submitTodoX(operation func(context.Context, *todo.Store) error, after func(error)) bool {
+	if m.windowClosed || !m.todoXEnabled || m.desktop != nil && m.desktop.exiting {
+		return false
+	}
 	service := m.todoWorkbench()
 	if service.directory == "" && m.dataDirectory != "" {
 		service.directory = filepath.Join(m.dataDirectory, embeddedTodoXDirectory)
 		service.legacyDirectory = todoXDataDirectory()
 	}
-	desktop := m.desktop
-	if m.windowClosed || m.desktop != nil && m.desktop.exiting || !service.start(operation, after, func() {
-		if desktop != nil && desktop.application != nil {
-			desktop.application.Post(func() {
-				previous := service.current
-				service.poll()
-				if service.current != nil && (previous == nil || previous.settings.FocusEnd != service.current.settings.FocusEnd) {
-					desktop.syncTodoXDesktop()
-				}
-				m.refreshTodoXWindows()
-			})
-			return
-		}
-		m.invalidator.Invalidate()
-	}) {
+	if desktop := m.desktop; desktop != nil && desktop.application != nil {
+		return desktop.submitTodoX(operation, after)
+	}
+	if !service.start(operation, after, m.invalidator.Invalidate) {
 		return false
 	}
 	m.refreshTodoXWindows()
+	return true
+}
+
+func (m *editorApp) hasTodoXView() bool {
+	return m.todoPanel != nil || m.appSettings.open && m.appSettings.section == settingsShortcuts
+}
+
+func (d *editorDesktop) refreshTodoXViews() {
+	for _, window := range d.store.windows {
+		if !window.windowClosed && window.hasTodoXView() {
+			window.invalidator.Invalidate()
+		}
+	}
+	if d.ide != nil && !d.ide.windowClosed && d.ide.hasTodoXView() {
+		d.ide.invalidator.Invalidate()
+	}
+	d.refreshTodoXPreview()
+}
+
+func (d *editorDesktop) submitTodoX(operation func(context.Context, *todo.Store) error, after func(error)) bool {
+	service := &d.todoWorkbench
+	if d.exiting || !d.preferences.TodoXEnabled || !service.start(operation, after, func() {
+		d.application.Post(func() {
+			if !d.preferences.TodoXEnabled {
+				service.close()
+				return
+			}
+			previous := service.current
+			service.poll()
+			if service.current != nil && (previous == nil || previous.settings.FocusEnd != service.current.settings.FocusEnd) {
+				d.syncTodoXDesktop()
+			}
+			d.refreshTodoXViews()
+		})
+	}) {
+		return false
+	}
+	d.refreshTodoXViews()
 	return true
 }
 

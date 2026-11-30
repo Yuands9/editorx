@@ -51,7 +51,7 @@ func (m *editorApp) openGitReview(change gitChange, staged bool) {
 }
 
 func (m *editorApp) openGitBranchComparison(root string, comparison gitBranchComparison) {
-	state := &gitReviewState{open: true, root: root, branch: &comparison, parent: comparison.base, revision: comparison.target}
+	state := &gitReviewState{open: true, root: root, branch: &comparison, parent: comparison.base, revision: comparison.target, wholeWorking: comparison.working}
 	m.tools.git.review = state
 	if len(comparison.changes) > 0 {
 		state.change = comparison.changes[0]
@@ -72,6 +72,9 @@ func (s *gitReviewState) reload() {
 	s.diff = codeeditor.Diff{}
 	s.read = ui.NewEffect[gitReviewData, int](func(ctx context.Context) (gitReviewData, error) {
 		if wholeWorking {
+			if parent != "" {
+				return readGitWorkingReviewFrom(ctx, root, change, parent)
+			}
 			return readGitWorkingReview(ctx, root, change)
 		}
 		return readGitReview(ctx, root, change, staged, revision, parent)
@@ -210,6 +213,9 @@ func (m *editorApp) gitReviewModal(c ui.C, s *gitReviewState) {
 	title := uiText("Git 差异")
 	if s.branch != nil {
 		title = uiText("分支比对") + " · HEAD → " + s.branch.name
+		if s.branch.working {
+			title = uiText("比对工作区") + " · " + s.branch.name
+		}
 	}
 	if s.history {
 		title = uiText("Git 提交记录") + " · " + filepath.Base(s.root)
@@ -256,11 +262,15 @@ func (m *editorApp) gitReviewBody(c ui.C, s *gitReviewState, busy bool) {
 			}).Width(225).Shrink(0).FillHeight().Scrollbars().Label(uiText("分支差异文件"))
 		}
 		ui.Column(c.Part("body")).Grow(1).MinWidth(0).FillHeight().Gap(6).Children(func() {
-			if s.branch != nil {
+			if s.branch != nil && !s.branch.working {
 				ui.Text(c, fmt.Sprintf(uiText("当前分支独有 %d 个提交 · 目标分支独有 %d 个提交"), s.branch.ahead, s.branch.behind)).FontSize(12).Muted()
 			}
 			if s.branch != nil && len(s.branch.changes) == 0 {
-				ui.Text(c, uiText("两个分支的文件内容相同")).Muted()
+				message := "两个分支的文件内容相同"
+				if s.branch.working {
+					message = "工作区与所选分支内容相同"
+				}
+				ui.Text(c, uiText(message)).Muted()
 			}
 			if s.problem != "" {
 				ui.Wrap(c, s.problem).FillWidth().Color(m.theme.Danger).FontSize(12)

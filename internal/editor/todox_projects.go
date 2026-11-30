@@ -11,14 +11,25 @@ import (
 )
 
 func (m *editorApp) todoXCalendar(c ui.C, p *todoXPanel, data *todoXSnapshot, blocked bool) {
-	first := time.Date(p.date.Year(), p.date.Month(), 1, 0, 0, 0, 0, p.date.Location())
-	offset := (int(first.Weekday()) + 6) % 7
 	counts := make(map[string]int)
 	for _, task := range data.tasks {
 		if !task.Archived && task.Due != "" {
 			counts[task.Due]++
 		}
 	}
+	todoXMonthGrid(c.Part("month-grid"), p.date, p.calendarDay, counts, blocked, func(month time.Time) {
+		p.date, p.calendarDay, p.list = month, "", ui.ListState{}
+	}, func(date string) {
+		p.calendarDay, p.list = date, ui.ListState{}
+	})
+	if p.calendarDay != "" {
+		ui.Text(c.Part("selected"), p.calendarDay).Muted().FontSize(12).PadY(4)
+	}
+}
+
+func todoXMonthGrid(c ui.C, month time.Time, selected string, counts map[string]int, blocked bool, changeMonth func(time.Time), pickDay func(string)) {
+	first := time.Date(month.Year(), month.Month(), 1, 0, 0, 0, 0, month.Location())
+	offset := (int(first.Weekday()) + 6) % 7
 	ui.Row(c.Part("month")).FillWidth().Gap(3).Items(ui.Center).Children(func() {
 		for step := -1; step <= 1; step++ {
 			if step == 0 {
@@ -32,7 +43,7 @@ func (m *editorApp) todoXCalendar(c ui.C, p *todoXPanel, data *todoXSnapshot, bl
 				icon, label = chevronRightIcon, "下个月"
 			}
 			if ui.Button(c.KeyInt(step), uiText(label)).Icon(icon).IconOnly().Ghost().Size(28, 28).Disabled(blocked).Clicked() {
-				c.After(func() { p.date, p.calendarDay, p.list = first.AddDate(0, step, 0), "", ui.ListState{} })
+				c.After(func() { changeMonth(first.AddDate(0, step, 0)) })
 			}
 		}
 	})
@@ -61,21 +72,18 @@ func (m *editorApp) todoXCalendar(c ui.C, p *todoXPanel, data *todoXSnapshot, bl
 					}
 					button := ui.Button(c.KeyInt(column), label).Grow(1).Basis(0).MinWidth(0).PadX(0).
 						Height(27).FontSize(12).Ghost().Disabled(blocked)
-					if date == p.calendarDay {
+					if date == selected {
 						button.Secondary()
 					} else if date == today {
 						button.Outline()
 					}
 					if button.Clicked() {
-						c.After(func() { p.calendarDay, p.list = date, ui.ListState{} })
+						c.After(func() { pickDay(date) })
 					}
 				}
 			})
 		}
 	})
-	if p.calendarDay != "" {
-		ui.Text(c.Part("selected"), p.calendarDay).Muted().FontSize(12).PadY(4)
-	}
 }
 
 type todoXProjectForm struct {

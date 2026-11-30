@@ -485,6 +485,13 @@ func (m *editorApp) filePanel(c ui.C, blocked bool) {
 			}
 			ui.Icon(place, icon).Size(m.projectTreeIconSize(), m.projectTreeIconSize()).Color(color)
 			name := ui.Text(place, row.label).FontSize(13).Grow(1).MinWidth(0).Ellipsis().LabelFor(tree.state.RowID(i))
+			if node.directory && m.ide != nil {
+				name.ClippedTooltip(row.label).TooltipOn(ui.TooltipRight)
+				if repo := m.workspaceToolbar.git.repository(node.path); repo.head != "" {
+					name.Grow(0).Shrink(1)
+					m.projectTreeBranch(place.Part("branch"), tree.state.RowID(i), row.label, repo)
+				}
+			}
 			if !blocked {
 				ui.ContextMenu(place, name, func(menu *ui.MenuItems) {
 					m.projectPathActions(place, menu, node.path)
@@ -597,6 +604,14 @@ func (m *editorApp) projectRow(c ui.C, rowID gfx.ID, root *fileNode, blocked boo
 	ui.Row(c).Fill().Items(ui.Center).PadRight(4).Gap(8).Children(func() {
 		ui.Icon(c, folderIcon).Size(m.projectTreeIconSize(), m.projectTreeIconSize()).Shrink(0).Color(color)
 		name := ui.Text(c, root.name).FontSize(13).Grow(1).MinWidth(0).Ellipsis().LabelFor(rowID)
+		if m.ide != nil {
+			name.Grow(0).Shrink(1).MaxWidth(145).ClippedTooltip(root.name).TooltipOn(ui.TooltipRight)
+			if repo := m.workspaceToolbar.git.repository(root.path); repo.head != "" {
+				m.projectTreeBranch(c.Part("branch"), rowID, root.name, repo)
+			}
+			ui.Text(c.Part("root-path"), root.path).LabelFor(rowID).Label(root.name).Muted().FontSize(11).
+				Basis(0).Grow(1).MinWidth(28).Ellipsis()
+		}
 		if root.loadError != "" {
 			name.Tooltip(root.loadError).TooltipOn(ui.TooltipRight)
 		}
@@ -610,6 +625,24 @@ func (m *editorApp) projectRow(c ui.C, rowID gfx.ID, root *fileNode, blocked boo
 			ui.ContextMenu(c, name, func(menu *ui.MenuItems) { m.projectActions(c, menu, root) })
 		}
 	})
+}
+
+func (m *editorApp) projectTreeBranch(c ui.C, rowID gfx.ID, rowLabel string, repo gitWorkspaceRepository) {
+	label := repo.head
+	color := m.theme.Ring
+	switch {
+	case repo.detached:
+		label = "HEAD · " + label
+	case repo.aheadBehind == "<>":
+		label += " ↕"
+		color = m.theme.Danger
+	case repo.aheadBehind == "<":
+		label += " ↓"
+	case repo.aheadBehind == ">":
+		label += " ↑"
+	}
+	ui.Text(c, label).LabelFor(rowID).Label(rowLabel).FontSize(11).Color(color).MaxWidth(125).
+		MinWidth(0).Shrink(0).Ellipsis().ClippedTooltip(label).TooltipOn(ui.TooltipRight)
 }
 
 func (m *editorApp) projectActions(c ui.C, menu *ui.MenuItems, root *fileNode) {

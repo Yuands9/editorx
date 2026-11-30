@@ -9,7 +9,51 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 )
+
+func TestIDEProjectTreeShowsPathsAndRepositoryBranches(t *testing.T) {
+	project := filepath.Join(t.TempDir(), "market")
+	root := filepath.Join(project, "backend")
+	longName := strings.Repeat("directory", 9)
+	longPath := filepath.Join(project, longName)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(os.MkdirAll(root, 0700))
+	check(os.MkdirAll(longPath, 0700))
+	git := func(path string, args ...string) {
+		t.Helper()
+		_, err := runGitCommand(t.Context(), "git.exe", path, args...)
+		check(err)
+	}
+	git(root, "init", "--initial-branch=development")
+	git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "initial")
+
+	m := newIDEEditorApp()
+	m.addProjects(project)
+	s := openTestSession(t, m)
+	check(s.WaitFor(func(snapshot app.Snapshot) bool {
+		return slices.ContainsFunc(snapshot.Texts, func(text gfx.Text) bool { return text.Value == "development" && text.Style.Size == 11 })
+	}, 12*time.Second))
+	snapshot := s.Snapshot()
+	if !slices.ContainsFunc(snapshot.Texts, func(text gfx.Text) bool {
+		return strings.HasPrefix(text.Value, filepath.VolumeName(project)+string(os.PathSeparator)) && text.Style.Size == 11
+	}) {
+		t.Fatal("project root did not paint its absolute path")
+	}
+	if !slices.ContainsFunc(snapshot.Hits, func(hit gfx.Hit) bool { return hit.Hint == longName }) {
+		t.Fatal("long directory is missing its name tooltip")
+	}
+	if slices.ContainsFunc(snapshot.Hits, func(hit gfx.Hit) bool {
+		return hit.Hint == project || hit.Hint == longPath || hit.Hint == root || hit.Hint == "backend"
+	}) {
+		t.Fatal("the project tree displayed a path tooltip or repeated a complete label")
+	}
+}
 
 func TestProjectCatalogShowsCheckedOutBranch(t *testing.T) {
 	root, git := gitReviewFixture(t)

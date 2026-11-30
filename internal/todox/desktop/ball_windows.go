@@ -425,8 +425,15 @@ func (ball *Ball) windowProc(window uintptr, id uint32, w, l uintptr) uintptr {
 			_ = ball.paint()
 			ball.updateDockVisibility(now)
 			showWindow.Call(window, swShowNoActivate)
+			ball.updatePointer(now)
 		} else {
+			if ball.pressing {
+				releaseCapture.Call()
+				killTimer.Call(window, 1)
+				ball.pressing, ball.dragging = false, false
+			}
 			ball.hover, ball.previewTracking, ball.retracted, ball.previewRequested = false, false, false, false
+			ball.hoverAt = time.Time{}
 			ball.pointerInside.Store(false)
 			ball.stopPointerTimer()
 			showWindow.Call(window, 0)

@@ -173,7 +173,7 @@ EditorX 是一个 Windows 多格式文本编辑器。Go 和 Viva 负责窗口、
 
 EditorX 的自有源码采用 [Apache-2.0](../LICENSE)。GitHub 仓库提供 Go 和前端源码、依赖锁、vendored Go 源码、补丁、文档和示例。公开发行文件位于 [GitHub Releases](https://github.com/Yuands9/editorx/releases/latest)，提供 Windows x64 免安装 EXE。构建输出、生成的 Web 资源、`node_modules`、工具缓存及会话数据由本地流程管理。
 
-「更新」设置页进入时加载 GitHub Releases 的第一批 5 条记录。用户点击加载更多时才请求下一页。选择公开 CNB 镜像后使用该镜像下载 EXE，发布标签、大小和 SHA-256 继续使用 GitHub 提供的信息。镜像不可用或验证失败时回退 GitHub，安装前仍检查 Windows x64 PE 格式。两边发布使用同一个 Git 标签和同一份公开版 `EditorX.exe`，分别发布后核对附件下载结果和 SHA-256。 [CNB 镜像仓库](https://cnb.cool/yuands9/editorx)
+「更新」设置页进入时加载 GitHub Releases 的第一批 5 条记录。用户点击加载更多时才请求下一页。GitHub API 受限时，更新日志回退到 GitHub 公开订阅。版本检查使用 GitHub 公开发布页校验附件，必要时使用官方 CNB 发布页提供的版本与附件信息。GitHub 和 CNB 下载均校验 SHA-256 与 Windows x64 PE 格式，已知大小时也校验长度。优先来源失败时尝试另一来源。两边发布使用同一个 Git 标签和同一份公开版 `EditorX.exe`，分别发布后核对附件下载结果和 SHA-256。 [CNB 镜像仓库](https://cnb.cool/yuands9/editorx)
 
 公开版使用 `-PublicRelease` 构建，使用独立的 Office 前端资源和 `editorx_public` 标签。发布时将版本标签指向对应源码，只上传 `EditorX.exe`。GitHub 为该标签自动生成 ZIP 和 TAR.GZ 源码包。EXE 内嵌汇总的第三方许可文本 `THIRD-PARTY-NOTICES.txt`，构建目录也提供明文副本。发布前执行公开版测试和 Excel、Word 预览、PDF 的原生检查。
 
@@ -181,7 +181,7 @@ EditorX 的自有源码采用 [Apache-2.0](../LICENSE)。GitHub 仓库提供 Go 
 
 客户端读取固定 GitHub 最新稳定版 API。复用现有 5 秒维护节拍，每次启动约 10 秒后重新检查，运行期间间隔 6 小时。`update-state.json` 保存最近检查时间、ETag、发布说明与跳过的版本。启动读取缓存并校验版本、下载路径和摘要，条件请求收到 304 时复用说明。应用偏好 `disableAutoUpdate` 缺省为 false，关闭后停止自动检查及进行中的自动请求，手动检查仍可用。自动失败静默，手动失败显示原因。
 
-遇到 403／429 时优先使用有限流头的重试时间，同时尝试同源公开发布页跳转。回退只认仓库稳定版标签，已有匹配的校验元数据可继续下载，否则提供发布页。Windows 命令启动使用当前用户的 `EDITORX_HOME` 和 PATH，变更后广播环境更新，供新启动的终端获取。
+遇到 403／429 时按限流响应头退避，并从仓库公开发布页读取稳定版标签和附件摘要。公开页的校验信息不可用时尝试官方 CNB，缺少可验证附件时提供发布页入口。Windows 命令启动使用当前用户的 `EDITORX_HOME` 和 PATH，变更后广播环境更新，供新启动的终端获取。
 
 检查和下载由 `editorDesktop` 共享，关闭单个窗口不取消任务。仅新版且未跳过时显示侧栏绿色图标，无文档时也可进入；弹窗使用现有 Markdown 渲染器和滚动区域。选择「稍后」或关闭弹窗保留提示，跳过只针对一个版本；后台下载仍可编辑。更新器遵循代理环境变量和 Windows 系统代理，按 `EditorX.exe` 文件名定位附件，校验长度、SHA-256 和 Windows x64 PE 后才允许「安装并重启」。先保存全部会话及草稿，失败则中止安装；替换 EXE 时保留 `.editorx-previous` 作为回退副本，新版成功启动后清理。取消下载及退出时清理暂存文件。含 Word 编辑的本地构建仅提供下载公开版入口。
 

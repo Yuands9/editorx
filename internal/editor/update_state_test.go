@@ -116,8 +116,12 @@ func TestUpdateAutomaticChecksShareWorkAndRespectOptOut(t *testing.T) {
 	session := openTestSession(t, second)
 	started, finish, canceled := make(chan struct{}, 4), make(chan struct{}, 4), make(chan struct{}, 4)
 	var requests atomic.Int32
-	previous := editorUpdateHTTP
+	previous, previousMirror := editorUpdateHTTP, editorCNBHTTP
+	editorCNBHTTP = unavailableUpdateMirror()
 	editorUpdateHTTP = &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+		if request.URL.String() == latestReleasePage {
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
 		if request.URL.Path == "/repos/Yuands9/editorx/releases" {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("[]"))}, nil
 		}
@@ -131,7 +135,7 @@ func TestUpdateAutomaticChecksShareWorkAndRespectOptOut(t *testing.T) {
 		}
 		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
 	})}
-	defer func() { desktop.update.close(); editorUpdateHTTP = previous }()
+	defer func() { desktop.update.close(); editorUpdateHTTP, editorCNBHTTP = previous, previousMirror }()
 	now := time.Now()
 	desktop.update = editorUpdateState{}
 	desktop.update.initialize(store.directory, now)
@@ -276,11 +280,12 @@ func TestUpdateHomeIndicatorSkipAndManualCheck(t *testing.T) {
 	if err != nil || saved.SkippedVersion != offered.Version {
 		t.Fatal("skip not persistent", err)
 	}
-	previous := editorUpdateHTTP
+	previous, previousMirror := editorUpdateHTTP, editorCNBHTTP
+	editorCNBHTTP = unavailableUpdateMirror()
 	editorUpdateHTTP = &http.Client{Transport: updateTestTransport(func(*http.Request) (*http.Response, error) {
 		return nil, errors.New("offline")
 	})}
-	defer func() { m.update.close(); editorUpdateHTTP = previous }()
+	defer func() { m.update.close(); editorUpdateHTTP, editorCNBHTTP = previous, previousMirror }()
 	m.checkEditorUpdate()
 	check(s.WaitFor(func(app.Snapshot) bool { m.updateProgress(); return m.update.check == nil }, time.Second))
 	check(s.Frame())

@@ -329,6 +329,9 @@ func (application *windowsApplication) OpenWindow(config platform.Config) (platf
 		// A popup that has no taskbar button and stays above other windows.
 		style = wsPopup
 		extendedStyle = wsExToolWindow | wsExTopmost
+	case platform.WindowNotification:
+		style = wsPopup
+		extendedStyle = wsExToolWindow | wsExTopmost | wsExNoActivate
 	case platform.WindowPreview:
 		// A preview floats above other windows but never takes focus or input.
 		style = wsPopup
@@ -343,7 +346,12 @@ func (application *windowsApplication) OpenWindow(config platform.Config) (platf
 	}
 	setApplicationIdentity(config.Class)
 	pending.Store(state)
-	state.window, _, err = createWindow.Call(extendedStyle, uintptr(unsafe.Pointer(application.className)), uintptr(unsafe.Pointer(title)), style, 0x80000000, 0x80000000, uintptr(bounds.Right-bounds.Left), uintptr(bounds.Bottom-bounds.Top), 0, 0, application.instance, 0)
+	x, y := uintptr(0x80000000), uintptr(0x80000000) // CW_USEDEFAULT
+	if config.WindowMode == platform.WindowNotification && config.HasOrigin {
+		// Start on the anchor's monitor before measuring the notification's DPI.
+		x, y = uintptr(int32(config.Origin.X)), uintptr(int32(config.Origin.Y))
+	}
+	state.window, _, err = createWindow.Call(extendedStyle, uintptr(unsafe.Pointer(application.className)), uintptr(unsafe.Pointer(title)), style, x, y, uintptr(bounds.Right-bounds.Left), uintptr(bounds.Bottom-bounds.Top), 0, 0, application.instance, 0)
 	pending.CompareAndSwap(state, nil)
 	if state.window == 0 {
 		state.closeText()
@@ -450,6 +458,8 @@ func (application *windowsApplication) OpenWindow(config platform.Config) (platf
 		state.paintPending = true
 		showWindow.Call(state.window, swShowNoActivate)
 		invalidateRect.Call(state.window, 0, 0)
+	} else if config.WindowMode == platform.WindowNotification {
+		showWindow.Call(state.window, swShowNoActivate)
 	} else {
 		showWindow.Call(state.window, 1)
 	}

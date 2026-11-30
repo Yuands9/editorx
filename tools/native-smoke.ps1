@@ -1,4 +1,4 @@
-param([int]$TimeoutSeconds = 50, [ValidateSet('TestNativeHTMLPreview','TestNativeOfficeEditing','TestNativeDocumentOutline','TestNativeLongHTMLText','TestNativeHTMLStartupTiming','TestNativeSearchDrag','TestNativeAIEnter','TestNativeTabRenameEnter','TestNativeThemeIconSwitch','TestNativeStartupFrame','TestNativeOpenTiming','TestNativeEditorBackground','TestNativeTerminalInput','TestNativeIDETerminalInput','TestNativeFileDrop','TestNativeHistoryComparisonWindow','TestNativeGitLogWindow','TestNativeEditingDepth','TestNativeIDEWindow')][string]$TestName = 'TestNativeHTMLPreview', [ValidateSet('1','2')][string]$Scale = '1', [ValidateSet('native-smoke.log', 'html-timing.log')][string]$LogName = 'native-smoke.log', [switch]$PublicRelease)
+param([int]$TimeoutSeconds = 50, [ValidateSet('TestNativeHTMLPreview','TestNativeOfficeEditing','TestNativeDocumentOutline','TestNativeLongHTMLText','TestNativeHTMLStartupTiming','TestNativeSearchDrag','TestNativeAIEnter','TestNativeTabRenameEnter','TestNativeThemeIconSwitch','TestNativeStartupFrame','TestNativeOpenTiming','TestNativeEditorBackground','TestNativeTerminalInput','TestNativeIDETerminalInput','TestNativeFileDrop','TestNativeHistoryComparisonWindow','TestNativeGitLogWindow','TestNativeTodoXBallPreview','TestNativeEditingDepth','TestNativeIDEWindow')][string]$TestName = 'TestNativeHTMLPreview', [ValidateSet('1','2')][string]$Scale = '1', [ValidateSet('native-smoke.log', 'html-timing.log')][string]$LogName = 'native-smoke.log', [switch]$PublicRelease)
 $ErrorActionPreference = 'Stop'
 $projectDirectory = Split-Path $PSScriptRoot -Parent
 $devDirectory = Join-Path $projectDirectory '.dev'
@@ -23,7 +23,7 @@ $env:VIVA_NATIVE_SMOKE = '1'
 if ($TestName -eq 'TestNativeSearchDrag') {
     $env:VIVA_NATIVE_DRAG = '1'
 }
-if ($TestName -in @('TestNativeSearchDrag', 'TestNativeStartupFrame')) {
+if ($TestName -in @('TestNativeSearchDrag', 'TestNativeStartupFrame', 'TestNativeTodoXBallPreview')) {
     $env:VIVA_SCALE = $Scale
 }
 $testExecutable = Join-Path $devDirectory 'viva-native.test.exe'

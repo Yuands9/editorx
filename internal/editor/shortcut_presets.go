@@ -71,6 +71,8 @@ func shortcutPreset(name string) shortcutOverrides {
 		setKey(shortcutRevealProjectFile, ui.Alt, gfx.KeyF1)
 		set(shortcutGit, ui.Alt, '9')
 		set(shortcutGitCommit, ui.Ctrl, 'k')
+		set(shortcutGitNewBranch, ui.Ctrl|ui.Alt, 'n')
+		set(shortcutJavaSymbols, ui.Ctrl|ui.Alt|ui.Shift, 'n')
 		setKey(shortcutTerminal, ui.Alt, gfx.KeyF12)
 		set(shortcutOpenSettings, ui.Ctrl|ui.Alt, 's')
 	}

@@ -38,11 +38,13 @@ func (m *editorApp) todoXTools(c ui.C, p *todoXPanel, blocked bool) {
 		if menu.Item(uiText(label)).Clicked() {
 			c.After(m.toggleTodoXFocus)
 		}
-		if menu.Item(uiText("AI 整理输入内容")).Disabled(p.ai != nil || p.detail != nil || strings.TrimSpace(p.entry.Text()) == "").Clicked() {
-			c.After(func() { m.todoXOrganize(p, false) })
-		}
-		if menu.Item(uiText("AI 整理剪贴板截图")).Disabled(p.ai != nil || p.detail != nil).Clicked() {
-			c.After(func() { m.todoXOrganize(p, true) })
+		if form := p.detail; form != nil {
+			input := strings.TrimSpace(form.title.Text() + "\n" + form.notes.Text())
+			if menu.Item(uiText("AI 整理输入内容")).Disabled(p.ai != nil || input == "").Clicked() {
+				c.After(func() { m.startTodoXOrganization(p, form, input, nil) })
+			}
+		} else if p.project == nil && p.preferences == nil && menu.Item(uiText("AI 整理剪贴板截图")).Clicked() {
+			c.After(func() { m.todoXOrganizeClipboardPicture(p) })
 		}
 		if p.detail != nil && menu.Item(uiText("AI 整理剪贴板文字")).Disabled(p.ai != nil).Clicked() {
 			form := p.detail
@@ -57,11 +59,6 @@ func (m *editorApp) todoXTools(c ui.C, p *todoXPanel, blocked bool) {
 		}
 		if m.desktop != nil {
 			menu.Separator()
-			if menu.Item(uiText("启动 EditorX 时启用待办")).Checked(m.desktop.preferences.TodoXBackground).Clicked() {
-				c.After(func() {
-					m.setTodoXDesktopPreferences(!m.desktop.preferences.TodoXBackground, m.desktop.preferences.TodoXFloatingBall)
-				})
-			}
 			if menu.Item(uiText("桌面浮球")).Checked(m.desktop.preferences.TodoXFloatingBall).Clicked() {
 				c.After(func() {
 					m.setTodoXDesktopPreferences(m.desktop.preferences.TodoXBackground, !m.desktop.preferences.TodoXFloatingBall)
@@ -156,57 +153,47 @@ func (m *editorApp) todoXRestoreView(c ui.C, p *todoXPanel, blocked bool) {
 	})
 }
 
-func (m *editorApp) todoXOrganize(p *todoXPanel, screenshot bool) {
-	input := strings.TrimSpace(p.entry.Text())
-	if p.ai != nil || input == "" && !screenshot {
+func (m *editorApp) todoXOrganizeClipboardPicture(p *todoXPanel) {
+	form := p.newTaskForm()
+	p.detail = form
+	picture, err := app.ClipboardImagePNG()
+	if err != nil || len(picture) == 0 {
+		form.problem = uiText("剪贴板里没有可用的图片或文件。")
 		return
 	}
-	var clipboardImage []byte
-	if screenshot {
-		var err error
-		clipboardImage, err = app.ClipboardImagePNG()
-		if err != nil {
-			p.aiProblem = err.Error()
-			return
-		}
+	if len(picture) > todo.MaxAttachmentBytes {
+		form.problem = uiText("截图超出任务的剩余附件空间")
+		return
 	}
-	m.startTodoXOrganization(p, nil, input, clipboardImage)
+	form.task.Attachments = append(form.task.Attachments, todoXClipboardAttachment(picture))
+	m.todoXOrganizeAttachedPicture(p, form, 0)
 }
 
 func (m *editorApp) startTodoXOrganization(p *todoXPanel, form *todoXTaskForm, input string, picture []byte) {
-	if p.ai != nil {
+	if p.ai != nil || p.detail != form {
 		return
 	}
-	report := func(message string) {
-		if form != nil {
-			form.problem = message
-			return
-		}
-		p.aiProblem = message
-	}
 	if len(input) > 32<<10 {
-		report(uiText("待整理内容最多 32 KiB。"))
+		form.problem = uiText("待整理内容最多 32 KiB。")
 		return
 	}
 	profiles, err := readAIProfiles(m.dataDirectory)
 	if err != nil {
-		report(err.Error())
+		form.problem = err.Error()
 		return
 	}
 	if len(profiles.Profiles) == 0 {
-		report(uiText("请先在设置 → AI 配置模型。"))
+		form.problem = uiText("请先在设置 → AI 配置模型。")
 		return
 	}
 	profile := profiles.active(profiles.DefaultID)
 	profile.cliDirectory = m.dataDirectory
 	if len(picture) > 0 && profile.usesCLI() {
-		report(uiText("请在 EditorX AI 设置中选择支持图片的 API 模型。"))
+		form.problem = uiText("请在 EditorX AI 设置中选择支持图片的 API 模型。")
 		return
 	}
-	p.aiProblem, p.aiInput, p.aiForm = "", p.entry.Text(), form
-	if form != nil {
-		form.problem = ""
-	}
+	p.aiForm = form
+	form.problem = ""
 	p.ai = ui.NewEffect[todoXDraft, int](func(ctx context.Context) (todoXDraft, error) {
 		ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
@@ -267,22 +254,12 @@ func (m *editorApp) todoXAIResult(c ui.C, p *todoXPanel) {
 	if draft, err, ready := p.ai.Take(); ready {
 		form := p.aiForm
 		p.clearAI()
-		if form != nil {
-			if p.detail == form {
-				if err != nil {
-					form.problem = err.Error()
-				} else {
-					applyTodoXDraft(form, draft)
-				}
+		if p.detail == form {
+			if err != nil {
+				form.problem = err.Error()
+			} else {
+				applyTodoXDraft(form, draft)
 			}
-		} else if err != nil {
-			p.aiProblem = err.Error()
-		} else if p.detail == nil && p.project == nil && p.entry.Text() == p.aiInput {
-			form := p.newTaskForm()
-			applyTodoXDraft(form, draft)
-			p.detail = form
-		} else {
-			p.aiProblem = uiText("输入或页面已变化，请重新整理。")
 		}
 		return
 	}
@@ -303,7 +280,7 @@ func applyTodoXDraft(form *todoXTaskForm, draft todoXDraft) {
 			field.target.SetText(strings.TrimSpace(field.value))
 		}
 	}
-	if draft.Due != "" && (form.due.Text() == "" || form.due.Text() == form.defaultDue) && !form.task.ProjectFollowUp {
+	if draft.Due != "" && !form.dueEdited && (form.due.Text() == "" || form.due.Text() == form.defaultDue) && !form.task.ProjectFollowUp {
 		form.due.SetText(draft.Due)
 		form.defaultDue = ""
 	}

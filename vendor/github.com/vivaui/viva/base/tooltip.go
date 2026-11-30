@@ -25,6 +25,13 @@ func (b Box) Tooltip(Text string) Box {
 	return b
 }
 
+// ClippedTooltip shows the full value only when this text overflows its box.
+func (b Box) ClippedTooltip(text string) Box {
+	b.Tooltip(text)
+	b.f.Extra(b.i).tooltipClipped = true
+	return b
+}
+
 // TooltipSide is the edge of its element a Tooltip opens beside.
 type TooltipSide = style.TooltipSide
 

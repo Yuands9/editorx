@@ -21,9 +21,10 @@ const (
 )
 
 type applicationPreferences struct {
+	TodoXEnabled             bool                    `json:"todoxEnabled"`
 	TodoXExecutable          string                  `json:"todoxExecutable,omitempty"`
-	TodoXBackground          bool                    `json:"todoxBackground,omitempty"`
-	TodoXFloatingBall        bool                    `json:"todoxFloatingBall,omitempty"`
+	TodoXBackground          bool                    `json:"todoxBackground"`
+	TodoXFloatingBall        bool                    `json:"todoxFloatingBall"`
 	ShowTrayIcon             bool                    `json:"showTrayIcon"`
 	ExitOnClose              bool                    `json:"exitOnClose"`
 	OpenMode                 string                  `json:"openMode,omitempty"`
@@ -45,7 +46,10 @@ type applicationPreferences struct {
 }
 
 func defaultApplicationPreferences() applicationPreferences {
-	return applicationPreferences{ShowTrayIcon: true, ExitOnClose: true, Theme: themeSystem, MenuLanguage: menuChinese, Editor: defaultEditorPreferences(), Sidebar: sidebarPreferences{Position: "right"}}
+	return applicationPreferences{
+		TodoXBackground: true, TodoXFloatingBall: true, ShowTrayIcon: true, ExitOnClose: true,
+		Theme: themeSystem, MenuLanguage: menuChinese, Editor: defaultEditorPreferences(), Sidebar: sidebarPreferences{Position: "right"},
+	}
 }
 
 func readApplicationPreferences(directory string) (applicationPreferences, error) {
@@ -67,8 +71,19 @@ func decodeApplicationPreferences(data []byte) (applicationPreferences, error) {
 	preferences := defaults
 	// 缺少新字段时，让旧版折行选项参与迁移。
 	preferences.Editor.WrapFileTypes = nil
-	if err := json.Unmarshal(data, &preferences); err != nil {
+	type preferenceFields applicationPreferences
+	stored := struct {
+		*preferenceFields
+		TodoXEnabled *bool `json:"todoxEnabled"`
+	}{preferenceFields: (*preferenceFields)(&preferences)}
+	if err := json.Unmarshal(data, &stored); err != nil {
 		return defaults, err
+	}
+	if stored.TodoXEnabled != nil {
+		preferences.TodoXEnabled = *stored.TodoXEnabled
+	} else {
+		preferences.TodoXEnabled = preferences.Sidebar.ShowTodoX ||
+			preferences.IDE != nil && preferences.IDE.Sidebar.ShowTodoX
 	}
 	if preferences.Theme != themeSystem && preferences.Theme != themeDark && preferences.Theme != themeLight {
 		preferences.Theme = themeSystem
@@ -125,6 +140,9 @@ func (m *editorApp) saveApplicationSettings() {
 		settings.draft.SkipSaveConfirmation == settings.original.SkipSaveConfirmation &&
 		settings.draft.SkipExitSaveConfirmation == settings.original.SkipExitSaveConfirmation &&
 		settings.draft.TranslationEnabled == settings.original.TranslationEnabled &&
+		settings.draft.TodoXEnabled == settings.original.TodoXEnabled &&
+		settings.draft.TodoXBackground == settings.original.TodoXBackground &&
+		settings.draft.TodoXFloatingBall == settings.original.TodoXFloatingBall &&
 		settings.draft.DisableAutoUpdate == settings.original.DisableAutoUpdate &&
 		settings.draft.LocalHistory == settings.original.LocalHistory &&
 		settings.draft.Sidebar == settings.original.Sidebar &&
@@ -164,6 +182,15 @@ func (m *editorApp) saveApplicationSettings() {
 	}
 	if settings.draft.TranslationEnabled != settings.original.TranslationEnabled {
 		preferences.TranslationEnabled = settings.draft.TranslationEnabled
+	}
+	if settings.draft.TodoXEnabled != settings.original.TodoXEnabled {
+		preferences.TodoXEnabled = settings.draft.TodoXEnabled
+	}
+	if settings.draft.TodoXBackground != settings.original.TodoXBackground {
+		preferences.TodoXBackground = settings.draft.TodoXBackground
+	}
+	if settings.draft.TodoXFloatingBall != settings.original.TodoXFloatingBall {
+		preferences.TodoXFloatingBall = settings.draft.TodoXFloatingBall
 	}
 	if settings.draft.DisableAutoUpdate != settings.original.DisableAutoUpdate {
 		preferences.DisableAutoUpdate = settings.draft.DisableAutoUpdate
@@ -287,6 +314,9 @@ func (m *editorApp) applyApplicationPreferences(preferences applicationPreferenc
 			desktop.history.setPolicy(preferences.LocalHistory)
 			desktop.nextHistoryCleanup = time.Time{}
 		}
+		todoXChanged := desktop.preferences.TodoXEnabled != preferences.TodoXEnabled ||
+			desktop.preferences.TodoXBackground != preferences.TodoXBackground ||
+			desktop.preferences.TodoXFloatingBall != preferences.TodoXFloatingBall
 		desktop.preferences = preferences
 		if preferences.DisableAutoUpdate && desktop.update.check != nil && !desktop.update.manual {
 			desktop.update.check.cancel()
@@ -304,6 +334,12 @@ func (m *editorApp) applyApplicationPreferences(preferences applicationPreferenc
 		}
 		if desktop.lastActive != nil {
 			setUILanguage(desktop.lastActive.displayLanguage())
+		}
+		if todoXChanged {
+			desktop.syncTodoXDesktop()
+			if preferences.TodoXEnabled && desktop.todoWorkbench.current == nil && desktop.application != nil {
+				m.submitTodoX(nil, nil)
+			}
 		}
 		desktop.refreshTodoXBallTheme()
 		if trayChanged {
@@ -325,6 +361,16 @@ func (m *editorApp) applyModePreferences(preferences applicationPreferences) {
 	m.applyShortcutBindings(preferences.Shortcuts, preferences.ShortcutPreset)
 	m.applyLanguagePreference(preferences.MenuLanguage)
 	m.applySidebarPreferences(preferences.Sidebar)
+	m.todoXEnabled = preferences.TodoXEnabled
+	if !m.todoXEnabled {
+		m.todoPanel = nil
+		if m.appSettings.shortcutEdit.todoX != todoXShortcutNone {
+			m.appSettings.shortcutEdit = shortcutEditState{}
+		}
+		if m.desktop == nil && m.localTodoWorkbench.pending == nil {
+			m.localTodoWorkbench.close()
+		}
+	}
 	if m.translationEnabled && !preferences.TranslationEnabled {
 		m.translation = nil
 	}
