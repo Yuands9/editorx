@@ -377,7 +377,7 @@ func (m *editorApp) todoXReminderView(c ui.C, p *todoXPanel, blocked bool) {
 	}
 	ui.Row(c).FillWidth().Gap(4).Items(ui.Center).Children(func() {
 		if ui.Button(c, task.Title).Ghost().Grow(1).MinWidth(0).Ellipsis().Disabled(blocked).Clicked() {
-			c.After(func() { m.todoXOpenTask(p, task.ID) })
+			c.After(func() { m.todoXOpenTask(p, task.ID, todoXTaskContentTab) })
 		}
 		if ui.Button(c, uiText("稍后提醒")).Ghost().FontSize(12).Disabled(blocked).Clicked() {
 			minutes := max(10, min(180, m.todoWorkbench().current.settings.SnoozeMinutes))

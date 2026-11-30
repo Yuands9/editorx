@@ -10,9 +10,9 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-func (m *editorApp) todoXCalendar(c ui.C, p *todoXPanel, data *todoXSnapshot, blocked bool) {
+func (m *editorApp) todoXCalendar(c ui.C, p *todoXPanel, tasks []todo.Task, blocked bool) {
 	counts := make(map[string]int)
-	for _, task := range data.tasks {
+	for _, task := range tasks {
 		if !task.Archived && task.Due != "" {
 			counts[task.Due]++
 		}
@@ -208,7 +208,7 @@ func (m *editorApp) todoXProjectDetails(c ui.C, p *todoXPanel, data *todoXSnapsh
 				}
 				if ui.Button(c.Key(fmt.Sprintf("task-%d", task.ID)), label).Ghost().FillWidth().Justify(ui.Start).Ellipsis().
 					Height(28).Disabled(blocked).Clicked() {
-					c.After(func() { m.todoXOpenTask(p, task.ID) })
+					c.After(func() { m.todoXOpenTask(p, task.ID, todoXTaskContentTab) })
 				}
 			}
 			if ui.Button(c.Part("new-task"), uiText("新建项目任务")).Icon(plusIcon).Ghost().Height(28).Disabled(blocked).Clicked() {

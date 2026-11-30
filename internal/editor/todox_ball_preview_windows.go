@@ -191,7 +191,7 @@ func (d *editorDesktop) todoXPreviewTaskCard(c ui.C, preview *todoXBallPreview, 
 				HitWith(ui.ID(c.Part("open")), task.Title, gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked}).
 				ClippedTooltip(task.Title).Hover(ui.Look{}.Color(preview.theme.Ring))
 			if title.Clicked() {
-				c.After(func() { d.openTodoXPreviewTask(task.ID) })
+				c.After(func() { d.openTodoXPreviewTask(task.ID, todoXTaskContentTab) })
 			}
 			if task.StepCount > 0 && !task.ProjectFollowUp {
 				ui.Text(c.Part("progress"), fmt.Sprintf("%d/%d", task.DoneStepCount, task.StepCount)).FontSize(10).Muted().Shrink(0)
@@ -248,7 +248,7 @@ func (d *editorDesktop) todoXPreviewTaskCard(c ui.C, preview *todoXBallPreview, 
 	})
 }
 
-func (d *editorDesktop) openTodoXPreviewTask(id int64) {
+func (d *editorDesktop) openTodoXPreviewTask(id int64, section todoXTaskSection) {
 	d.closeTodoXPreview()
 	d.presentTodoX(false, false)
 	window := d.todoXWindow(false)
@@ -260,7 +260,11 @@ func (d *editorDesktop) openTodoXPreviewTask(id int64) {
 		return
 	}
 	panel.project, panel.preferences = nil, nil
-	window.todoXOpenTask(panel, id)
+	if section == todoXTaskStepsTab {
+		window.todoXOpenSteps(panel, id)
+		return
+	}
+	window.todoXOpenTask(panel, id, section)
 }
 
 func todoXPreviewTasks(data *todoXSnapshot, now time.Time) []todo.Task {

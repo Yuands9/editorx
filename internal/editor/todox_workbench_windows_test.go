@@ -192,7 +192,7 @@ func TestTodoXWorkbenchSidebarQuickEntryAndFileLink(t *testing.T) {
 			if linked.ID == 0 || linked.Notes != "" {
 				t.Fatalf("source link copied content: %#v", linked)
 			}
-			m.todoXOpenTask(p, linked.ID)
+			m.todoXOpenTask(p, linked.ID, todoXTaskContentTab)
 			wait(func() bool { return p.detail != nil })
 			if link := p.detail.link; link.Path != file || link.Line != 2 {
 				t.Fatalf("wrong source link: %#v", link)

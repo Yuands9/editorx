@@ -50,7 +50,7 @@ func TestTodoXProjectCalendarAndAttachment(t *testing.T) {
 	m.openTodoXPanel()
 	wait(func() bool { return service.current != nil })
 	p := m.todoPanel
-	click("项目")
+	check(session.ClickLabel("tab:项目"))
 	click("新建项目")
 	p.project.name.SetText("发版计划")
 	p.project.phases.SetText("准备\n发布")
@@ -84,10 +84,11 @@ func TestTodoXProjectCalendarAndAttachment(t *testing.T) {
 		t.Fatalf("task lacks attachment or project: %#v", task)
 	}
 	click("返回项目")
-	click("日历")
+	check(session.ClickLabel("tab:日历"))
 	click(strconv.Itoa(now.Day()) + " ·")
 	click("核对安装包")
 	wait(func() bool { return p.detail != nil })
+	click("附件 1")
 	check(session.Driver().QueueSaveFile(path+".copy", nil))
 	click("另存附件")
 	wait(func() bool {
@@ -130,8 +131,11 @@ func TestTodoXDatePickerAndDeleteConfirmation(t *testing.T) {
 	check(session.Frame())
 	click("日期与提醒")
 	click("选择截止日期")
+	check(session.Rest())
 	click("下个月")
+	check(session.Rest())
 	click("15")
+	check(session.Rest())
 	click("确定")
 	now := time.Now()
 	expected := time.Date(now.Year(), now.Month()+1, 15, 0, 0, 0, 0, time.Local)
@@ -144,20 +148,67 @@ func TestTodoXDatePickerAndDeleteConfirmation(t *testing.T) {
 	if p.detail.datePicker == nil || p.detail.datePicker.hour != 14 || p.detail.datePicker.minute != 25 {
 		t.Fatal("the reminder picker did not restore the selected time")
 	}
+	click("增加提醒时间小时")
+	minute, err := session.Locate("button:增加提醒时间分钟")
+	check(err)
+	check(session.Scroll(gfx.ScrollEvent{X: minute.Bounds.X + minute.Bounds.Width/2,
+		Y: minute.Bounds.Y + minute.Bounds.Height/2, DeltaY: -120}))
 	click("确定")
 	click("保存任务")
 	wait(func() bool { return p.detail == nil && len(service.current.tasks) == 1 })
 	task := service.current.tasks[0]
-	if task.Due != expected.Format(todo.DateLayout) || time.Unix(task.ReminderAt, 0).Format(todo.TimestampLayout) != task.Due+" 14:25" {
+	if task.Due != expected.Format(todo.DateLayout) || time.Unix(task.ReminderAt, 0).Format(todo.TimestampLayout) != task.Due+" 15:26" {
 		t.Fatalf("schedule did not save: %+v", task)
 	}
 
-	m.todoXOpenTask(p, task.ID)
+	m.todoXOpenTask(p, task.ID, todoXTaskContentTab)
 	wait(func() bool { return p.detail != nil })
-	remove := func() {
-		click("任务操作")
-		check(session.ClickLabel("menuitem:删除任务…"))
+	preview := func(section string) {
+		t.Helper()
+		if output := os.Getenv("VIVA_PREVIEW_DIR"); output != "" {
+			check(session.Screenshot(filepath.Join(output, "TodoX-Edit-"+section+".png")))
+		}
 	}
+	p.detail.title.SetText("编辑待办排期")
+	check(session.Frame())
+	preview("Content")
+	click("排期")
+	preview("Schedule")
+	click("选择截止日期")
+	check(session.Rest())
+	click("16")
+	check(session.Rest())
+	click("确定")
+	click("步骤")
+	click("添加步骤")
+	check(session.Type("核对修改后的排期"))
+	check(session.ClickLabel("checkbox:完成步骤"))
+	preview("Steps")
+	click("状态")
+	preview("Status")
+	click("开始任务")
+	wait(func() bool { return p.detail.original.State == todo.Active })
+	click("退回一步")
+	wait(func() bool { return p.detail.original.State == todo.Pending && p.detail.original.StageID == 0 })
+	click("开始任务")
+	wait(func() bool { return p.detail.original.State == todo.Active })
+	click("归档任务")
+	wait(func() bool { return p.detail.original.Archived })
+	click("取消归档")
+	wait(func() bool { return !p.detail.original.Archived })
+	click("保存任务")
+	wait(func() bool { return p.detail == nil })
+	updated, err := service.database.Task(task.ID)
+	check(err)
+	if updated.Title != "编辑待办排期" || updated.Due != expected.AddDate(0, 0, 1).Format(todo.DateLayout) ||
+		updated.State != todo.Active || updated.Archived || len(updated.Steps) != 1 ||
+		updated.Steps[0].Title != "核对修改后的排期" || !updated.Steps[0].Done {
+		t.Fatalf("changes across tabs were not preserved: %+v", updated)
+	}
+	m.todoXOpenTask(p, task.ID, todoXTaskContentTab)
+	wait(func() bool { return p.detail != nil })
+	click("状态")
+	remove := func() { click("删除任务…") }
 	remove()
 	click("取消")
 	if len(service.current.tasks) != 1 {
@@ -290,10 +341,11 @@ func TestTodoXNewTaskClipboardAndDrop(t *testing.T) {
 	if task := m.todoWorkbench().current.tasks[0]; task.AttachmentCount != 2 || task.Source != "发行项目" {
 		t.Fatalf("task did not retain its attachments or source: %#v", task)
 	}
-	check(session.ClickLabel("button:待办"))
+	check(session.ClickLabel("button:全部"))
 	check(session.ClickLabel("button:整理发版清单"))
 	wait(func() bool { return m.todoPanel.detail != nil })
-	check(session.ClickLabel("button:AI 整理附件"))
+	check(session.ClickLabel("button:附件 2"))
+	check(session.ClickLabel("button:AI 识图"))
 	wait(func() bool { return calls.Load() == 3 && m.todoPanel.ai == nil })
 	savedForm := m.todoPanel.detail
 	picture := slices.IndexFunc(savedForm.task.Attachments, todoXIsPictureAttachment)
@@ -317,7 +369,7 @@ func TestTodoXNewTaskClipboardAndDrop(t *testing.T) {
 		check(session.Screenshot(filepath.Join(output, "TodoX-Attachment.png")))
 	}
 	check(session.ClickLabel("button:关闭"))
-	check(session.ClickLabel("button:AI 整理附件"))
+	check(session.ClickLabel("button:AI 识图"))
 	wait(func() bool { return calls.Load() == 4 })
 	check(session.ClickLabel("button:移除附件 " + attachment.Name))
 	wait(func() bool {
@@ -333,7 +385,7 @@ func TestTodoXNewTaskClipboardAndDrop(t *testing.T) {
 	}
 }
 
-func TestTodoXAdvancesOneStepAtATime(t *testing.T) {
+func TestTodoXWorkflowAndTaskSorting(t *testing.T) {
 	m := newIDEEditorApp()
 	m.menuLanguage, m.dataDirectory = menuChinese, t.TempDir()
 	m.localTodoWorkbench.directory = t.TempDir()
@@ -374,13 +426,137 @@ func TestTodoXAdvancesOneStepAtATime(t *testing.T) {
 	if _, err := session.Locate("button:下一步"); err == nil {
 		t.Fatal("next step remained available with every step completed")
 	}
-	check(session.ClickLabel("button:发版流程"))
-	wait(func() bool { return m.todoPanel.detail != nil })
-	for _, step := range m.todoPanel.detail.task.Steps {
+	p := m.todoPanel
+	preview := func(name string) {
+		t.Helper()
+		if output := os.Getenv("VIVA_PREVIEW_DIR"); output != "" {
+			check(session.Screenshot(filepath.Join(output, name+".png")))
+		}
+	}
+	check(session.ClickLabel("button:3/3"))
+	wait(func() bool { return p.stepDialog != nil })
+	preview("TodoX-Step-Dialog")
+	check(session.ClickLabel("checkbox:准备"))
+	wait(func() bool { return service.current.tasks[0].DoneStepCount == 2 && !p.stepDialog.task.Steps[0].Done })
+	check(session.ClickLabel("checkbox:准备"))
+	wait(func() bool { return service.current.tasks[0].DoneStepCount == 3 })
+	check(session.ClickLabel("button:编辑步骤"))
+	wait(func() bool { return p.detail != nil && p.detail.section == todoXTaskStepsTab })
+	for _, step := range p.detail.task.Steps {
 		if !step.Done {
 			t.Fatalf("step was not persisted: %#v", step)
 		}
 	}
+	click := func(label string) {
+		t.Helper()
+		check(session.ClickLabel("button:" + label))
+	}
+	click("返回待办")
+	click("待办操作")
+	check(session.ClickLabel("menuitem:待办设置"))
+	click("交付时间")
+	click("添加阶段")
+	check(session.Type("验收"))
+	wheelUp := func(label string) {
+		t.Helper()
+		hit, err := session.Locate("button:" + label)
+		check(err)
+		check(session.Scroll(gfx.ScrollEvent{X: hit.Bounds.X + hit.Bounds.Width/2,
+			Y: hit.Bounds.Y + hit.Bounds.Height/2, DeltaY: -120}))
+	}
+	click("增加专注分钟数")
+	wheelUp("增加专注分钟数")
+	click("减少稍后提醒分钟数")
+	check(session.ClickLabel("switch:免打扰"))
+	check(session.ClickLabel("combobox:免打扰开始小时"))
+	check(session.ClickLabel("option:23"))
+	wheelUp("增加免打扰开始分钟")
+	click("增加保留备份数")
+	wheelUp("增加保留备份数")
+	preview("TodoX-Task-Settings")
+	click("保存待办设置")
+	wait(func() bool { return p.preferences == nil && len(service.current.stages) == 2 })
+	if stages := service.current.stages; stages[1].Name != "验收" || !service.current.settings.SortByDue {
+		t.Fatalf("stage or sorting option was not saved: %v", stages)
+	}
+	if settings := service.current.settings; settings.FocusMinutes != 27 || settings.SnoozeMinutes != 10 ||
+		settings.QuietStart != "23:01" || settings.QuietEnd != "07:00" || settings.BackupKeep != 9 {
+		t.Fatalf("reminder settings were not saved: %+v", settings)
+	}
+	check(session.ClickLabel("tab:看板"))
+	click("下一阶段")
+	wait(func() bool { return service.current.tasks[0].StageID == service.current.stages[1].ID })
+	if !session.HasText("验收") {
+		t.Fatal("the board did not display the new stage")
+	}
+	preview("TodoX-Board")
+	click("更多任务操作")
+	check(session.ClickLabel("menuitem:退回一步"))
+	wait(func() bool { return service.current.tasks[0].StageID == service.current.stages[0].ID })
+	if task := service.current.tasks[0]; task.State != todo.Active || task.DoneStepCount != 3 {
+		t.Fatalf("stage rollback did not preserve completed checklist items: %+v", task)
+	}
+	click("下一阶段")
+	wait(func() bool { return service.current.tasks[0].StageID == service.current.stages[1].ID })
+	p.search.SetText("")
+	check(session.ClickLabel("tab:列表"))
+	click("全部")
+	m.submitTodoX(func(_ context.Context, store *todo.Store) error {
+		now := time.Now().Add(time.Second)
+		for _, task := range []todo.Task{
+			{Title: "加急任务", Source: "其他来源", Urgent: true},
+			{Title: "新建任务示例", Source: "其他来源", Due: now.AddDate(0, 0, 2).Format(todo.DateLayout)},
+		} {
+			if _, err := store.Save(task, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, nil)
+	wait(func() bool { return len(service.current.tasks) == 3 })
+	position := func(title string) float32 {
+		t.Helper()
+		hit, err := session.Locate("button:" + title)
+		check(err)
+		return hit.Bounds.Y
+	}
+	if !(position("加急任务") < position("发版流程") && position("发版流程") < position("新建任务示例")) {
+		t.Fatal("due-date sort did not preserve urgent priority")
+	}
+	preview("TodoX-Task-List")
+	click("待办操作")
+	check(session.ClickLabel("menuitem:待办设置"))
+	click("添加时间")
+	check(session.ClickLabel("switch:免打扰"))
+	click("保存待办设置")
+	wait(func() bool { return p.preferences == nil && !service.current.settings.SortByDue })
+	if settings := service.current.settings; settings.QuietStart != "" || settings.QuietEnd != "" {
+		t.Fatal("disabling quiet hours did not clear the active range")
+	}
+	if !(position("加急任务") < position("新建任务示例") && position("新建任务示例") < position("发版流程")) {
+		t.Fatal("date-added sort did not preserve urgent priority")
+	}
+	check(session.ClickLabel("combobox:任务来源"))
+	check(session.ClickLabel("option:交付项目"))
+	if _, err := session.Locate("button:加急任务"); err == nil {
+		t.Fatal("source filter still showed an unrelated task")
+	}
+	click("完成任务")
+	wait(func() bool {
+		return slices.ContainsFunc(service.current.tasks, func(task todo.Task) bool {
+			return task.Title == "发版流程" && task.State == todo.Done
+		})
+	})
+	check(session.ClickLabel("tab:记录"))
+	if !session.HasText("完成记录") || !session.HasText("发版流程") {
+		t.Fatal("the completed task did not appear in records")
+	}
+	click("发版流程")
+	wait(func() bool { return p.detail != nil })
+	click("状态")
+	click("退回一步")
+	lastStage := service.current.stages[1].ID
+	wait(func() bool { return p.detail.original.State == todo.Active && p.detail.original.StageID == lastStage })
 }
 
 func TestTodoXImportsAndExportsStandaloneZIP(t *testing.T) {

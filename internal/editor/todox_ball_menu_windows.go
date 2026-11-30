@@ -126,7 +126,7 @@ func (d *editorDesktop) todoXPreviewMenuView(c ui.C, preview *todoXBallPreview, 
 				d.closeTodoXPreviewMenu(preview)
 				d.submitTodoX(func(_ context.Context, store *todo.Store) error { return store.SetUrgent(task.ID, !task.Urgent) }, nil)
 			}},
-			{"查看步骤", todoXStepsIcon, preview.theme.Foreground, task.StepCount != 0, func() { d.openTodoXPreviewTask(task.ID) }},
+			{"查看步骤", todoXStepsIcon, preview.theme.Foreground, task.StepCount != 0, func() { d.openTodoXPreviewTask(task.ID, todoXTaskStepsTab) }},
 			{"搁置", todoXPauseIcon, preview.theme.Foreground, true, func() {
 				d.closeTodoXPreviewMenu(preview)
 				d.submitTodoX(todoXTaskAction{state: todo.Paused}.run(task.ID), nil)

@@ -67,7 +67,7 @@ func (m *editorApp) todoXTools(c ui.C, p *todoXPanel, blocked bool) {
 		}
 		menu.Separator()
 		if menu.Item(uiText("待办设置")).Clicked() {
-			c.After(func() { p.preferences = newTodoXPreferences(data.settings) })
+			c.After(func() { p.preferences = newTodoXPreferences(data.settings, data.stages) })
 		}
 		if menu.Item(uiText("导出待办备份…")).Clicked() {
 			c.After(m.todoXBackup)
@@ -138,11 +138,13 @@ func (m *editorApp) todoXRestoreView(c ui.C, p *todoXPanel, blocked bool) {
 								for _, window := range m.desktop.store.windows {
 									if panel := window.todoPanel; panel != nil {
 										panel.detail, panel.project, panel.preferences = nil, nil, nil
+										panel.stepDialog, panel.cardMenu = nil, false
 										panel.list = ui.ListState{}
 									}
 								}
 							} else {
 								p.detail, p.project, p.preferences = nil, nil, nil
+								p.stepDialog, p.cardMenu = nil, false
 								p.list = ui.ListState{}
 							}
 						}

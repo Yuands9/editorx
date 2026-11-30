@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -13,16 +12,8 @@ type todoXDatePicker struct {
 	open, reminder bool
 	month          time.Time
 	day            string
-	hour, minute   int
+	todoXClock
 }
-
-var todoXClockValues = func() [60]int {
-	var values [60]int
-	for index := range values {
-		values[index] = index
-	}
-	return values
-}()
 
 func newTodoXDatePicker(value string, reminder bool, now time.Time) *todoXDatePicker {
 	layout := todo.DateLayout
@@ -34,7 +25,7 @@ func newTodoXDatePicker(value string, reminder bool, now time.Time) *todoXDatePi
 		date = now
 	}
 	return &todoXDatePicker{open: true, reminder: reminder, month: date, day: date.Format(todo.DateLayout),
-		hour: date.Hour(), minute: date.Minute()}
+		todoXClock: todoXClock{hour: date.Hour(), minute: date.Minute()}}
 }
 
 func (m *editorApp) todoXDateField(c ui.C, form *todoXTaskForm, reminder, blocked bool) {
@@ -42,14 +33,34 @@ func (m *editorApp) todoXDateField(c ui.C, form *todoXTaskForm, reminder, blocke
 	if reminder {
 		label, hint, value, edited, button = "提醒时间", "YYYY-MM-DD HH:MM", &form.reminder, &form.reminderEdited, "选择提醒时间"
 	}
-	ui.Row(c).FillWidth().Gap(5).Items(ui.Center).Children(func() {
-		ui.Text(c.Part("label"), uiText(label)).Width(68).Shrink(0).Muted().FontSize(12)
-		if ui.TextField(c.Part("value"), value, uiText(label), hint).Grow(1).MinWidth(0).Height(30).Disabled(blocked).Changed() {
-			*edited = true
-		}
-		if ui.Button(c.Part("pick"), uiText(button)).Icon(todoXCalendarIcon).IconOnly().Ghost().Size(30, 30).Disabled(blocked).Clicked() {
-			c.After(func() { form.datePicker = newTodoXDatePicker(value.Text(), reminder, time.Now()) })
-		}
+	editing := form.task.ID != 0
+	icon := todoXCalendarIcon
+	if editing && reminder {
+		icon = todoXClockIcon
+	}
+	row := func(at ui.C) {
+		ui.Row(at).FillWidth().Gap(5).Items(ui.Center).Children(func() {
+			if !editing {
+				ui.Text(c.Part("label"), uiText(label)).Width(68).Shrink(0).Muted().FontSize(12)
+			}
+			if ui.TextField(c.Part("value"), value, uiText(label), hint).Grow(1).MinWidth(0).Height(30).Disabled(blocked).Changed() {
+				*edited = true
+			}
+			if ui.Button(c.Part("pick"), uiText(button)).Icon(icon).IconOnly().Ghost().Size(30, 30).Disabled(blocked).Clicked() {
+				c.After(func() { form.datePicker = newTodoXDatePicker(value.Text(), reminder, time.Now()) })
+			}
+		})
+	}
+	if !editing {
+		row(c)
+		return
+	}
+	if !reminder {
+		label = "交付日期"
+	}
+	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		ui.Text(c.Part("label"), uiText(label)).Muted().FontSize(12)
+		row(c.Part("input-row"))
 	})
 }
 
@@ -81,12 +92,7 @@ func (m *editorApp) todoXDateDialog(c ui.C, form *todoXTaskForm) {
 				}
 			})
 			if picker.reminder {
-				format := func(value int) string { return fmt.Sprintf("%02d", value) }
-				ui.Row(c.Part("time")).FillWidth().Items(ui.Center).Gap(6).Children(func() {
-					ui.Select(c.Part("hour"), &picker.hour, todoXClockValues[:24], format).Label(uiText("小时")).Grow(1).Height(30)
-					ui.Text(c, ":")
-					ui.Select(c.Part("minute"), &picker.minute, todoXClockValues[:], format).Label(uiText("分钟")).Grow(1).Height(30)
-				})
+				m.todoXClockPicker(c.Part("time"), "提醒时间", &picker.todoXClock, false)
 			}
 		})
 	}, func() {
@@ -99,7 +105,7 @@ func (m *editorApp) todoXDateDialog(c ui.C, form *todoXTaskForm) {
 		if ui.Button(c.Part("apply"), uiText("确定")).Clicked() {
 			date := picker.day
 			if picker.reminder {
-				date += fmt.Sprintf(" %02d:%02d", picker.hour, picker.minute)
+				date += " " + picker.todoXClock.String()
 			}
 			c.After(func() { commit(date) })
 		}
