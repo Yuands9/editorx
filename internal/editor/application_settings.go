@@ -22,6 +22,8 @@ const (
 
 type applicationPreferences struct {
 	TodoXExecutable          string                  `json:"todoxExecutable,omitempty"`
+	TodoXBackground          bool                    `json:"todoxBackground,omitempty"`
+	TodoXFloatingBall        bool                    `json:"todoxFloatingBall,omitempty"`
 	ShowTrayIcon             bool                    `json:"showTrayIcon"`
 	ExitOnClose              bool                    `json:"exitOnClose"`
 	OpenMode                 string                  `json:"openMode,omitempty"`
@@ -303,6 +305,7 @@ func (m *editorApp) applyApplicationPreferences(preferences applicationPreferenc
 		if desktop.lastActive != nil {
 			setUILanguage(desktop.lastActive.displayLanguage())
 		}
+		desktop.refreshTodoXBallTheme()
 		if trayChanged {
 			return desktop.syncTray()
 		}

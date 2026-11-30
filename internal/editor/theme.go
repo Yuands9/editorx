@@ -156,6 +156,7 @@ func (d *editorDesktop) refreshSystemTheme() {
 	if d.tray != nil {
 		_ = d.syncTray()
 	}
+	d.refreshTodoXBallTheme()
 }
 
 func (m *editorApp) setLightMode(light bool) {

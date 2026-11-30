@@ -209,6 +209,9 @@ func (m *editorApp) updateDialog(c ui.C) {
 		if state.check != nil || state.download != nil {
 			return
 		}
+		if state.mirrorOffered && ui.Button(c.Part("mirror"), uiText("从 CNB 下载")).Ghost().FontSize(12).Clicked() {
+			c.After(func() { m.openReleasePage(officialCNBRepository + "/-/releases") })
+		}
 		if release.comparison <= 0 {
 			if state.problem != "" && ui.Button(c, uiText("重新检查")).Icon(refreshIcon).FontSize(12).Clicked() {
 				c.After(m.checkEditorUpdate)

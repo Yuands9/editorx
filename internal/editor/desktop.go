@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	tododesktop "github.com/Yuands9/editorx/internal/todox/desktop"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 )
@@ -26,6 +27,9 @@ type editorDesktop struct {
 	updateFile           string
 	updated              installedEditorUpdate
 	update               editorUpdateState
+	todoWorkbench        todoXWorkbench
+	todoDesktop          todoXDesktop
+	todoBallPlacement    *tododesktop.Placement
 	history              *localHistoryStore
 	nextHistoryCleanup   time.Time
 	historyWork          sync.WaitGroup
@@ -57,16 +61,19 @@ func (d *editorDesktop) syncTray() error {
 		},
 		Menu: func() []app.MenuItem {
 			language := d.preferences.MenuLanguage
-			return []app.MenuItem{
+			items := []app.MenuItem{
 				{Title: language.text("显示 EditorX"), Disabled: d.exiting, OnSelect: func() { d.presentFromTray() }},
 				{Title: language.text("设置…"), Disabled: d.exiting, OnSelect: func() {
 					if window := d.presentFromTray(); window != nil {
 						window.openApplicationSettings()
 					}
 				}},
-				{Separator: true},
-				{Title: language.text("退出 EditorX"), Disabled: d.exiting, OnSelect: d.quit},
 			}
+			if d.todoWorkbench.current != nil || d.preferences.TodoXBackground || d.preferences.TodoXFloatingBall {
+				items = append(items, app.MenuItem{Title: language.text("打开 TodoX"), Disabled: d.exiting, OnSelect: func() { d.presentTodoX(false, false) }},
+					app.MenuItem{Title: language.text("快速添加待办"), Disabled: d.exiting, OnSelect: func() { d.presentTodoX(true, false) }})
+			}
+			return append(items, app.MenuItem{Separator: true}, app.MenuItem{Title: language.text("退出 EditorX"), Disabled: d.exiting, OnSelect: d.quit})
 		},
 	})
 	if err != nil {
@@ -362,6 +369,7 @@ func (d *editorDesktop) finishExit() {
 	for _, window := range d.store.windows {
 		window.debug = editorDebugLog{}
 	}
+	d.syncTodoXDesktop()
 	d.application.Quit()
 }
 

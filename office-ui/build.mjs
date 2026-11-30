@@ -5,8 +5,52 @@ const output = resolve(process.argv[2] ?? "../internal/editor/assets/office");
 const publicRelease = process.argv.includes("--public-release");
 const officeKinds = publicRelease ? ["xlsx"] : ["xlsx", "docx"];
 const entryPoints = ["src/main.js", ...officeKinds.map((kind) => "src/" + kind + ".js"), "src/pdf.js"];
+async function shareHyphenationPatterns() {
+  // Share identical rule strings and keep each language's exceptions in its own module.
+  const root = resolve("node_modules/@univerjs/engine-render/lib/es");
+  const files = new Map();
+  const occurrences = new Map();
+  for (const name of (await readdir(root)).filter((name) => name.endsWith(".js"))) {
+    const path = join(root, name);
+    const source = await readFile(path, "utf8");
+    if (!source.startsWith("// src/components/docs/layout/hyphenation/patterns/")) continue;
+    const lines = source.split("\n");
+    files.set(path, lines);
+    for (const line of new Set(lines)) {
+      if (line.length < 4096 || !line.startsWith('\t"') || !line.endsWith('",')) continue;
+      try {
+        if (typeof JSON.parse(line.trim().slice(0, -1)) !== "string") continue;
+      } catch {
+        continue;
+      }
+      occurrences.set(line, (occurrences.get(line) ?? 0) + 1);
+    }
+  }
+  const shared = new Map();
+  for (const [line, count] of occurrences) {
+    if (count > 1) shared.set(line, "pattern" + shared.size);
+  }
+  return {
+    name: "share-hyphenation-patterns",
+    setup(builder) {
+      builder.onResolve({ filter: /^editorx:hyphenation$/ }, () => ({ path: "patterns", namespace: "editorx-hyphenation" }));
+      builder.onLoad({ filter: /.*/, namespace: "editorx-hyphenation" }, () => ({
+        contents: Array.from(shared, ([line, key]) => "export const " + key + " = " + line.trim().slice(0, -1) + ";").join("\n"),
+      }));
+      builder.onLoad({ filter: /[\\/]engine-render[\\/]lib[\\/]es[\\/][^\\/]+\.js$/ }, ({ path }) => {
+        const lines = files.get(path);
+        if (!lines) return;
+        const imports = new Set(lines.map((line) => shared.get(line)).filter(Boolean));
+        if (!imports.size) return;
+        const source = lines.map((line) => shared.has(line) ? "\t" + shared.get(line) + "," : line).join("\n");
+        return { contents: 'import { ' + Array.from(imports).join(", ") + ' } from "editorx:hyphenation";\n' + source };
+      });
+    },
+  };
+}
+
 await mkdir(output, { recursive: true });
-const { metafile } = await build({ metafile: true, entryPoints, outdir: output, bundle: true, format: "esm", splitting: true, minify: true, target: "chrome120", loader: { ".woff2": "file", ".woff": "file", ".ttf": "file", ".png": "file", ".gif": "file", ".svg": "file" }, assetNames: "assets/[name]-[hash]", legalComments: "external", logLevel: "info" });
+const { metafile } = await build({ metafile: true, entryPoints, outdir: output, bundle: true, format: "esm", splitting: true, minify: true, target: "chrome120", loader: { ".woff2": "file", ".woff": "file", ".ttf": "file", ".png": "file", ".gif": "file", ".svg": "file" }, assetNames: "assets/[name]-[hash]", legalComments: "external", logLevel: "info", plugins: [await shareHyphenationPatterns()] });
 if (publicRelease) {
   const wordInput = Object.keys(metafile.inputs).find((input) => /(?:^|\/)(?:@superdoc\/|superdoc\/|src\/docx\.js$)/.test(input));
   if (wordInput) {

@@ -1,14 +1,17 @@
 package editor
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
-	"debug/buildinfo"
+	"debug/pe"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -19,6 +22,7 @@ import (
 )
 
 const todoXActivationEvent = `Local\TodoX.OpenWorkbench.v1`
+const todoXCommandHome = "TODOX_HOME"
 
 type todoXLauncher struct {
 	open, settingsDownloadMenu, dialogDownloadMenu bool
@@ -30,7 +34,45 @@ func isTodoXExecutable(path string) bool {
 	if !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), ".exe") {
 		return false
 	}
-	info, err := buildinfo.ReadFile(path)
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	var signature [2]byte
+	if _, err := file.ReadAt(signature[:], 0); err != nil || signature != [2]byte{'M', 'Z'} {
+		return false
+	}
+	exe, err := pe.NewFile(file)
+	if err != nil || exe.OptionalHeader == nil {
+		return false
+	}
+	section := exe.Section(".data")
+	if section == nil || section.Size < 32 {
+		return false
+	}
+	// TodoX uses Go's Windows linker, which writes inline build info at the start of .data.
+	// Official releases use Go 1.26 or newer. Limit reads of user-selected files.
+	data := make([]byte, min(section.Size, 64<<10))
+	if _, err := section.ReadAt(data, 0); err != nil || !bytes.HasPrefix(data, []byte("\xff Go buildinf:")) || data[15]&2 == 0 {
+		return false
+	}
+	payload := bytes.NewReader(data[32:])
+	versionSize, err := binary.ReadUvarint(payload)
+	if err != nil || versionSize == 0 || versionSize > uint64(payload.Len()) {
+		return false
+	}
+	_, _ = payload.Seek(int64(versionSize), io.SeekCurrent)
+	moduleSize, err := binary.ReadUvarint(payload)
+	if err != nil || moduleSize < 33 || moduleSize > uint64(payload.Len()) {
+		return false
+	}
+	module := data[len(data)-payload.Len():][:int(moduleSize)]
+	if !bytes.HasPrefix(module, []byte("\x30\x77\xaf\x0c\x92\x74\x08\x02\x41\xe1\xc1\x07\xe6\xd6\x18\xe6")) ||
+		!bytes.HasSuffix(module, []byte("\xf9\x32\x43\x31\x86\x18\x20\x72\x00\x82\x42\x10\x41\x16\xd8\xf2")) {
+		return false
+	}
+	info, err := debug.ParseBuildInfo(string(module[16 : len(module)-16]))
 	return err == nil && (info.Path == "todox/cmd/todox" || strings.EqualFold(info.Path, "github.com/Yuands9/todox/cmd/todox"))
 }
 
@@ -59,11 +101,24 @@ func todoXDownloadsDirectory() string {
 	return filepath.Join(home, "Downloads")
 }
 
-func findTodoXExecutable(ctx context.Context, saved string) string {
+func todoXRegisteredHome() string {
+	keyName, _ := syscall.UTF16PtrFromString("Environment")
+	var key syscall.Handle
+	if err := syscall.RegOpenKeyEx(syscall.HKEY_CURRENT_USER, keyName, 0, syscall.KEY_QUERY_VALUE, &key); err != nil {
+		return ""
+	}
+	defer syscall.RegCloseKey(key)
+	home, _, _ := readUserEnvironmentValue(key, todoXCommandHome)
+	return home
+}
+
+func findTodoXExecutable(ctx context.Context, saved, registeredHome string) string {
 	editor, _ := os.Executable()
 	onPath, _ := exec.LookPath("TodoX.exe")
 	downloads := todoXDownloadsDirectory()
-	candidates := []string{saved, filepath.Join(filepath.Dir(editor), "TodoX.exe"), onPath,
+	candidates := []string{
+		saved, filepath.Join(registeredHome, "TodoX.exe"), filepath.Join(os.Getenv(todoXCommandHome), "TodoX.exe"),
+		filepath.Join(filepath.Dir(editor), "TodoX.exe"), onPath,
 		filepath.Join(todoXDataDirectory(), "TodoX.exe"),
 		filepath.Join(os.Getenv("ProgramFiles"), "TodoX", "TodoX.exe"),
 		filepath.Join(downloads, "TodoX.exe"),
@@ -98,6 +153,9 @@ func activateRunningTodoX() (bool, error) {
 		editorUser.NewProc("SetForegroundWindow").Call(window)
 		return true, nil
 	}
+	if _, pid := findTodoXWindow("TodoX 后台", "TodoX 桌面浮球"); pid != 0 && activateLegacyTodoXTray(pid) {
+		return true, nil
+	}
 	dir := todoXDataDirectory()
 	if dir == "" {
 		return false, nil
@@ -105,15 +163,14 @@ func activateRunningTodoX() (bool, error) {
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = resolved
 	}
-	digest := sha256.Sum256([]byte(strings.ToLower(dir)))
-	mutexName, _ := syscall.UTF16PtrFromString(fmt.Sprintf(`Local\TodoX-%x`, digest[:12]))
+	mutexName, err := todoXMutexName(dir)
+	if err != nil {
+		return false, err
+	}
 	const synchronize = 0x00100000
 	mutex, _, _ := editorKernel.NewProc("OpenMutexW").Call(synchronize, 0, uintptr(unsafe.Pointer(mutexName)))
 	if mutex != 0 {
 		_ = syscall.CloseHandle(syscall.Handle(mutex))
-		if _, pid := findTodoXWindow("TodoX 后台", "TodoX 桌面浮球"); pid != 0 && activateLegacyTodoXTray(pid) {
-			return true, nil
-		}
 		return false, errors.New(uiText("TodoX 已在后台运行，可从系统托盘打开。"))
 	}
 	return false, nil
@@ -219,7 +276,7 @@ func (m *editorApp) openTodoX(path string) {
 		}
 		executable := path
 		if executable == "" {
-			executable = findTodoXExecutable(ctx, preferences.TodoXExecutable)
+			executable = findTodoXExecutable(ctx, preferences.TodoXExecutable, todoXRegisteredHome())
 		}
 		if err := ctx.Err(); err != nil || executable == "" {
 			return false, err
@@ -234,9 +291,17 @@ func (m *editorApp) todoXRailButton(c ui.C, blocked bool) {
 	button := ui.Row(c).Size(32, 34).Center().Radius(10).
 		HitWith(ui.ID(c), "TodoX", gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked || m.todoX.request != nil}).
 		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover)).Tooltip("TodoX")
+	if m.todoPanel != nil {
+		button.Background(m.theme.Hover)
+	}
 	button.Children(func() { ui.Image(c.Part("logo"), todoXLogo(m.light)).Size(20, 20) })
 	if button.Clicked() {
-		c.After(func() { m.openTodoX("") })
+		c.After(func() {
+			if m.appSettings.open {
+				m.closeSettings()
+			}
+			m.toggleTodoXPanel()
+		})
 	}
 }
 
@@ -268,7 +333,7 @@ func (m *editorApp) todoXLaunchDialog(c ui.C) {
 	if !state.open {
 		return
 	}
-	ui.ModalWith(c, &state.open, "TodoX", ui.ModalSpec{Width: 485}, func() {
+	ui.ModalWith(c, &state.open, uiText("TodoX（独立版）"), ui.ModalSpec{Width: 485}, func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			ui.Wrap(c, uiText("下载 Windows 版，或选择本机的 TodoX.exe。")).FillWidth()
 			if state.problem != "" {

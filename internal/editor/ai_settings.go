@@ -226,6 +226,7 @@ func (m *editorApp) toggleAIPanel() {
 }
 
 func (m *editorApp) openAIAt(tab *editorTab, path string, directory bool) {
+	m.todoPanel = nil
 	m.leavePasswordVault()
 	m.tools.gitOpen = false
 	m.translation = nil

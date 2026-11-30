@@ -1,9 +1,23 @@
+# github.com/dustin/go-humanize v1.1.0
+## explicit; go 1.21
+github.com/dustin/go-humanize
 # github.com/ebitengine/purego v0.11.1
 ## explicit; go 1.25.0
 github.com/ebitengine/purego
 github.com/ebitengine/purego/internal/cgo
 github.com/ebitengine/purego/internal/fakecgo
 github.com/ebitengine/purego/internal/strings
+# github.com/google/uuid v1.6.0
+## explicit
+# github.com/mattn/go-isatty v0.0.24
+## explicit; go 1.20
+github.com/mattn/go-isatty
+# github.com/ncruces/go-strftime v1.1.0
+## explicit; go 1.24
+github.com/ncruces/go-strftime
+# github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec
+## explicit; go 1.12
+github.com/remyoudompheng/bigfft
 # github.com/richardlehane/mscfb v1.0.9
 ## explicit; go 1.18
 github.com/richardlehane/mscfb
@@ -97,6 +111,7 @@ golang.org/x/net/html/charset
 # golang.org/x/sys v0.50.0
 ## explicit; go 1.26.0
 golang.org/x/sys/cpu
+golang.org/x/sys/windows
 # golang.org/x/text v0.44.0
 ## explicit; go 1.26.0
 golang.org/x/text/cases
@@ -127,3 +142,27 @@ golang.org/x/text/runes
 golang.org/x/text/transform
 golang.org/x/text/unicode/norm
 golang.org/x/text/width
+# modernc.org/libc v1.80.1
+## explicit; go 1.26.0
+modernc.org/libc
+modernc.org/libc/errno
+modernc.org/libc/fcntl
+modernc.org/libc/limits
+modernc.org/libc/pthread
+modernc.org/libc/signal
+modernc.org/libc/stdio
+modernc.org/libc/sys/stat
+modernc.org/libc/sys/types
+modernc.org/libc/time
+modernc.org/libc/unistd
+# modernc.org/mathutil v1.7.1
+## explicit; go 1.21
+modernc.org/mathutil
+# modernc.org/memory v1.12.1
+## explicit; go 1.23.0
+modernc.org/memory
+# modernc.org/sqlite v1.63.0
+## explicit; go 1.26.0
+modernc.org/sqlite
+modernc.org/sqlite/lib
+modernc.org/sqlite/vtab

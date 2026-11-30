@@ -157,6 +157,9 @@ func (m *editorApp) applySidebarPreferences(preferences sidebarPreferences) {
 		if m.templatePanel != nil {
 			splits = append(splits, &m.templatePanel.split)
 		}
+		if m.todoPanel != nil && m.ide == nil {
+			splits = append(splits, &m.todoPanel.split)
+		}
 		for _, split := range splits {
 			if split.Ratio != 0 {
 				split.Ratio = 1 - split.Ratio
@@ -166,6 +169,9 @@ func (m *editorApp) applySidebarPreferences(preferences sidebarPreferences) {
 	}
 	if m.sidebarPrefs.Templates && !preferences.Templates {
 		m.templatePanel = nil
+	}
+	if m.sidebarPrefs.ShowTodoX && !preferences.ShowTodoX {
+		m.todoPanel = nil
 	}
 	if m.sidebarPrefs.Transparency != preferences.Transparency {
 		m.appSettings.sidebarTransparency.Value = float32(preferences.transparencyPercent())
@@ -194,6 +200,9 @@ func (m *editorApp) activeAssetSplit() *ui.SplitterState {
 	}
 	if m.templatePanel != nil {
 		return &m.templatePanel.split
+	}
+	if m.todoPanel != nil {
+		return &m.todoPanel.split
 	}
 	return nil
 }
@@ -270,7 +279,7 @@ func (m *editorApp) ideSidebarButtonSettings(c ui.C) {
 					toggle("翻译", &draft.TranslationEnabled, false)
 					toggle("密码本", &p.PasswordVault, false)
 					toggle("模板库", &p.Templates, false)
-					toggle("TodoX", &p.ShowTodoX, false)
+					toggle("TodoX（内置版）", &p.ShowTodoX, false)
 					toggle("颜色主题", &p.HideTheme, true)
 					toggle("设置", &p.HideSettings, true)
 				}
@@ -315,7 +324,7 @@ func (m *editorApp) sidebarSettings(c ui.C) {
 			sidebarToggle{"翻译", &draft.TranslationEnabled, false},
 			sidebarToggle{"密码本", &draft.Sidebar.PasswordVault, false},
 			sidebarToggle{"模板库", &draft.Sidebar.Templates, false},
-			sidebarToggle{"TodoX", &draft.Sidebar.ShowTodoX, false},
+			sidebarToggle{"TodoX（内置版）", &draft.Sidebar.ShowTodoX, false},
 			sidebarToggle{"颜色主题", &draft.Sidebar.HideTheme, true},
 			sidebarToggle{"设置", &draft.Sidebar.HideSettings, true},
 		)

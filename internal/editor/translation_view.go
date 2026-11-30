@@ -122,6 +122,7 @@ type translationEntryDraft struct {
 }
 
 func (m *editorApp) openTranslation(lookup bool) {
+	m.todoPanel = nil
 	m.leavePasswordVault()
 	m.tools.gitOpen = false
 	if m.translation == nil {

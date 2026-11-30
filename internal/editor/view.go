@@ -182,6 +182,7 @@ func (m *editorApp) page(c ui.C) {
 	m.passwordVaultModal(c.Part("password-vault-dialog"))
 	m.protectedFileModal(c.Part("protected-file-dialog"))
 	m.todoXLaunchDialog(c.Part("todox-launch-dialog"))
+	m.downloadFallbackDialog(c.Part("download-fallback"))
 	m.fileFormatDialog(c.Part("file-format-dialog"))
 	m.exitConfirmationDialog(c.Part("exit-confirmation"))
 	m.navigationPaletteDialog(c.Part("navigation-palette"))
@@ -279,8 +280,12 @@ func (m *editorApp) editorWorkbench(c ui.C, t *editorTab, blocked bool) {
 		split = &m.aiEditorSplit
 	}
 	position := m.sidebarPrefs.Position
-	if m.ide != nil && split == &m.tools.gitSplit {
-		position = "left"
+	if m.ide != nil {
+		if split == &m.tools.gitSplit {
+			position = "left"
+		} else if m.todoPanel != nil && split == &m.todoPanel.split {
+			position = "right"
+		}
 	}
 	if split != nil && (position == "top" || position == "bottom") {
 		dock := &m.toolDockSplit
@@ -370,6 +375,8 @@ func (m *editorApp) sideToolPanel(c ui.C, blocked bool) {
 		m.translationPanel(c.Part("translation"), blocked)
 	} else if m.templatePanel != nil {
 		m.templatesPanel(c.Part("templates"), blocked)
+	} else if m.todoPanel != nil {
+		m.todoXPanelView(c.Part("todox"), blocked)
 	}
 }
 

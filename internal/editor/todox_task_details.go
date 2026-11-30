@@ -1,0 +1,422 @@
+package editor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Yuands9/editorx/internal/todox/todo"
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/ui"
+)
+
+type todoXTaskForm struct {
+	task, original                                     todo.Task
+	link                                               todo.EditorLink
+	title, source, notes, due, reminder                ui.Field
+	steps                                              ui.Field
+	focusTitle, showSchedule, showSteps, confirmDelete bool
+	defaultDue                                         string
+	aiAttachmentIndex                                  int // One-based while AI is reading an attachment.
+	uploadID                                           gfx.ID
+	problem                                            string
+}
+
+func (m *editorApp) todoXOpenTask(p *todoXPanel, id int64) {
+	var task todo.Task
+	var link todo.EditorLink
+	m.submitTodoX(func(_ context.Context, store *todo.Store) (err error) {
+		task, err = store.Task(id)
+		if err != nil {
+			return err
+		}
+		link, err = store.EditorLink(id)
+		return err
+	}, func(err error) {
+		if err != nil || m.todoPanel != p {
+			return
+		}
+		form := &todoXTaskForm{task: task, original: task, link: link}
+		form.task.Steps = slices.Clone(task.Steps)
+		form.task.Attachments = slices.Clone(task.Attachments)
+		form.title.SetText(task.Title)
+		form.source.SetText(task.Source)
+		form.notes.SetText(task.Notes)
+		form.showSteps = len(task.Steps) != 0
+		form.showSchedule = task.ReminderAt != 0 || task.Repeat != todo.NoRepeat || task.ProjectFollowUp
+		form.due.SetText(task.Due)
+		if task.ReminderAt != 0 {
+			form.reminder.SetText(time.Unix(task.ReminderAt, 0).Format(todo.TimestampLayout))
+		}
+		p.detail = form
+	})
+}
+
+func (m *editorApp) todoXTaskDetails(c ui.C, p *todoXPanel, data *todoXSnapshot, blocked bool) {
+	f := p.detail
+	f.uploadID = gfx.ID{}
+	organizing := p.ai != nil && p.aiForm == f
+	ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+		if ui.Button(c.Part("back"), uiText("返回待办")).Icon(chevronLeftIcon).IconOnly().Ghost().Size(28, 28).Disabled(blocked).Clicked() {
+			if organizing {
+				p.clearAI()
+			}
+			p.detail = nil
+		}
+		label := "任务详情"
+		if f.task.ID == 0 {
+			label = "新建任务"
+		}
+		ui.Text(c, uiText(label)).Bold().Grow(1)
+		if ui.Button(c.Part("save"), uiText("保存任务")).Height(30).Disabled(blocked || organizing || strings.TrimSpace(f.title.Text()) == "").Clicked() {
+			c.After(func() { m.todoXSaveTask(p, f) })
+		}
+	})
+	if f.problem != "" {
+		ui.Wrap(c, uiText(f.problem)).FillWidth().Color(m.theme.Danger).FontSize(12)
+	}
+	ui.Scroll(c.Part("form")).FillWidth().Grow(1).MinHeight(0).Scrollbars().Children(func() {
+		ui.Column(c).FillWidth().PadRight(5).Gap(8).Children(func() {
+			picture := slices.IndexFunc(f.task.Attachments, todoXIsPictureAttachment)
+			if ui.Button(c.Part("organize"), uiText("AI 整理附件")).Icon(aiIcon).Secondary().FillWidth().
+				Height(34).FontSize(12).Disabled(blocked || p.ai != nil || picture < 0).Clicked() {
+				c.After(func() { m.todoXOrganizeAttachedPicture(p, f, picture) })
+			}
+			ui.Row(c.Part("title-heading")).FillWidth().Items(ui.Center).Gap(4).Children(func() {
+				ui.Text(c, uiText("任务内容")).Bold().Grow(1)
+				label := uiText("步骤")
+				if count := len(f.task.Steps); count > 0 {
+					label += fmt.Sprintf(" · %d", count)
+				}
+				if ui.Button(c.Part("show-steps"), label).Ghost().Height(26).Disabled(blocked).Clicked() {
+					f.showSteps = !f.showSteps
+				}
+			})
+			title := ui.TextField(c.Part("title"), &f.title, uiText("任务名称"), uiText("要完成什么？")).FillWidth().Height(34).Disabled(blocked)
+			if f.focusTitle {
+				title.AutoFocus()
+				f.focusTitle = false
+			}
+			if f.showSteps {
+				m.todoXTaskSteps(c.Part("steps"), f, blocked)
+			}
+			ui.Text(c, uiText("来源")).Muted().FontSize(12)
+			ui.TextField(c.Part("source"), &f.source, uiText("来源"), uiText("客户或项目名称")).FillWidth().Height(32).Disabled(blocked)
+			if f.link.Path != "" {
+				label := fmt.Sprintf("%s:%d", filepath.Base(f.link.Path), f.link.Line)
+				if ui.Button(c.Part("file"), label).Icon(externalLinkIcon).
+					FillWidth().Height(30).Ghost().Justify(ui.Start).Ellipsis().Disabled(blocked).Clicked() {
+					c.After(func() {
+						m.openIDELocation(lspLocation{Range: lspRange{Start: lspPosition{Line: f.link.Line - 1}}}, f.link.Path)
+					})
+				}
+			}
+			m.todoXTaskSchedule(c.Part("schedule"), f, blocked)
+			m.todoXTaskProject(c.Part("project"), f, data, blocked)
+			ui.Text(c, uiText("备注")).Muted().FontSize(12)
+			ui.TextArea(c.Part("notes"), &f.notes, uiText("备注"), uiText("补充任务细节")).FillWidth().Height(64).Disabled(blocked)
+			m.todoXAttachments(c.Part("attachments"), p, f, blocked)
+			if f.task.ID != 0 {
+				m.todoXTaskRemoval(c.Part("removal"), p, f, blocked)
+			}
+		})
+	})
+}
+
+func (m *editorApp) todoXTaskSchedule(c ui.C, f *todoXTaskForm, blocked bool) {
+	ui.Text(c, uiText("交付时间")).Muted().FontSize(12)
+	now := time.Now()
+	ui.Flow(c.Part("dates")).FillWidth().Gap(4).LineGap(4).Children(func() {
+		for offset, label := range []string{"今天", "明天", "后天"} {
+			value := now.AddDate(0, 0, offset).Format(todo.DateLayout)
+			button := ui.Button(c.Key(label), uiText(label)).Ghost().PadX(6).Height(27).FontSize(12).Disabled(blocked || f.task.ProjectFollowUp)
+			if f.due.Text() == value && !f.task.ProjectFollowUp {
+				button.Secondary()
+			}
+			if button.Clicked() {
+				f.defaultDue = ""
+				f.due.SetText(value)
+			}
+		}
+		if ui.Button(c.Part("details"), uiText("日期与提醒")).Ghost().PadX(6).Height(27).FontSize(12).Disabled(blocked).Clicked() {
+			f.showSchedule = !f.showSchedule
+		}
+	})
+	if !f.showSchedule && !f.task.ProjectFollowUp {
+		if date := f.due.Text(); date != "" && date != now.Format(todo.DateLayout) &&
+			date != now.AddDate(0, 0, 1).Format(todo.DateLayout) && date != now.AddDate(0, 0, 2).Format(todo.DateLayout) {
+			ui.Text(c.Part("selected-date"), date).FontSize(12).Muted()
+		}
+		return
+	}
+	ui.TextField(c.Part("due"), &f.due, uiText("截止日期"), uiText("截止日期 · YYYY-MM-DD")).FillWidth().Height(30).Disabled(blocked || f.task.ProjectFollowUp)
+	ui.TextField(c.Part("reminder"), &f.reminder, uiText("提醒时间"), uiText("提醒 · YYYY-MM-DD HH:MM")).FillWidth().Height(30).Disabled(blocked)
+	ui.Select(c.Part("repeat"), &f.task.Repeat, []todo.Repeat{todo.NoRepeat, todo.Daily, todo.Weekly}, func(repeat todo.Repeat) string {
+		return uiText([]string{"不重复", "每天", "每周"}[repeat])
+	}).Label(uiText("重复")).FillWidth().Height(30).Disabled(blocked || f.task.ProjectFollowUp)
+}
+
+func (m *editorApp) todoXTaskProject(c ui.C, f *todoXTaskForm, data *todoXSnapshot, blocked bool) {
+	projectIDs := []int64{0}
+	var project todo.Project
+	projectNames := map[int64]string{0: uiText("无项目")}
+	for _, item := range data.projects {
+		projectIDs = append(projectIDs, item.ID)
+		projectNames[item.ID] = item.Name
+		if item.ID == f.task.ProjectID {
+			project = item
+		}
+	}
+	if len(projectIDs) <= 1 {
+		return
+	}
+	prior := f.task.ProjectID
+	ui.Select(c.Part("name"), &f.task.ProjectID, projectIDs, func(id int64) string { return projectNames[id] }).
+		Label(uiText("任务项目")).FillWidth().Height(30).Disabled(blocked)
+	if f.task.ProjectID != prior {
+		f.task.ProjectPhaseID, f.task.ProjectFollowUp = 0, false
+		return
+	}
+	if len(project.Phases) == 0 {
+		return
+	}
+	phaseIDs := []int64{0}
+	phaseNames := map[int64]string{0: uiText("无项目阶段")}
+	for _, phase := range project.Phases {
+		phaseIDs = append(phaseIDs, phase.ID)
+		phaseNames[phase.ID] = phase.Name
+	}
+	ui.Select(c.Part("phase"), &f.task.ProjectPhaseID, phaseIDs, func(id int64) string { return phaseNames[id] }).
+		Label(uiText("任务阶段")).FillWidth().Height(30).Disabled(blocked)
+	ui.Checkbox(c.Part("follow-up"), &f.task.ProjectFollowUp, uiText("项目跟进提醒")).
+		Height(28).Disabled(blocked || f.task.ProjectPhaseID == 0)
+	if f.task.ProjectPhaseID == 0 {
+		f.task.ProjectFollowUp = false
+	}
+}
+
+func (m *editorApp) todoXTaskSteps(c ui.C, f *todoXTaskForm, blocked bool) {
+	ui.Text(c, uiText("子任务")).Bold().FontSize(12)
+	for index := range f.task.Steps {
+		step := &f.task.Steps[index]
+		ui.Row(c.Key(fmt.Sprintf("step-%d", index))).FillWidth().Items(ui.Center).Children(func() {
+			ui.Checkbox(c.Part("done"), &step.Done, step.Title).Grow(1).MinWidth(0).Ellipsis().Disabled(blocked)
+			if ui.Button(c.Part("remove"), uiText("移除子任务")).Icon(closeIcon).IconOnly().Ghost().Size(26, 26).Disabled(blocked).Clicked() {
+				c.After(func() { f.task.Steps = slices.Delete(f.task.Steps, index, index+1) })
+			}
+		})
+	}
+	newStep := ui.TextField(c.Part("add"), &f.steps, uiText("添加子任务"), uiText("子任务 · Enter 添加")).FillWidth().Height(30).Disabled(blocked)
+	if newStep.Submitted() && !blocked {
+		if title := strings.TrimSpace(f.steps.Text()); title != "" {
+			f.task.Steps = append(f.task.Steps, todo.Step{Title: title})
+			f.steps.SetText("")
+		}
+	}
+}
+
+func (m *editorApp) todoXSaveTask(p *todoXPanel, f *todoXTaskForm) {
+	task := f.task
+	task.Title, task.Notes, task.Due = strings.TrimSpace(f.title.Text()), f.notes.Text(), strings.TrimSpace(f.due.Text())
+	task.Source = strings.TrimSpace(f.source.Text())
+	task.ReminderAt = 0
+	if value := strings.TrimSpace(f.reminder.Text()); value != "" {
+		reminder, err := time.ParseInLocation(todo.TimestampLayout, value, time.Local)
+		if err != nil {
+			f.problem = "提醒时间格式为 YYYY-MM-DD HH:MM。"
+			return
+		}
+		task.ReminderAt = reminder.Unix()
+	}
+	if task.Source == "" && task.ID == 0 {
+		task.Source = "EditorX"
+	}
+	task.Steps = slices.Clone(task.Steps)
+	if step := strings.TrimSpace(f.steps.Text()); step != "" {
+		task.Steps = append(task.Steps, todo.Step{Title: step})
+	}
+	task.Attachments = slices.Clone(task.Attachments)
+	link, original := f.link, f.original
+	f.problem = ""
+	m.submitTodoX(func(_ context.Context, store *todo.Store) error {
+		if task.ID != 0 {
+			latest, err := store.Task(task.ID)
+			if err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(latest, original) {
+				return errors.New("任务已更新，请返回列表后重新编辑。")
+			}
+		}
+		if task.ID == 0 && link.Path != "" {
+			_, err := store.SaveEditorTask(task, link, time.Now())
+			return err
+		}
+		_, err := store.Save(task, time.Now())
+		return err
+	}, func(err error) {
+		if err == nil {
+			p.detail = nil
+		}
+	})
+}
+
+func (m *editorApp) todoXTaskRemoval(c ui.C, p *todoXPanel, f *todoXTaskForm, blocked bool) {
+	ui.Row(c).FillWidth().Gap(6).Children(func() {
+		if !f.confirmDelete {
+			if ui.Button(c, uiText("删除任务…")).Ghost().Disabled(blocked).Clicked() {
+				f.confirmDelete = true
+			}
+			return
+		}
+		if ui.Button(c, uiText("确认删除")).Outline().Disabled(blocked).Clicked() {
+			id := f.task.ID
+			c.After(func() {
+				m.submitTodoX(func(_ context.Context, store *todo.Store) error { return store.Delete(id) }, func(err error) {
+					if err == nil {
+						p.detail = nil
+					}
+				})
+			})
+		}
+		if ui.Button(c, uiText("取消")).Ghost().Disabled(blocked).Clicked() {
+			f.confirmDelete = false
+		}
+	})
+}
+
+func (m *editorApp) todoXAttachments(c ui.C, p *todoXPanel, f *todoXTaskForm, blocked bool) {
+	ui.Row(c.Part("attachment-heading")).FillWidth().Items(ui.Center).Gap(4).Children(func() {
+		label := uiText("附件")
+		if count := len(f.task.Attachments); count > 0 {
+			label += fmt.Sprintf(" · %d", count)
+		}
+		ui.Text(c, label).Bold().FontSize(12).Grow(1)
+		if ui.Button(c.Part("paste"), uiText("粘贴图片")).Ghost().Height(28).Disabled(blocked).Clicked() {
+			c.After(func() { m.todoXPaste(p, f, true) })
+		}
+	})
+	const uploadLabel = "拖入或点击上传"
+	upload := ui.Row(c.Part("upload")).FillWidth().Height(36).Center().Gap(6).Radius(8).
+		Border(1, m.theme.Border).Dashed()
+	f.uploadID = ui.ID(c.Part("upload-action"))
+	upload.HitWith(f.uploadID, uiText(uploadLabel), gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked}).
+		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover)).
+		Children(func() {
+			ui.Icon(c, linkIcon).Size(15, 15).Color(m.theme.MutedForeground)
+			ui.Text(c, uiText(uploadLabel)).FontSize(12).Muted()
+		})
+	if upload.Clicked() {
+		c.After(func() { m.todoXAddAttachments(p, f) })
+	}
+	for index, attachment := range f.task.Attachments {
+		ui.Row(c.Key(fmt.Sprintf("attachment-%d", index))).FillWidth().Items(ui.Center).Children(func() {
+			ui.Text(c, attachment.Name).Grow(1).MinWidth(0).Ellipsis().FontSize(12)
+			if ui.Button(c.Part("export"), uiText("另存附件")).Icon(downloadIcon).IconOnly().Ghost().
+				Size(26, 26).Disabled(blocked).Clicked() {
+				c.After(func() { m.todoXSaveAttachment(f, attachment) })
+			}
+			if ui.Button(c.Part("remove"), uiText("移除附件")+" "+attachment.Name).Icon(closeIcon).IconOnly().Ghost().
+				Size(26, 26).Disabled(blocked).Clicked() {
+				c.After(func() {
+					f.task.Attachments = slices.Delete(f.task.Attachments, index, index+1)
+					if index+1 == f.aiAttachmentIndex {
+						p.clearAI()
+					} else if index+1 < f.aiAttachmentIndex {
+						f.aiAttachmentIndex--
+					}
+				})
+			}
+		})
+	}
+}
+
+func todoXAttachmentCapacity(attachments []todo.Attachment) int64 {
+	remaining := int64(todo.MaxTaskAttachmentBytes)
+	for _, attachment := range attachments {
+		remaining -= attachment.Size
+	}
+	return max(0, min(remaining, todo.MaxAttachmentBytes))
+}
+
+func (m *editorApp) todoXAddAttachments(p *todoXPanel, f *todoXTaskForm) {
+	paths, err := app.OpenFiles(app.OpenFileOptions{Title: uiText("添加任务附件"), AllowMultiple: true})
+	if err != nil {
+		if !errors.Is(err, app.ErrCanceled) {
+			f.problem = err.Error()
+		}
+		return
+	}
+	m.todoXAddAttachmentPaths(p, f, paths)
+}
+
+func (m *editorApp) todoXAddAttachmentPaths(p *todoXPanel, f *todoXTaskForm, paths []string) {
+	f.problem = ""
+	existing := slices.Clone(f.task.Attachments)
+	var added []todo.Attachment
+	m.submitTodoX(func(ctx context.Context, _ *todo.Store) error {
+		for _, path := range paths {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			remaining := todoXAttachmentCapacity(existing)
+			if remaining == 0 {
+				return errors.New("任务附件累计不能超过 100 MB")
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			bytes, err := io.ReadAll(io.LimitReader(file, remaining+1))
+			_ = file.Close()
+			if err != nil {
+				return err
+			}
+			if int64(len(bytes)) > remaining {
+				return fmt.Errorf("附件过大：%s（单个最多 25 MB，任务累计最多 100 MB）", filepath.Base(path))
+			}
+			attachment := todo.Attachment{Name: filepath.Base(path), Size: int64(len(bytes)), Data: bytes}
+			existing = append(existing, attachment)
+			added = append(added, attachment)
+		}
+		return nil
+	}, func(err error) {
+		if err != nil || m.todoPanel != p || p.detail != f {
+			return
+		}
+		f.task.Attachments = append(f.task.Attachments, added...)
+	})
+}
+
+func (m *editorApp) todoXSaveAttachment(f *todoXTaskForm, attachment todo.Attachment) {
+	path, err := app.SaveFile(app.SaveFileOptions{Title: uiText("另存附件"), SuggestedName: filepath.Base(attachment.Name)})
+	if err != nil || path == "" {
+		if err != nil && !errors.Is(err, app.ErrCanceled) {
+			f.problem = err.Error()
+		}
+		return
+	}
+	id := f.task.ID
+	f.problem = ""
+	m.submitTodoX(func(_ context.Context, store *todo.Store) error {
+		if attachment.ID != 0 {
+			var err error
+			attachment, err = store.Attachment(id, attachment.ID)
+			if err != nil {
+				return err
+			}
+		}
+		return writeFileAtomically(path, func(output io.Writer) error {
+			_, err := output.Write(attachment.Data)
+			return err
+		})
+	}, nil)
+}

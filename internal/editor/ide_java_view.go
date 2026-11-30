@@ -335,7 +335,7 @@ func (m *editorApp) openIDELocation(location lspLocation, path string) {
 	}
 	origin := m.currentLocation()
 	m.loadTextFile(path, "", func(tab *editorTab) {
-		if tab == nil || tab.largeText != nil || tab.office != nil || tab.readOnlyPreview() {
+		if tab == nil || tab.protection != nil || tab.largeText != nil || tab.office != nil || tab.readOnlyPreview() {
 			return
 		}
 		_ = m.revealTextLine(tab, location.Range.Start.Line+1)

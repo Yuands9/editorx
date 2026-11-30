@@ -205,20 +205,23 @@ func (t *editorTab) modified() bool {
 }
 
 type editorApp struct {
-	todoX            todoXLauncher
-	protectedDialog  *protectedFileDialog
-	workspaceToolbar workspaceToolbarState
-	debug            editorDebugLog
-	projectWatches   map[string]*projectWatchState
-	lastPreviewPath  string
-	lastPreviewAt    time.Time
-	comparePicker    *textComparePicker
-	fileWatches      map[string]*app.DirectoryWatch
-	watchFiles       bool
-	checkFiles       bool
-	macro            *macroRecording
-	lastMacro        *editorMacro
-	workflow         *workflowDialog
+	todoX              todoXLauncher
+	todoXDownload      downloadFallback
+	todoPanel          *todoXPanel
+	localTodoWorkbench todoXWorkbench
+	protectedDialog    *protectedFileDialog
+	workspaceToolbar   workspaceToolbarState
+	debug              editorDebugLog
+	projectWatches     map[string]*projectWatchState
+	lastPreviewPath    string
+	lastPreviewAt      time.Time
+	comparePicker      *textComparePicker
+	fileWatches        map[string]*app.DirectoryWatch
+	watchFiles         bool
+	checkFiles         bool
+	macro              *macroRecording
+	lastMacro          *editorMacro
+	workflow           *workflowDialog
 
 	directorySearch    *directorySearchState
 	textOpens          []*textOpenJob
@@ -939,8 +942,12 @@ func (m *editorApp) openFolder() {
 }
 
 func openEditorWindow(application *app.Application, m *editorApp) error {
-	window, err := ui.OpenWindow(application, m.editorWindowConfig(application), ui.PageConfig{View: m.page, Theme: &m.theme, Styles: &editorControlStyles})
+	page := ui.NewPage(ui.PageConfig{View: m.page, Theme: &m.theme, Styles: &editorControlStyles, Appearance: app.SystemAppearance})
+	page.SetApplication(application)
+	config := m.withTodoXPaste(ui.Configure(page, m.editorWindowConfig(application)))
+	window, err := application.OpenWindow(config, new(gfx.Canvas))
 	if err != nil {
+		page.Close()
 		return err
 	}
 	m.nativeWindow = window
@@ -1005,6 +1012,7 @@ func (m *editorApp) editorWindowConfig(application *app.Application) app.Config 
 				m.desktop.lastActive = m
 				setUILanguage(m.displayLanguage())
 				app.SetNativeAppearance(themeAppearance(m.desktop.preferences.forMode(m.ide != nil).Theme))
+				m.desktop.refreshTodoXBallTheme()
 			}
 		},
 		OnCloseRequest: func(allow func()) {
@@ -1079,6 +1087,7 @@ func runEditor(paths []string) (installedEditorUpdate, bool, error) {
 	desktop := &editorDesktop{store: store, dataLocation: location, preferences: preferences, textSessionDeferred: startIDE}
 	desktop.update.initialize(directory, time.Now())
 	defer desktop.update.close()
+	defer desktop.todoWorkbench.close()
 	for _, window := range store.windows {
 		desktop.configureWindow(window)
 	}
@@ -1132,6 +1141,9 @@ func runEditor(paths []string) (installedEditorUpdate, bool, error) {
 			}
 		}
 		firstWindow := store.windows[0]
+		if preferences.TodoXBackground || preferences.TodoXFloatingBall {
+			firstWindow.submitTodoX(nil, nil)
+		}
 		if settingsErr != nil {
 			firstWindow.status = uiText("无法读取应用设置，已使用默认值：") + settingsErr.Error()
 		}
@@ -1166,6 +1178,7 @@ func runEditor(paths []string) (installedEditorUpdate, bool, error) {
 						now := time.Now()
 						desktop.checkEditorUpdates(now)
 						desktop.maintainLocalHistory(now)
+						desktop.tickTodoX(now)
 						if !desktop.textSessionDeferred {
 							desktop.saveSessionInBackground(desktop.store)
 						}
@@ -1186,7 +1199,7 @@ func (m *editorApp) interactionBlocked() bool {
 }
 
 func (m *editorApp) otherInteractionsBlocked() bool {
-	return m.todoX.open || m.protectedDialog != nil || m.ide != nil && (m.ide.restore != nil || m.ide.java.config != nil || m.ide.mavenConfig != nil || m.ide.maven.batch != nil || m.ide.build.pythonConfig != nil || m.ide.runtime != nil || m.ide.java.assistance != nil || m.ide.java.refactor != nil || m.ide.maven.goalInput != nil || len(m.ide.openProjects) > 0 || m.ide.recentOpen) || m.comparePicker != nil || m.workflow != nil || m.directorySearch != nil && m.directorySearch.open || m.palette != nil || m.savingAll || m.windowClosed || m.windowClosePending || m.linkedFile.open || m.imageOCR != nil || m.imageAI != nil || m.confirm || m.showError || m.saveConflict != nil || m.showHistory || m.rename.open || m.gotoLine.open || m.update.open ||
+	return m.todoX.open || m.todoXDownload.open || m.protectedDialog != nil || m.ide != nil && (m.ide.restore != nil || m.ide.java.config != nil || m.ide.mavenConfig != nil || m.ide.maven.batch != nil || m.ide.build.pythonConfig != nil || m.ide.runtime != nil || m.ide.java.assistance != nil || m.ide.java.refactor != nil || m.ide.maven.goalInput != nil || len(m.ide.openProjects) > 0 || m.ide.recentOpen) || m.comparePicker != nil || m.workflow != nil || m.directorySearch != nil && m.directorySearch.open || m.palette != nil || m.savingAll || m.windowClosed || m.windowClosePending || m.linkedFile.open || m.imageOCR != nil || m.imageAI != nil || m.confirm || m.showError || m.saveConflict != nil || m.showHistory || m.rename.open || m.gotoLine.open || m.update.open ||
 		m.templateDialog != nil || m.projectFolder != nil || m.projectRename != nil || m.projectDelete != nil || m.projectRemoval != nil || m.workspaceToolbar.clone != nil || m.workspaceToolbar.git.task != nil || (m.passwordVault != nil && m.passwordVault.dialog != nil) ||
 		m.tools.git.review != nil || m.tools.git.commitAttempt != nil && m.tools.git.commitAttempt.open || m.tools.git.branches.creating || m.tools.git.branches.switching || m.tools.git.stashConfirm ||
 		m.ai.reviewOpen || m.ai.conversationEdit.open || m.ai.settings.discardPending ||
@@ -1196,6 +1209,9 @@ func (m *editorApp) otherInteractionsBlocked() bool {
 func (m *editorApp) dropFiles(event gfx.FileDropEvent) gfx.EventResult {
 	if m.interactionBlocked() {
 		return gfx.EventResult{}
+	}
+	if m.todoXAttachmentDrop(event) {
+		return gfx.EventResult{Handled: true}
 	}
 	if event.Phase == gfx.FileDropOver {
 		return gfx.EventResult{Handled: true}
@@ -1297,6 +1313,8 @@ func (m *editorApp) releaseWindowState() {
 	m.searchBatch = nil
 	m.ai = aiAssistant{}
 	m.translation, m.templateDialog, m.templatePanel = nil, nil, nil
+	m.todoPanel = nil
+	m.localTodoWorkbench.close()
 	m.projectFolder = nil
 	if m.desktop == nil {
 		m.update.close()

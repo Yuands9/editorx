@@ -188,6 +188,7 @@ func (m *editorApp) useTool(name string) {
 }
 
 func (m *editorApp) showProjectGitPanel() {
+	m.todoPanel = nil
 	m.leavePasswordVault()
 	if m.ai.open {
 		m.toggleAIPanel()

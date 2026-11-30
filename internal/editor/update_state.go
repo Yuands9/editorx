@@ -56,6 +56,7 @@ type editorUpdateState struct {
 	cache           editorUpdateCache
 	nextCheck       time.Time
 	manual          bool
+	mirrorOffered   bool
 	check           *editorUpdateCheck
 	download        *editorUpdateDownload
 	progress        *dictionaryProgress
@@ -170,7 +171,7 @@ func (m *editorApp) startEditorUpdateCheck(manual bool) {
 	if state.check != nil || state.download != nil || state.staged != "" {
 		return
 	}
-	state.problem, state.manual = "", manual
+	state.problem, state.manual, state.mirrorOffered = "", manual, false
 	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
 	job := &editorUpdateCheck{cancel: cancel, result: make(chan editorUpdateCheckResult, 1)}
 	state.check = job
@@ -220,6 +221,7 @@ func (m *editorApp) downloadEditorRelease() {
 	job := &editorUpdateDownload{cancel: cancel, result: make(chan error, 1)}
 	progress := &dictionaryProgress{invalidate: m.notifyEditorUpdate}
 	state.staged, state.problem, state.download, state.progress = path, "", job, progress
+	state.mirrorOffered = false
 	release := state.cache.Release
 	preferences, _ := m.applicationPreferences()
 	go func() {
@@ -247,6 +249,7 @@ func (m *editorApp) updateProgress() {
 				state.cache.Release, state.cache.ETag = result.release, result.etag
 			} else if state.manual {
 				state.problem = uiText("检查更新失败：") + result.err.Error()
+				state.mirrorOffered = githubUnavailable(result.err)
 			}
 			if err := state.save(m.dataDirectory); err != nil && state.manual {
 				state.problem = uiText("无法保存更新检查记录：") + err.Error()
@@ -262,6 +265,7 @@ func (m *editorApp) updateProgress() {
 			if err != nil {
 				state.staged = ""
 				state.problem = uiText("下载更新失败：") + err.Error()
+				state.mirrorOffered = githubUnavailable(err)
 			}
 		default:
 		}

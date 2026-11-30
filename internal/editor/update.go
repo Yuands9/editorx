@@ -181,7 +181,7 @@ func fetchEditorReleasePage(ctx context.Context, client *http.Client, endpoint, 
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusFound && response.StatusCode != http.StatusMovedPermanently && response.StatusCode != http.StatusTemporaryRedirect && response.StatusCode != http.StatusPermanentRedirect {
-		return editorRelease{}, fmt.Errorf(uiText("公开发布页返回 HTTP %d"), response.StatusCode)
+		return editorRelease{}, &githubUpdateResponseError{status: response.StatusCode}
 	}
 	location, err := response.Location()
 	if err != nil || location.Scheme != request.URL.Scheme || !strings.EqualFold(location.Host, request.URL.Host) || location.User != nil {
@@ -281,6 +281,9 @@ func receiveEditorUpdate(ctx context.Context, client *http.Client, release edito
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		if request.URL.Hostname() == "github.com" || strings.HasSuffix(request.URL.Hostname(), ".githubusercontent.com") {
+			return &githubUpdateResponseError{status: response.StatusCode}
+		}
 		return fmt.Errorf(uiText("下载返回 HTTP %d"), response.StatusCode)
 	}
 

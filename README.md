@@ -19,6 +19,8 @@
 - 格式化和对比 JSON，预览 Markdown、HTML、PDF、Word 和图片，编辑 Excel 工作簿。
 - 项目树支持 Git 右键操作，提交侧栏可按文件勾选并用 AI 生成说明，提交记录可以在独立窗口查看。也支持本地终端、本地历史与差异合并、模板、加密密码本、宏、自定义工具和 AI 翻译。
 
+在「设置 → 侧栏」启用「TodoX（内置版）」，可直接在 EditorX 或 EditorX IDE 管理待办。编辑区右键可创建关联待办，并从任务详情跳回文件行。内置版使用 EditorX 数据目录下的 `todox-embedded`，独立版使用 `%LOCALAPPDATA%\TodoX`。升级后首次打开内置版时会复制原来共用的待办，此后两个版本可同时独立运行。两边可互相导入导出的 TodoX ZIP 备份，导入会替换当前版本的待办和设置，并自动保留导入前的备份。
+
 ## 技术栈
 
 | 层级 | 技术 | 用途 |
@@ -41,6 +43,6 @@ Viva 是 Go 原生桌面应用框架。EditorX 在仓库中固定了 Viva 版本
 .\dev.ps1 -Action test -PublicRelease
 ```
 
-构建产物为 `dist/EditorX.exe`。本地 Word 编辑构建及第三方组件许可见 [设计与发布说明](docs/design.md#发布范围)。
+构建产物为 `dist/EditorX.exe`。待办数据层和浮球来自 TodoX v0.2.19，仓库保留 Windows 构建所需的 SQLite 源码，发布目录包含 TodoX 依赖许可。本地 Word 编辑构建及第三方组件许可见 [设计与发布说明](docs/design.md#发布范围)。
 
 [使用指南](docs/usage.md) · [功能清单](docs/features.md) · [测试用例](docs/test-cases.md) · [问题反馈](https://github.com/Yuands9/editorx/issues) · [Apache-2.0 许可证](LICENSE)

@@ -182,6 +182,7 @@ func (m *editorApp) loadTemplatePicker(state *templateDialogState, preferred, sc
 		m.toggleAIPanel()
 	}
 	m.leavePasswordVault()
+	m.todoPanel = nil
 	m.tools.gitOpen = false
 	m.translation, m.templateDialog = nil, nil
 	state.inSidebar, state.details, state.split = true, preferred != "", m.newAssetSplit()

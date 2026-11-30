@@ -49,6 +49,20 @@ try {
             foreach ($source in $notices.Keys) {
                 Copy-Item -LiteralPath (Join-Path $assets $source) -Destination (Join-Path $output $notices[$source]) -Force
             }
+            $todoXModules = @(
+                'modernc.org/sqlite', 'modernc.org/libc', 'modernc.org/mathutil', 'modernc.org/memory',
+                'github.com/dustin/go-humanize', 'github.com/google/uuid', 'github.com/mattn/go-isatty',
+                'github.com/ncruces/go-strftime', 'github.com/remyoudompheng/bigfft', 'golang.org/x/sys'
+            )
+            $todoXNotices = foreach ($module in $todoXModules) {
+                Get-ChildItem -LiteralPath (Join-Path "vendor" $module) -File |
+                    Where-Object Name -Match '^(LICENSE|NOTICE|COPYING|PATENTS)' |
+                    Sort-Object Name | ForEach-Object {
+                        "$module/$($_.Name)"
+                        Get-Content -LiteralPath $_.FullName -Raw
+                    }
+            }
+            $todoXNotices | Set-Content -LiteralPath (Join-Path $output 'TODOX-THIRD-PARTY-NOTICES.txt') -Encoding UTF8
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'tools\register-open-with.ps1') -Destination $output -Force
             if ($Action -eq 'run') {
                 Start-Process -FilePath $exe -WorkingDirectory $PSScriptRoot -WindowStyle Normal

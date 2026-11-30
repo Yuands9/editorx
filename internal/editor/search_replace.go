@@ -12,6 +12,9 @@ import (
 
 func (m *editorApp) windowShortcut(event gfx.KeyEvent) gfx.EventResult {
 	defer m.useWindowLanguage()()
+	if m.todoXPasteShortcut(event) {
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
 	if !m.interactionBlocked() && !m.appSettings.open && !event.Release {
 		if m.ide != nil && event.Modifiers == gfx.ModifierAlt {
 			chord, _ := keymap.FromEvent(event)

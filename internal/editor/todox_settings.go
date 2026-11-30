@@ -34,11 +34,10 @@ func (m *editorApp) todoXSettings(c ui.C) {
 		Radius(12).Border(1, m.theme.Border).Background(m.theme.Background).Children(func() {
 		ui.Image(c.Part("logo"), todoXLogo(m.light)).Size(38, 38).Shrink(0)
 		ui.Column(c.Part("name")).Grow(1).MinWidth(0).Gap(4).Children(func() {
-			ui.Text(c, "TodoX").FontSize(14).Bold()
-			ui.Wrap(c, uiText("Windows x64 便携待办工具，支持快速记录、提醒和专注计时。")).FillWidth().FontSize(12).Muted()
+			ui.Text(c, uiText("TodoX（独立版）")).FontSize(14).Bold()
 		})
 		ui.Row(c.Part("actions")).Gap(6).Shrink(0).Items(ui.Center).Children(func() {
-			if ui.Button(c.Part("open"), uiText("打开")).Height(30).Disabled(m.todoX.request != nil).Clicked() {
+			if ui.Button(c.Part("open"), uiText("打开独立版")).Height(30).Disabled(m.todoX.request != nil).Clicked() {
 				c.After(func() { m.openTodoX("") })
 			}
 			m.todoXDownloadButton(c.Part("download"), &m.todoX.settingsDownloadMenu)
@@ -47,13 +46,13 @@ func (m *editorApp) todoXSettings(c ui.C) {
 }
 
 func (m *editorApp) todoXDownloadButton(c ui.C, open *bool) {
-	button := ui.Button(c.Part("button"), uiText("下载")).Icon(chevronDownIcon).Ghost().Height(30)
+	button := ui.Button(c.Part("button"), uiText("下载")).Icon(chevronDownIcon).Ghost().Height(30).Disabled(m.todoXDownload.probe != nil)
 	if button.Clicked() {
 		*open = !*open
 	}
 	ui.Menu(c, button, open, func(menu *ui.MenuItems) {
 		if menu.Item(uiText("GitHub 下载")).Clicked() {
-			c.After(func() { m.openReleasePage(todoxGitHubRelease) })
+			c.After(m.openTodoXGitHubDownload)
 		}
 		if menu.Item(uiText("CNB 镜像")).Clicked() {
 			c.After(func() { m.openReleasePage(todoxCNBRelease) })

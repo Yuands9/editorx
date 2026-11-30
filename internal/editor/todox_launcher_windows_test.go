@@ -3,11 +3,14 @@ package editor
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/windows"
 	"time"
 	"unsafe"
 
@@ -15,7 +18,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 )
 
-func TestTodoXSidebarActivatesRunningWorkbench(t *testing.T) {
+func TestTodoXSidebarKeepsBuiltInAndOtherOpensStandalone(t *testing.T) {
 	name, _ := syscall.UTF16PtrFromString(todoXActivationEvent)
 	event, _, err := editorKernel.NewProc("CreateEventW").Call(0, 0, 0, uintptr(unsafe.Pointer(name)))
 	if event != 0 {
@@ -29,6 +32,24 @@ func TestTodoXSidebarActivatesRunningWorkbench(t *testing.T) {
 	}
 	m := newIDEEditorApp()
 	m.dataDirectory = t.TempDir()
+	t.Cleanup(m.localTodoWorkbench.close)
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	canonical := todoXDataDirectory()
+	if err := os.MkdirAll(canonical, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if resolved, err := filepath.EvalSymlinks(canonical); err == nil {
+		canonical = resolved
+	}
+	mutexName, err := todoXMutexName(canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutex, err := windows.CreateMutex(nil, false, mutexName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(mutex)
 	s := openTestSession(t, m)
 	check := func(err error) {
 		t.Helper()
@@ -38,7 +59,7 @@ func TestTodoXSidebarActivatesRunningWorkbench(t *testing.T) {
 	}
 	check(s.ClickLabel("button:设置"))
 	check(s.ClickLabel("button:侧栏"))
-	check(s.ClickLabel("switch:TodoX"))
+	check(s.ClickLabel("switch:TodoX（内置版）"))
 	check(s.ClickLabel("button:关闭设置页"))
 	button, err := s.Locate("button:TodoX")
 	check(err)
@@ -60,12 +81,63 @@ func TestTodoXSidebarActivatesRunningWorkbench(t *testing.T) {
 	}
 	check(s.ClickLabel("button:TodoX"))
 	check(s.WaitFor(func(app.Snapshot) bool {
-		return m.todoX.request == nil
+		return m.localTodoWorkbench.current != nil
 	}, 3*time.Second))
 	result, err := syscall.WaitForSingleObject(syscall.Handle(event), 0)
 	check(err)
-	if result != syscall.WAIT_OBJECT_0 || m.todoX.open {
-		t.Fatal("an active TodoX should receive the workbench request without opening the download dialog")
+	if result != syscall.WAIT_TIMEOUT || m.todoX.open || m.todoPanel == nil {
+		t.Fatal("the built-in sidebar should open even while standalone owns its data")
+	}
+	builtIn := m.localTodoWorkbench.database
+	panel := m.todoPanel
+	m.showSettings(settingsOther)
+	check(s.Frame())
+	check(s.ClickLabel("button:打开独立版"))
+	check(s.WaitFor(func(app.Snapshot) bool {
+		return m.todoX.request == nil && !m.todoX.open
+	}, 3*time.Second))
+	result, err = syscall.WaitForSingleObject(syscall.Handle(event), 0)
+	check(err)
+	if result != syscall.WAIT_OBJECT_0 || m.localTodoWorkbench.database != builtIn || m.todoPanel != panel {
+		t.Fatal("Other should activate standalone without closing the built-in TodoX")
+	}
+}
+
+func TestTodoXExecutableSearchUsesRegisteredHome(t *testing.T) {
+	current, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if isTodoXExecutable(current) {
+		t.Fatal("matched a different Go executable")
+	}
+	fixture := os.Getenv("EDITORX_TEST_TODOX_NATIVE")
+	if fixture == "" {
+		t.Skip("requires a local TodoX executable")
+	}
+	fixture, err = filepath.Abs(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered := t.TempDir()
+	executable := filepath.Join(registered, "TodoX.exe")
+	if err := os.WriteFile(executable, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	t.Setenv(todoXCommandHome, filepath.Dir(fixture))
+	if actual := findTodoXExecutable(ctx, "", registered); actual != executable {
+		t.Fatalf("live user registration should precede the process environment: %q", actual)
+	}
+	if actual := findTodoXExecutable(ctx, fixture, registered); actual != fixture {
+		t.Fatalf("explicit executable should keep precedence: %q", actual)
+	}
+	if actual := findTodoXExecutable(ctx, "", t.TempDir()); actual != fixture {
+		t.Fatalf("a stale registration should fall back to the process environment: %q", actual)
 	}
 }
 
@@ -97,7 +169,8 @@ func TestTodoXLaunchAndRestoreFromTray(t *testing.T) {
 		}
 	})
 	m := newEditorApp()
-	m.dataDirectory = directory
+	m.dataDirectory = filepath.Join(directory, "editorx-data")
+	t.Cleanup(m.localTodoWorkbench.close)
 	s := openTestSession(t, m)
 	check := func(err error) {
 		t.Helper()
@@ -139,7 +212,7 @@ func TestTodoXLaunchAndRestoreFromTray(t *testing.T) {
 		}, 10*time.Second))
 		return window, pid
 	}
-	if executable := findTodoXExecutable(context.Background(), binary); executable != binary {
+	if executable := findTodoXExecutable(context.Background(), binary, ""); executable != binary {
 		t.Fatalf("configured TodoX executable not found: %q", executable)
 	}
 	check(launchTodoXExecutable(binary))
@@ -165,9 +238,22 @@ func TestTodoXLaunchAndRestoreFromTray(t *testing.T) {
 	if _, restored := waitForWorkspace(); restored != process {
 		t.Fatal("EditorX created a new instance instead of restoring the running TodoX")
 	}
+	m.openTodoXPanel()
+	check(s.WaitFor(func(app.Snapshot) bool {
+		return m.localTodoWorkbench.current != nil
+	}, 4*time.Second))
+	m.todoPanel.entry.SetText("独立版运行期间的内置待办")
+	m.todoXQuickAdd(m.todoPanel)
+	check(s.WaitFor(func(app.Snapshot) bool {
+		return len(m.localTodoWorkbench.current.tasks) == 1
+	}, 4*time.Second))
+	if _, running := owned("TodoX 工作台", "TodoX 快捷面板"); running != process {
+		t.Fatal("standalone TodoX did not stay open while EditorX used its tasks")
+	}
 }
 
 func TestTodoXSidebarDownloadDialog(t *testing.T) {
+	stubTodoXDownload(t, http.StatusPartialContent)
 	if path := os.Getenv("EDITORX_TEST_TODOX"); path != "" && !isTodoXExecutable(path) {
 		t.Fatal("TodoX release executable was not recognized")
 	}
@@ -182,6 +268,12 @@ func TestTodoXSidebarDownloadDialog(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.ClickLabel("menuitem:GitHub 下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WaitFor(func(app.Snapshot) bool {
+		_, opened := s.Driver().LastOpenedURL()
+		return opened
+	}, 3*time.Second); err != nil {
 		t.Fatal(err)
 	}
 	if url, ok := s.Driver().LastOpenedURL(); !ok || url != todoxGitHubRelease {
