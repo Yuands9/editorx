@@ -16,6 +16,7 @@ const (
 	settingsAI         = "AI"
 	settingsUpdate     = "更新"
 	settingsOther      = "其他"
+	settingsTodoXBall  = "浮球设置"
 	settingsAbout      = "关于"
 	settingsProject    = "项目与构建"
 )
@@ -34,7 +35,7 @@ var settingSections = []settingSection{
 	{settingsAI, "服务商、模型配置、对话字号、AI 助手", aiIcon},
 	{settingsUpdate, "检查更新、自动检查更新、更新日志、版本历史、下载源、GitHub、CNB", updateAvailableIcon},
 	{settingsAbout, "EditorX、版本、构建、运行平台、运行时、导入配置、导出配置、恢复默认配置、JSON、调试日志、Windows 打开方式、GitHub", infoIcon},
-	{settingsOther, "TodoX、待办、提醒、专注、桌面浮球、全局待办快捷键、下载", externalLinkIcon},
+	{settingsOther, "TodoX、待办、提醒、专注、桌面浮球、浮球设置、找回浮球、浮球外观、浮球透明度、贴边自动隐藏、浮球动画、全局待办快捷键、下载", externalLinkIcon},
 }
 
 func (m *editorApp) settingsSections() []settingSection {
@@ -44,7 +45,7 @@ func (m *editorApp) settingsSections() []settingSection {
 			if m.ide == nil {
 				section.topics = "应用数据、数据目录、存储位置、文件夹、迁移、本地历史、历史版本、保存天数、版本数、占用空间、缓存、清理"
 			} else {
-				sections = append(sections, settingSection{settingsProject, "项目窗口、Java、Maven、Python、构建任务执行方式、单击执行、双击执行、运行、构建、解释器、JDK", ideBuildIcon})
+				sections = append(sections, settingSection{settingsProject, "项目窗口、多项目显示位置、顶栏、右侧项目面板、Java、Maven、Python、构建任务执行方式、单击执行、双击执行、运行、构建、解释器、JDK", ideBuildIcon})
 			}
 		}
 		sections = append(sections, section)
@@ -68,8 +69,15 @@ func (m *editorApp) settingsLabel(label string) string {
 	return m.menuText(label)
 }
 
+type settingsLocation struct {
+	section, query string
+}
+
 type settingsPageState struct {
-	open, returnToAI, returnToGit   bool
+	open, openedLink                bool
+	returnLabel                     string
+	resume                          func()
+	previousPages                   []settingsLocation
 	aboutCopied, openWithRegistered bool
 	section, problem                string
 	transferNotice                  string
@@ -90,6 +98,7 @@ type settingsPageState struct {
 	shortcutEdit                    shortcutEditState
 	sidebarTransparency             ui.SliderState
 	history                         localHistoryPage
+	todoXBall                       todoXBallSettingsState
 }
 
 func (m *editorApp) openApplicationSettings() {
@@ -110,12 +119,21 @@ func (m *editorApp) showSettings(section string) {
 		return
 	}
 	if !settings.open {
-		m.leavePasswordVault()
+		vault := m.passwordVault
+		returnToVault := m.leavePasswordVault()
 		if m.dataDirectory == "" {
 			m.dataDirectory, _ = editorDataDirectory()
 		}
 		preferences, err := m.applicationPreferences()
 		*settings = settingsPageState{open: true, transferScope: settingsBothModes, original: preferences, draft: preferences}
+		if returnToVault {
+			settings.returnLabel = "返回密码本"
+			settings.resume = func() {
+				if m.passwordVault == vault && m.sidebarPrefs.PasswordVault {
+					vault.active = true
+				}
+			}
+		}
 		if err != nil {
 			settings.problem = uiText("无法读取设置：") + err.Error()
 		}
@@ -124,6 +142,7 @@ func (m *editorApp) showSettings(section string) {
 	if settings.section == settingsAI {
 		m.pauseAISettings()
 	}
+	m.leaveTodoXBallSettings()
 	settings.shortcutEdit = shortcutEditState{}
 	settings.aboutCopied = false
 	settings.section = section
@@ -133,7 +152,7 @@ func (m *editorApp) showSettings(section string) {
 	if section == settingsEditor && settings.fonts == nil && settings.fontRequest == nil {
 		settings.loadEditorFonts()
 	}
-	if section == settingsShortcuts && m.todoXEnabled {
+	if (section == settingsShortcuts || section == settingsTodoXBall) && m.todoXEnabled {
 		service := m.todoWorkbench()
 		if service.current == nil && service.pending == nil {
 			m.submitTodoX(nil, nil)
@@ -142,19 +161,43 @@ func (m *editorApp) showSettings(section string) {
 	m.invalidator.Invalidate()
 }
 
+func (m *editorApp) openSettingsLink(section, query string) {
+	settings := &m.appSettings
+	wasOpen := settings.open
+	if wasOpen && (settings.section != section || settings.query.Text() != query) {
+		settings.previousPages = append(settings.previousPages, settingsLocation{settings.section, settings.query.Text()})
+	}
+	m.showSettings(section)
+	if !wasOpen {
+		settings.openedLink = true
+	}
+	settings.query.SetText(query)
+}
+
+func (m *editorApp) backFromSettings() {
+	settings := &m.appSettings
+	last := len(settings.previousPages) - 1
+	if last < 0 {
+		m.closeSettings()
+		return
+	}
+	previous := settings.previousPages[last]
+	settings.previousPages = settings.previousPages[:last]
+	m.showSettings(previous.section)
+	settings.query.SetText(previous.query)
+}
+
 func (m *editorApp) closeSettings() {
-	returnToAI, returnToGit := m.appSettings.returnToAI, m.appSettings.returnToGit
+	m.leaveTodoXBallSettings()
+	resume := m.appSettings.resume
 	m.update.open = false
 	m.pauseAISettings()
 	if !m.ai.settingsEditing || !m.ai.settings.dirty() {
 		m.ai.settings, m.ai.settingsEditing = aiSettingsEditor{}, false
 	}
 	m.appSettings = settingsPageState{}
-	if returnToGit {
-		m.showProjectGitPanel()
-		m.tools.git.focusCommit = true
-	} else if returnToAI && m.ai.open {
-		m.ai.focusPrompt = true
+	if resume != nil {
+		resume()
 	} else if m.active != nil && m.active.search.open {
 		m.active.search.focus = true
 	} else {
@@ -165,22 +208,48 @@ func (m *editorApp) closeSettings() {
 
 func (m *editorApp) settingsPage(c ui.C) {
 	settings, ai, editor := &m.appSettings, &m.ai, &m.ai.settings
-	title := settings.section
+	title, category := settings.section, settings.section
 	aiDetail := settings.section == settingsAI && (ai.settingsEditing || editor.removePending)
-	query := strings.ToLower(strings.TrimSpace(settings.query.Text()))
-	searchSettings := query != "" && !aiDetail && settings.section != settingsShortcuts
-	if searchSettings {
-		title = uiText("搜索结果")
+	ballDetail := settings.section == settingsTodoXBall
+	if ballDetail {
+		category = settingsOther
 	}
-	if aiDetail {
+	history := &settings.history
+	indexes := &history.overview
+	historyDetail := settings.section == settingsStorage && history.manage
+	indexDetail := settings.section == settingsStorage && !historyDetail && indexes.manageIndexes
+	showSearch := !aiDetail && !ballDetail && !historyDetail && !indexDetail
+	query := strings.ToLower(strings.TrimSpace(settings.query.Text()))
+	searchSettings := query != "" && showSearch && settings.section != settingsShortcuts
+	var backToParent func()
+	backDisabled := false
+	switch {
+	case aiDetail:
 		editor.updateProbe(c.Part("model-probe"))
-		title = uiText("编辑模型配置")
+		title = "编辑模型配置"
 		if editor.original.ID == 0 {
-			title = uiText("新增模型配置")
+			title = "新增模型配置"
 		}
 		if editor.removePending {
-			title = uiText("删除模型配置？")
+			title = "删除模型配置？"
 		}
+		backToParent = m.backToAIProfiles
+	case historyDetail:
+		title = "历史版本"
+		backDisabled = history.action != nil
+		backToParent = func() {
+			history.manage = false
+			history.overview = storageOverview{}
+		}
+	case indexDetail:
+		title = "Java 项目索引"
+		backDisabled = indexes.cleaning
+		backToParent = func() { indexes.manageIndexes = false }
+	case searchSettings:
+		title = "搜索结果"
+		backToParent = func() { settings.query.SetText("") }
+	case ballDetail || settings.openedLink || len(settings.previousPages) > 0:
+		backToParent = m.backFromSettings
 	}
 	if !m.interactionBlocked() && !settings.history.confirm && settings.importPreferences == nil && ui.Shortcut(c, 0, "escape") {
 		if settings.shortcutEdit.recording() {
@@ -189,16 +258,20 @@ func (m *editorApp) settingsPage(c ui.C) {
 			c.After(m.closeSettings)
 		}
 	}
-	ui.Column(c).Grow(1).MinWidth(0).FillHeight().Pad(10).Gap(8).Children(func() {
-		ui.Row(c.Part("heading")).FillWidth().Height(48).PadX(12).Gap(10).Items(ui.Center).Children(func() {
-			if settings.returnToGit && ui.Button(c.Part("back-to-git"), uiText("返回 Git 提交")).
-				Icon(chevronLeftIcon).Ghost().Height(34).Clicked() {
-				c.After(m.closeSettings)
+	ui.Column(c).Grow(1).MinWidth(0).FillHeight().Pad(10).Gap(6).Children(func() {
+		ui.Row(c.Part("heading")).FillWidth().Height(36).PadX(4).Gap(7).Items(ui.Center).Children(func() {
+			if backToParent == nil {
+				back := uiText("返回上一页")
+				if settings.returnLabel != "" {
+					back = uiText(settings.returnLabel)
+				}
+				if ui.Button(c.Part("settings-back"), back).Icon(settingsBackIcon).IconOnly().Ghost().Size(34, 34).Tooltip(back).Clicked() {
+					c.After(m.backFromSettings)
+				}
 			}
-			ui.Icon(c, settingsIcon).Size(19, 19).Color(m.theme.MutedForeground)
-			ui.Text(c, m.menuText("设置")).FontSize(20).Bold().Grow(1)
-			if ui.Button(c.Part("close-settings-page"), m.menuText("关闭设置页")).Icon(closeIcon).IconOnly().
-				Ghost().Size(34, 34).Tooltip(m.menuText("关闭设置") + " · Esc").Clicked() {
+			ui.Text(c, m.menuText("设置")).FontSize(18).Weight(gfx.WeightSemibold).Grow(1)
+			if ui.Button(c.Part("close-settings-page"), m.menuText("关闭设置页")).Icon(closeIcon).
+				IconTransform(gfx.IconTransform{Scale: 1.12}).IconOnly().Ghost().Size(34, 34).Tooltip(m.menuText("关闭设置") + " · Esc").Clicked() {
 				c.After(m.closeSettings)
 			}
 		})
@@ -212,18 +285,29 @@ func (m *editorApp) settingsPage(c ui.C) {
 					label := m.settingsLabel(section.label)
 					row := ui.Row(c.Part("category").Key(section.label)).FillWidth().Height(38).
 						PadX(12).Gap(9).Items(ui.Center).Radius(10)
-					selected := section.label == settings.section
+					selected := section.label == category
 					if selected {
 						row.Background(m.theme.Secondary)
 					}
 					row.HitWith(ui.ID(c), label, gfx.HitOptions{Role: gfx.RoleButton, Selected: selected}).
 						Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover))
 					row.Children(func() {
-						ui.Icon(c, section.icon).Size(16, 16).Color(m.theme.MutedForeground)
-						ui.Text(c, label).FontSize(14).Grow(1).MinWidth(0).Ellipsis()
+						iconColor, textColor := m.theme.MutedForeground, m.theme.Foreground
+						if selected {
+							iconColor, textColor = m.theme.Ring, m.theme.SecondaryForeground
+						}
+						ui.Icon(c, section.icon).Size(16, 16).Color(iconColor)
+						text := ui.Text(c, label).FontSize(14).Color(textColor).Grow(1).MinWidth(0).Ellipsis()
+						if selected {
+							text.Weight(gfx.WeightSemibold)
+						}
 					})
 					if row.Clicked() {
 						c.After(func() {
+							if ballDetail && len(settings.previousPages) > 0 {
+								settings.previousPages = settings.previousPages[:len(settings.previousPages)-1]
+							}
+							settings.openedLink = false
 							settings.query.SetText("")
 							m.showSettings(section.label)
 						})
@@ -231,9 +315,9 @@ func (m *editorApp) settingsPage(c ui.C) {
 				}
 			})
 			m.workspacePanel(c.Part("content")).Grow(1).Pad(16).Gap(10).Children(func() {
-				if !aiDetail {
+				if showSearch {
 					ui.Row(c.Part("search-bar")).FillWidth().MaxWidth(1020).Height(36).PadX(10).Gap(5).
-						Items(ui.Center).Radius(10).Background(m.theme.Card).Children(func() {
+						Items(ui.Center).Radius(10).Background(m.theme.Card.WithAlpha(.78)).Children(func() {
 						ui.Icon(c, searchIcon).Size(16, 16).Color(m.theme.MutedForeground)
 						label := m.menuText("搜索设置")
 						if settings.section == settingsShortcuts {
@@ -242,16 +326,21 @@ func (m *editorApp) settingsPage(c ui.C) {
 						ui.TextFieldBase(c.Part("search"), &settings.query, label, label).Grow(1).Height(32)
 					})
 				}
-				if aiDetail {
-					ui.Row(c.Part("ai-detail-heading")).FillWidth().MaxWidth(1012).Height(38).Gap(8).Items(ui.Center).Children(func() {
-						if ui.Button(c.Part("profiles"), uiText("模型配置")).Icon(chevronLeftIcon).IconOnly().Ghost().Size(32, 32).Tooltip(uiText("返回模型配置")).Clicked() {
-							c.After(m.backToAIProfiles)
+				if backToParent != nil {
+					ui.Row(c.Part("detail-heading")).FillWidth().MaxWidth(1020).PadRight(8).Height(38).Gap(8).Items(ui.Center).Children(func() {
+						if settingsBackButton(c.Part("back"), backDisabled).Clicked() {
+							c.After(backToParent)
 						}
-						ui.Text(c, m.menuText(title)).FontSize(21).Bold().Grow(1).MinWidth(0).Ellipsis()
-						m.aiSettingsActions(c.Part("profile-actions"))
+						ui.Text(c, m.settingsLabel(title)).FontSize(m.theme.Metrics.FontSizeL).Bold().Grow(1).MinWidth(0).Ellipsis()
+						if aiDetail {
+							m.aiSettingsActions(c.Part("profile-actions"))
+						}
+						if indexDetail && indexes.ready {
+							ui.Text(c.Part("index-size"), historySize(indexes.usage.indexes)).FontSize(14).Bold().Shrink(0)
+						}
 					})
 				} else {
-					ui.Text(c, m.settingsLabel(title)).FontSize(21).Bold().Height(30)
+					ui.Text(c, m.settingsLabel(title)).FontSize(m.theme.Metrics.FontSizeL).Bold().Height(32)
 				}
 				body := ui.Scroll(c.Part("options").Key(title)).FillWidth().Grow(1).Basis(0).MinHeight(0).Scrollbars()
 				if settings.section == settingsAI && editor.scrollTop {
@@ -285,6 +374,10 @@ func (m *editorApp) settingsPage(c ui.C) {
 							m.updateSettings(c)
 						case settingsOther:
 							m.todoXSettings(c.Part("todox"))
+						case settingsTodoXBall:
+							if m.todoXEnabled {
+								m.todoXBallSettings(c.Part("todox-ball"))
+							}
 						case settingsAbout:
 							m.aboutSettings(c)
 						}
@@ -315,10 +408,11 @@ func (m *editorApp) settingsSearchResults(c ui.C, query string) {
 		m.applicationSetting(c.Key(section.label), label, topics, func() {
 			if ui.Button(c, m.menuText("打开 ")+label).Ghost().Clicked() {
 				c.After(func() {
-					if !shortcutSearch {
-						m.appSettings.query.SetText("")
+					nextQuery := ""
+					if shortcutSearch {
+						nextQuery = m.appSettings.query.Text()
 					}
-					m.showSettings(section.label)
+					m.openSettingsLink(section.label, nextQuery)
 				})
 			}
 		})
@@ -399,7 +493,7 @@ func (m *editorApp) appearanceSettings(c ui.C) {
 
 func (m *editorApp) applicationSetting(c ui.C, title, description string, control func()) {
 	ui.Row(c).FillWidth().PadX(14).PadY(8).Gap(16).Items(ui.Center).
-		Radius(12).Border(1, m.theme.Border).Background(m.theme.Background).Children(func() {
+		Radius(12).Border(1, m.theme.Border).Background(m.theme.Card.WithAlpha(.36)).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Text(c, title).FontSize(14).Bold()
 			ui.Wrap(c, description).FillWidth().FontSize(12).Color(m.theme.MutedForeground)

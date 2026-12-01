@@ -978,9 +978,10 @@ func TestPasswordVaultSidebarNavigation(t *testing.T) {
 		t.Fatal("settings did not switch away from the password vault")
 	}
 	click("关闭设置页")
-	if m.vaultActive() {
-		t.Fatal("closing settings unexpectedly returned to the password vault")
+	if !m.vaultActive() || vault.store != nil || !s.HasText("密码本已锁定") {
+		t.Fatal("closing settings did not return to the locked password vault")
 	}
+	m.leavePasswordVault()
 
 	m.newDocument()
 	tab := m.active

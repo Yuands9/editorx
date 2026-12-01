@@ -128,11 +128,17 @@ class Service extends Parent {
 		check(s.ClickLabel("textfield:新名称"))
 		check(s.Type(name))
 		check(s.ClickLabel("button:预览修改"))
-		wait(func() bool { return state.refactor != nil && state.refactor.job == nil })
+		wait(func() bool {
+			return state.refactor != nil && state.refactor.job == nil && state.refactor.preview == nil
+		})
 		if len(state.refactor.plan) == 0 {
 			t.Fatal(state.refactor.problem)
 		}
+		if len(state.refactor.changes.blocks) == 0 || !strings.Contains(state.refactor.diff.Snapshot.Value, name) {
+			t.Fatal("refactoring preview did not show the changed source")
+		}
 		check(s.ClickLabel("button:应用修改"))
+		wait(func() bool { return state.refactor == nil })
 	}
 	move(serviceTab, "calculate(int")
 	edit("Shift+F6", "compute")
@@ -140,6 +146,13 @@ class Service extends Parent {
 		!strings.Contains(callerTab.source.text.CommittedString(), "s.compute(abs(2))") {
 		t.Fatal("rename did not update declaration, override and caller")
 	}
+	m.undoJavaRefactor()
+	if !strings.Contains(parentTab.source.text.CommittedString(), "int calculate(") ||
+		!strings.Contains(callerTab.source.text.CommittedString(), "s.calculate(abs(2))") {
+		t.Fatal("undo did not restore all files in the refactoring")
+	}
+	move(serviceTab, "calculate(int")
+	edit("Shift+F6", "compute")
 	move(serviceTab, "increment(int")
 	edit("Ctrl+F6", "offset")
 	if !strings.Contains(serviceTab.source.text.CommittedString(), "increment(value, 0)") ||

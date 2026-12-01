@@ -177,7 +177,8 @@ func (m *editorApp) gitCommitAIAction(c ui.C, busy bool, selected int) {
 				c.After(func() {
 					state.menu, state.profiles = false, nil
 					m.showSettings(settingsAI)
-					m.appSettings.returnToGit = true
+					m.appSettings.returnLabel = "返回 Git 提交"
+					m.appSettings.resume = func() { m.tools.git.focusCommit = m.tools.gitOpen }
 				})
 			}
 			return

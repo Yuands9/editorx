@@ -380,6 +380,7 @@ func TestHistoryComparisonBoundsAndUndo(t *testing.T) {
 
 func TestEditorStorageCountsAndClearsCache(t *testing.T) {
 	directory := t.TempDir()
+	t.Setenv("EDITORX_INDEX_CACHE", t.TempDir())
 	write := func(name string, size int) string {
 		t.Helper()
 		path := filepath.Join(directory, name)

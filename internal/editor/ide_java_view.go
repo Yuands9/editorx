@@ -19,12 +19,15 @@ import (
 type ideJavaState struct {
 	assistance          *javaAssistance
 	refactor            *javaRefactorDialog
+	refactorUndo        []javaRefactorUndoFile
 	index               *javaSourceIndex
 	indexIdleAt         time.Time
 	inspection          ideJavaInspection
 	warmRoot            string
 	warm                *ui.EffectState[ideJavaWarmResult, int]
 	warmProgress        *javaIndexProgress
+	cacheJob            *ui.EffectState[string, int]
+	cacheNext           *javaIndexCacheWrite
 	afterWarm           func()
 	structureOpen       bool
 	structure           javaStructureState
@@ -64,12 +67,13 @@ type javaDependency struct {
 type ideLanguageResult struct {
 	assistance  *javaAssistance
 	index       *javaSourceIndex
-	cacheError  error
+	cache       *javaIndexCacheWrite
 	dependency  javaDependency
 	action      string
 	server      *ideLanguageServer
 	completions []lspCompletionItem
 	locations   []lspLocation
+	routes      []javaSourceRoute
 	session     *ideDebugSession
 }
 
@@ -145,6 +149,7 @@ func (m *editorApp) updateIDEJava(c ui.C) {
 		s.status = ""
 	}
 	m.updateJavaIndexWarm(c.Part("warm"))
+	defer m.updateJavaIndexCache(c.Part("cache"))
 	defer m.releaseIdleJavaIndex(c)
 	if s.request == nil {
 		return
@@ -174,13 +179,11 @@ func (m *editorApp) updateIDEJava(c ui.C) {
 			s.status += fmt.Sprintf(uiText(" · %d 个文件未能索引"), s.index.skipped)
 		}
 	}
-	if reply.cacheError != nil {
-		s.status += " · " + uiText("无法保存项目索引") + " · " + reply.cacheError.Error()
-	}
+	s.queueIndexCache(reply.cache)
 	if reply.action == "routes" {
 		s.panel = "routes"
 		if reply.index != nil {
-			s.routes = reply.index.routes
+			s.routes = reply.routes
 			s.routeFilterReady = false
 		}
 		m.showIDETool(ideEndpoints)
@@ -214,7 +217,11 @@ func (m *editorApp) updateIDEJava(c ui.C) {
 		return
 	}
 	if len(reply.locations) == 0 {
-		s.status = uiText("没有找到 Java 位置")
+		if reply.action == "mapper-definition" {
+			s.status = uiText("没有找到 Mapper 语句对应的 Java 方法")
+		} else {
+			s.status = uiText("没有找到 Java 位置")
+		}
 		return
 	}
 	if reply.action != "references" && len(reply.locations) == 1 {
@@ -405,13 +412,22 @@ func (m *editorApp) controlClickSource(tab *editorTab, offset int) bool {
 			}
 		}
 	}
-	python := m.pythonTab(tab)
-	if !python && !m.javaTab(tab) {
+	python, mapper := m.pythonTab(tab), m.mybatisXMLTab(tab)
+	if !python && !mapper && !m.javaTab(tab) {
 		return false
 	}
 	value := editor.CommittedString()
 	if offset < 0 || offset > len(value) {
 		return false
+	}
+	if mapper {
+		if _, method := mybatisMapperAt(value, offset); method == "" {
+			return false
+		}
+		editor.MoveTo(editor.RuneIndex(offset), false)
+		tab.source.focus = true
+		m.requestJavaSource("mapper-definition")
+		return true
 	}
 	symbolRune := func(r rune) bool {
 		return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '$'
@@ -435,6 +451,10 @@ func (m *editorApp) controlClickSource(tab *editorTab, offset int) bool {
 }
 
 func (m *editorApp) ideJavaKey(event gfx.KeyEvent) bool {
+	if event.Key == gfx.KeyF12 && event.Modifiers == 0 && m.mybatisXMLTab(m.active) {
+		m.requestJavaSource("mapper-definition")
+		return true
+	}
 	if !m.javaTab(m.active) && m.ide.java.debug.session == nil {
 		return false
 	}
@@ -472,6 +492,9 @@ func (m *editorApp) javaCodeMenu(c ui.C, menu *ui.MenuItems) {
 			if items.Item(uiText(action.title)).Keys(action.modifiers, action.key).Clicked() {
 				c.After(func() { m.openJavaRefactor(action.kind) })
 			}
+		}
+		if items.Item(uiText("撤销上次 Java 重构")).Disabled(len(s.refactorUndo) == 0).Clicked() {
+			c.After(m.undoJavaRefactor)
 		}
 	}).Disabled(!enabled)
 	menu.Separator()

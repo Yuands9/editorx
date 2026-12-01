@@ -105,7 +105,9 @@ func (m *editorApp) tabStrip(c ui.C, scroll ui.Box, blocked bool) {
 			for index := 0; index < len(m.tabs); {
 				group := m.tabs[index].group
 				if group == nil {
-					addTab(index)
+					if m.fileTabInScope(m.tabs[index]) {
+						addTab(index)
+					}
 					index++
 					continue
 				}
@@ -114,6 +116,18 @@ func (m *editorApp) tabStrip(c ui.C, scroll ui.Box, blocked bool) {
 					end++
 				}
 				first, members := index, end-index
+				if m.onlyProjectFileTabs() {
+					members = 0
+					for _, tab := range m.tabs[first:end] {
+						if m.fileTabInScope(tab) {
+							members++
+						}
+					}
+					if members == 0 {
+						index = end
+						continue
+					}
+				}
 				width := tabGroupHeaderWidth(c.Canvas(), group, members)
 				groupLeft := left
 				var groupWidth, headerOffset float32
@@ -162,7 +176,9 @@ func (m *editorApp) tabStrip(c ui.C, scroll ui.Box, blocked bool) {
 				left += width
 				if !group.Collapsed {
 					for member := index; member < end; member++ {
-						addTab(member)
+						if m.fileTabInScope(m.tabs[member]) {
+							addTab(member)
+						}
 					}
 				}
 				groupWidth = left - groupLeft

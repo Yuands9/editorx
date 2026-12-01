@@ -20,6 +20,8 @@ const applicationName = "EditorX"
 const applicationIDEName = applicationName + " IDE"
 
 type editorTab struct {
+	refreshSeconds    int
+	refreshMenu       bool
 	protection        *protectedFileState
 	projectPreview    bool
 	autoSave          textAutoSaveState
@@ -27,6 +29,7 @@ type editorTab struct {
 	savingText        *textSaveJob
 	frontendProblems  *frontendDocumentProblems
 	jsonPreview       *jsonPreviewJob
+	jsonRestore       *paneSession
 	id                int
 	name              string
 	displayName       string
@@ -362,6 +365,8 @@ func (m *editorApp) initializeTab(t *editorTab, doc document, name string, id in
 	t.initSearch(m)
 	t.scroll.enabled = true
 	t.markdown.Style = uimarkdown.Style{Size: 16, LineHeight: 27}
+	t.markdown.WikiHeadingLinks = true
+	t.markdown.Pointer = func(event gfx.PointerEvent) gfx.EventResult { return m.followMarkdownHeadingLink(t, event) }
 	t.markdown.Scroll = func(event gfx.ScrollEvent) gfx.EventResult {
 		t.markdown.Offset = max(0, min(t.markdown.Offset+event.StepY(48), max(0, t.markdown.Height()-t.previewHeight)))
 		return gfx.EventResult{Handled: true, Repaint: true}
@@ -427,10 +432,18 @@ func (m *editorApp) activate(t *editorTab) {
 	m.active = t
 	if t != nil {
 		if project := m.projectRoot(t.doc.path); project != "" {
+			if m.ide != nil {
+				if m.workspaceToolbar.recentTabs == nil {
+					m.workspaceToolbar.recentTabs = make(map[string]int)
+				}
+				m.workspaceToolbar.recentTabs[strings.ToLower(project)] = t.id
+			}
 			m.chooseToolbarProject(project)
 			if root := m.gitRepositoryAt(t.doc.path); root != "" {
 				m.workspaceToolbar.git.selectRepository(root)
 			}
+		} else if m.onlyProjectFileTabs() {
+			m.workspaceToolbar.fileTabsScoped = false
 		}
 	}
 	if m.templatePanel != nil && m.templatePanel.project != m.activeTextProject(t) {
@@ -442,6 +455,9 @@ func (m *editorApp) activate(t *editorTab) {
 	}
 	if t.group != nil {
 		t.group.Collapsed = false
+	}
+	if t.jsonRestore != nil {
+		t.updateResult()
 	}
 	if t.office != nil && m.webReady {
 		m.openOffice(t)
@@ -627,7 +643,7 @@ func (m *editorApp) removeTab(t *editorTab) {
 	m.ai.attachments = slices.DeleteFunc(m.ai.attachments, func(item aiAttachment) bool { return item.tabID == t.id })
 	if m.active == t {
 		next := m.visibleTabNear(index)
-		if next == nil && len(m.tabs) > 0 {
+		if next == nil && len(m.tabs) > 0 && !m.onlyProjectFileTabs() {
 			next = m.tabs[min(index, len(m.tabs)-1)]
 		}
 		m.activate(next)
@@ -1202,6 +1218,9 @@ func (m *editorApp) interactionBlocked() bool {
 }
 
 func (m *editorApp) otherInteractionsBlocked() bool {
+	if m.ide != nil && m.ide.springRun != nil {
+		return true
+	}
 	return m.todoX.open || m.todoXEnablePrompt != nil || m.todoXDownload.open || m.protectedDialog != nil || m.ide != nil && (m.ide.restore != nil || m.ide.java.config != nil || m.ide.mavenConfig != nil || m.ide.maven.batch != nil || m.ide.build.pythonConfig != nil || m.ide.runtime != nil || m.ide.java.assistance != nil || m.ide.java.refactor != nil || m.ide.maven.goalInput != nil || len(m.ide.openProjects) > 0 || m.ide.recentOpen) || m.comparePicker != nil || m.workflow != nil || m.directorySearch != nil && m.directorySearch.open || m.palette != nil || m.savingAll || m.windowClosed || m.windowClosePending || m.linkedFile.open || m.imageOCR != nil || m.imageAI != nil || m.confirm || m.showError || m.saveConflict != nil || m.showHistory || m.rename.open || m.gotoLine.open || m.update.open ||
 		m.templateDialog != nil || m.projectFolder != nil || m.projectRename != nil || m.projectDelete != nil || m.projectRemoval != nil || m.workspaceToolbar.clone != nil || m.workspaceToolbar.git.task != nil || (m.passwordVault != nil && m.passwordVault.dialog != nil) ||
 		m.tools.git.review != nil || m.tools.git.commitAttempt != nil && m.tools.git.commitAttempt.open || m.tools.git.branches.creating || m.tools.git.branches.switching || m.tools.git.stashConfirm ||

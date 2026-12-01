@@ -88,6 +88,10 @@ func (t *editorTab) setJSONResult(output, kind string, formattingOnly bool) {
 	}
 	t.resultKind, t.resultOutput = kind, t.result.text.CommittedString()
 	t.result.view.Snapshot.Language = kind
+	if state := t.jsonRestore; state != nil {
+		t.jsonRestore = nil
+		restorePanePosition(t.result, *state)
+	}
 }
 
 func isJSONExtraAction(action string) bool {

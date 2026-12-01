@@ -54,7 +54,10 @@ func TestIDEProjectHistoryAndTree(t *testing.T) {
 	}, 5*time.Second); err != nil {
 		t.Fatal("project opening did not schedule a background index", err)
 	}
-	if _, err := os.Stat(javaIndexCachePath(cache, project)); err != nil {
+	if err := s.WaitFor(func(app.Snapshot) bool {
+		_, statErr := os.Stat(javaIndexCachePath(cache, project))
+		return statErr == nil && m.ide.java.cacheJob == nil && m.ide.java.cacheNext == nil
+	}, 5*time.Second); err != nil {
 		t.Fatal("automatic indexing did not persist to the external cache", err)
 	}
 	if _, err := os.Stat(javaIndexCachePath(store.directory, project)); !os.IsNotExist(err) {
@@ -296,7 +299,7 @@ func TestIDEJavaDiskIndexLifecycle(t *testing.T) {
 	}
 	for _, index := range []*javaSourceIndex{cold, warm} {
 		locations, err := index.navigate(ctx, path, source, caret, "implementation", nil)
-		if err != nil || len(locations) != 1 || !strings.HasSuffix(lspURIPath(locations[0].URI), "ServiceImpl.java") || len(index.routes) != 2 {
+		if err != nil || len(locations) != 1 || !strings.HasSuffix(lspURIPath(locations[0].URI), "ServiceImpl.java") || len(index.sourceRoutes()) != 2 {
 			t.Fatalf("index failed to retain routes and navigation: %v %v", locations, err)
 		}
 	}
@@ -337,6 +340,28 @@ func TestIDEJavaDiskIndexLifecycle(t *testing.T) {
 	if err := os.WriteFile(otherPath, []byte("unreadable index"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	writeStorageFixture := func(path string, size int64) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, bytes.Repeat([]byte{'x'}, int(size)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const dataBytes, historyBytes, workspaceBytes, legacyBytes = 2 << 10, 7 << 10, 13 << 10, 23 << 10
+	legacyPath := filepath.Join(data, javaIndexDirectory, "legacy.gob")
+	writeStorageFixture(filepath.Join(data, "fixture.dat"), dataBytes)
+	writeStorageFixture(filepath.Join(data, localHistoryDirectory, "fixture.gz"), historyBytes)
+	writeStorageFixture(filepath.Join(cache, javaWorkspaceCacheDirectory, "session", "cache.dat"), workspaceBytes)
+	writeStorageFixture(legacyPath, legacyBytes)
+	unrelated := filepath.Join(cache, "other", "unrelated.dat")
+	writeStorageFixture(unrelated, 100<<10)
+	indexInfo, err := os.Stat(cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexBytes := legacyBytes + indexInfo.Size() + int64(len("unreadable index"))
 	m := newIDEEditorApp()
 	m.dataDirectory = data
 	m.store = &sessionStore{recentProjects: []ideRecentProject{{Path: root}}}
@@ -346,8 +371,15 @@ func TestIDEJavaDiskIndexLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := &m.appSettings.history.overview
-	if len(state.indexes) != 2 || state.usage.indexes <= 0 || s.HasText(root) {
-		t.Fatalf("incorrect collapsed storage overview: %+v", state.indexes)
+	want := editorStorageUsage{data: dataBytes, history: historyBytes, indexes: indexBytes, ideCache: workspaceBytes}
+	if len(state.indexes) != 3 || state.usage != want || s.HasText(root) || !s.HasText("Java 项目索引") || !s.HasText("IDE 缓存") ||
+		!s.HasText(historySize(dataBytes+historyBytes+workspaceBytes+indexBytes)) {
+		t.Fatalf("incorrect storage overview: usage = %+v, indexes = %+v", state.usage, state.indexes)
+	}
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		if err := s.Screenshot(filepath.Join(preview, "storage-overview-indexes.png")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := s.ClickLabel("button:管理项目索引"); err != nil {
 		t.Fatal(err)
@@ -358,7 +390,7 @@ func TestIDEJavaDiskIndexLifecycle(t *testing.T) {
 	if err := s.ClickLabel("button:清理索引"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.WaitFor(func(app.Snapshot) bool { return state.request == nil && len(state.indexes) == 1 }, 5*time.Second); err != nil {
+	if err := s.WaitFor(func(app.Snapshot) bool { return state.request == nil && len(state.indexes) == 2 }, 5*time.Second); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(otherPath); err != nil {
@@ -370,11 +402,19 @@ func TestIDEJavaDiskIndexLifecycle(t *testing.T) {
 	if err := s.WaitFor(func(app.Snapshot) bool { return state.request == nil && len(state.indexes) == 0 }, 5*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ClickLabel("button:存储概览"); err != nil || state.manageIndexes {
+	if err := s.ClickLabel("button:返回上一页"); err != nil || state.manageIndexes {
 		t.Fatal("returning to storage overview failed", err)
 	}
-	if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
-		t.Fatal("cache file was not removed", err)
+	if !s.HasText(historySize(dataBytes+historyBytes+workspaceBytes)) || state.usage.indexes != 0 {
+		t.Fatal("index cleanup did not update total usage", state.usage)
+	}
+	for _, file := range []string{cachePath, legacyPath} {
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Fatal("index cache file was not removed", file, err)
+		}
+	}
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Fatal("unrelated cache directory content was changed", err)
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal("clearing cache affected source", err)

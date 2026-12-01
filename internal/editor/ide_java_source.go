@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -81,10 +83,14 @@ type javaSourceIndex struct {
 	root            string
 	files           map[string]*javaSourceFile
 	types           map[string][]*javaSourceType
-	routes          []javaSourceRoute
 	skipped         int
+	sourceBytes     int64
 	catalogSnapshot *projectFileSnapshot
-	hasDrafts       bool
+	drafts          map[string]javaIndexDraft
+}
+type javaIndexDraft struct {
+	digest [32]byte
+	size   int64
 }
 type javaSourceRoute struct {
 	verb, path, owner string
@@ -612,8 +618,20 @@ func refreshJavaSourceIndexFromFiles(ctx context.Context, root string, previous 
 	if previous != nil && !strings.EqualFold(previous.root, root) {
 		previous = nil
 	}
-	if files != nil && previous != nil && previous.catalogSnapshot == files && !previous.hasDrafts && len(buffers) == 0 {
-		return previous, false, ctx.Err()
+	var drafts map[string]javaIndexDraft
+	if len(buffers) != 0 {
+		drafts = make(map[string]javaIndexDraft, len(buffers))
+		for key, source := range buffers {
+			drafts[key] = javaIndexDraft{sha256.Sum256([]byte(source)), int64(len(source))}
+		}
+	}
+	if files != nil && previous != nil && previous.catalogSnapshot == files && progress == nil {
+		if maps.Equal(previous.drafts, drafts) {
+			return previous, false, ctx.Err()
+		}
+		if updated := previous.refreshDrafts(ctx, buffers, drafts); updated != nil {
+			return updated, true, ctx.Err()
+		}
 	}
 	shared := files
 	if files == nil {
@@ -625,12 +643,11 @@ func refreshJavaSourceIndexFromFiles(ctx context.Context, root string, previous 
 	}
 	entries := files.javaFiles
 	index := &javaSourceIndex{root: root, files: make(map[string]*javaSourceFile, len(entries)),
-		types: make(map[string][]*javaSourceType), skipped: files.javaSkipped, catalogSnapshot: shared}
+		types: make(map[string][]*javaSourceType), skipped: files.javaSkipped, catalogSnapshot: shared, drafts: drafts}
 	changed := previous == nil
 	if progress != nil {
 		progress(0, len(entries))
 	}
-	var bytes int64
 	for i, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
@@ -647,12 +664,10 @@ func refreshJavaSourceIndexFromFiles(ctx context.Context, root string, previous 
 		size := entry.size
 		var digest [32]byte
 		if draft {
-			index.hasDrafts = true
-			size = int64(len(source))
-			digest = sha256.Sum256([]byte(source))
+			size, digest = drafts[key].size, drafts[key].digest
 		}
-		bytes += size
-		if bytes > 128<<20 || len(index.files) >= 20000 {
+		index.sourceBytes += size
+		if index.sourceBytes > 128<<20 || len(index.files) >= 20000 {
 			return nil, false, fmt.Errorf("源码索引超过 128 MiB 或 20000 个文件，请单独打开需要的子项目")
 		}
 		var file *javaSourceFile
@@ -683,11 +698,11 @@ func refreshJavaSourceIndexFromFiles(ctx context.Context, root string, previous 
 	}
 	changed = changed || len(index.files) != len(previous.files)
 	if !changed && previous.types != nil && previous.skipped == index.skipped {
-		if previous.catalogSnapshot == shared {
+		if previous.catalogSnapshot == shared && previous.sourceBytes == index.sourceBytes && maps.Equal(previous.drafts, drafts) {
 			return previous, false, nil
 		}
 		reused := *previous
-		reused.catalogSnapshot = shared
+		reused.catalogSnapshot, reused.drafts, reused.sourceBytes = shared, drafts, index.sourceBytes
 		return &reused, false, nil
 	}
 	for _, entry := range entries {
@@ -697,8 +712,83 @@ func refreshJavaSourceIndexFromFiles(ctx context.Context, root string, previous 
 			}
 		}
 	}
-	index.collectRoutes()
 	return index, changed, nil
+}
+
+// A stable watcher snapshot lets an edit replace only the affected file and its type entries.
+func (index *javaSourceIndex) refreshDrafts(ctx context.Context, buffers map[string]string, drafts map[string]javaIndexDraft) *javaSourceIndex {
+	var changed []string
+	for key, draft := range drafts {
+		if prior, found := index.drafts[key]; !found || prior != draft {
+			changed = append(changed, key)
+		}
+	}
+	for key := range index.drafts {
+		if _, found := drafts[key]; !found {
+			changed = append(changed, key)
+		}
+	}
+	updated := *index
+	updated.drafts = drafts
+	for _, key := range changed {
+		file := index.files[key]
+		if file == nil || ctx.Err() != nil {
+			return nil
+		}
+		oldSize, newSize := file.size, file.size
+		if prior, found := index.drafts[key]; found {
+			oldSize = prior.size
+		}
+		if draft, found := drafts[key]; found {
+			newSize = draft.size
+		}
+		updated.sourceBytes += newSize - oldSize
+	}
+	if updated.sourceBytes > 128<<20 {
+		return nil
+	}
+	updated.files, updated.types = maps.Clone(index.files), maps.Clone(index.types)
+	for _, key := range changed {
+		old := index.files[key]
+		source, draft := buffers[key]
+		if !draft {
+			doc, err := readDocument(old.path)
+			if err != nil {
+				return nil
+			}
+			source = doc.saved
+		}
+		file := parseJavaSource(old.path, source)
+		file.modified, file.size, file.change, file.draft = old.modified, old.size, old.change, draft
+		updated.files[key] = file
+		names := make(map[string]bool, len(old.types)+len(file.types))
+		for _, typ := range old.types {
+			names[typ.fullName] = true
+		}
+		for _, typ := range file.types {
+			names[typ.fullName] = true
+		}
+		for name := range names {
+			var types []*javaSourceType
+			for _, typ := range updated.types[name] {
+				if typ.file != old {
+					types = append(types, typ)
+				}
+			}
+			for _, typ := range file.types {
+				if typ.fullName == name {
+					types = append(types, typ)
+				}
+			}
+			if len(types) == 0 {
+				delete(updated.types, name)
+				continue
+			}
+			slices.SortStableFunc(types, func(a, b *javaSourceType) int { return strings.Compare(a.file.path, b.file.path) })
+			updated.types[name] = types
+		}
+	}
+	return &updated
 }
 
 func scanJavaSourceFiles(ctx context.Context, root string) (*projectFileSnapshot, error) {

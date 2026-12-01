@@ -73,19 +73,28 @@ func (m *editorApp) collapseProjectFolders() {
 		return
 	}
 	m.stopProjectExpansion()
-	tree.loads = slices.DeleteFunc(tree.loads, func(job *projectDirectoryJob) bool { return !job.newProject })
+	collapsedJobNodes := make(map[*fileNode]bool, len(tree.loads))
+	for _, job := range tree.loads {
+		collapsedJobNodes[job.node] = false
+	}
 	var collapse func(*fileNode)
 	collapse = func(node *fileNode) {
 		node.expanded, node.pendingExpanded = false, nil
+		if _, queued := collapsedJobNodes[node]; queued {
+			collapsedJobNodes[node] = true
+		}
 		for _, child := range node.children {
 			if child.directory {
 				collapse(child)
 			}
 		}
 	}
-	for _, root := range tree.roots {
+	for _, root := range tree.visibleRoots() {
 		collapse(root)
 	}
+	tree.loads = slices.DeleteFunc(tree.loads, func(job *projectDirectoryJob) bool {
+		return !job.newProject && (tree.visibleRoot == nil || collapsedJobNodes[job.node])
+	})
 	tree.flatten()
 	m.status = uiText("全部收起")
 	m.invalidator.Invalidate()
@@ -181,6 +190,7 @@ func (m *editorApp) updateProjectDirectories(c ui.C) {
 		m.status = uiText("无法读取目录：") + node.path + " · " + err.Error()
 		if job.newProject {
 			tree.roots = slices.DeleteFunc(tree.roots, func(root *fileNode) bool { return root == node })
+			m.syncProjectTreeScope()
 			tree.flatten()
 			if len(tree.roots) == 0 {
 				m.workspace = nil

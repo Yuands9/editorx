@@ -153,12 +153,12 @@ func tabVisible(tab *editorTab) bool { return tab.group == nil || !tab.group.Col
 
 func (m *editorApp) visibleTabNear(index int) *editorTab {
 	for _, tab := range m.tabs[index:] {
-		if tabVisible(tab) {
+		if tabVisible(tab) && m.fileTabInScope(tab) {
 			return tab
 		}
 	}
 	for i := index - 1; i >= 0; i-- {
-		if tabVisible(m.tabs[i]) {
+		if tabVisible(m.tabs[i]) && m.fileTabInScope(m.tabs[i]) {
 			return m.tabs[i]
 		}
 	}
@@ -169,7 +169,7 @@ func (m *editorApp) stepTab(step int) {
 	index := slices.Index(m.tabs, m.active)
 	for range m.tabs {
 		index = (index + step + len(m.tabs)) % len(m.tabs)
-		if tabVisible(m.tabs[index]) {
+		if tabVisible(m.tabs[index]) && m.fileTabInScope(m.tabs[index]) {
 			m.activate(m.tabs[index])
 			return
 		}
@@ -231,8 +231,10 @@ func (m *editorApp) toggleTabGroup(group *tabGroup) {
 	group.Collapsed = !group.Collapsed
 	if !group.Collapsed {
 		if m.active == nil {
-			first, _ := m.groupTabs(group)
-			m.activate(m.tabs[first])
+			first, end := m.groupTabs(group)
+			if index := slices.IndexFunc(m.tabs[first:end], m.fileTabInScope); index >= 0 {
+				m.activate(m.tabs[first+index])
+			}
 		}
 		return
 	}
@@ -245,7 +247,7 @@ func (m *editorApp) toggleTabGroup(group *tabGroup) {
 func (m *editorApp) closeTabGroup(group *tabGroup) {
 	first, end := m.groupTabs(group)
 	if first >= 0 {
-		m.closeTabs(slices.Clone(m.tabs[first:end]), false)
+		m.closeTabs(slices.Clone(m.scopedFileTabs(m.tabs[first:end])), false)
 	}
 }
 

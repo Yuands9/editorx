@@ -28,6 +28,7 @@ type javaInspectionDocument struct {
 }
 
 type javaInspectionResult struct {
+	index    *javaSourceIndex
 	problems []javaInspectionProblem
 	byFile   map[string][]javaInspectionProblem
 }
@@ -278,6 +279,10 @@ func (m *editorApp) updateJavaInspections(c ui.C) {
 	}
 	if s.root != root || s.index != index || s.catalog != catalog || s.generation != generation ||
 		!slices.Equal(s.docs, docs) {
+		previous := index
+		if s.index == index && s.result.index != nil {
+			previous = s.result.index
+		}
 		s.root, s.index, s.catalog, s.generation, s.docs = root, index, catalog, generation, docs
 		s.job, s.result = nil, javaInspectionResult{}
 		drafts, ok := m.javaDrafts(root)
@@ -301,11 +306,11 @@ func (m *editorApp) updateJavaInspections(c ui.C) {
 				return javaInspectionResult{}, ctx.Err()
 			case <-timer.C:
 			}
-			current, _, err := refreshIDEJavaProjectIndex(ctx, "", root, index, drafts, nil, catalog)
+			current, _, err := refreshIDEJavaProjectIndex(ctx, "", root, previous, drafts, nil, catalog)
 			if err != nil {
 				return javaInspectionResult{}, err
 			}
-			result := javaInspectionResult{byFile: make(map[string][]javaInspectionProblem)}
+			result := javaInspectionResult{index: current, byFile: make(map[string][]javaInspectionProblem)}
 			for _, doc := range docs {
 				source, ok := sources[doc.path]
 				if !ok || ctx.Err() != nil || len(result.problems) >= 500 {

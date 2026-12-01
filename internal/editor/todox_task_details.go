@@ -33,6 +33,9 @@ type todoXTaskForm struct {
 	defaultDue                                                       string
 	dueEdited, reminderEdited                                        bool
 	aiAttachmentIndex                                                int // One-based while AI is reading an attachment.
+	pastedImageForAI                                                 int
+	aiProfileChoices                                                 []todoXAIProfileOption
+	aiHint                                                           string
 	uploadID                                                         gfx.ID
 	problem                                                          string
 }
@@ -91,6 +94,12 @@ func (m *editorApp) todoXTaskDetails(c ui.C, p *todoXPanel, data *todoXSnapshot,
 	})
 	if f.problem != "" {
 		ui.Wrap(c, uiText(f.problem)).FillWidth().Color(m.theme.Danger).FontSize(12)
+	}
+	m.todoXAIProfilePicker(c.Part("ai-model"), p, f, blocked || organizing)
+	if f.aiHint != "" {
+		ui.Wrap(c.Part("ai-hint"), f.aiHint).FillWidth().Muted().FontSize(12)
+	} else if f.task.ID == 0 {
+		ui.Wrap(c.Part("ai-hint"), uiText("粘贴截图即可自动整理，支持 Codex CLI 和视觉 API。")).FillWidth().Muted().FontSize(12)
 	}
 	if f.task.ID != 0 {
 		m.todoXEditTaskTabs(c.Part("edit"), p, f, data, blocked)
@@ -425,6 +434,11 @@ func (m *editorApp) todoXAttachmentActions(row ui.C, p *todoXPanel, f *todoXTask
 				} else if index+1 < f.aiAttachmentIndex {
 					f.aiAttachmentIndex--
 				}
+				if index+1 == f.pastedImageForAI {
+					f.pastedImageForAI, f.aiHint = 0, ""
+				} else if index+1 < f.pastedImageForAI {
+					f.pastedImageForAI--
+				}
 			})
 		}
 	})
@@ -449,7 +463,7 @@ func (m *editorApp) todoXAddAttachments(p *todoXPanel, f *todoXTaskForm) {
 	m.todoXAddAttachmentPaths(p, f, paths)
 }
 
-func (m *editorApp) todoXAddAttachmentPaths(p *todoXPanel, f *todoXTaskForm, paths []string) {
+func (m *editorApp) todoXAddAttachmentPaths(p *todoXPanel, f *todoXTaskForm, paths []string, pasted ...bool) {
 	f.problem = ""
 	existing := slices.Clone(f.task.Attachments)
 	var added []todo.Attachment
@@ -483,7 +497,11 @@ func (m *editorApp) todoXAddAttachmentPaths(p *todoXPanel, f *todoXTaskForm, pat
 		if err != nil || m.todoPanel != p || p.detail != f {
 			return
 		}
+		index := len(f.task.Attachments)
 		f.task.Attachments = append(f.task.Attachments, added...)
+		if len(pasted) != 0 && pasted[0] && len(added) == 1 && todoXIsPictureAttachment(added[0]) {
+			m.todoXPastedImage(p, f, index)
+		}
 	})
 }
 

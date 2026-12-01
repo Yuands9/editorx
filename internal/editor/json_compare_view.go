@@ -32,12 +32,13 @@ func (m *editorApp) jsonDiffView(c ui.C, t *editorTab, blocked bool) {
 			ui.Column(c).Width(t.split.Pos).FillHeight().MinWidth(0).Radius(16).Background(m.theme.Card).Clip().Children(func() {
 				m.jsonDiffEditor(c.Part("json-left"), t, t.source, blocked)
 			})
-			ui.Splitter(c, &t.split).Mins(176, 176).SplitterThickness(10)
+			workspaceSplitter(ui.Splitter(c, &t.split).Mins(176, 176).SplitterThickness(10), m.theme.Background)
 			ui.Column(c).Grow(1).FillHeight().MinWidth(0).Radius(16).Background(m.theme.Card).Clip().Children(func() {
 				m.jsonDiffEditor(c.Part("json-right"), t, t.comparison, blocked)
 			})
 		})
 		ui.Splitter(c, &t.diffSplit).Mins(112, 132).SplitterThickness(14).Label(uiText("调整 JSON 比对结果高度")).DrawOver(func(d *ui.DrawContext) {
+			paintSplitterGap(d, m.theme.Background)
 			r := d.Rect
 			color := m.theme.MutedForeground
 			if t.diffSplit.Dragging() || d.Canvas.Hovered() == t.diffSplit.ID {

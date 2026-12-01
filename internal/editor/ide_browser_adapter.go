@@ -213,8 +213,12 @@ func (connection browserDAPConnection) configure(ctx context.Context, breakpoint
 }
 
 func launchBrowserDebug(ctx, process context.Context, stop context.CancelFunc, adapter, root, webRoot, addressURL, runtime, adapterType string,
-	runtimeArgs []string, breakpoints map[string][]int, logs *ideBuildRun, wake func()) (*ideDebugSession, error) {
-	node, err := exec.LookPath("node.exe")
+	runtimeArgs []string, breakpoints map[string][]int, logs *ideBuildRun, wake func(), preferredNodes ...string) (*ideDebugSession, error) {
+	preferred := ""
+	if len(preferredNodes) != 0 {
+		preferred = preferredNodes[0]
+	}
+	node, err := lookupIDERuntime("node.exe", preferred)
 	if err != nil {
 		return nil, errors.New(uiText("未找到 Node.js，无法启动前端语言服务。"))
 	}

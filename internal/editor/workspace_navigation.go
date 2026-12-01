@@ -37,6 +37,13 @@ func (m *editorApp) revealProjectFile(path string) {
 		return
 	}
 	m.showFiles = true
+	if m.projectsInTopBar() {
+		if m.onlyProjectFileTabs() && !strings.EqualFold(root, m.currentToolbarProject()) {
+			m.focusToolbarProject(root)
+		} else {
+			m.chooseToolbarProject(root)
+		}
+	}
 	m.workspace.selectedPath = path
 	m.workspace.project(root).expanded = true
 	m.refreshProject(m.workspace.project(root), path)

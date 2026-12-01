@@ -107,7 +107,7 @@ type mavenLocalReader struct {
 func newMavenLocalReader(target ideBuildTarget, prefs ideJavaSettings) *mavenLocalReader {
 	defaults := resolveIDEJavaDefaults(target, prefs.Maven, prefs.MavenSettings)
 	profiles := defaults.profiles.active
-	maps.Copy(profiles, configuredMavenProfiles(prefs.MavenProfiles))
+	maps.Copy(profiles, configuredMavenProfiles(prefs.mavenProfiles))
 	return &mavenLocalReader{
 		repository: firstRuntimePath(prefs.MavenRepo, defaults.repository),
 		profiles:   profiles, models: make(map[string]*mavenLocalModel),

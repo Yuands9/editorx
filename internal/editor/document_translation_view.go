@@ -16,7 +16,8 @@ func (m *editorApp) documentTranslationView(c ui.C, t *editorTab, blocked bool) 
 			ui.Text(c, uiText("原文")).Muted().FontSize(12).Height(36).PadX(14).PadY(9)
 			m.sourceEditor(c, t, blocked).FillWidth().Grow(1)
 		})
-		ui.Splitter(c.Part("split"), &state.split).Mins(180, 240).SplitterThickness(1).Label(uiText("调整原文和译文宽度"))
+		workspaceSplitter(ui.Splitter(c.Part("split"), &state.split).Mins(180, 240).SplitterThickness(1).
+			Label(uiText("调整原文和译文宽度")), m.theme.Background)
 		ui.Column(c.Part("translated")).FillHeight().Grow(1).MinWidth(0).PadX(14).PadY(8).Gap(6).Children(func() {
 			result := state.result.text.CommittedString()
 			ui.Row(c.Part("heading")).FillWidth().Items(ui.Center).Gap(6).Children(func() {

@@ -1,13 +1,17 @@
 package editor
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 const windowsPseudoConsoleAttribute = 0x00020016
@@ -35,18 +39,72 @@ type terminalInput struct {
 }
 
 type terminalProcess struct {
-	in    *os.File
-	out   *os.File
-	con   uintptr
-	proc  syscall.Handle
-	input chan terminalInput
-	stop  chan struct{}
-	done  chan struct{}
+	shellName string
+	in        *os.File
+	out       *os.File
+	con       uintptr
+	proc      syscall.Handle
+	input     chan terminalInput
+	stop      chan struct{}
+	done      chan struct{}
+}
+
+type terminalShell struct {
+	name, path string
+	args       []string
+}
+
+func windowsTerminalShells() ([]terminalShell, error) {
+	directory, err := windows.GetSystemDirectory()
+	if err != nil {
+		return nil, err
+	}
+	return []terminalShell{
+		{"PowerShell", filepath.Join(directory, "WindowsPowerShell", "v1.0", "powershell.exe"), []string{"-NoLogo", "-NoProfile"}},
+		{"cmd.exe", filepath.Join(directory, "cmd.exe"), []string{"/D", "/K", "chcp 65001 >nul"}},
+	}, nil
+}
+
+func windowsTerminalDirectory(directory string) string {
+	if info, err := os.Stat(directory); err == nil && info.IsDir() {
+		return directory
+	}
+	home, _ := os.UserHomeDir()
+	if info, err := os.Stat(home); err == nil && info.IsDir() {
+		return home
+	}
+	return ""
+}
+
+func openWindowsTerminal(directory string) error {
+	shells, err := windowsTerminalShells()
+	if err != nil {
+		return err
+	}
+	var failures error
+	for _, shell := range shells {
+		command := exec.Command(shell.path, shell.args...)
+		command.Dir = windowsTerminalDirectory(directory)
+		command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
+		if err := command.Start(); err == nil {
+			go func() { _ = command.Wait() }()
+			return nil
+		} else {
+			failures = errors.Join(failures, fmt.Errorf("%s: %w", shell.name, err))
+		}
+	}
+	return failures
 }
 
 func startTerminalProcess(directory string, size terminalSize) (*terminalProcess, error) {
-	if err := createPseudoConsole.Find(); err != nil {
-		return nil, fmt.Errorf(uiText("本地终端需要 Windows 10 1809 或更新版本：%w"), err)
+	for _, procedure := range []*syscall.LazyProc{createPseudoConsole, resizePseudoConsole, closePseudoConsole} {
+		if err := procedure.Find(); err != nil {
+			return nil, fmt.Errorf(uiText("内置终端需要 Windows 10 1809 或更新版本：%w"), err)
+		}
+	}
+	shells, err := windowsTerminalShells()
+	if err != nil {
+		return nil, err
 	}
 	inReader, inWriter, err := os.Pipe()
 	if err != nil {
@@ -69,37 +127,50 @@ func startTerminalProcess(directory string, size terminalSize) (*terminalProcess
 		return nil, fmt.Errorf(uiText("创建本地终端失败（0x%08X）"), uint32(res))
 	}
 
-	exe := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	process, err := startInPseudoConsole(exe, directory, console)
-	if err != nil {
+	var process syscall.Handle
+	var shellName string
+	var failures error
+	for _, shell := range shells {
+		process, err = startInPseudoConsole(shell, windowsTerminalDirectory(directory), console)
+		if err == nil {
+			shellName = shell.name
+			break
+		}
+		failures = errors.Join(failures, err)
+	}
+	if process == 0 {
 		inWriter.Close()
 		outReader.Close()
 		closePseudoConsole.Call(console)
-		return nil, err
+		return nil, failures
 	}
 	return &terminalProcess{
-		in: inWriter, out: outReader, con: console, proc: process,
+		in: inWriter, out: outReader, con: console, proc: process, shellName: shellName,
 		input: make(chan terminalInput, 128), stop: make(chan struct{}, 1), done: make(chan struct{}),
 	}, nil
 }
 
-func startInPseudoConsole(exe, directory string, console uintptr) (syscall.Handle, error) {
-	application, err := syscall.UTF16PtrFromString(exe)
+func startInPseudoConsole(shell terminalShell, directory string, console uintptr) (syscall.Handle, error) {
+	application, err := syscall.UTF16PtrFromString(shell.path)
 	if err != nil {
 		return 0, err
 	}
-	command, err := syscall.UTF16PtrFromString(syscall.EscapeArg(exe) + " -NoLogo -NoProfile")
+	commandLine := windows.ComposeCommandLine(append([]string{shell.path}, shell.args...))
+	command, err := syscall.UTF16PtrFromString(commandLine)
 	if err != nil {
 		return 0, err
 	}
-	working, err := syscall.UTF16PtrFromString(directory)
-	if err != nil {
-		return 0, err
+	var working *uint16
+	if directory != "" {
+		working, err = syscall.UTF16PtrFromString(directory)
+		if err != nil {
+			return 0, err
+		}
 	}
 	var bytesNeeded uintptr
 	initializeTerminalAttributes.Call(0, 1, 0, uintptr(unsafe.Pointer(&bytesNeeded)))
 	if bytesNeeded == 0 {
-		return 0, fmt.Errorf("%s", uiText("无法为 PowerShell 准备终端属性"))
+		return 0, errors.New(uiText("无法准备内置终端属性"))
 	}
 	storage := make([]byte, bytesNeeded)
 	attributes := unsafe.Pointer(&storage[0])
@@ -127,7 +198,7 @@ func startInPseudoConsole(exe, directory string, console uintptr) (syscall.Handl
 	err = syscall.CreateProcess(application, command, nil, nil, false, windowsExtendedStartupInfo,
 		nil, working, &startup.StartupInfo, &processInfo)
 	if err != nil {
-		return 0, fmt.Errorf(uiText("启动 PowerShell 失败：%w"), err)
+		return 0, fmt.Errorf(uiText("启动 %s 失败：%w"), shell.name, err)
 	}
 	syscall.CloseHandle(processInfo.Thread)
 	return processInfo.Process, nil

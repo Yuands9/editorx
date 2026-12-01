@@ -163,7 +163,13 @@ func (m *editorApp) imageAIView(c ui.C) {
 			if ui.Button(c, uiText("打开 AI 设置")).Clicked() {
 				c.After(func() {
 					m.imageAI = nil
-					m.openAISettings()
+					m.showSettings(settingsAI)
+					m.appSettings.returnLabel = "返回 AI 识图"
+					m.appSettings.resume = func() {
+						if m.active == state.tab {
+							m.openImageAI()
+						}
+					}
 				})
 			}
 			return

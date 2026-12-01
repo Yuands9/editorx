@@ -30,8 +30,7 @@ func (action todoXShortcut) binding(settings todo.Settings) string {
 }
 
 func (m *editorApp) showTodoXShortcutSettings() {
-	m.showSettings(settingsShortcuts)
-	m.appSettings.query.SetText("TodoX")
+	m.openSettingsLink(settingsShortcuts, "TodoX")
 }
 
 func (m *editorApp) matchingTodoXShortcuts(query string) []todoXShortcut {

@@ -375,9 +375,6 @@ func (m *editorApp) largeTextView(c ui.C, tab *editorTab, blocked bool) {
 			if ui.Button(c, uiText("到末尾")).Ghost().FontSize(12).Height(28).Disabled(disabled).Clicked() {
 				c.After(func() { tab.moveLargeText(-1, true) })
 			}
-			if ui.Button(c, uiText("重新读取")).Icon(refreshIcon).IconOnly().Ghost().Size(25, 26).Disabled(disabled).Tooltip(uiText("重新读取当前页")).Clicked() {
-				c.After(func() { tab.moveLargeText(state.index, false) })
-			}
 			ui.Slot(c).Grow(1)
 			if ui.Button(c, uiText("查找")).Icon(searchIcon).Ghost().FontSize(12).Height(28).Disabled(disabled).Clicked() {
 				c.After(tab.openSearch)

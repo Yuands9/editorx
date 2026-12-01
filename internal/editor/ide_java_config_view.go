@@ -101,11 +101,6 @@ func ideProjectJDKPath(path string) string {
 	return path
 }
 
-func ideResolvedPath(c ui.C, label string, field *ui.Field) {
-	ui.Text(c, uiText(label)).FontSize(12).Bold()
-	ui.TextField(c.Part("path"), field, uiText(label), uiText("未找到可用路径")).FillWidth().Height(31).ReadOnly(true)
-}
-
 func (m *editorApp) ideToolPath(c ui.C, label, hint string, field *ui.Field, directory bool, problem *string) {
 	m.ideToolPathRow(c, label, hint, field, directory, problem, nil, nil)
 }

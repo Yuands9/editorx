@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/vivaui/viva/gfx"
@@ -24,7 +25,7 @@ func (t *editorTab) updateOutline() {
 	t.outlineSource = source
 	t.headings = nil
 	t.outlineCollapsed = map[int]bool{}
-	var parsed markdown.Document
+	parsed := markdown.Document{WikiHeadingLinks: true}
 	parsed.Parse(source)
 	for i := range parsed.Blocks {
 		block := &parsed.Blocks[i]
@@ -46,6 +47,30 @@ func (t *editorTab) jumpHeading(h heading) {
 	t.source.text.MoveTo(t.source.text.RuneIndex(h.offset), false)
 	t.source.focus = t.markdownMode != "预览"
 	t.previewJump = h.offset
+}
+
+func (m *editorApp) followMarkdownHeadingLink(t *editorTab, event gfx.PointerEvent) gfx.EventResult {
+	if event.Kind != gfx.PointerUp || event.Button != gfx.PointerButtonPrimary {
+		return gfx.EventResult{}
+	}
+	index, ok := t.markdown.LinkIndex(event.Target)
+	if !ok {
+		return gfx.EventResult{}
+	}
+	title, ok := strings.CutPrefix(t.markdown.Link(index), "#")
+	if !ok {
+		return gfx.EventResult{}
+	}
+	t.updateOutline()
+	for _, section := range t.headings {
+		if strings.EqualFold(strings.TrimSpace(section.title), title) {
+			t.jumpHeading(section)
+			m.status = fmt.Sprintf(uiText("已跳转到 %s"), section.title)
+			return gfx.EventResult{Handled: true, Repaint: true}
+		}
+	}
+	m.status = fmt.Sprintf(uiText("未找到 Markdown 标题：%s"), title)
+	return gfx.EventResult{Handled: true, Repaint: true}
 }
 
 func (m *editorApp) toggleMarkdownOutline() {

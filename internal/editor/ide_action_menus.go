@@ -1,11 +1,20 @@
 package editor
 
-import "github.com/vivaui/viva/ui"
+import (
+	"slices"
+
+	"github.com/vivaui/viva/ui"
+)
 
 func (m *editorApp) ideCodeActions(c ui.C, menu *ui.MenuItems) {
 	kind := m.activeIDEProjectType()
 	if kind&ideProjectJava != 0 {
 		menu.Sub("Java", func(items *ui.MenuItems) { m.javaCodeMenu(c, items) })
+	}
+	if m.mybatisXMLTab(m.active) && m.projectRoot(m.active.doc.path) != "" {
+		if menu.Item(uiText("跳到 Java Mapper 方法")).Keys(0, "f12").Clicked() {
+			c.After(func() { m.requestJavaSource("mapper-definition") })
+		}
 	}
 	if kind&ideProjectPython != 0 || m.ide.python.debug.state.session != nil {
 		menu.Sub("Python", func(items *ui.MenuItems) { m.pythonCodeMenu(c, items) })
@@ -34,15 +43,54 @@ func (m *editorApp) ideBuildActions(c ui.C, menu *ui.MenuItems) {
 
 func (m *editorApp) ideRunButton(c ui.C, blocked bool) {
 	kind := m.activeIDEProjectType()
+	root := m.currentToolbarProject()
+	java := root != "" && kind&ideProjectJava != 0
 	python := kind&ideProjectPython != 0 || m.ide.python.debug.state.session != nil
 	frontend := kind&ideProjectFrontend != 0 || m.frontendTab(m.active)
 	state := &m.workspaceToolbar
-	if python || frontend {
-		run := ui.Button(c.Part("run-actions"), uiText("运行")).Icon(runTaskIcon).Ghost().Height(28).Shrink(0).Disabled(blocked)
+	if java || python || frontend {
+		var configured []springRunConfig
+		if java {
+			configurations := m.ide.java.settings.SpringRuns
+			if m.desktop != nil {
+				if tools := m.desktop.preferences.ideTools(); tools != nil && tools.Java != nil {
+					configurations = tools.Java.SpringRuns
+				}
+			}
+			configured = configurations[springRunProjectKey(root)]
+		}
+		icon := runTaskIcon
+		if len(configured) != 0 {
+			selected := state.springRuns[springRunProjectKey(root)]
+			index := slices.IndexFunc(configured, func(config springRunConfig) bool { return config.Name == selected })
+			config := configured[max(0, index)]
+			if ui.Button(c.Part("run-selected"), config.Name).Icon(runTaskIcon).Secondary().Height(27).MaxWidth(166).
+				Radius(5).Tooltip(uiText("运行") + " · " + config.Name).Disabled(blocked).Clicked() {
+				c.After(func() { m.runSpringBoot(root, config) })
+			}
+			icon = chevronDownIcon
+		}
+		run := ui.Button(c.Part("run-actions"), uiText("运行")).Icon(icon).Ghost().Height(27).Radius(5).Shrink(0).Disabled(blocked)
+		if len(configured) != 0 {
+			run.IconOnly().Size(27, 27).Tooltip(uiText("选择运行配置"))
+		}
 		if run.Clicked() {
 			state.runMenu = !state.runMenu
 		}
 		ui.Menu(c, run, &state.runMenu, func(menu *ui.MenuItems) {
+			if java {
+				for _, config := range configured {
+					if menu.Item(config.Name).Icon(runTaskIcon).Clicked() {
+						c.After(func() { m.runSpringBoot(root, config) })
+					}
+				}
+				if menu.Item(uiText("Spring Boot 运行配置…")).Icon(settingsIcon).Clicked() {
+					c.After(m.openSpringRuns)
+				}
+				if python || frontend {
+					menu.Separator()
+				}
+			}
 			if python {
 				if menu.Item(uiText("Python 运行")).Icon(runTaskIcon).Clicked() {
 					c.After(m.togglePythonRun)

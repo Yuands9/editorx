@@ -29,7 +29,7 @@ func TestBallPixels(t *testing.T) {
 
 func testBallAppearances() []BallAppearance {
 	var appearances []BallAppearance
-	for material := BallClassic; material <= BallPearl; material++ {
+	for material := BallClassic; material <= BallIceMist; material++ {
 		for eyes := BallEyesBean; eyes <= BallEyesPixel; eyes++ {
 			appearances = append(appearances, BallAppearance{Material: material, Eyes: eyes})
 		}
@@ -139,6 +139,46 @@ func TestBallDockHotspotWithTaskbar(t *testing.T) {
 		if ball.atDockEdge(point) {
 			t.Errorf("point %+v is outside the reveal area", point)
 		}
+	}
+}
+
+func TestNativeBallRecovery(t *testing.T) {
+	if os.Getenv("TODOX_DESKTOP_TEST") != "1" {
+		t.Skip("requires a Windows desktop")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if setThreadDPI.Find() == nil {
+		previous, _, _ := setThreadDPI.Call(^uintptr(3))
+		defer setThreadDPI.Call(previous)
+	}
+	work := screenInfo(cursorPosition()).Work
+	moved := make(chan Placement, 1)
+	ball, err := NewBall(false, false, ParseBallAppearance("folded-ear", "c"),
+		Placement{X: work.Left + 100, Y: work.Top + 100, Saved: true}, DockOptions{Opacity: 1, AutoHide: true},
+		func(Action, Anchor) {}, func(placement Placement) { moved <- placement })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ball.Close()
+	ball.SetAppearance(false, ParseBallAppearance("ceramic-key", "d"))
+	ball.SetDockOptions(DockOptions{Opacity: 100, AutoHide: true, DisableAnimation: true})
+	ball.Show(true)
+	ball.ResetPosition()
+	select {
+	case placement := <-moved:
+		bounds, ok := windowBounds(ball.window)
+		margin := work.Right - bounds.Right
+		if !ok || !placement.Saved || placement.Edge != "" || placement.X != bounds.Left ||
+			placement.Y != bounds.Top || margin <= 0 || margin >= bounds.Right-bounds.Left {
+			t.Fatalf("recovery did not move the ball to the current screen's right edge: placement=%+v bounds=%+v work=%+v", placement, bounds, work)
+		}
+		result, _, _ := isWindowVisible.Call(ball.window)
+		if result == 0 {
+			t.Fatal("the recovered ball is hidden")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("recovery did not publish the new placement")
 	}
 }
 

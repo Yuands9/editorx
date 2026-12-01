@@ -70,6 +70,7 @@ func (node *fileNode) folderKind() projectFolderKind {
 
 type folderTree struct {
 	roots        []*fileNode
+	visibleRoot  *fileNode
 	nextID       int
 	rows         []fileRow
 	state        ui.TreeState
@@ -79,6 +80,13 @@ type folderTree struct {
 	blocked      bool
 	loads        []*projectDirectoryJob
 	expansion    *projectFolderExpansion
+}
+
+func (tree *folderTree) visibleRoots() []*fileNode {
+	if tree.visibleRoot != nil {
+		return []*fileNode{tree.visibleRoot}
+	}
+	return tree.roots
 }
 
 func newFolderTree() *folderTree {
@@ -242,7 +250,7 @@ func (tree *folderTree) flatten() {
 			}
 		}
 	}
-	for _, root := range tree.roots {
+	for _, root := range tree.visibleRoots() {
 		visit(root, 0)
 	}
 }
@@ -351,7 +359,11 @@ func (m *editorApp) addProjects(paths ...string) {
 	}
 	if reveal != nil {
 		m.workspace, m.showFiles = tree, true
-		m.chooseToolbarProject(reveal.path)
+		if m.onlyProjectFileTabs() {
+			m.focusToolbarProject(reveal.path)
+		} else {
+			m.chooseToolbarProject(reveal.path)
+		}
 		if added > 0 {
 			tree.flatten()
 		}
@@ -416,6 +428,7 @@ func (m *editorApp) removeProject(root *fileNode) {
 	}
 	m.stopProjectExpansion()
 	tree.roots = slices.Delete(tree.roots, index, index+1)
+	m.syncProjectTreeScope()
 	tree.flatten()
 	if len(tree.roots) == 0 {
 		m.workspace = nil
@@ -464,6 +477,8 @@ func (m *editorApp) filePanel(c ui.C, blocked bool) {
 	tree.activePath, tree.blocked = "", blocked
 	if m.active != nil {
 		tree.activePath = m.active.doc.path
+	} else if m.ide != nil {
+		tree.activePath = m.currentToolbarProject()
 	}
 	ui.Tree(c, &tree.state, len(tree.rows), tree.state.Label, func(i int) {
 		row := tree.rows[i]
@@ -550,10 +565,20 @@ func (m *editorApp) filePanel(c ui.C, blocked bool) {
 		})
 	}
 	if index, ok := tree.state.Chosen(); ok {
-		node := tree.rows[index].node
+		row := tree.rows[index]
+		node := row.node
 		double := m.sidebarPrefs.projectDoubleClick(m.ide != nil)
 		tree.selectedPath = node.path
 		m.invalidator.Invalidate()
+		if row.depth == 0 && m.projectPanelEdge() == "right" {
+			c.After(func() {
+				m.focusToolbarProject(node.path)
+				if !node.expanded {
+					m.toggleProjectFolder(node)
+				}
+			})
+			return
+		}
 		if double {
 			if click, ok := c.Canvas().ClickInfo(); ok && click.Clicks < 2 {
 				return
@@ -621,8 +646,8 @@ func (m *editorApp) projectRow(c ui.C, rowID gfx.ID, root *fileNode, blocked boo
 			root.menuOpen = !root.menuOpen
 		}
 		if !blocked {
-			ui.Menu(c, actions, &root.menuOpen, func(menu *ui.MenuItems) { m.projectActions(c, menu, root) })
-			ui.ContextMenu(c, name, func(menu *ui.MenuItems) { m.projectActions(c, menu, root) })
+			ui.Menu(c, actions, &root.menuOpen, func(menu *ui.MenuItems) { m.projectActions(c, menu, root, false) })
+			ui.ContextMenu(c, name, func(menu *ui.MenuItems) { m.projectActions(c, menu, root, false) })
 		}
 	})
 }
@@ -645,7 +670,7 @@ func (m *editorApp) projectTreeBranch(c ui.C, rowID gfx.ID, rowLabel string, rep
 		MinWidth(0).Shrink(0).Ellipsis().ClippedTooltip(label).TooltipOn(ui.TooltipRight)
 }
 
-func (m *editorApp) projectActions(c ui.C, menu *ui.MenuItems, root *fileNode) {
+func (m *editorApp) projectActions(c ui.C, menu *ui.MenuItems, root *fileNode, fromTab bool) {
 	m.projectPathActions(c, menu, root.path)
 	menu.Separator()
 	menu.WidthRange(180, 290)
@@ -684,10 +709,22 @@ func (m *editorApp) projectActions(c ui.C, menu *ui.MenuItems, root *fileNode) {
 			}
 		})
 	}
-	if menu.Item(m.menuText("移除项目")).Icon(closeIcon).Clicked() {
-		c.After(func() { m.projectRemoval = root })
+	closeLabel := "移除项目"
+	if fromTab {
+		closeLabel = "关闭项目"
 	}
-	menu.Separator()
-	m.projectRenameAction(c, menu, root.path, true)
-	m.projectDeleteAction(c, menu, root.path, true)
+	if menu.Item(uiText(closeLabel)).Icon(closeIcon).Clicked() {
+		c.After(func() {
+			if fromTab {
+				m.closeProjectTabsAndRemove(root)
+			} else {
+				m.projectRemoval = root
+			}
+		})
+	}
+	if !fromTab {
+		menu.Separator()
+		m.projectRenameAction(c, menu, root.path, true)
+		m.projectDeleteAction(c, menu, root.path, true)
+	}
 }

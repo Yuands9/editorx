@@ -253,7 +253,7 @@ func (m *editorApp) htmlView(c ui.C, t *editorTab, blocked bool) {
 			column.Children(func() { m.sourceEditor(c, t, blocked).FillWidth().Grow(1) })
 		}
 		if t.htmlMode == "分屏" {
-			ui.Splitter(c, &t.split).Mins(180, 180).SplitterThickness(1)
+			workspaceSplitter(ui.Splitter(c, &t.split).Mins(180, 180).SplitterThickness(1), m.theme.Background)
 		}
 		if t.htmlMode != "编辑" {
 			ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {

@@ -28,8 +28,9 @@ func (m *editorApp) expandProjectFolders() {
 	if tree == nil || tree.expansion != nil || len(tree.roots) == 0 {
 		return
 	}
-	tree.expansion = &projectFolderExpansion{pending: slices.Clone(tree.roots)}
-	for _, root := range tree.roots {
+	roots := tree.visibleRoots()
+	tree.expansion = &projectFolderExpansion{pending: slices.Clone(roots)}
+	for _, root := range roots {
 		root.expanded = true
 	}
 	tree.flatten()

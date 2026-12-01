@@ -84,7 +84,12 @@ func (m *editorApp) mavenOutput(c ui.C, build *ideBuildOutput, blocked bool) {
 	pane.view.Snapshot.MatchBrackets = false
 	pane.view.Snapshot.Disabled = blocked
 	ui.Row(c).FillWidth().Grow(1).MinHeight(0).Gap(5).Children(func() {
-		if build.mavenProblems && len(build.diagnostics) != 0 {
+		if build.showTests && len(build.testFailures) != 0 {
+			ui.Column(c.Part("tests")).Width(min(330, c.Bounds().Width*0.45)).FillHeight().MinHeight(0).
+				Radius(5).Background(m.theme.Card).Clip().Children(func() {
+				m.mavenTestFailuresPanel(c.Part("results"), build, blocked)
+			})
+		} else if build.mavenProblems && len(build.diagnostics) != 0 {
 			ui.Column(c.Part("problems")).Width(min(320, c.Bounds().Width*0.28)).FillHeight().MinHeight(0).
 				Radius(5).Background(m.theme.Card).Clip().Children(func() {
 				m.ideBuildProblems(c.Part("locations"), build, blocked)
@@ -104,6 +109,15 @@ func (m *editorApp) mavenOutput(c ui.C, build *ideBuildOutput, blocked bool) {
 
 func (m *editorApp) mavenOutputSummary(c ui.C, tab *mavenRunTab, blocked bool) {
 	build := &tab.ideBuildOutput
+	if len(build.testFailures) != 0 {
+		button := ui.Button(c.Part("tests"), fmt.Sprintf(uiText("%d 个测试失败"), len(build.testFailures))).Ghost().Height(26).Disabled(blocked)
+		if build.showTests {
+			button.Secondary()
+		}
+		if button.Clicked() {
+			build.showTests = !build.showTests
+		}
+	}
 	for _, item := range []struct {
 		label   string
 		count   int
@@ -123,6 +137,7 @@ func (m *editorApp) mavenOutputSummary(c ui.C, tab *mavenRunTab, blocked bool) {
 		}
 		if button.Clicked() {
 			build.mavenProblems = !build.mavenProblems
+			build.showTests = false
 		}
 	}
 }

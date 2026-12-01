@@ -122,7 +122,7 @@ type aiVisionClaudeBlock struct {
 	Source *aiVisionClaudeSource `json:"source,omitempty"`
 }
 
-func (settings aiSettings) recognizeImageWithAI(ctx context.Context, prompt string, bitmap gfx.Bitmap) (string, error) {
+func (settings aiSettings) recognizeImageWithAI(ctx context.Context, prompt string, bitmap gfx.Bitmap, instructions ...string) (string, error) {
 	if settings.usesCLI() || !validAIModelID(settings.Model) {
 		return "", errors.New(uiText("请选择支持图片输入的 API 模型"))
 	}
@@ -136,25 +136,33 @@ func (settings aiSettings) recognizeImageWithAI(ctx context.Context, prompt stri
 	}
 
 	var payload any
+	var system string
+	if len(instructions) != 0 {
+		system = instructions[0]
+	}
 	switch protocol {
 	case aiChat:
+		var messages []aiVisionMessage[aiVisionChatBlock]
+		if system != "" {
+			messages = append(messages, aiVisionMessage[aiVisionChatBlock]{Role: "system", Content: []aiVisionChatBlock{{Type: "text", Text: system}}})
+		}
+		messages = append(messages, aiVisionMessage[aiVisionChatBlock]{Role: "user", Content: []aiVisionChatBlock{
+			{Type: "text", Text: prompt}, {Type: "image_url", ImageURL: &aiVisionChatURL{URL: "data:" + mediaType + ";base64," + data}},
+		}})
 		payload = struct {
 			Model    string                               `json:"model"`
 			Messages []aiVisionMessage[aiVisionChatBlock] `json:"messages"`
 		}{
-			Model: settings.Model,
-			Messages: []aiVisionMessage[aiVisionChatBlock]{{Role: "user", Content: []aiVisionChatBlock{
-				{Type: "text", Text: prompt},
-				{Type: "image_url", ImageURL: &aiVisionChatURL{URL: "data:" + mediaType + ";base64," + data}},
-			}}},
+			Model: settings.Model, Messages: messages,
 		}
 	case aiResponses:
 		payload = struct {
-			Model string                                    `json:"model"`
-			Input []aiVisionMessage[aiVisionResponsesBlock] `json:"input"`
-			Store bool                                      `json:"store"`
+			Model        string                                    `json:"model"`
+			Instructions string                                    `json:"instructions,omitempty"`
+			Input        []aiVisionMessage[aiVisionResponsesBlock] `json:"input"`
+			Store        bool                                      `json:"store"`
 		}{
-			Model: settings.Model,
+			Model: settings.Model, Instructions: system,
 			Input: []aiVisionMessage[aiVisionResponsesBlock]{{Role: "user", Content: []aiVisionResponsesBlock{
 				{Type: "input_text", Text: prompt},
 				{Type: "input_image", ImageURL: "data:" + mediaType + ";base64," + data, Detail: "high"},
@@ -163,10 +171,11 @@ func (settings aiSettings) recognizeImageWithAI(ctx context.Context, prompt stri
 	case aiMessages:
 		payload = struct {
 			Model     string                                 `json:"model"`
+			System    string                                 `json:"system,omitempty"`
 			Messages  []aiVisionMessage[aiVisionClaudeBlock] `json:"messages"`
 			MaxTokens int                                    `json:"max_tokens"`
 		}{
-			Model: settings.Model,
+			Model: settings.Model, System: system,
 			Messages: []aiVisionMessage[aiVisionClaudeBlock]{{Role: "user", Content: []aiVisionClaudeBlock{
 				{Type: "image", Source: &aiVisionClaudeSource{Type: "base64", MediaType: mediaType, Data: data}},
 				{Type: "text", Text: prompt},

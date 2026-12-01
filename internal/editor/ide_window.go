@@ -12,30 +12,32 @@ import (
 const ideSessionFile = "ide-session.json"
 
 type ideWindowState struct {
-	gitBlame       gitBlameState
-	gitCommitRail  bool
-	lastShiftTap   time.Time
-	restore        *ui.EffectState[*sessionStore, int]
-	seedRoot       string
-	seedFile       string
-	launchPaths    []string
-	showGit        bool
-	commit         bool
-	dock           ideToolWindows
-	structureSplit ui.SplitterState
-	build          ideBuildState
-	maven          mavenToolState
-	mavenConfig    *ideMavenConfig
-	mavenProfiles  map[string]map[string]bool
-	java           ideJavaState
-	python         idePythonLanguage
-	runtime        *ideRuntimeDialog
-	frontend       ideFrontendLanguage
-	browser        ideBrowserDebug
-	projectType    ideProjectDetection
-	openProjects   []string
-	recentOpen     bool
-	recentQuery    ui.Field
+	gitBlame          gitBlameState
+	gitCommitRail     bool
+	lastShiftTap      time.Time
+	restore           *ui.EffectState[*sessionStore, int]
+	seedRoot          string
+	seedFile          string
+	launchPaths       []string
+	showGit           bool
+	commit            bool
+	dock              ideToolWindows
+	structureSplit    ui.SplitterState
+	build             ideBuildState
+	maven             mavenToolState
+	mavenConfig       *ideMavenConfig
+	springRun         *springRunDialog
+	mavenProfiles     map[string]map[string]bool
+	java              ideJavaState
+	python            idePythonLanguage
+	runtime           *ideRuntimeDialog
+	frontend          ideFrontendLanguage
+	browser           ideBrowserDebug
+	projectType       ideProjectDetection
+	projectRightSplit ui.SplitterState
+	openProjects      []string
+	recentOpen        bool
+	recentQuery       ui.Field
 }
 
 func newIDEEditorApp() *editorApp {
@@ -236,6 +238,10 @@ func (m *editorApp) updateIDE(c ui.C) {
 		m.activate(m.mergeRestoredWindow(restored, nil))
 		m.ai = restored.ai
 		if restored.ide != nil {
+			m.workspaceToolbar.fileTabsScoped = restored.workspaceToolbar.fileTabsScoped
+			m.chooseToolbarProject(restored.currentToolbarProject())
+			m.syncActiveFileTabScope()
+			ide.projectRightSplit.Ratio = restored.ide.projectRightSplit.Ratio
 			ide.java.debug.breakpoints = restored.ide.java.debug.breakpoints
 			ide.python.debug.state.breakpoints = restored.ide.python.debug.state.breakpoints
 			ide.browser.state.breakpoints = restored.ide.browser.state.breakpoints

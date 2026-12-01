@@ -17,6 +17,7 @@ import (
 )
 
 const javaIndexDirectory = "java-indexes"
+const javaWorkspaceCacheDirectory = "java-workspaces"
 const javaIndexVersion = 1 // Bump when the cache format or declaration parser changes.
 const maxJavaIndexDiskBytes = 256 << 20
 
@@ -206,13 +207,25 @@ func javaIndexCachePath(directory, root string) string {
 // that job's write ticket so the cache cannot immediately reappear.
 var javaDiskCache = struct {
 	sync.Mutex
-	epochs map[string]uint64
-}{epochs: make(map[string]uint64)}
+	write   sync.Mutex
+	epochs  map[string]uint64
+	written map[string]uint64
+	ticket  uint64
+}{epochs: make(map[string]uint64), written: make(map[string]uint64)}
+
+type javaIndexCacheWrite struct {
+	path          string
+	index         *javaSourceIndex
+	epoch, ticket uint64
+}
 
 func removeJavaDiskIndex(path string) error {
+	javaDiskCache.write.Lock()
+	defer javaDiskCache.write.Unlock()
 	javaDiskCache.Lock()
-	defer javaDiskCache.Unlock()
 	javaDiskCache.epochs[path]++
+	delete(javaDiskCache.written, path)
+	javaDiskCache.Unlock()
 	root, err := os.OpenRoot(filepath.Dir(filepath.Dir(path)))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -302,16 +315,20 @@ func loadJavaDiskIndex(ctx context.Context, path, root string) (*javaSourceIndex
 	return index, legacy
 }
 
-func saveJavaDiskIndex(ctx context.Context, path string, index *javaSourceIndex, epoch uint64) error {
+func (pending *javaIndexCacheWrite) save(ctx context.Context) error {
+	path, index := pending.path, pending.index
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
+	javaDiskCache.write.Lock()
+	defer javaDiskCache.write.Unlock()
 	javaDiskCache.Lock()
-	defer javaDiskCache.Unlock()
-	if javaDiskCache.epochs[path] != epoch || ctx.Err() != nil {
+	stale := javaDiskCache.epochs[path] != pending.epoch || javaDiskCache.written[path] > pending.ticket
+	javaDiskCache.Unlock()
+	if stale || ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return writeFileAtomically(path, func(output io.Writer) error {
+	err := writeFileAtomically(path, func(output io.Writer) error {
 		compressed, err := gzip.NewWriterLevel(output, gzip.BestSpeed)
 		if err != nil {
 			return err
@@ -330,6 +347,12 @@ func saveJavaDiskIndex(ctx context.Context, path string, index *javaSourceIndex,
 		}
 		return compressed.Close()
 	})
+	if err == nil {
+		javaDiskCache.Lock()
+		javaDiskCache.written[path] = pending.ticket
+		javaDiskCache.Unlock()
+	}
+	return err
 }
 
 func refreshIDEJavaIndex(ctx context.Context, directory, root string, previous *javaSourceIndex, buffers map[string]string, progress func(int, int)) (*javaSourceIndex, error, error) {
@@ -337,13 +360,21 @@ func refreshIDEJavaIndex(ctx context.Context, directory, root string, previous *
 }
 
 func refreshIDEJavaProjectIndex(ctx context.Context, directory, root string, previous *javaSourceIndex, buffers map[string]string, progress func(int, int), catalog *projectFileCatalog) (*javaSourceIndex, error, error) {
-	path := ""
-	var epoch uint64
+	index, pending, err := prepareIDEJavaProjectIndex(ctx, directory, root, previous, buffers, progress, catalog)
+	if pending == nil {
+		return index, nil, err
+	}
+	return index, pending.save(ctx), err
+}
+
+func prepareIDEJavaProjectIndex(ctx context.Context, directory, root string, previous *javaSourceIndex, buffers map[string]string, progress func(int, int), catalog *projectFileCatalog) (*javaSourceIndex, *javaIndexCacheWrite, error) {
+	var pending *javaIndexCacheWrite
 	var legacy bool
 	if directory != "" {
-		path = javaIndexCachePath(directory, root)
+		path := javaIndexCachePath(directory, root)
 		javaDiskCache.Lock()
-		epoch = javaDiskCache.epochs[path]
+		javaDiskCache.ticket++
+		pending = &javaIndexCacheWrite{path: path, epoch: javaDiskCache.epochs[path], ticket: javaDiskCache.ticket}
 		javaDiskCache.Unlock()
 		if previous == nil || !strings.EqualFold(previous.root, root) {
 			previous, legacy = loadJavaDiskIndex(ctx, path, root)
@@ -360,8 +391,9 @@ func refreshIDEJavaProjectIndex(ctx context.Context, directory, root string, pre
 		}
 	}
 	index, changed, err := refreshJavaSourceIndexFromFiles(ctx, root, previous, buffers, progress, files)
-	if err != nil || !(changed || legacy) || path == "" || len(buffers) != 0 || len(index.files) == 0 && previous == nil {
+	if err != nil || !(changed || legacy) || pending == nil || len(buffers) != 0 || len(index.files) == 0 && previous == nil {
 		return index, nil, err
 	}
-	return index, saveJavaDiskIndex(ctx, path, index, epoch), nil
+	pending.index = index
+	return index, pending, nil
 }

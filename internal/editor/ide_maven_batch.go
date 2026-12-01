@@ -83,7 +83,6 @@ func (m *editorApp) mavenBatchWindow(c ui.C) {
 			FillWidth().Height(33).AutoFocus()
 		submit = field.Submitted()
 		goals := strings.Fields(batch.goals.Text())
-		prefs, _ := m.javaSettings()
 		ui.Row(c.Part("phases")).FillWidth().MarginTop(5).Items(ui.Center).Gap(5).Children(func() {
 			for _, phase := range []string{"clean", "test", "package"} {
 				index := slices.Index(goals, phase)
@@ -101,9 +100,6 @@ func (m *editorApp) mavenBatchWindow(c ui.C) {
 					}
 					batch.goals.SetText(strings.Join(goals, " "))
 				}
-			}
-			if prefs.SkipTests {
-				ui.Text(c, uiText("已开启跳过测试")).FontSize(11).Muted()
 			}
 		})
 		if len(batch.targets) == 0 {

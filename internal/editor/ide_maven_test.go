@@ -76,7 +76,9 @@ func TestIDEMavenToolAndLocalDependencySources(t *testing.T) {
 	plugin := filepath.Join(repository, "org", "apache", "maven", "plugins", "maven-demo-plugin", "1", "maven-demo-plugin-1.jar")
 	write(plugin, "")
 	archive(plugin, map[string]string{"META-INF/maven/plugin.xml": "<plugin><goalPrefix>demo</goalPrefix><mojos><mojo><goal>check</goal></mojo></mojos></plugin>"})
-	prefs := ideJavaSettings{MavenRepo: repository}
+	settings := filepath.Join(root, "settings.xml")
+	write(settings, "<settings><localRepository>"+repository+"</localRepository></settings>")
+	prefs := ideJavaSettings{MavenSettings: settings}
 	libraries := mavenLocalLibraries(context.Background(), ideBuildTarget{module, "Maven"}, prefs)
 	if len(libraries) != 2 || libraries[0].artifact != base+".jar" || libraries[1].artifact != helper+".jar" {
 		t.Fatalf("effective dependencies: %+v", libraries)
@@ -176,22 +178,18 @@ func TestIDEMavenToolAndLocalDependencySources(t *testing.T) {
 		runs[0].Color == runs[1].Color {
 		t.Fatalf("expected separately colored Maven log level and result: %+v", runs)
 	}
-	check(s.ClickLabel("button:跳过测试"))
-	saved, err := readIDEJavaSettings(m.dataDirectory)
-	check(err)
-	if !saved.SkipTests || m.ide.build.activeOutput().run != nil {
-		t.Fatal("Skip Tests was not saved or started a build")
+	if _, err := s.Locate("button:跳过测试"); err == nil {
+		t.Fatal("the Maven toolbar still displays a global skip-tests switch")
 	}
 	testGoal, err := s.Locate("button:test")
 	check(err)
-	if !testGoal.Disabled {
-		t.Fatal("the test phase should be disabled while tests are skipped")
+	if testGoal.Disabled {
+		t.Fatal("the test phase should be available")
 	}
 	check(s.ClickLabel("button:重新运行 Maven 目标"))
 	check(s.WaitFor(func(app.Snapshot) bool {
-		return m.ide.build.activeOutput().run == nil && strings.Contains(m.ide.build.activeOutput().field.Text(), "-P ci -DskipTests=true -DskipITs=true package")
+		return m.ide.build.activeOutput().run == nil && strings.Contains(m.ide.build.activeOutput().field.Text(), "-P ci package")
 	}, 8*time.Second))
-	check(s.ClickLabel("button:跳过测试"))
 	check(s.ClickLabel("button:运行 Maven 目标…"))
 	check(s.ClickLabel("textfield:Maven 目标"))
 	check(s.Type("clean demo:check"))

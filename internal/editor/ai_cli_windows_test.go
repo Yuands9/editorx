@@ -1,7 +1,10 @@
 package editor
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,6 +70,16 @@ func appServer() {
     time.Sleep(220*time.Millisecond)
     notify("item/agentMessage/delta", map[string]string{"delta":"\n保存 {count} 个文件。"})
     notify("item/completed", map[string]any{"item":map[string]string{"type":"agentMessage","text":"editorx git 测试\n保存 {count} 个文件。"}})
+    notify("turn/completed", map[string]any{"turn":map[string]string{"status":"completed"}})
+    continue
+   }
+   if strings.Contains(string(req.Params), "识别剪贴板图片") {
+    var turn struct { Input []struct { Type, Text, Path string } }
+    if json.Unmarshal(req.Params, &turn) != nil || len(turn.Input) != 2 || turn.Input[1].Type != "localImage" { os.Exit(20) }
+    picture, err := os.ReadFile(turn.Input[1].Path)
+    if err != nil || !strings.HasPrefix(string(picture), "\x89PNG\r\n") { os.Exit(21) }
+    response(req.ID, map[string]any{})
+    notify("item/completed", map[string]any{"item":map[string]string{"type":"agentMessage","text":"收到图片"}})
     notify("turn/completed", map[string]any{"turn":map[string]string{"status":"completed"}})
     continue
    }
@@ -231,6 +244,16 @@ func main() {
 	profile := saved.active(0)
 	if profile.Provider != aiCodexCLI || profile.CLIPath != executable || profile.BaseURL != "" {
 		t.Fatal("the CLI config did not round-trip")
+	}
+	var picture bytes.Buffer
+	check(png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 2, 1))))
+	profile.Model = "viva-fast"
+	imageContext, cancelImage := context.WithTimeout(context.Background(), 8*time.Second)
+	imageReply, err := profile.completeImage(imageContext, "Read the attached screenshot.", []aiMessage{{Role: "user", Content: "识别剪贴板图片"}}, picture.Bytes(), "", nil)
+	cancelImage()
+	check(err)
+	if imageReply != "收到图片" {
+		t.Fatal("Codex CLI did not return the image result:", imageReply)
 	}
 	const sourceText = "editorx git test\nSave {count} files."
 	const translation = "editorx git 测试\n保存 {count} 个文件。"

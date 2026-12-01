@@ -202,7 +202,7 @@ func TestAIProfileManagementAndConnectionProbe(t *testing.T) {
 	if _, err := s.Locate("button:复制 API 密钥"); err == nil {
 		t.Fatal("the copy action remained visible after hiding the key")
 	}
-	click("button:模型配置")
+	click("button:返回上一页")
 	check(s.Resize(900, 560))
 	directory := os.Getenv("VIVA_PREVIEW_DIR")
 	if directory != "" {
@@ -268,8 +268,13 @@ func TestAIProfileManagementAndConnectionProbe(t *testing.T) {
 	if m.ai.settings.headers.Text() != `{"X-Draft":"uncommitted"}` {
 		t.Fatal("closing settings lost the unsaved profile")
 	}
-	click("button:模型配置")
+	click("button:返回上一页")
 	click("放弃修改")
+	click("删除配置 原有配置")
+	click("button:返回上一页")
+	if m.ai.settings.removePending || !s.HasText("模型配置") {
+		t.Fatal("returning from delete confirmation did not restore the configuration list")
+	}
 	click("删除配置 原有配置")
 	click("取消删除")
 	if len(m.ai.profiles.Profiles) != 2 {

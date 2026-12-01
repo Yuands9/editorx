@@ -86,6 +86,15 @@ func (d *Document) inline(s string, style Style, link string, depth int) {
 					text = i
 					continue
 				}
+				if d.WikiHeadingLinks {
+					if label, target, end := d.findWikiHeadingLink(s, i); end >= 0 {
+						d.emit(s[text:i], style, link)
+						d.emit(label, style, target)
+						i = end
+						text = i
+						continue
+					}
+				}
 			}
 		case 'h':
 			if link == "" && (i == 0 || !isWord(s[i-1])) {
@@ -255,6 +264,37 @@ func (d *Document) findLink(s string, i int) (labelEnd int, dest string, end int
 		k += close
 	}
 	return labelEnd, dest, k + 1
+}
+
+// findWikiHeadingLink recognizes a same-document heading link and preserves
+// the original block offsets. Code spans and escaped brackets are handled by inline.
+func (d *Document) findWikiHeadingLink(s string, start int) (label, target string, end int) {
+	if !strings.HasPrefix(s[start:], "[[#") || start > 0 && (s[start-1] == '!' || s[start-1] == '[') {
+		return "", "", -1
+	}
+	from := start + 3
+	for i := from; i+1 < len(s) && i-from <= maxLink; i++ {
+		if !d.spend(1) || s[i] == '[' {
+			break
+		}
+		if s[i] != ']' {
+			continue
+		}
+		if s[i+1] != ']' {
+			break
+		}
+		title, alias, _ := strings.Cut(s[from:i], "|")
+		title = strings.TrimSpace(title)
+		if title == "" || title[0] == '#' || title[0] == '^' {
+			break
+		}
+		label = strings.TrimSpace(alias)
+		if label == "" {
+			label = title
+		}
+		return label, "#" + title, i + 2
+	}
+	return "", "", -1
 }
 
 // safeLink reports whether dest is a destination worth making clickable.

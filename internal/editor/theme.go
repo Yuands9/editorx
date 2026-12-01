@@ -44,6 +44,10 @@ var editorControlStyles = ui.Styles{
 	},
 }
 
+func settingsBackButton(c ui.C, blocked bool) ui.Box {
+	return ui.Button(c, uiText("返回上一页")).Icon(settingsBackIcon).Ghost().Height(32).PadX(7).Gap(4).FontSize(12).Shrink(0).Disabled(blocked)
+}
+
 func settingsAction(c ui.C, label string) ui.Box {
 	return ui.Button(c, label).Secondary().Height(34).PadX(12).Shrink(0)
 }
@@ -66,13 +70,13 @@ func editorTheme() gfx.Theme {
 	theme.Card = gfx.RGB(29, 30, 32)
 	theme.CardForeground = theme.Foreground
 	theme.CardElevated = gfx.RGB(47, 49, 54)
-	theme.Popover = gfx.RGB(38, 39, 41)
+	theme.Popover = gfx.RGBA(38, 39, 41, 0.96)
 	theme.PopoverForeground = theme.Foreground
 	theme.Muted = gfx.RGB(35, 36, 38)
 	theme.MutedForeground = gfx.RGB(157, 162, 172)
 	theme.Border = gfx.RGB(49, 52, 57)
 	theme.Hover = gfx.RGB(47, 50, 53)
-	theme.Input = gfx.RGBA(24, 24, 24, 0)
+	theme.Input = theme.Background.WithAlpha(0)
 	theme.Primary = gfx.RGB(229, 233, 240)
 	theme.PrimaryForeground = gfx.RGB(30, 33, 39)
 	theme.Secondary = gfx.RGB(55, 57, 60)
@@ -85,8 +89,9 @@ func editorTheme() gfx.Theme {
 	theme.Metrics = theme.Metrics.WithDensity(gfx.DensityCompact)
 	theme.Metrics.FontSizeM = 14
 	theme.Metrics.FontSizeS = 12
-	theme.Metrics.RadiusControl = 8
-	theme.Metrics.RadiusSurface = 18
+	theme.Metrics.FontSizeL = 23
+	theme.Metrics.RadiusControl = 9
+	theme.Metrics.RadiusSurface = 16
 	// 编辑器控件直接响应状态变化，不等待颜色过渡。
 	theme.Transition = gfx.Motion{}
 	return theme
@@ -99,13 +104,13 @@ func lightEditorTheme() gfx.Theme {
 	theme.Card = gfx.RGB(245, 246, 248)
 	theme.CardForeground = theme.Foreground
 	theme.CardElevated = gfx.RGB(232, 235, 240)
-	theme.Popover = gfx.RGB(255, 255, 255)
+	theme.Popover = gfx.RGBA(255, 255, 255, 0.97)
 	theme.PopoverForeground = theme.Foreground
 	theme.Muted = gfx.RGB(239, 241, 244)
 	theme.MutedForeground = gfx.RGB(96, 105, 118)
 	theme.Border = gfx.RGB(218, 223, 230)
 	theme.Hover = gfx.RGB(230, 235, 242)
-	theme.Input = gfx.RGBA(255, 255, 255, 0)
+	theme.Input = theme.Background.WithAlpha(0)
 	theme.Primary = gfx.RGB(44, 100, 178)
 	theme.PrimaryForeground = gfx.RGB(255, 255, 255)
 	theme.Secondary = gfx.RGB(222, 232, 246)

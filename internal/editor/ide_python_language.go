@@ -85,7 +85,7 @@ func pyrightCommand(ctx context.Context, data, root string) (*exec.Cmd, error) {
 	}
 	for _, entry := range paths {
 		if info, err := os.Stat(entry); err == nil && !info.IsDir() {
-			node, err := exec.LookPath("node.exe")
+			node, err := lookupIDERuntime("node.exe", readIDERuntimeToolPaths(data, root)["Node.js"])
 			if err != nil {
 				return nil, errors.New(uiText("未找到 Node.js，Python 语义分析需要 Node.js"))
 			}

@@ -69,9 +69,15 @@ func (m *editorApp) embeddedTodoXSettings(c ui.C) {
 			return
 		}
 		ui.Slot(c.Part("divider")).FillWidth().Height(1).Background(m.theme.Border)
-		if settingsSwitchRow(c.Part("ball"), "桌面浮球", &draft.TodoXFloatingBall) {
-			c.After(m.saveApplicationSettings)
-		}
+		ui.Row(c.Part("ball")).FillWidth().Items(ui.Center).Gap(12).Children(func() {
+			ui.Text(c.Part("label"), uiText("桌面浮球")).Grow(1).MinWidth(0).FontSize(13)
+			if ui.Button(c.Part("ball-settings"), uiText("浮球设置…")).Ghost().Height(30).Clicked() {
+				c.After(m.showTodoXBallSettings)
+			}
+			if ui.Switch(c.Part("visible"), &draft.TodoXFloatingBall, "").Label(uiText("桌面浮球")).Shrink(0).Changed() {
+				c.After(m.saveApplicationSettings)
+			}
+		})
 		ui.Row(c.Part("shortcuts")).FillWidth().Items(ui.Center).Gap(12).Children(func() {
 			ui.Text(c, uiText("全局待办快捷键")).Grow(1).MinWidth(0).FontSize(13)
 			if ui.Button(c.Part("configure"), uiText("设置快捷键…")).Ghost().Height(30).Clicked() {
@@ -82,6 +88,10 @@ func (m *editorApp) embeddedTodoXSettings(c ui.C) {
 			}
 		})
 	})
+}
+
+func (m *editorApp) showTodoXBallSettings() {
+	m.openSettingsLink(settingsTodoXBall, "")
 }
 
 type todoXEnablePrompt struct {

@@ -51,10 +51,12 @@ type ideFrontendLanguage struct {
 	scroll           float32
 	diagnosticsOnly  bool
 	typeRequest      bool
+	typeCheck        *frontendDocumentProblems
 	afterTypeRequest func()
 	checkingTab      *editorTab
-	checkDue         time.Time
+	checkDrafts      []frontendDiagnosticDraft
 	lint             *ui.EffectState[[]frontendDiagnostic, int]
+	lintCheck        *frontendDocumentProblems
 	format           *frontendFormatJob
 	problemList      ui.ListState
 	problemScroll    float32
@@ -63,6 +65,10 @@ type ideFrontendLanguage struct {
 func (s *ideFrontendLanguage) stop() {
 	if s.cancel != nil {
 		s.cancel()
+	}
+	if s.typeCheck != nil {
+		s.typeCheck.typeStarted = false
+		s.typeCheck = nil
 	}
 	s.root, s.process, s.cancel, s.servers, s.request, s.tab = "", nil, nil, ideFrontendServers{}, nil, nil
 	s.typeRequest, s.afterTypeRequest, s.diagnosticsOnly = false, nil, false
@@ -133,8 +139,8 @@ func frontendProjectHasVue(root, path string) bool {
 	return false
 }
 
-func startFrontendServer(ctx context.Context, root, entry string, options map[string]any, bridge *ideLanguageServer, extra ...string) (*ideLanguageServer, error) {
-	node, err := exec.LookPath("node.exe")
+func startFrontendServer(ctx context.Context, root, entry string, options map[string]any, bridge *ideLanguageServer, preferredNode string, extra ...string) (*ideLanguageServer, error) {
+	node, err := lookupIDERuntime("node.exe", preferredNode)
 	if err != nil {
 		return nil, errors.New(uiText("未找到 Node.js，无法启动前端语言服务。"))
 	}
@@ -254,13 +260,14 @@ func frontendTypeScriptSDK(root, path, modules string) string {
 }
 
 func (servers *ideFrontendServers) start(ctx context.Context, root, data, path string, interactive bool) error {
+	tools := readIDERuntimeToolPaths(data, root)
 	isVue := frontendLanguageID(path) == "vue"
 	if servers.ts == nil {
 		modules, err := findFrontendModules(root, data)
 		if err != nil {
 			return err
 		}
-		tsdk := frontendTypeScriptSDK(root, path, modules)
+		tsdk := firstRuntimePath(tools["TypeScript SDK"], frontendTypeScriptSDK(root, path, modules))
 		fallback := filepath.Join(modules, "typescript", "lib")
 		tsserver := map[string]string{
 			"fallbackPath":    filepath.Join(fallback, "tsserver.js"),
@@ -282,9 +289,9 @@ func (servers *ideFrontendServers) start(ctx context.Context, root, data, path s
 			}
 		}
 		if interactive {
-			servers.ts, err = startFrontendServer(ctx, root, filepath.Join(modules, "typescript-language-server", "lib", "cli.mjs"), options, nil)
+			servers.ts, err = startFrontendServer(ctx, root, filepath.Join(modules, "typescript-language-server", "lib", "cli.mjs"), options, nil, tools["Node.js"])
 		} else {
-			servers.ts, err = startFrontendTypeServer(ctx, root, tsdk, vuePlugin)
+			servers.ts, err = startFrontendTypeServer(ctx, root, tsdk, vuePlugin, tools["Node.js"])
 		}
 		if err != nil {
 			return err
@@ -297,7 +304,7 @@ func (servers *ideFrontendServers) start(ctx context.Context, root, data, path s
 			return errors.New(uiText("请在前端语言工具菜单安装 TypeScript 和 Vue 语言组件。"))
 		}
 		var err error
-		servers.vue, err = startFrontendServer(ctx, root, entry, nil, servers.ts, "--tsdk="+servers.tsdk)
+		servers.vue, err = startFrontendServer(ctx, root, entry, nil, servers.ts, tools["Node.js"], "--tsdk="+servers.tsdk)
 		return err
 	}
 	return nil
@@ -376,6 +383,7 @@ func (m *editorApp) requestFrontend(action string) {
 	}
 	servers, process, directory := state.servers, state.process, m.dataDirectory
 	state.typeRequest = action == "diagnostics"
+	state.typeCheck = check
 	state.request = ui.NewEffect[ideFrontendReply, int](func(ctx context.Context) (ideFrontendReply, error) {
 		reply := ideFrontendReply{ideLanguageResult: ideLanguageResult{action: action}, servers: servers, check: check}
 		if exiting != nil {
@@ -465,6 +473,7 @@ func (m *editorApp) updateFrontendLanguage(c ui.C) {
 	state.request, state.servers, state.used = nil, reply.servers, time.Now()
 	if reply.action == "diagnostics" {
 		state.finishTypeDiagnostics(reply, err)
+		state.typeCheck = nil
 		state.status, state.typeRequest = uiText("前端语言服务就绪"), false
 		if err != nil {
 			state.status = err.Error()

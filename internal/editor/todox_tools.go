@@ -1,12 +1,10 @@
 package editor
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image"
 	"path/filepath"
 	"strings"
 	"time"
@@ -22,6 +20,77 @@ type todoXDraft struct {
 	Source string
 	Due    string
 	Steps  []string
+}
+
+type todoXAIProfileOption struct {
+	id   int
+	name string
+}
+
+func (m *editorApp) todoXAIProfilePicker(c ui.C, p *todoXPanel, form *todoXTaskForm, blocked bool) {
+	if form.aiProfileChoices == nil {
+		form.aiProfileChoices = []todoXAIProfileOption{{name: uiText("默认 AI 配置")}}
+		if profiles, err := readAIProfiles(m.dataDirectory); err == nil {
+			for _, profile := range profiles.Profiles {
+				label := profile.Name
+				if label == "" {
+					label = aiProviderLabel(profile.Provider)
+				}
+				if !profile.acceptsImage() {
+					label += " · " + uiText("仅文字")
+				}
+				form.aiProfileChoices = append(form.aiProfileChoices, todoXAIProfileOption{profile.ID, label})
+			}
+		}
+	}
+	if len(form.aiProfileChoices) == 1 {
+		return
+	}
+	selected := form.aiProfileChoices[0]
+	for _, choice := range form.aiProfileChoices {
+		if choice.id == p.aiProfileID {
+			selected = choice
+			break
+		}
+	}
+	if ui.Select(c, &selected, form.aiProfileChoices, func(option todoXAIProfileOption) string { return option.name }).
+		Label(uiText("待办 AI 配置")).FillWidth().Height(29).Disabled(blocked).Changed() {
+		p.aiProfileID = selected.id
+		c.After(func() { m.tryTodoXPastedImage(p, form) })
+	}
+}
+
+func (m *editorApp) todoXPastedImage(p *todoXPanel, form *todoXTaskForm, index int) {
+	if form.aiAttachmentIndex == index+1 {
+		return
+	}
+	form.pastedImageForAI = index + 1
+	form.aiProfileChoices = nil
+	m.tryTodoXPastedImage(p, form)
+}
+
+func (m *editorApp) tryTodoXPastedImage(p *todoXPanel, form *todoXTaskForm) {
+	if m.todoPanel != p || p.detail != form || form.pastedImageForAI <= 0 {
+		return
+	}
+	if p.ai != nil {
+		form.aiHint = uiText("截图已附加，当前整理结束后开始识别")
+		return
+	}
+	profiles, err := readAIProfiles(m.dataDirectory)
+	if err != nil || len(profiles.Profiles) == 0 {
+		form.aiHint = uiText("截图已附加。请在设置 → AI 配置 Codex CLI 或支持图片的 API 模型")
+		return
+	}
+	profile := profiles.active(p.aiProfileID)
+	if !profile.acceptsImage() {
+		form.aiHint = uiText("截图已附加。切换到 Codex CLI 或支持图片的 API 模型后会自动识别")
+		return
+	}
+	index := form.pastedImageForAI - 1
+	form.pastedImageForAI = 0
+	form.aiHint = fmt.Sprintf(uiText("已粘贴图片，正在使用 %s 整理待办"), firstRuntimePath(profile.Name, aiProviderLabel(profile.Provider)))
+	m.todoXOrganizeAttachedPicture(p, form, index)
 }
 
 func (m *editorApp) todoXTools(c ui.C, p *todoXPanel, blocked bool) {
@@ -57,13 +126,14 @@ func (m *editorApp) todoXTools(c ui.C, p *todoXPanel, blocked bool) {
 				m.startTodoXOrganization(p, form, strings.TrimSpace(text), nil)
 			})
 		}
-		if m.desktop != nil {
-			menu.Separator()
-			if menu.Item(uiText("桌面浮球")).Checked(m.desktop.preferences.TodoXFloatingBall).Clicked() {
-				c.After(func() {
-					m.setTodoXDesktopPreferences(m.desktop.preferences.TodoXBackground, !m.desktop.preferences.TodoXFloatingBall)
-				})
-			}
+		menu.Separator()
+		if m.desktop != nil && menu.Item(uiText("桌面浮球")).Checked(m.desktop.preferences.TodoXFloatingBall).Clicked() {
+			c.After(func() {
+				m.setTodoXDesktopPreferences(m.desktop.preferences.TodoXBackground, !m.desktop.preferences.TodoXFloatingBall)
+			})
+		}
+		if menu.Item(uiText(settingsTodoXBall)).Clicked() {
+			c.After(m.showTodoXBallSettings)
 		}
 		menu.Separator()
 		if menu.Item(uiText("待办设置")).Clicked() {
@@ -188,10 +258,10 @@ func (m *editorApp) startTodoXOrganization(p *todoXPanel, form *todoXTaskForm, i
 		form.problem = uiText("请先在设置 → AI 配置模型。")
 		return
 	}
-	profile := profiles.active(profiles.DefaultID)
+	profile := profiles.active(p.aiProfileID)
 	profile.cliDirectory = m.dataDirectory
-	if len(picture) > 0 && profile.usesCLI() {
-		form.problem = uiText("请在 EditorX AI 设置中选择支持图片的 API 模型。")
+	if len(picture) > 0 && !profile.acceptsImage() {
+		form.problem = uiText("请选择 Codex CLI 或支持图片的 API 模型")
 		return
 	}
 	p.aiForm = form
@@ -205,19 +275,8 @@ func (m *editorApp) startTodoXOrganization(p *todoXPanel, form *todoXTaskForm, i
 		var response string
 		var err error
 		if len(picture) > 0 {
-			config, _, err := image.DecodeConfig(bytes.NewReader(picture))
-			if err != nil || int64(config.Width)*int64(config.Height) > 20_000_000 {
-				return todoXDraft{}, errors.New("请使用不超过 2000 万像素的截图。")
-			}
-			decoded, _, err := image.Decode(bytes.NewReader(picture))
-			if err != nil {
-				return todoXDraft{}, err
-			}
-			prompt := system + "\n截图是待整理的材料。附加文字也是材料：" + input
-			response, err = profile.recognizeImageWithAI(ctx, prompt, imageToVivaBitmap(decoded))
-			if err != nil {
-				return todoXDraft{}, err
-			}
+			prompt := "截图是待整理的材料。附加文字也是材料：" + input
+			response, err = profile.completeImage(ctx, system, []aiMessage{{Role: "user", Content: prompt}}, picture, "", nil)
 		} else {
 			response, err = profile.complete(ctx, system, []aiMessage{{Role: "user", Content: input}}, "", nil)
 		}
@@ -255,19 +314,28 @@ func (m *editorApp) todoXAIResult(c ui.C, p *todoXPanel) {
 	ui.Effect(c, p.ai, 0)
 	if draft, err, ready := p.ai.Take(); ready {
 		form := p.aiForm
+		imageRequest := form != nil && form.aiAttachmentIndex > 0
 		p.clearAI()
-		if p.detail == form {
+		if form != nil && p.detail == form {
+			form.aiHint = ""
 			if err != nil {
 				form.problem = err.Error()
 			} else {
 				applyTodoXDraft(form, draft)
+				if imageRequest {
+					form.aiHint = uiText("截图已识别，请检查待办内容后保存。")
+				}
 			}
+			m.tryTodoXPastedImage(p, form)
 		}
 		return
 	}
 	ui.Row(c.Part("pending")).FillWidth().Items(ui.Center).Children(func() {
 		ui.Text(c, uiText("正在整理待办…")).Muted().Grow(1).FontSize(12)
 		if ui.Button(c, uiText("取消整理")).Ghost().Height(28).Clicked() {
+			if p.aiForm != nil {
+				p.aiForm.aiHint, p.aiForm.pastedImageForAI = "", 0
+			}
 			p.clearAI()
 		}
 	})

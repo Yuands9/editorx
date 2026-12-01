@@ -22,6 +22,7 @@ import (
 var terminalAssets embed.FS
 
 type localShell struct {
+	shellName        string
 	directory, issue string
 	view             *app.WebView
 	process          *terminalProcess
@@ -201,6 +202,7 @@ func (m *editorApp) startShellProcess(shell *localShell) {
 				shell.issue = err.Error()
 			} else {
 				shell.process = process
+				shell.shellName = process.shellName
 				if shell.size != initialSize && shell.size.cols > 0 && shell.size.rows > 0 {
 					process.enqueue(terminalInput{size: shell.size})
 				}
@@ -223,7 +225,7 @@ func (m *editorApp) startShellProcess(shell *localShell) {
 			m.post(func() {
 				if shell.process == process {
 					shell.exited, shell.process = true, nil
-					shell.appendOutput([]byte("\r\n" + uiText("[PowerShell 已退出]") + "\r\n"))
+					shell.appendOutput([]byte("\r\n" + fmt.Sprintf(uiText("[%s 已退出]"), process.shellName) + "\r\n"))
 					m.invalidator.Invalidate()
 				}
 			})
@@ -349,7 +351,20 @@ func (m *editorApp) shellActions(c ui.C, blocked bool) {
 			c.After(func() { m.openLocalShell(selected) })
 		}
 	} else {
-		ui.Text(c, fmt.Sprintf("PowerShell · %s", shell.directory)).Grow(1).MinWidth(0).Ellipsis().Muted().FontSize(11)
+		name := shell.shellName
+		if name == "" {
+			name = uiText("终端")
+		}
+		ui.Text(c, fmt.Sprintf("%s · %s", name, shell.directory)).Grow(1).MinWidth(0).Ellipsis().Muted().FontSize(11)
+	}
+	if shell.issue != "" || shell.exited || shell.view == nil || !shell.viewReady.Load() {
+		if ui.Button(c, uiText("在系统终端打开")).Icon(externalLinkIcon).Ghost().Height(28).Disabled(blocked).Clicked() {
+			c.After(func() {
+				if err := openWindowsTerminal(shell.directory); err != nil {
+					m.fail(err)
+				}
+			})
+		}
 	}
 	if shell.exited || shell.issue != "" {
 		if ui.Button(c, uiText("重启终端")).Icon(refreshIcon).IconOnly().Ghost().Size(28, 28).Tooltip(uiText("重启终端")).Disabled(blocked).Clicked() {

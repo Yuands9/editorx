@@ -125,7 +125,7 @@ func removeCLIJob(job string) {
 	releaseEditorCache(job)
 }
 
-func (settings aiSettings) runCLI(ctx context.Context, system string, messages []aiMessage, effort aiReasoning) (aiCompletion, error) {
+func (settings aiSettings) runCLI(ctx context.Context, system string, messages []aiMessage, effort aiReasoning, pictures ...[]byte) (aiCompletion, error) {
 	executable, err := settings.cliExecutable()
 	if err != nil {
 		return aiCompletion{}, err
@@ -145,6 +145,12 @@ func (settings aiSettings) runCLI(ctx context.Context, system string, messages [
 	output := filepath.Join(job, "reply.txt")
 	args := settings.cliArguments(output, effort)
 	if settings.Provider == aiCodexCLI {
+		if len(pictures) != 0 {
+			if _, err := writeCLIImage(job, pictures[0]); err != nil {
+				return aiCompletion{}, err
+			}
+			args = append(args[:len(args)-1], "--image", "clipboard-image.png", "-")
+		}
 		args = append([]string{"-c", "developer_instructions=" + strconv.Quote(system)}, args...)
 	} else {
 		prompt = system + "\n\n" + prompt

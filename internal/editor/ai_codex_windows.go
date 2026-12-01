@@ -207,7 +207,7 @@ func (settings aiSettings) codexModels(ctx context.Context) ([]string, error) {
 	return models, nil
 }
 
-func (settings aiSettings) runCodex(ctx context.Context, system string, messages []aiMessage, effort aiReasoning, onDelta func(string)) (aiCompletion, bool, error) {
+func (settings aiSettings) runCodex(ctx context.Context, system string, messages []aiMessage, effort aiReasoning, onDelta func(string), pictures ...[]byte) (aiCompletion, bool, error) {
 	client, err := settings.openCodex(ctx)
 	if err != nil {
 		return aiCompletion{}, false, err
@@ -250,13 +250,15 @@ func (settings aiSettings) runCodex(ctx context.Context, system string, messages
 	if err != nil {
 		return aiCompletion{}, false, err
 	}
-	params := map[string]any{
-		"threadId": thread.Thread.ID,
-		"input": []map[string]any{{
-			"type": "text", "text": prompt,
-			"text_elements": []string{},
-		}},
+	input := []map[string]any{{"type": "text", "text": prompt, "text_elements": []string{}}}
+	if len(pictures) != 0 {
+		path, err := writeCLIImage(client.job, pictures[0])
+		if err != nil {
+			return aiCompletion{}, false, err
+		}
+		input = append(input, map[string]any{"type": "localImage", "path": path})
 	}
+	params := map[string]any{"threadId": thread.Thread.ID, "input": input}
 	if effort != "" {
 		params["effort"] = effort
 	}

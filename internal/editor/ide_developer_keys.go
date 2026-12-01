@@ -24,6 +24,11 @@ func (m *editorApp) ideModifierTap(event gfx.ModifierTapEvent) gfx.EventResult {
 		return gfx.EventResult{}
 	}
 	m.ide.lastShiftTap = time.Time{}
+	m.openIDESearchEverywhere()
+	return gfx.EventResult{Handled: true, Repaint: true}
+}
+
+func (m *editorApp) openIDESearchEverywhere() {
 	m.openNavigationPalette(false)
 	state := m.palette
 	state.all = true
@@ -32,7 +37,6 @@ func (m *editorApp) ideModifierTap(event gfx.ModifierTapEvent) gfx.EventResult {
 	}
 	m.addNavigationCommands(state)
 	state.baseItems = len(state.items)
-	return gfx.EventResult{Handled: true, Repaint: true}
 }
 
 func (m *editorApp) ideDevelopmentKey(event gfx.KeyEvent) bool {

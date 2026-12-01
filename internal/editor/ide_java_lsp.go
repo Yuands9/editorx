@@ -172,7 +172,7 @@ func javaLSPConfiguration(p ideJavaSettings) map[string]any {
 			"runtimes":                 runtimes,
 		},
 		"import": map[string]any{"generatesMetadataFilesAtProjectRoot": false,
-			"maven":  map[string]any{"enabled": true, "offline": map[string]bool{"enabled": p.MavenOffline}},
+			"maven":  map[string]bool{"enabled": true},
 			"gradle": map[string]bool{"enabled": false}, "exclusions": []string{"**/.git/**", "**/target/**", "**/node_modules/**"}},
 		"autobuild": map[string]bool{"enabled": false},
 	}
@@ -196,7 +196,7 @@ func startJavaLanguageServer(ctx context.Context, directory, root string, settin
 	if cache == "" {
 		return nil, errors.New(uiText("无法取得 EditorX IDE 缓存目录"))
 	}
-	data := filepath.Join(cache, "java-workspaces", fmt.Sprintf("%x", fingerprint[:12]))
+	data := filepath.Join(cache, javaWorkspaceCacheDirectory, fmt.Sprintf("%x", fingerprint[:12]))
 	if err := os.MkdirAll(data, 0700); err != nil {
 		return nil, err
 	}

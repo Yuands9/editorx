@@ -85,6 +85,8 @@ const (
 type State struct {
 	// Source is the Markdown text painted next. It is parsed when it changes.
 	Source string
+	// WikiHeadingLinks makes [[#Heading]] links available to Pointer.
+	WikiHeadingLinks bool
 	// Style sizes the text. It is applied on the next layout; a change to Size,
 	// LineHeight, MonoFace or CodeInset re-lays the document out. A change to
 	// Highlight or Image cannot be observed by comparison, so call Relayout
@@ -260,7 +262,8 @@ func (m *State) draw(d *ui.DrawContext) {
 // style or width changed. Both caches belong to the wrapper, so a repaint with
 // the same input does no parse, no measurement and no allocation.
 func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
-	if !m.parsed || m.Source != m.parsedSource {
+	if !m.parsed || m.Source != m.parsedSource || m.WikiHeadingLinks != m.doc.WikiHeadingLinks {
+		m.doc.WikiHeadingLinks = m.WikiHeadingLinks
 		m.doc.Parse(m.Source)
 		m.parsedSource = m.Source
 		m.parsed = true

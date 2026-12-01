@@ -124,7 +124,9 @@ func (settings Settings) BallAppearanceKeys() (material, eyes string) {
 	if material == "" {
 		material = settings.BallStyle
 	}
-	if material != "pearl" {
+	switch material {
+	case "pearl", "ceramic-key", "folded-ear", "jelly-ghost", "layered-mochi", "white-satin", "ice-mist":
+	default:
 		material = "classic"
 	}
 	if eyes == "" {

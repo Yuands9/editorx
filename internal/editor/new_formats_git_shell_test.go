@@ -116,8 +116,7 @@ func TestProjectGitStageCommitPushFetchAndPull(t *testing.T) {
 	if err != nil {
 		t.Skip("Git for Windows is required for the local integration test")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
+	const stepTimeout = 20 * time.Second
 	root := t.TempDir()
 	// 在项目目录下生成临时文件时，Git 也只发现本次测试创建的仓库。
 	t.Setenv("GIT_CEILING_DIRECTORIES", root)
@@ -131,12 +130,16 @@ func TestProjectGitStageCommitPushFetchAndPull(t *testing.T) {
 	}
 	git := func(dir string, args ...string) {
 		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+		defer cancel()
 		if _, err := runGitCommand(ctx, executable, dir, args...); err != nil {
 			t.Fatalf("git %v: %v", args, err)
 		}
 	}
 	action := func(operation gitAction, value string, files, open []string) gitResult {
 		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+		defer cancel()
 		result := runProjectGit(ctx, work, operation, value, files, open)
 		if result.fail != "" {
 			t.Fatalf("%s: %s", operation, result.fail)

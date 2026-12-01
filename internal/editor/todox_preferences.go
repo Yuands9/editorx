@@ -50,7 +50,7 @@ func newTodoXPreferences(settings todo.Settings, stages []todo.Stage) *todoXPref
 func (m *editorApp) todoXPreferences(c ui.C, p *todoXPanel, blocked bool) {
 	form := p.preferences
 	ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
-		if ui.Button(c, uiText("返回待办")).Icon(chevronLeftIcon).IconOnly().Ghost().Size(28, 28).Disabled(blocked).Clicked() {
+		if settingsBackButton(c.Part("back"), blocked).Clicked() {
 			p.preferences = nil
 		}
 		ui.Text(c, uiText("待办设置")).Bold().Grow(1)
@@ -65,9 +65,6 @@ func (m *editorApp) todoXPreferences(c ui.C, p *todoXPanel, blocked bool) {
 		ui.Column(c).FillWidth().Gap(8).PadRight(5).Children(func() {
 			m.todoXSortSettings(c.Part("sort"), form, blocked)
 			m.todoXStageSettings(c.Part("stages"), form, blocked)
-			if ui.Button(c.Part("shortcuts"), uiText("设置快捷键…")).Icon(keyboardIcon).Ghost().Height(30).Disabled(blocked).Clicked() {
-				c.After(m.showTodoXShortcutSettings)
-			}
 			m.todoXReminderSettings(c.Part("reminders"), form, blocked)
 			m.todoXNumberField(c.Part("backup-keep"), "保留备份数", &form.backupKeep, todoXMinBackupKeep, todoXMaxBackupKeep, blocked)
 			ui.Text(c, uiText("自动备份")).Muted().FontSize(12)
@@ -80,7 +77,10 @@ func (m *editorApp) todoXPreferences(c ui.C, p *todoXPanel, blocked bool) {
 				default:
 					return uiText("关闭")
 				}
-			}).FillWidth().Height(30).Disabled(blocked)
+			}).FillWidth().Height(30).Label(uiText("自动备份")).Disabled(blocked)
+			if ui.Button(c.Part("shortcuts"), uiText("设置快捷键…")).Icon(keyboardIcon).Ghost().Height(30).Disabled(blocked).Clicked() {
+				c.After(m.showTodoXShortcutSettings)
+			}
 		})
 	})
 }

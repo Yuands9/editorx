@@ -27,6 +27,7 @@ type todoXPanel struct {
 	restore              string
 	ai                   *ui.EffectState[todoXDraft, int]
 	aiForm               *todoXTaskForm
+	aiProfileID          int
 }
 
 func (m *editorApp) toggleTodoXPanel() {

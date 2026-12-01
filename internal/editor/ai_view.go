@@ -41,7 +41,6 @@ func (m *editorApp) aiPanel(c ui.C, blocked bool) {
 				c.After(m.toggleAIPanel)
 			}
 		})
-		ui.Slot(c).Height(1).FillWidth().Background(m.theme.Border)
 		composerMin := float32(110)
 		if len(a.attachments) > 0 {
 			composerMin += 35
@@ -55,6 +54,7 @@ func (m *editorApp) aiPanel(c ui.C, blocked bool) {
 			})
 			ui.Splitter(c, &m.aiPromptSplit).Mins(124, composerMin).SplitterThickness(12).
 				Label(uiText("调整 AI 输入框高度")).DrawOver(func(d *ui.DrawContext) {
+				paintSplitterGap(d, m.theme.Background)
 				m.drawAIResizeGrip(d, &m.aiPromptSplit, false)
 			})
 			m.aiComposer(c.Part("composer"), blocked)
@@ -178,6 +178,7 @@ func (m *editorApp) aiComposer(c ui.C, blocked bool) {
 	busy := a.responding()
 	ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Pad(9).Gap(5).Radius(14).Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
 		m.aiAttachmentChips(c.Part("attachments"), blocked)
+		m.aiClipboardImageChip(c.Part("clipboard-image"), blocked)
 		if a.message != "" {
 			status := ui.Row(c).FillWidth().Height(18).Items(ui.Center)
 			status.HitWith(ui.ID(c), a.message, gfx.HitOptions{Role: gfx.RoleGroup, SkipFocus: true}).Tooltip(a.message)
@@ -211,7 +212,7 @@ func (m *editorApp) aiComposer(c ui.C, blocked bool) {
 					}
 				} else if ui.Button(c, uiText("发送给模型")).Icon(aiSendIcon).IconOnly().Size(36, 36).Shrink(0).Radius(18).Tooltip(uiText("Enter 发送 · Shift+Enter 换行")).
 					ButtonRecipe(m.aiSendRecipe).
-					Disabled(blocked || strings.TrimSpace(a.prompt.Text()) == "").Clicked() {
+					Disabled(blocked || strings.TrimSpace(a.prompt.Text()) == "" && (len(a.clipboardImage) == 0 || a.mode != aiAsk)).Clicked() {
 					c.After(m.startAI)
 				}
 			})

@@ -38,6 +38,7 @@ type paneSession struct {
 	Collapsed map[int]bool
 }
 type tabSession struct {
+	RefreshSeconds             int  `json:",omitempty"`
 	Protected                  bool `json:",omitempty"`
 	FormatDirty                bool `json:",omitempty"`
 	Name, Path, Saved, EOL     string
@@ -97,6 +98,9 @@ type windowSession struct {
 	ExpandedFolders               []string             `json:",omitempty"`
 	IDEToolEdges                  [ideToolCount]string `json:",omitzero"`
 	IDEStructureSplitRatio        float32              `json:",omitempty"`
+	IDEProjectRightRatio          float32              `json:",omitempty"`
+	IDEActiveProject              string               `json:",omitempty"`
+	IDEProjectFilesOnly           bool                 `json:",omitempty"`
 	BrowserBreakpoints            map[string][]int     `json:",omitempty"`
 	PythonBreakpoints             map[string][]int     `json:",omitempty"`
 	JavaBreakpoints               map[string][]int     `json:",omitempty"`
@@ -323,6 +327,9 @@ func (m *editorApp) snapshotSession() windowSession {
 		state.BrowserBreakpoints = cloneIDEBreakpoints(m.ide.browser.state.breakpoints)
 		state.IDEToolEdges = m.ide.dock.edges
 		state.IDEStructureSplitRatio = m.ide.structureSplit.Ratio
+		state.IDEProjectRightRatio = m.ide.projectRightSplit.Ratio
+		state.IDEActiveProject = m.currentToolbarProject()
+		state.IDEProjectFilesOnly = m.workspaceToolbar.fileTabsScoped
 	}
 	if m.ide != nil && len(m.ide.java.debug.breakpoints) > 0 {
 		state.JavaBreakpoints = make(map[string][]int, len(m.ide.java.debug.breakpoints))
@@ -342,7 +349,7 @@ func (m *editorApp) snapshotSession() windowSession {
 		if tab.format() == "JSON" && tab.resultReady {
 			tab.updateResult()
 		}
-		item := tabSession{FormatDirty: tab.doc.formatDirty, Name: tab.name, DisplayName: tab.displayName, LanguageOverride: tab.languageOverride, Path: tab.doc.path, Saved: tab.doc.saved, EOL: tab.doc.eol, BOM: tab.doc.bom, Encoding: tab.doc.encoding, DiskHash: tab.doc.diskHash,
+		item := tabSession{RefreshSeconds: tab.refreshSeconds, FormatDirty: tab.doc.formatDirty, Name: tab.name, DisplayName: tab.displayName, LanguageOverride: tab.languageOverride, Path: tab.doc.path, Saved: tab.doc.saved, EOL: tab.doc.eol, BOM: tab.doc.bom, Encoding: tab.doc.encoding, DiskHash: tab.doc.diskHash,
 			Picture: tab.picture != nil, Pinned: tab.pinned, Source: snapshotPane(tab.source), Comparison: snapshotPane(tab.comparison), Result: snapshotPane(tab.result),
 			SplitPos: tab.split.Pos, SplitRatio: tab.split.Ratio, JSONAction: tab.jsonAction, JSONCompare: tab.jsonCompare, JSONDiffRatio: tab.diffSplit.Ratio,
 			MarkdownMode: tab.markdownMode, HTMLMode: tab.htmlMode, MarkdownOffset: tab.markdown.Offset, HTMLScroll: tab.html.scroll, OutlineCollapsed: maps.Clone(tab.outlineCollapsed), SyncScroll: tab.scroll.enabled}
@@ -382,6 +389,8 @@ func (m *editorApp) snapshotSession() windowSession {
 			if item.JSONResultKind == "" {
 				item.JSONResultKind = "JSON"
 			}
+		} else if tab.jsonRestore != nil {
+			item.Result = *tab.jsonRestore
 		} else {
 			item.Result.Content = ""
 		}
@@ -398,6 +407,10 @@ func (m *editorApp) snapshotSession() windowSession {
 
 func restorePane(p *editorPane, state paneSession) {
 	p.setResult(state.Content)
+	restorePanePosition(p, state)
+}
+
+func restorePanePosition(p *editorPane, state paneSession) {
 	selection := state.Selection
 	if state.Caret == selection.Start {
 		selection.Start, selection.End = selection.End, selection.Start
@@ -423,6 +436,9 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		m.ide.dock.edges = state.IDEToolEdges
 		if state.IDEStructureSplitRatio > 0 && state.IDEStructureSplitRatio < 1 {
 			m.ide.structureSplit.Ratio = state.IDEStructureSplitRatio
+		}
+		if state.IDEProjectRightRatio > 0 && state.IDEProjectRightRatio < 1 {
+			m.ide.projectRightSplit.Ratio = state.IDEProjectRightRatio
 		}
 	}
 	if m.ide != nil && len(state.JavaBreakpoints) != 0 {
@@ -512,6 +528,9 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		if supportedSyntaxLanguage(item.LanguageOverride) {
 			tab.languageOverride = item.LanguageOverride
 		}
+		if slices.Contains(fileRefreshIntervals, item.RefreshSeconds) {
+			tab.refreshSeconds = item.RefreshSeconds
+		}
 		if item.Office != nil {
 			var err error
 			if !item.Office.Dirty {
@@ -541,7 +560,10 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 			tab.group = groups[item.GroupID]
 		}
 		tab.source.view.Snapshot.Language = tab.format()
-		restorePane(tab.source, item.Source)
+		if tab.source.text.CommittedString() != item.Source.Content {
+			tab.source.setResult(item.Source.Content)
+		}
+		restorePanePosition(tab.source, item.Source)
 		tab.bookmarks.lines = item.Bookmarks
 		tab.syncBookmarks()
 		tab.split = ui.SplitterState{Pos: item.SplitPos, Ratio: item.SplitRatio}
@@ -575,16 +597,18 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		tab.scroll.enabled = item.SyncScroll
 		tab.comparison.view.Snapshot.Language = "JSON"
 		restorePane(tab.comparison, item.Comparison)
+		isJSON := tab.format() == "JSON"
 		if item.JSONResultKind != "" {
 			tab.resultDraft, tab.resultKind = true, item.JSONResultKind
 			tab.result.view.Snapshot.Language = tab.resultKind
-		} else if tab.format() == "JSON" {
-			tab.updateResult()
-			item.Result.Content = tab.result.text.String()
 		}
-		restorePane(tab.result, item.Result)
-		tab.resultOutput = tab.result.text.CommittedString()
-		isJSON := tab.format() == "JSON"
+		if isJSON && !tab.jsonCompare && !tab.resultDraft {
+			item.Result.Content = ""
+			tab.jsonRestore = &item.Result
+		} else {
+			restorePane(tab.result, item.Result)
+			tab.resultOutput = tab.result.text.CommittedString()
+		}
 		tab.applyDefaultWrap(m.editorPrefs)
 		if item.WrapOverride != nil {
 			tab.wrapOverride = true
@@ -642,6 +666,8 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 	}
 	if state.Active >= 0 && len(m.tabs) > 0 {
 		m.activate(m.tabs[min(state.Active, len(m.tabs)-1)])
+	} else if m.ide != nil && state.IDEActiveProject != "" {
+		m.activate(nil)
 	} else {
 		m.activate(m.visibleTabNear(0))
 	}
@@ -653,6 +679,15 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		return err
 	}
 	issues += m.restoreProjects(state)
+	if m.ide != nil && m.workspace != nil {
+		project := state.IDEActiveProject
+		if m.workspace.project(project) == nil && m.active != nil {
+			project = m.projectRoot(m.active.doc.path)
+		}
+		m.chooseToolbarProject(project)
+		m.workspaceToolbar.fileTabsScoped = state.IDEProjectFilesOnly
+		m.syncActiveFileTabScope()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}

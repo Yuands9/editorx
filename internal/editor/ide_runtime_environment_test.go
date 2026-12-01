@@ -2,6 +2,7 @@ package editor
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -64,20 +65,24 @@ func TestIDEMixedProjectToolMenusKeepWorkspace(t *testing.T) {
 	check(s.ClickLabel("button:配置 Maven"))
 	check(s.WaitFor(func(app.Snapshot) bool {
 		config := m.ide.mavenConfig
-		return config != nil && config.ready && config.defaults.directory == root
+		return config != nil && config.request == nil
 	}, 5*time.Second))
-	if _, err := s.Locate("textfield:Maven 程序"); err != nil {
+	if _, err := s.Locate("textfield:Maven 安装目录"); err != nil {
 		t.Fatal("Java settings did not directly display Maven paths", err)
 	}
-	if config := m.ide.mavenConfig; config.maven.Text() != config.defaults.maven || config.maven.override() != "" ||
-		config.mavenSettings.Text() != config.defaults.settings || config.mavenRepo.Text() != config.defaults.repository {
+	if config := m.ide.mavenConfig; config.maven.Text() != config.maven.automatic || config.maven.override() != "" ||
+		config.mavenSettings.Text() != config.mavenSettings.automatic || config.mavenSettings.override() != "" ||
+		config.mavenRepo.Text() != config.mavenRepo.automatic || config.mavenRepo.override() != "" {
 		t.Fatal("detected paths are not populated as selectable automatic values")
 	}
 	config := m.ide.mavenConfig
-	if _, err := s.Locate("textfield:项目 JDK"); err == nil {
-		t.Fatal("the Maven dialog still includes JDK settings")
+	for _, selector := range []string{"textfield:项目 JDK", "textfield:构建 Profiles", "checkbox:Maven 离线", "checkbox:跳过测试",
+		"textfield:Maven 全局设置", "textfield:当前 Maven 模块"} {
+		if _, err := s.Locate(selector); err == nil {
+			t.Fatalf("the Maven dialog still displays %s", selector)
+		}
 	}
-	check(s.ClickLabel("textfield:Maven 程序"))
+	check(s.ClickLabel("textfield:Maven 安装目录"))
 	check(s.Keys("cmd+a"))
 	selection := config.maven.GetEditor().Selection()
 	if selection.Start != 0 || selection.End != config.maven.GetEditor().RuneCount() {
@@ -97,9 +102,19 @@ func TestIDEMixedProjectToolMenusKeepWorkspace(t *testing.T) {
 	check(s.WaitFor(func(app.Snapshot) bool {
 		return m.ide.runtime != nil && m.ide.runtime.request == nil
 	}, 5*time.Second))
+	labels := make([]string, 0, len(m.ide.runtime.paths))
+	for _, item := range m.ide.runtime.paths {
+		labels = append(labels, item.label)
+	}
+	if !slices.Equal(labels, []string{"项目 JDK", "Maven 安装目录", "Maven settings.xml", "Maven 本地仓库", "Python 解释器", "Node.js", "npm"}) {
+		t.Fatalf("the runtime form displays unexpected fields: %v", labels)
+	}
 	if !slices.Contains(m.ide.runtime.paths, ideRuntimePath{"Node.js", runtimeExecutable("node.exe")}) ||
 		m.ide.java.cancel != nil || m.ide.frontend.cancel != nil || m.ide.python.cancel != nil {
 		t.Fatal("environment overview did not show Node.js or started tools")
+	}
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		check(s.Screenshot(filepath.Join(preview, "runtime-environment-compact.png")))
 	}
 	check(s.Keys("Escape"))
 	if m.ide.runtime != nil || m.currentToolbarProject() != root || !m.showFiles {
@@ -154,23 +169,133 @@ func TestIDEMavenProfilesFromSettings(t *testing.T) {
 		check(s.Screenshot(filepath.Join(preview, "maven-profiles.png")))
 	}
 	check(s.ClickLabel("checkbox:localRepository"))
-	if prefs := m.mavenBuildPreferences(m.ide.maven.selected, ideJavaSettings{}); prefs.MavenProfiles != "!localRepository" {
-		t.Fatalf("deactivating settings.xml profile did not override Maven: %q", prefs.MavenProfiles)
+	if prefs := m.mavenBuildPreferences(m.ide.maven.selected, ideJavaSettings{}); prefs.mavenProfiles != "!localRepository" {
+		t.Fatalf("deactivating settings.xml profile did not override Maven: %q", prefs.mavenProfiles)
 	}
 	check(s.ClickLabel("button:Maven 设置"))
 	check(s.WaitFor(func(app.Snapshot) bool {
-		return m.ide.mavenConfig != nil && m.ide.mavenConfig.ready
+		return m.ide.mavenConfig != nil && m.ide.mavenConfig.request == nil
 	}, 5*time.Second))
 	config := m.ide.mavenConfig
-	if config.mavenRepo.Text() != repository || config.mavenRepo.override() != "" {
-		t.Fatalf("global settings repository is not visible: %q", config.mavenRepo.Text())
+	if defaults := resolveIDEJavaDefaults(m.ide.maven.selected, program, ""); defaults.repository != repository {
+		t.Fatalf("the repository from Maven global settings was ignored: %q", defaults.repository)
 	}
-	config.profiles.SetText("test")
+	installationSettings := filepath.Join(install, "conf", "settings.xml")
+	if config.mavenSettings.Text() != installationSettings || config.mavenSettings.override() != "" || config.mavenRepo.Text() != repository {
+		t.Fatal("the installed settings.xml and its repository were not shown automatically")
+	}
+	customSettings := filepath.Join(home, ".m2", "custom-settings.xml")
+	check(os.WriteFile(customSettings, []byte("<settings/>"), 0600))
+	config.mavenSettings.SetText(customSettings)
+	check(s.Frame())
+	check(s.WaitFor(func(app.Snapshot) bool { return config.request == nil }, 5*time.Second))
 	check(s.ClickLabel("button:保存配置"))
 	saved, err := readIDEJavaSettings(m.dataDirectory)
 	check(err)
-	if saved.ProjectJDK != root || saved.MavenProfiles != "test" || saved.MavenRepo != "" {
+	if saved.ProjectJDK != root || saved.MavenSettings != customSettings || saved.Maven != program {
 		t.Fatalf("Maven settings modified the JDK or pinned an automatic path: %+v", saved)
+	}
+}
+
+func TestIDEMavenSettingsFollowInstallationAndPreserveOverrides(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	firstInstall, secondInstall := filepath.Join(root, "Maven A"), filepath.Join(root, "Maven B")
+	firstProgram := filepath.Join(firstInstall, "bin", "mvn.cmd")
+	secondProgram := filepath.Join(secondInstall, "bin", "mvn.cmd")
+	firstSettings := filepath.Join(firstInstall, "conf", "settings.xml")
+	secondSettings := filepath.Join(secondInstall, "conf", "settings.xml")
+	firstRepo, secondRepo := filepath.Join(root, "cache A"), filepath.Join(secondInstall, "cache B")
+	userSettings := filepath.Join(home, ".m2", "settings.xml")
+	customSettings := filepath.Join(root, "custom-settings.xml")
+	customRepo, manualRepo := filepath.Join(root, "cache XML"), filepath.Join(root, "manual cache")
+	t.Setenv("USERPROFILE", home)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, content string) {
+		t.Helper()
+		check(os.MkdirAll(filepath.Dir(path), 0700))
+		check(os.WriteFile(path, []byte(content), 0600))
+	}
+	repositorySettings := func(repository string) string {
+		return "<settings><localRepository>" + repository + "</localRepository></settings>"
+	}
+	write(firstProgram, "@echo off")
+	write(secondProgram, "@echo off")
+	write(firstSettings, repositorySettings(firstRepo))
+	write(secondSettings, repositorySettings("${maven.home}/cache B"))
+	write(userSettings, "<settings/>")
+	write(customSettings, repositorySettings(customRepo))
+	project := filepath.Join(root, "project")
+	write(filepath.Join(project, "pom.xml"), "<project/>")
+	m := newIDEEditorApp()
+	m.dataDirectory = t.TempDir()
+	check((ideJavaSettings{Maven: firstProgram}).save(m.dataDirectory))
+	m.addProjects(project)
+	s := openTestSession(t, m)
+	check(s.Resize(1000, 680))
+	m.openIDEMavenSettings()
+	waitPaths := func(settings, repository string) {
+		t.Helper()
+		check(s.Frame())
+		check(s.WaitFor(func(app.Snapshot) bool {
+			config := m.ide.mavenConfig
+			return config != nil && config.request == nil && config.mavenSettings.Text() == settings && config.mavenRepo.Text() == repository
+		}, 5*time.Second))
+	}
+	waitPaths(firstSettings, firstRepo)
+	config := m.ide.mavenConfig
+	config.maven.SetText(secondInstall)
+	waitPaths(secondSettings, secondRepo)
+	check(s.ClickLabel("button:保存配置"))
+	saved, err := readIDEJavaSettings(m.dataDirectory)
+	check(err)
+	if saved.Maven != secondProgram || saved.MavenSettings != "" || saved.MavenRepo != "" || len(saved.mavenArguments()) != 0 {
+		t.Fatalf("automatic paths unexpectedly became manual Maven options: %+v", saved)
+	}
+	if def := resolveIDEJavaDefaults(ideBuildTarget{project, "Maven"}, saved.Maven, ""); def.settings != secondSettings || def.repository != secondRepo {
+		t.Fatalf("reopening settings would resolve different paths: %+v", def)
+	}
+	m.openIDEMavenSettings()
+	waitPaths(secondSettings, secondRepo)
+	config = m.ide.mavenConfig
+	config.mavenSettings.SetText(customSettings)
+	waitPaths(customSettings, customRepo)
+	config.mavenRepo.SetText(manualRepo)
+	config.maven.SetText(firstInstall)
+	waitPaths(customSettings, manualRepo)
+	check(s.ClickLabel("button:保存配置"))
+	saved, err = readIDEJavaSettings(m.dataDirectory)
+	check(err)
+	if saved.Maven != firstProgram || saved.MavenSettings != customSettings || saved.MavenRepo != manualRepo ||
+		!slices.Equal(saved.mavenArguments(), []string{"-s", customSettings, "-Dmaven.repo.local=" + manualRepo}) ||
+		newMavenLocalReader(ideBuildTarget{project, "Maven"}, saved).repository != manualRepo {
+		t.Fatalf("the overrides were lost or inconsistent with the build and dependency reader: %+v", saved)
+	}
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		m.openIDEMavenSettings()
+		waitPaths(customSettings, manualRepo)
+		check(s.Screenshot(filepath.Join(preview, "maven-settings-repository.png")))
+		check(s.Keys("Escape"))
+	}
+	write(userSettings, repositorySettings(customRepo))
+	if def := resolveIDEJavaDefaults(ideBuildTarget{project, "Maven"}, firstProgram, ""); def.settings != firstSettings || def.repository != customRepo {
+		t.Fatalf("the user settings repository did not override the installation's repository: %+v", def)
+	}
+	m.openIDEMavenSettings()
+	waitPaths(customSettings, manualRepo)
+	m.ide.mavenConfig.mavenSettings.SetText("")
+	m.ide.mavenConfig.mavenRepo.SetText("")
+	waitPaths(firstSettings, customRepo)
+	check(s.ClickLabel("button:保存配置"))
+	saved, err = readIDEJavaSettings(m.dataDirectory)
+	check(err)
+	if saved.MavenSettings != "" || saved.MavenRepo != "" {
+		t.Fatalf("clearing the manual path did not restore automatic detection: %+v", saved)
 	}
 }
 
@@ -196,9 +321,16 @@ func TestIDEJavaDefaultsMatchBuildAndMavenSettings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	var legacy ideJavaSettings
+	if err := json.Unmarshal([]byte(`{"mavenRepository":"deprecated","mavenProfiles":"deprecated","mavenOffline":true,"skipTests":true}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if args := legacy.mavenArguments(); !slices.Equal(args, []string{"-Dmaven.repo.local=deprecated"}) {
+		t.Fatalf("the saved repository was lost or obsolete overrides are still passed to Maven: %v", args)
+	}
 	target := ideBuildTarget{module, "Maven"}
 	defaults := resolveIDEJavaDefaults(target, "", "")
-	if defaults.maven != wrapper || defaults.projectJDK != filepath.Join(jdk, "bin", "java.exe") ||
+	if defaults.maven != wrapper || defaultProjectJavaPath() != filepath.Join(jdk, "bin", "java.exe") ||
 		filepath.Clean(defaults.repository) != localRepo || defaults.settings != userSettings {
 		t.Fatalf("incorrect paths: %+v", defaults)
 	}

@@ -94,7 +94,7 @@ func TestIDEJavaSettingsAndLazyUI(t *testing.T) {
 		t.Fatal("could not open Java configuration")
 	}
 	config.projectJDK.SetText(root)
-	if _, err := s.Locate("textfield:Maven 程序"); err == nil {
+	if _, err := s.Locate("textfield:Maven 安装目录"); err == nil {
 		t.Fatal("the JDK dialog still includes Maven settings")
 	}
 	check(s.Frame())
@@ -104,7 +104,7 @@ func TestIDEJavaSettingsAndLazyUI(t *testing.T) {
 	check(s.ClickLabel("button:保存配置"))
 	p, err := readIDEJavaSettings(root)
 	check(err)
-	if p.ProjectJDK != root || p.MavenProfiles != "" || p.MavenOffline {
+	if p.ProjectJDK != root || p.Maven != "" || p.MavenSettings != "" {
 		t.Fatalf("settings did not round trip: %+v", p)
 	}
 	check(s.ClickLabel("button:主菜单"))
@@ -149,8 +149,7 @@ func testJavaToolSettings(t *testing.T) ideJavaSettings {
 		t.Skip("requires local JDT LS and Java fixture configuration")
 	}
 	return ideJavaSettings{LanguageServer: dir, LanguageJDK: runtime, ProjectJDK: os.Getenv("EDITORX_TEST_PROJECT_JDK"),
-		DebugBundle: os.Getenv("EDITORX_TEST_DEBUG_BUNDLE"), MavenSettings: os.Getenv("EDITORX_TEST_MAVEN_SETTINGS"),
-		MavenRepo: os.Getenv("EDITORX_TEST_MAVEN_REPO"), MavenOffline: true}
+		DebugBundle: os.Getenv("EDITORX_TEST_DEBUG_BUNDLE"), MavenSettings: os.Getenv("EDITORX_TEST_MAVEN_SETTINGS")}
 }
 
 func javaProbe(t *testing.T, ctx context.Context, s *ideLanguageServer, path, value, word, method string, version uint64) json.RawMessage {

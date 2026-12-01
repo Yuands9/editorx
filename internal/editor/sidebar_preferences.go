@@ -20,6 +20,7 @@ type sidebarPreferences struct {
 	ShowTodoX              bool   `json:"showTodoX,omitempty"`
 	HideAI                 bool   `json:"hideAI,omitempty"`
 	HideProject            bool   `json:"hideProject,omitempty"`
+	ProjectsOnRight        bool   `json:"projectsOnRight,omitempty"`
 	HideStructure          bool   `json:"hideStructure,omitempty"`
 	HideGit                bool   `json:"hideGit,omitempty"`
 	HideCommit             bool   `json:"hideCommit,omitempty"`
@@ -101,6 +102,9 @@ func (preferences sidebarPreferences) withChanges(before, after sidebarPreferenc
 	if before.HideProject != after.HideProject {
 		preferences.HideProject = after.HideProject
 	}
+	if before.ProjectsOnRight != after.ProjectsOnRight {
+		preferences.ProjectsOnRight = after.ProjectsOnRight
+	}
 	if before.HideStructure != after.HideStructure {
 		preferences.HideStructure = after.HideStructure
 	}
@@ -174,6 +178,7 @@ func (m *editorApp) applySidebarPreferences(preferences sidebarPreferences) {
 		m.appSettings.sidebarTransparency.Value = float32(preferences.transparencyPercent())
 	}
 	m.sidebarPrefs = preferences
+	m.syncProjectTreeScope()
 	if tree := m.workspace; tree != nil && tree.showHidden != preferences.ShowHiddenProjectFiles {
 		m.stopProjectExpansion()
 		tree.showHidden = preferences.ShowHiddenProjectFiles

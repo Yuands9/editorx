@@ -246,8 +246,11 @@ func (m *editorApp) openAIAt(tab *editorTab, path string, directory bool) {
 }
 
 func (m *editorApp) openAISettings() {
+	resumeAssistant := !m.appSettings.open && m.ai.open
 	m.showSettings(settingsAI)
-	m.appSettings.returnToAI = m.ai.open
+	if resumeAssistant {
+		m.appSettings.resume = func() { m.ai.focusPrompt = m.ai.open }
+	}
 }
 
 func (m *editorApp) reloadAISettingsPage() {
@@ -325,6 +328,10 @@ func (m *editorApp) pauseAISettings() {
 
 func (m *editorApp) backToAIProfiles() {
 	editor := &m.ai.settings
+	if editor.removePending {
+		editor.removePending, editor.problem = false, ""
+		return
+	}
 	if m.ai.settingsEditing && editor.dirty() {
 		editor.discardPending = true
 		return

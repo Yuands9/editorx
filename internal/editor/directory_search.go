@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"github.com/vivaui/viva/app"
@@ -33,6 +35,7 @@ type directorySearchResult struct {
 }
 type directorySearchState struct {
 	panelOpen                                                bool
+	allProjects                                              bool
 	replaceMode                                              bool
 	replacement                                              ui.Field
 	plan                                                     *directoryReplacementPlan
@@ -48,6 +51,7 @@ type directorySearchState struct {
 	result                                                   directorySearchResult
 	problem                                                  string
 	request                                                  *ui.EffectState[directorySearchResult, int]
+	progress                                                 *atomic.Pointer[directorySearchResult]
 	cancel                                                   context.CancelFunc
 }
 
@@ -58,6 +62,9 @@ func (m *editorApp) openDirectorySearch(root string) {
 		m.directorySearch.exclude.SetText(".git;.hg;.svn;node_modules;.dev")
 	}
 	s := m.directorySearch
+	if root != "" {
+		s.allProjects = false
+	}
 	s.open, s.focus, s.replaceMode = true, true, false
 	if m.ide == nil {
 		m.tools.terminalOpen = false
@@ -97,8 +104,9 @@ func directoryPatterns(value string) ([]string, error) {
 }
 
 func matchesDirectoryPattern(name string, patterns []string) bool {
+	name = strings.ToLower(name)
 	for _, pattern := range patterns {
-		if match, _ := filepath.Match(pattern, strings.ToLower(name)); match {
+		if match, _ := filepath.Match(pattern, name); match {
 			return true
 		}
 	}
@@ -110,21 +118,50 @@ func searchDirectory(ctx context.Context, root string, query *find.Query, includ
 }
 
 func searchDirectoryWithBuffers(ctx context.Context, root string, query *find.Query, include, exclude []string, buffers map[string]string) (directorySearchResult, error) {
+	return searchDirectories(ctx, []string{root}, query, include, exclude, buffers, nil)
+}
+
+func searchDirectories(ctx context.Context, roots []string, query *find.Query, include, exclude []string, buffers map[string]string, report func(directorySearchResult)) (directorySearchResult, error) {
 	result := directorySearchResult{query: query}
+	var problems error
+	var last time.Time
+	shown := 0
+	visited := 0
+	for _, root := range roots {
+		if ctx.Err() != nil || len(result.hits) >= directorySearchLimit || visited >= 100000 {
+			result.partial = true
+			break
+		}
+		if err := scanDirectorySearch(ctx, root, query, include, exclude, buffers, &result, &visited, func() {
+			if report != nil && (shown == 0 && len(result.hits) != 0 || time.Since(last) >= 80*time.Millisecond) {
+				last, shown = time.Now(), len(result.hits)
+				update := result
+				// Existing hits are immutable. The worker only appends beyond this prefix.
+				update.hits = result.hits[:shown:shown]
+				report(update)
+			}
+		}); err != nil {
+			result.partial = true
+			problems = errors.Join(problems, err)
+		}
+	}
+	return result, problems
+}
+
+func scanDirectorySearch(ctx context.Context, root string, query *find.Query, include, exclude []string, buffers map[string]string, result *directorySearchResult, visited *int, progress func()) error {
 	info, err := os.Stat(root)
 	if err != nil {
-		return result, err
+		return err
 	}
 	if !info.IsDir() {
-		return result, errors.New(uiText("请选择一个目录"))
+		return errors.New(uiText("请选择一个目录"))
 	}
-	visited := 0
-	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if ctx.Err() != nil || len(result.hits) >= directorySearchLimit || visited >= 100000 {
+	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if ctx.Err() != nil || len(result.hits) >= directorySearchLimit || *visited >= 100000 {
 			result.partial = true
 			return fs.SkipAll
 		}
-		visited++
+		*visited++
 		if walkErr != nil {
 			result.skipped++
 			return nil
@@ -138,46 +175,51 @@ func searchDirectoryWithBuffers(ctx context.Context, root string, query *find.Qu
 		if entry.IsDir() || !entry.Type().IsRegular() || len(include) > 0 && !matchesDirectoryPattern(entry.Name(), include) {
 			return nil
 		}
+		defer progress()
 		info, err := entry.Info()
 		if err != nil || info.Size() > directorySearchFileLimit {
 			result.skipped++
 			return nil
 		}
-		file, err := os.Open(path)
-		if err != nil {
-			result.skipped++
-			return nil
+		value, open := buffers[strings.ToLower(path)]
+		if !open {
+			file, err := os.Open(path)
+			if err != nil {
+				result.skipped++
+				return nil
+			}
+			data, err := io.ReadAll(io.LimitReader(largeEditContextReader{ctx: ctx, Reader: file}, directorySearchFileLimit+1))
+			file.Close()
+			if err != nil || len(data) > directorySearchFileLimit {
+				result.skipped++
+				return nil
+			}
+			doc, err := decodeDocument(path, data)
+			if err != nil {
+				result.skipped++
+				return nil
+			}
+			value = doc.saved
 		}
-		data, err := io.ReadAll(io.LimitReader(largeEditContextReader{ctx: ctx, Reader: file}, directorySearchFileLimit+1))
-		file.Close()
-		if err != nil || len(data) > directorySearchFileLimit {
-			result.skipped++
-			return nil
-		}
-		doc, err := decodeDocument(path, data)
-		if err != nil {
+		if len(value) > directorySearchFileLimit {
 			result.skipped++
 			return nil
 		}
 		result.files++
-		if buffer, ok := buffers[strings.ToLower(path)]; ok {
-			doc.saved = buffer
-		}
-		spans, truncated := query.Matches(nil, doc.saved, directorySearchLimit-len(result.hits))
+		spans, truncated := query.Matches(nil, value, directorySearchLimit-len(result.hits))
 		result.partial = result.partial || truncated
 		line, start := 1, 0
 		for _, span := range spans {
-			for next := strings.IndexByte(doc.saved[start:span.Start], '\n'); next >= 0; next = strings.IndexByte(doc.saved[start:span.Start], '\n') {
+			for next := strings.IndexByte(value[start:span.Start], '\n'); next >= 0; next = strings.IndexByte(value[start:span.Start], '\n') {
 				start += next + 1
 				line++
 			}
-			column := utf8.RuneCountInString(doc.saved[start:span.Start]) + 1
-			item := newSearchResultLine(line, column, 0, int64(span.Start), doc.saved[start:span.Start], doc.saved[span.Start:], false)
+			column := utf8.RuneCountInString(value[start:span.Start]) + 1
+			item := newSearchResultLine(line, column, 0, int64(span.Start), value[start:span.Start], value[span.Start:], false)
 			result.hits = append(result.hits, directorySearchHit{path: path, excerpt: item.excerpt, line: line, column: column, span: span})
 		}
 		return nil
 	})
-	return result, err
 }
 
 func (m *editorApp) startDirectorySearch() {
@@ -208,15 +250,44 @@ func (m *editorApp) startDirectorySearch() {
 		s.problem = err.Error()
 		return
 	}
-	root := strings.TrimSpace(s.root.Text())
+	roots := []string{strings.TrimSpace(s.root.Text())}
+	if s.allProjects {
+		roots = nil
+		for _, root := range m.projectDirectories() {
+			covered := false
+			for _, existing := range roots {
+				if gitPathWithin(existing, root) {
+					covered = true
+					break
+				}
+			}
+			if !covered {
+				kept := roots[:0]
+				for _, existing := range roots {
+					if !gitPathWithin(root, existing) {
+						kept = append(kept, existing)
+					}
+				}
+				roots = append(kept, root)
+			}
+		}
+		if len(roots) == 0 {
+			s.problem = uiText("没有打开的项目")
+			return
+		}
+	}
 	buffers := map[string]string{}
 	for _, tab := range m.tabs {
 		if historyEditableTab(tab) && tab.doc.path != "" {
-			if _, inside := aiRelativeTo(root, tab.doc.path); inside {
+			for _, root := range roots {
+				if _, inside := aiRelativeTo(root, tab.doc.path); !inside {
+					continue
+				}
 				if tab.format() == "JSON" {
 					tab.updateResult()
 				}
 				buffers[strings.ToLower(tab.doc.path)] = tab.source.text.CommittedString()
+				break
 			}
 		}
 	}
@@ -233,11 +304,17 @@ func (m *editorApp) startDirectorySearch() {
 	s.scroll = 0
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
+	progress := &atomic.Pointer[directorySearchResult]{}
+	s.progress = progress
+	invalidator := &m.invalidator
 	s.request = ui.NewEffect[directorySearchResult, int](func(effectContext context.Context) (directorySearchResult, error) {
 		stop := context.AfterFunc(effectContext, cancel)
 		defer stop()
 		defer cancel()
-		return searchDirectoryWithBuffers(ctx, root, query, include, exclude, buffers)
+		return searchDirectories(ctx, roots, query, include, exclude, buffers, func(update directorySearchResult) {
+			progress.Store(&update)
+			invalidator.Invalidate()
+		})
 	})
 }
 
@@ -286,8 +363,13 @@ func (m *editorApp) directorySearchDialog(c ui.C) {
 	m.updateDirectoryReplacement(c.Part("replacement"))
 	if s.request != nil {
 		ui.Effect(c.Part("search"), s.request, 0)
+		if s.progress != nil {
+			if update := s.progress.Swap(nil); update != nil {
+				s.result = *update
+			}
+		}
 		if result, err, done := s.request.Take(); done {
-			s.result, s.request, s.cancel = result, nil, nil
+			s.result, s.request, s.cancel, s.progress = result, nil, nil, nil
 			if err != nil {
 				s.problem = err.Error()
 			}
@@ -304,8 +386,8 @@ func (m *editorApp) directorySearchDialog(c ui.C) {
 	dismissed := ui.ModalWith(c, &s.open, title, ui.ModalSpec{Width: min(850, c.Bounds().Width-32)}, func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
-				ui.TextField(c.Part("root"), &s.root, uiText("搜索目录"), uiText("目录路径")).Grow(1).Height(32).Disabled(busy)
-				if ui.Button(c, uiText("选择目录…")).Ghost().Disabled(busy).Clicked() {
+				ui.TextField(c.Part("root"), &s.root, uiText("搜索目录"), uiText("目录路径")).Grow(1).Height(32).Disabled(busy || s.allProjects)
+				if ui.Button(c, uiText("选择目录…")).Ghost().Disabled(busy || s.allProjects).Clicked() {
 					c.After(func() {
 						paths, err := app.OpenDirectories(app.OpenDirectoryOptions{Title: uiText("搜索目录")})
 						if err == nil && len(paths) > 0 {
@@ -314,6 +396,9 @@ func (m *editorApp) directorySearchDialog(c ui.C) {
 					})
 				}
 			})
+			if len(m.projectDirectories()) > 1 || s.allProjects {
+				ui.Checkbox(c.Part("all-projects"), &s.allProjects, uiText("所有已打开项目")).Disabled(busy)
+			}
 			field := ui.TextField(c.Part("query"), &s.query, uiText("目录查找内容"), uiText("查找内容")).FillWidth().Height(32).Disabled(busy)
 			ui.TextField(c.Part("replacement"), &s.replacement, uiText("目录替换内容"), uiText("替换为（可留空；正则支持 $1）")).FillWidth().Height(32).Disabled(busy)
 			if s.focus {

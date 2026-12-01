@@ -47,6 +47,9 @@ func TestIDERuntimePickersAndToolSettings(t *testing.T) {
 		}
 		check(session.ClickLabel("button:检测到的环境"))
 		check(session.ClickLabel("menuitem:" + path))
+		if config := m.ide.mavenConfig; config != nil {
+			check(session.WaitFor(func(app.Snapshot) bool { return config.request == nil }, 5*time.Second))
+		}
 		check(session.ClickLabel("button:保存配置"))
 		check(session.Frame())
 	}
@@ -54,7 +57,7 @@ func TestIDERuntimePickersAndToolSettings(t *testing.T) {
 	selectPath(&m.ide.java.config.picker, jdk)
 	m.openIDEMavenSettings()
 	executable := filepath.Join(maven, "bin", "mvn.cmd")
-	selectPath(&m.ide.mavenConfig.picker, executable)
+	selectPath(&m.ide.mavenConfig.picker, maven)
 	m.openIDEPythonConfig(root)
 	selectPath(&m.ide.build.pythonConfig.picker, python)
 	old, err := readIDEJavaSettings(m.dataDirectory)

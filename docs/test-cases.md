@@ -1,6 +1,43 @@
 # EditorX 测试用例
 
-自动化测试使用生成的样例和本地服务。手工验证时使用独立的 EXE 和 `VIVA_EDITOR_DATA_DIR`，样例、日志及 WebView2 用户数据放在项目的 `.dev` 下。
+自动化测试使用生成的样例和本地服务。手工验证时使用独立的 EXE 和 `VIVA_EDITOR_DATA_DIR`，样例、日志及 WebView2 用户数据放在项目的 `.dev` 下。早期记录中的 `.dev` 路径指当次验证产物，已清理的试用包或临时文件可用下列命令重新生成。现行发布证据以当次清单为准。
+
+## IDE 日常开发回归
+
+| 场景 | 自动化入口与验收 |
+| --- | --- |
+| Java 跳转和索引 | `TestIDEJavaNavigationDoesNotWaitForCacheWrite` 暂停缓存写盘，在此期间执行 F12，必须定位到实现类。`TestIDEProjectHistoryAndTree` 另等异步缓存落盘。 |
+| Vue／React 切标签 | `TestIDEFrontendChecksReuseCompletedTabs` 核对切回原版本复用诊断，未保存的依赖文件改动使诊断失效。`TestIDEFrontendLiveQuality` 使用项目的 TypeScript、ESLint 和 Prettier 执行实际诊断和格式化。 |
+| Java / MyBatis 工具 | `TestIDEMyBatisMapperNavigation` 覆盖 Ctrl+T 到 XML、点链接回原位置、XML 语句 `id` 上 F12 到 Java。`TestIDEDeveloperShortcutsAndJavaRefactoring` 检查差异右栏的更新文本、跨文件修改和整批撤销。 |
+| Spring Boot / Maven | `TestIDESpringRunConfigurationAndLaunch` 保存配置并用测试 Wrapper 核对启动模块、Profile、工作目录和两类参数。`TestIDEMavenFailedTestActions` 确认只显示本次的失败报告、跳到堆栈行，并重跑对应测试方法。 |
+| 搜索与界面 | `TestIDEDirectorySearchPublishesBeforeScanFinishes` 在首批命中后取消，验证保留已显示结果。`TestIDEToolWindowsRetainStateAndEditorSpace` 和 `TestNativeIDEWindow` 覆盖停靠以及原生窗口生命周期。 |
+
+在同一 Windows 机器、同一份 6,289 个 Java 文件的隔离样例上，对比 v0.47.0 源码与本轮。已建立索引、项目文件清单不变时，三轮基准的中位数为：单文件草稿变化刷新 8.77 ms → 0.27 ms，重复查询同一份草稿的刷新 1.56 ms → 1.92 µs。这组数据仅衡量 Go 索引刷新，窗口绘制、磁盘缓存写入和冷启动另行验证。
+
+## 内置 TodoX 回归
+
+在 EditorX 项目根目录运行。此组使用临时数据目录、本地 Git 仓库和测试服务。
+
+```powershell
+. .\tools\dev-env.ps1
+$go = Initialize-VivaDevEnvironment $PWD.Path
+& $go test -mod=vendor -tags editorx_public ./internal/editor ./internal/todox/... -run 'TodoX|Update|Stages' -count=1
+.\tools\native-smoke.ps1 -PublicRelease -TestName TestNativeTodoXBallPreview
+```
+
+| 场景 | 验收结果 | 自动化入口 |
+| --- | --- | --- |
+| 启用、关闭与隔离 | 新配置默认关闭。确认框预选启用，浮球可独立关闭。恢复启用后悬停卡片能重现。旧共享数据只复制一次，独立版维护自己的任务。 | `TestTodoXSidebarEnablePrompt`、`TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference`、`TestTodoXWorkbenchCopiesPreviouslySharedDataOnce`、`TestTodoXWorkbenchDoesNotCopyStandaloneOnlyData` |
+| 列表、看板与回退 | 分类、来源、完成记录显示正确。调整排序后加急仍优先。自定义阶段出现在看板，阶段回退保留已勾选步骤。已完成任务可恢复到原阶段，阶段缺失时回到未开始。 | `TestTodoXWorkflowAndTaskSorting`、`TestTodoXTaskRollbackWhenStageIsUnavailable`、`TestStagesKeepReferencesThroughRenameAndReorder` |
+| 编辑、排期与删除 | 编辑任务切换五个页签后统一保存。选择日期、点击增加小时和滚动分钟后按所选时间保存。删除须确认，取消保留任务。 | `TestTodoXDatePickerAndDeleteConfirmation` |
+| 提醒和备份数 | 加减按钮和滚轮可改变数值。免打扰可设置跨午夜时段，关闭后清空。备份数保存后可重新读取，点击及滚轮变化限制在 1–99。 | `TestTodoXWorkflowAndTaskSorting` |
+| 附件与 AI | 本地选择、文件拖入和粘贴图片都可添加附件。附件页显示缩略图，可打开原图。移除正在识别的图片会取消 AI 请求并保留草稿。 | `TestTodoXProjectCalendarAndAttachment`、`TestTodoXNewTaskClipboardAndDrop` |
+| 备份与任务链接 | 独立版 ZIP 可互相导入，任务附件和链接可恢复。工作区中点任务的文件链接可回到关联行。 | `TestTodoXImportsAndExportsStandaloneZIP`、`TestTodoXLinkedTaskSurvivesBackupAndRestore`、`TestTodoXWorkbenchSidebarQuickEntryAndFileLink` |
+| Windows 浮球 | 验证显示、关闭再打开、不抢前台、长标题下的操作按钮、更多菜单和关闭总开关后的资源回收。 | `TestTodoXPreviewActionsStayVisibleBesideLongTitle`、`TestNativeTodoXBallPreview` |
+
+手工检查侧栏时，验证窄窗口能看到任务标题、状态和操作入口。滚动鼠标时，指向加减按钮可调整数值，移开后继续滚动设置页。用测试数据执行导入、删除和更新替换。
+
+2026-11-30 的公开版专项回归同时覆盖 TodoX、更新、Java 快捷键与 Git 提交和推拉，结果见 `.dev/current-handoff/focused-public-final.log`。Java 用例在真实点击代码区后派发 `Ctrl+T`，并连续通过 6 次。Git 用例给各命令和后台操作独立的测试时限。
 
 ## 效率入口验收
 
@@ -241,15 +278,18 @@ for ($round = 1; $round -le 3; $round++) {
 
 使用新数据目录确认自动检查默认开启、启动约 10 秒后执行，没有自动弹窗。即使近期已有检查记录，每次重启仍重新检查；持续运行期间间隔 6 小时。断网或 HTTP 错误时自动检查保持静默，手动检查应显示失败原因。关闭「更新 → 自动检查更新」开关后停止自动请求，手动检查仍可用。
 
-本地测试服务提供更高版本时，确认无文件的首页也显示绿色图标，左右侧栏均对齐。打开弹窗，滚动查看完整 Markdown 更新说明；「稍后」保留图标，「跳过此版本」重启后仍生效，下一个版本重新提示，手动检查可查看已跳过版本。界面不提供更新源选择。
+本地测试服务提供更高版本时，确认无文件的首页也显示绿色图标，左右侧栏均对齐。打开弹窗，滚动查看完整 Markdown 更新说明；「稍后」保留图标，「跳过此版本」重启后仍生效，下一个版本重新提示，手动检查可查看已跳过版本。「更新下载源」可选择 GitHub 或 CNB。验证 GitHub API 返回 403／429 后的公开页与 CNB 回退，并确认摘要缺失时只提供发布页链接。
 
 多个窗口共用请求，下载时可后台继续编辑，关闭发起下载的窗口后其他窗口仍可查看进度。取消下载和退出应用均清理暂存 EXE。下载长度、SHA-256 或 PE 不符时不能安装；正常完成才显示「安装并重启」。用独立 EXE 和数据目录验收升级前保存所有草稿，保存失败时不退出不替换。设置 `VIVA_PREVIEW_DIR` 后运行 `TestUpdate` 可生成首页、更新说明、滚动到底与下载完成的实际 UI 截图，示例版本为测试夹具，并非已发布版本。
 
 ## 发布验证
 
+v0.47.0 的公开版专项和 Windows 原生浮球测试通过。全量首次运行有两项失败，`TestJavaSourceShortcutsDoNotStartJVM` 与 `TestProjectGitStageCommitPushFetchAndPull` 随后单独复测通过。两端发布文件的下载记录保留在 `.dev/release-0.47.0`。
+
+
 1. 运行公开版和本地版全量测试，按改动范围运行 Windows 原生用例。定位大文件回归时保留同机、同样例的三轮日志。
 2. 用 `.\dev.ps1 -Action build -PublicRelease -OutputDirectory '.dev\release-preview\public'` 构建公开版。确认资源中的 ProductVersion 和 SHA-256，在隔离桌面用 `tools/memory-smoke.ps1` 的 `-ExecutablePath` 分支检查该 EXE 启动和退出。
-3. 发布时核对 `main`、版本标签、发布说明中的 SHA-256 和 GitHub 附件摘要。发布页包含 `EditorX.exe` 及 GitHub 生成的源码 ZIP 和 tar.gz。
+3. GitHub 与 CNB 的 `main` 和版本标签应指向同一提交。两边上传同一份 `EditorX.exe` 并设为最新稳定版，发布说明记录 SHA-256。分别下载附件，核对 ProductVersion、字节数和 SHA-256，然后保留构建清单、下载记录和测试日志。
 4. 如需验收自动安装，用独立 EXE 副本与数据目录从上一公开版升级，验证会话保留、替换和回退副本清理。
 
 ## 第三批工作流验收
@@ -396,7 +436,7 @@ $env:VIVA_PREVIEW_DIR = Join-Path $PWD '.dev/workflow-qa'
 - `TestDBXDebugLogFormat` 覆盖剪贴板日志、打开扩展名不同的日志和真正的 Markdown。
 - `TestMultipleProjectsThroughUIAndSession` 覆盖移除确认、取消保存、保存后关闭本项目标签和会话恢复。 `TestWorkspaceGitRepositoriesAndFileScope` 覆盖同一项目内的仓库发现、下拉切换和文件级暂存隔离。
 
-## 当前开发版复测与证据
+## 早期开发版复测与证据
 
 ### 前端检查、导航与项目树
 
@@ -427,7 +467,7 @@ $env:VIVA_EDITOR_TEST_EXE = Join-Path $PWD '.dev/portable-project-qa/public/Edit
 
 交接复测记录位于 `.dev/portable-project-qa/handoff-targeted.log`。首次 Git 重读后提交用例超出原有 12 秒测试等待。随后按提交说明清空或任务结束判断完成，等待上限调整为 30 秒，单独复跑通过。复跑日志位于 `.dev/portable-project-qa/handoff-git-retry.log`。
 
-最新本地试用版已覆盖专项与 Windows 原生启动迁移。下一次正式发布时，对最终候选重新运行公开版、本地版全量和相应原生检查，保存当次日志与发布校验清单。
+该批本地试用版已覆盖专项与 Windows 原生启动迁移。下一次正式发布时，对最终候选重新运行公开版、本地版全量和相应原生检查，保存当次日志与发布校验清单。
 
 ## 独立 IDE 的 Java 与 Maven 回归
 
@@ -439,7 +479,7 @@ $env:VIVA_EDITOR_TEST_EXE = Join-Path $PWD '.dev/portable-project-qa/public/Edit
 | `TestIDEJavaDebuggerHitsBreakpoint` | 附加隔离的 JDK 8 和 JDK 17 JVM，命中断点，读取局部变量，执行单步后继续 |
 | `TestIDEBuildDiscoversAndRunsMavenWrapper` | 找到 Maven Wrapper，校验构建选项并启动任务 |
 
-真实 Java 集成用例需要通过 `EDITORX_TEST_JDTLS`、`EDITORX_TEST_JAVA_HOME`、`EDITORX_TEST_PROJECT_JDK` 指定 JDT LS 目录和两个 JDK 目录。多模块用例另需 `EDITORX_TEST_MARKET` 指向项目副本，可配置 `EDITORX_TEST_MAVEN_SETTINGS` 和 `EDITORX_TEST_MAVEN_REPO`。断点用例通过 `EDITORX_TEST_DEBUG_BUNDLE` 指定 Java Debug 插件 JAR。未提供运行环境时，全量测试会跳过相应真实集成用例。
+真实 Java 集成用例需要通过 `EDITORX_TEST_JDTLS`、`EDITORX_TEST_JAVA_HOME`、`EDITORX_TEST_PROJECT_JDK` 指定 JDT LS 目录和两个 JDK 目录。多模块用例另需 `EDITORX_TEST_MARKET` 指向项目副本，可通过 `EDITORX_TEST_MAVEN_SETTINGS` 指向含本地仓库配置的 Maven settings.xml。断点用例通过 `EDITORX_TEST_DEBUG_BUNDLE` 指定 Java Debug 插件 JAR。未提供运行环境时，全量测试会跳过相应真实集成用例。
 
 本机测试日志、截图和五轮文本窗口对比数据位于 `.dev/java-ide-qa`。
 

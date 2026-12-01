@@ -96,6 +96,7 @@ func (a *aiAssistant) newConversation() {
 }
 
 func (a *aiAssistant) resetConversation() {
+	a.clipboardImage = nil
 	context := slices.DeleteFunc(a.attachments, func(item aiAttachment) bool { return !item.automatic })
 	a.aiConversation = aiConversation{mode: a.profiles.DefaultMode, attachments: context}
 	a.prompt.Bind(text.NewEditor(""))
@@ -104,6 +105,7 @@ func (a *aiAssistant) resetConversation() {
 
 func (m *editorApp) switchAIConversation(index int) {
 	a := &m.ai
+	a.clipboardImage = nil
 	conversation := a.history[index]
 	a.history = slices.Delete(a.history, index, index+1)
 	a.rememberConversation()

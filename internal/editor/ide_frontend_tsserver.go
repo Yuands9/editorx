@@ -12,8 +12,8 @@ import (
 
 // Diagnostics use tsserver's own protocol. Interactive navigation still goes
 // through the language server, including the Vue bridge when a command needs it.
-func startFrontendTypeServer(ctx context.Context, root, sdk, plugin string) (*ideLanguageServer, error) {
-	node, err := exec.LookPath("node.exe")
+func startFrontendTypeServer(ctx context.Context, root, sdk, plugin, preferredNode string) (*ideLanguageServer, error) {
+	node, err := lookupIDERuntime("node.exe", preferredNode)
 	if err != nil {
 		return nil, errors.New(uiText("未找到 Node.js，无法启动前端语言服务。"))
 	}

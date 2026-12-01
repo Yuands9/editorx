@@ -40,16 +40,6 @@ func (m *editorApp) localHistorySettings(c ui.C) {
 		return
 	}
 	state.update(c, store)
-	ui.Row(c.Part("history-nav")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-		if ui.Button(c.Part("back"), uiText("存储概览")).Icon(chevronLeftIcon).Ghost().Height(30).
-			Disabled(state.action != nil).Clicked() {
-			c.After(func() {
-				state.manage = false
-				state.overview = storageOverview{}
-			})
-		}
-		ui.Text(c, uiText("历史版本")).FontSize(16).Bold()
-	})
 	m.historyRetentionSettings(c.Part("retention"), store, state)
 	ui.Row(c.Part("summary")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {

@@ -12,17 +12,18 @@ import (
 const ideJavaSettingsFile = "ide-java.json"
 
 type ideJavaSettings struct {
-	LanguageServer    string              `json:"languageServer,omitempty"`
-	LanguageJDK       string              `json:"languageJdk,omitempty"`
-	ProjectJDK        string              `json:"projectJdk,omitempty"`
-	DebugBundle       string              `json:"debugBundle,omitempty"`
-	Maven             string              `json:"maven,omitempty"`
-	MavenSettings     string              `json:"mavenSettings,omitempty"`
-	MavenRepo         string              `json:"mavenRepository,omitempty"`
-	MavenProfiles     string              `json:"mavenProfiles,omitempty"`
-	MavenOffline      bool                `json:"mavenOffline,omitempty"`
-	SkipTests         bool                `json:"skipTests,omitempty"`
-	MavenSkippedGoals map[string][]string `json:"mavenSkippedGoals,omitempty"`
+	runtimeTools      ideRuntimeToolPaths
+	mavenProfiles     string
+	skipMavenTests    bool
+	LanguageServer    string                       `json:"languageServer,omitempty"`
+	LanguageJDK       string                       `json:"languageJdk,omitempty"`
+	ProjectJDK        string                       `json:"projectJdk,omitempty"`
+	DebugBundle       string                       `json:"debugBundle,omitempty"`
+	Maven             string                       `json:"maven,omitempty"`
+	MavenSettings     string                       `json:"mavenSettings,omitempty"`
+	MavenRepo         string                       `json:"mavenRepository,omitempty"`
+	MavenSkippedGoals map[string][]string          `json:"mavenSkippedGoals,omitempty"`
+	SpringRuns        map[string][]springRunConfig `json:"springRuns,omitempty"`
 }
 
 func readIDEJavaSettings(directory string) (ideJavaSettings, error) {
@@ -94,6 +95,14 @@ func (p ideJavaSettings) toolPaths(directory string) (ideJavaSettings, string, e
 	return p, java, err
 }
 
+func mavenInstallPath(program string) string {
+	bin := filepath.Dir(program)
+	if strings.EqualFold(filepath.Base(program), "mvn.cmd") && strings.EqualFold(filepath.Base(bin), "bin") {
+		return filepath.Dir(bin)
+	}
+	return program
+}
+
 func (p ideJavaSettings) mavenArguments() []string {
 	var args []string
 	if p.MavenSettings != "" {
@@ -102,13 +111,10 @@ func (p ideJavaSettings) mavenArguments() []string {
 	if p.MavenRepo != "" {
 		args = append(args, "-Dmaven.repo.local="+p.MavenRepo)
 	}
-	if p.MavenProfiles != "" {
-		args = append(args, "-P", p.MavenProfiles)
+	if p.mavenProfiles != "" {
+		args = append(args, "-P", p.mavenProfiles)
 	}
-	if p.MavenOffline {
-		args = append(args, "-o")
-	}
-	if p.SkipTests {
+	if p.skipMavenTests {
 		args = append(args, "-DskipTests=true", "-DskipITs=true")
 	}
 	return args

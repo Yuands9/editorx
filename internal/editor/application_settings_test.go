@@ -94,8 +94,12 @@ func TestApplicationSettingsPersistFromMenu(t *testing.T) {
 	if err != nil || saved.ShowTrayIcon || !saved.ExitOnClose {
 		t.Fatalf("changing tray visibility should leave close behavior enabled: %+v, %v", saved, err)
 	}
+	backButton, err := session.Locate("button:返回上一页")
+	if err != nil || backButton.Bounds.X >= 60 || backButton.Bounds.Y >= 80 || backButton.Bounds.Width < 32 || backButton.Bounds.Width > 36 {
+		t.Fatalf("settings back button is not a compact upper-left control: %v, %v", backButton.Bounds, err)
+	}
 	closeButton, err := session.Locate("button:关闭设置页")
-	if err != nil || closeButton.Bounds.X < 780 || closeButton.Bounds.Y >= 80 {
+	if err != nil || closeButton.Bounds.X < 780 || closeButton.Bounds.Y != backButton.Bounds.Y || closeButton.Bounds.Width != backButton.Bounds.Width {
 		t.Fatalf("settings close button is not in the upper right: %v, %v", closeButton.Bounds, err)
 	}
 	click("关闭设置页")

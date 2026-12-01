@@ -117,7 +117,7 @@ func (m *editorApp) jsonView(c ui.C, t *editorTab, blocked bool) {
 				ui.Text(c, fmt.Sprintf(uiText("%d 字符 · %d 行"), t.source.text.RuneCount(), strings.Count(t.source.text.String(), "\n")+1)).FontSize(11).Muted()
 			})
 		})
-		ui.Splitter(c, &t.split).Mins(210, 260).SplitterThickness(10)
+		workspaceSplitter(ui.Splitter(c, &t.split).Mins(210, 260).SplitterThickness(10), m.theme.Background)
 		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Radius(16).Background(m.theme.Card).Clip().Children(func() {
 			ui.Row(c).FillWidth().Height(38).PadX(10).Gap(2).Items(ui.Center).Children(func() {
 				title := fmt.Sprintf(uiText("%s结果"), uiText(t.jsonAction))

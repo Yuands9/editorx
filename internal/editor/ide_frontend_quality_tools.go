@@ -104,8 +104,8 @@ func (out *frontendToolOutput) Write(value []byte) (int, error) {
 	return len(value), nil
 }
 
-func runFrontendQualityTool(ctx context.Context, directory, entry, tool, source string, legacy bool, args ...string) ([]byte, error) {
-	node, err := exec.LookPath("node.exe")
+func runFrontendQualityTool(ctx context.Context, directory, entry, tool, source, preferredNode string, legacy bool, args ...string) ([]byte, error) {
+	node, err := lookupIDERuntime("node.exe", preferredNode)
 	if err != nil {
 		return nil, errors.New(uiText("未找到 Node.js，无法运行前端工具。"))
 	}
@@ -137,12 +137,15 @@ func runFrontendQualityTool(ctx context.Context, directory, entry, tool, source 
 	return nil, err
 }
 
-func lintFrontend(ctx context.Context, root, path, source string) ([]frontendDiagnostic, error) {
+func lintFrontend(ctx context.Context, root, path, source string, tools ideRuntimeToolPaths) ([]frontendDiagnostic, error) {
 	entry, directory, legacy := frontendToolPath(root, path, "eslint")
+	if override := tools["ESLint"]; override != "" {
+		entry, directory = override, firstRuntimePath(directory, root)
+	}
 	if entry == "" || directory == "" {
 		return nil, nil
 	}
-	raw, err := runFrontendQualityTool(ctx, directory, entry, "ESLint", source, legacy,
+	raw, err := runFrontendQualityTool(ctx, directory, entry, "ESLint", source, tools["Node.js"], legacy,
 		"--stdin", "--stdin-filename", path, "--format", "json", "--no-color")
 	if err != nil {
 		return nil, err
@@ -178,12 +181,15 @@ func lintFrontend(ctx context.Context, root, path, source string) ([]frontendDia
 	return problems, nil
 }
 
-func formatFrontend(ctx context.Context, root, path, source string) (string, error) {
+func formatFrontend(ctx context.Context, root, path, source string, tools ideRuntimeToolPaths) (string, error) {
 	entry, directory, _ := frontendToolPath(root, path, "prettier")
+	if override := tools["Prettier"]; override != "" {
+		entry, directory = override, firstRuntimePath(directory, root)
+	}
 	if entry == "" {
 		return source, errFrontendToolMissing
 	}
-	raw, err := runFrontendQualityTool(ctx, directory, entry, "Prettier", source, false, "--stdin-filepath", path)
+	raw, err := runFrontendQualityTool(ctx, directory, entry, "Prettier", source, tools["Node.js"], false, "--stdin-filepath", path)
 	if err != nil {
 		return source, err
 	}

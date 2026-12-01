@@ -19,6 +19,12 @@ type BallMaterial uint8
 const (
 	BallClassic BallMaterial = iota
 	BallPearl
+	BallCeramicKey
+	BallCat
+	BallJellyGhost
+	BallLayeredMochi
+	BallWhiteSatin
+	BallIceMist
 )
 
 type BallAppearance struct {
@@ -28,8 +34,21 @@ type BallAppearance struct {
 
 func ParseBallAppearance(material, eyes string) BallAppearance {
 	var result BallAppearance
-	if material == "pearl" {
+	switch material {
+	case "pearl":
 		result.Material = BallPearl
+	case "ceramic-key":
+		result.Material = BallCeramicKey
+	case "folded-ear":
+		result.Material = BallCat
+	case "jelly-ghost":
+		result.Material = BallJellyGhost
+	case "layered-mochi":
+		result.Material = BallLayeredMochi
+	case "white-satin":
+		result.Material = BallWhiteSatin
+	case "ice-mist":
+		result.Material = BallIceMist
 	}
 	switch eyes {
 	case "b":
@@ -54,6 +73,8 @@ type ballArtwork struct {
 	material                   BallMaterial
 	growth, lift               float64
 	marks                      []faceShape
+	companion                  []uint32
+	focused                    bool
 }
 
 var beanMark = func() []facePoint {
@@ -92,10 +113,15 @@ var (
 )
 
 func brushOutline(start facePoint, curves ...[3]facePoint) []facePoint {
-	points := []facePoint{start}
+	return cubicOutline(start, 5, curves...)
+}
+
+func cubicOutline(start facePoint, steps int, curves ...[3]facePoint) []facePoint {
+	points := make([]facePoint, 1, 1+steps*len(curves))
+	points[0] = start
 	for _, curve := range curves {
-		for step := 1; step <= 5; step++ {
-			t := float64(step) / 5
+		for step := 1; step <= steps; step++ {
+			t := float64(step) / float64(steps)
 			s := 1 - t
 			points = append(points, facePoint{
 				s*s*s*start.x + 3*s*s*t*curve[0].x + 3*s*t*t*curve[1].x + t*t*t*curve[2].x,
@@ -112,10 +138,22 @@ func newBallArtwork(light, focused bool, appearance BallAppearance, face ballFac
 	if light {
 		art = ballArtwork{highlight: 0xfffdf8, shade: 0xc2ccde, rim: 0xaebdd1, ink: 0x1c293d}
 	}
-	if appearance.Material == BallPearl {
+	switch appearance.Material {
+	case BallPearl:
 		art = ballArtwork{highlight: 0xfffcf5, shade: 0xa4adce, rim: 0xf5cde0, ink: 0x33354b}
+	case BallCeramicKey:
+		art = ballArtwork{highlight: 0xe6fff2, shade: 0x34766c, rim: 0x9bd5c5, ink: 0x28554d}
+		if light {
+			art.rim = 0x4e887a
+		}
 	}
 	art.material, art.growth, art.lift = appearance.Material, face.growth, ballLiftFactor*face.up
+	if appearance.Material == BallCeramicKey {
+		art.pixelGlyph([]string{"###.###.###", "#...#...#..", "##..###.#..", "#.....#.#..", "###.###.###"}, -.37, -.59, .054)
+	}
+	if companion := companionFor(appearance.Material); companion != nil {
+		art.companion, art.ink, art.focused = companion.texture(), companion.ink, focused
+	}
 	if focused {
 		art.rim = 0x88a9e1
 		if light {
@@ -155,8 +193,12 @@ func newBallArtwork(light, focused bool, appearance BallAppearance, face ballFac
 		art.pixelGlyph(eye, x-.235, y-.04, .101)
 		art.pixelGlyph(eye, x+.235, y-.04, .101)
 	default:
-		art.mark(beanMark, x-.232, y-.039, .151, (.185-face.lookX*.044)*open, tilt+.03)
-		art.mark(beanMark, x+.232, y-.042, .156, (.193+face.lookX*.044)*open, tilt)
+		spacing, width, height := .232, 1.0, 1.0
+		if art.companion != nil {
+			spacing, width, height = .207, .73, .88
+		}
+		art.mark(beanMark, x-spacing, y-.039, .151*width, (.185-face.lookX*.044)*open*height, tilt+.03)
+		art.mark(beanMark, x+spacing, y-.042, .156*width, (.193+face.lookX*.044)*open*height, tilt)
 	}
 	if face.pose == eyesSurprised && appearance.Eyes != BallEyesPixel {
 		art.mark(diamondMark, x*.25+.51, y-.34, .033, .099, .40)
@@ -239,6 +281,10 @@ func (shape faceShape) opacity(x, y, scale float64) uint32 {
 	if x < shape.left-pad || x > shape.right+pad || y < shape.top-pad || y > shape.bottom+pad {
 		return 0
 	}
+	return coverage(shape.distance(x, y) * scale)
+}
+
+func (shape faceShape) distance(x, y float64) float64 {
 	inside := false
 	closest := 4.0
 	from := shape.points[len(shape.points)-1]
@@ -254,54 +300,68 @@ func (shape faceShape) opacity(x, y, scale float64) uint32 {
 		}
 		from = to
 	}
-	distance := math.Sqrt(closest) * scale
+	distance := math.Sqrt(closest)
 	if !inside {
 		distance = -distance
 	}
-	return coverage(distance)
+	return distance
 }
 
 const ballRadius = .82
 const ballCenterOffset = .073
 const ballLiftFactor = .19
+const ballShadowColor = 0x2d3446
 
 func (art *ballArtwork) pixel(x, y, size int) uint32 {
 	center := float64(size) / 2
 	nx, ny := (float64(x)+.5-center)/center, (float64(y)+.5-center)/center
 	radius := ballRadius + art.growth
 	xf, yf := nx/radius, (ny+ballCenterOffset+art.lift)/radius
-	length := math.Hypot(xf, yf)
-	distance := (1 - length) * radius * center
-	coverageAlpha := coverage(distance)
 	var shadow uint32
-	const shadowColor = 0x2d3446
-	if ny > .77 {
-		depth := max(0, 1-math.Hypot(nx/(.43+art.growth/2), (ny-.855)/.078))
-		shadow = uint32(44 * depth * depth)
+	shadowWidth, shadowY, shadowOpacity := .43, .855, 44.0
+	if art.material == BallCeramicKey {
+		shadowWidth, shadowY, shadowOpacity = .61, .80, 34
 	}
+	if art.companion != nil {
+		shadowWidth, shadowY, shadowOpacity = .63, .79, 31
+	}
+	if ny > shadowY-.078 {
+		depth := max(0, 1-math.Hypot(nx/(shadowWidth+art.growth/2), (ny-shadowY)/.078))
+		shadow = uint32(shadowOpacity * depth * depth)
+	}
+	if art.companion != nil {
+		return art.companionPixel(xf, yf, radius*center, shadow)
+	}
+	edge := ballBodyDistance(art.material, xf, yf)
+	distance := edge * radius * center
+	coverageAlpha := coverage(distance)
 	if coverageAlpha == 0 {
-		return shadow<<24 | blendRGB(0, shadowColor, shadow)
+		return shadow<<24 | blendRGB(0, ballShadowColor, shadow)
 	}
-	body, opacity := art.bodySurface(xf, yf, length)
+	body, opacity := art.bodySurface(xf, yf, edge)
 	alpha := coverageAlpha * opacity / 255
 	color := blendRGB(body, art.rim, uint32(54)*(255-coverage(distance-.65))/255)
 	if shadow != 0 && alpha != 255 {
 		shadow = shadow * (255 - alpha) / 255
 		if shadow != 0 {
-			color = blendRGB(color, shadowColor, shadow*255/(alpha+shadow))
+			color = blendRGB(color, ballShadowColor, shadow*255/(alpha+shadow))
 			alpha += shadow
 		}
 	}
-	var ink uint32
-	for _, mark := range art.marks {
-		ink = max(ink, mark.opacity(xf, yf, radius*center))
-	}
-	ink = ink * coverageAlpha / 255
+	ink := art.inkOpacity(xf, yf, radius*center) * coverageAlpha / 255
 	if ink != 0 {
 		alpha = ink + alpha*(255-ink)/255
 		color = blendRGB(color, art.ink, ink*255/alpha)
 	}
 	return alpha<<24 | blendRGB(0, color, alpha)
+}
+
+func (art *ballArtwork) inkOpacity(x, y, scale float64) uint32 {
+	var ink uint32
+	for _, mark := range art.marks {
+		ink = max(ink, mark.opacity(x, y, scale))
+	}
+	return ink
 }
 
 // BallPreview renders the idle pose as premultiplied BGRA for the appearance picker.

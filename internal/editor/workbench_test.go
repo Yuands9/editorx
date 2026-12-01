@@ -326,6 +326,59 @@ func TestMarkdownScrollSyncUsesSourceAnchors(t *testing.T) {
 	}
 }
 
+func TestMarkdownPreviewWikiHeadingLinks(t *testing.T) {
+	const title = "示例章节"
+	const alias = "查看章节详情"
+	source := "# 目录\n\n- [[#" + title + "]]\n- [[#" + title + "|" + alias + "]]\n- [[#未匹配标题]]\n\n" +
+		"`[[#行内示例]]`\n\n\\[[#转义示例]]\n\n![[#嵌入示例]]\n\n```txt\n[[#代码示例]]\n```\n\n" +
+		strings.Repeat("跳转前的目录正文。\n\n", 38) + "## " + title + "\n\n" + strings.Repeat("章节内容。\n\n", 32)
+	for _, mode := range []string{"预览", "分屏"} {
+		t.Run(mode, func(t *testing.T) {
+			m := newEditorApp()
+			m.showOutline = false
+			tab := m.addTab(document{saved: source, eol: "LF"}, "anchors.md")
+			tab.markdownMode = mode
+			s := openTestSession(t, m)
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			check(s.Resize(1100, 640))
+			if count := tab.markdown.LinkCount(); count != 3 {
+				t.Fatalf("rendered %d heading links, want 3", count)
+			}
+			clickLink := func(label string) {
+				t.Helper()
+				for _, hit := range s.Snapshot().Hits {
+					if hit.Label == label && hit.Role == gfx.RoleLink {
+						check(s.Click(hit.Bounds.X+hit.Bounds.Width/2, hit.Bounds.Y+hit.Bounds.Height/2))
+						return
+					}
+				}
+				t.Fatalf("no visible heading link %q", label)
+			}
+			clickLink("未匹配标题")
+			if !strings.Contains(m.status, "未匹配标题") || tab.markdown.Offset != 0 {
+				t.Fatal("missing heading did not report the link target and keep position")
+			}
+			if mode == "预览" {
+				clickLink(title)
+			} else {
+				clickLink(alias)
+			}
+			check(s.Frame())
+			want := strings.Index(source, "## "+title)
+			y, ok := tab.markdown.View.YAtSource(source, want)
+			if actual := tab.source.text.ByteOffset(tab.source.text.Caret()); actual != want || !ok ||
+				tab.markdown.Offset <= 0 || y < tab.markdown.Offset-2 || y > tab.markdown.Offset+tab.previewHeight || tab.modified() {
+				t.Fatalf("heading jump failed: caret=%d, want=%d, preview=%f, heading=%f", actual, want, tab.markdown.Offset, y)
+			}
+		})
+	}
+}
+
 func TestApplicationIcon(t *testing.T) {
 	for _, light := range []bool{false, true} {
 		icon := themedApplicationIcon(light)

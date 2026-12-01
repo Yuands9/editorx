@@ -13,6 +13,17 @@ import (
 const workspaceInset = 8
 const toolRailWidth = 44
 
+func workspaceSplitter(splitter ui.Box, surface gfx.Color) ui.Box {
+	return splitter.DrawOver(func(d *ui.DrawContext) { paintSplitterGap(d, surface) })
+}
+
+func paintSplitterGap(d *ui.DrawContext, surface gfx.Color) {
+	id := d.Node.ID
+	if d.Canvas.Hovered() != id && d.Canvas.Pressed() != id && d.Canvas.FocusVisible() != id {
+		d.Canvas.Fill(d.Rect, d.Fade(surface))
+	}
+}
+
 func skipButtonTabStop(button ui.Box, id gfx.ID) {
 	button.DrawOver(func(d *ui.DrawContext) {
 		hits := d.Canvas.Hits()
@@ -32,6 +43,7 @@ func (m *editorApp) workspacePanel(c ui.C) ui.Box {
 
 func (m *editorApp) page(c ui.C) {
 	defer m.useWindowLanguage()()
+	m.syncActiveFileTabScope()
 	m.updateProtectedFiles(c.Part("protected-files"))
 	m.observeNavigation()
 	m.updateProjectWatches(c.Part("project-watches"))
@@ -168,6 +180,7 @@ func (m *editorApp) page(c ui.C) {
 		m.ideMavenSettingsDialog(c.Part("maven-settings"))
 		m.idePythonConfigDialog(c.Part("python-settings"))
 		m.ideRuntimeEnvironmentDialog(c.Part("runtime-environment"))
+		m.springRunConfigDialog(c.Part("spring-run"))
 		m.mavenGoalDialog(c.Part("maven-goal"))
 		m.mavenBatchWindow(c.Part("maven-batch"))
 		m.ideOpenProjectDialog(c.Part("ide-open-project"))
@@ -198,11 +211,7 @@ func (m *editorApp) page(c ui.C) {
 func (m *editorApp) editorPage(c ui.C, blocked bool) {
 	t := m.active
 	if t != nil {
-		isJSON := t.format() == "JSON"
 		t.applyDefaultWrap(m.editorPrefs)
-		if isJSON {
-			t.updateResult()
-		}
 	}
 	if !blocked {
 		m.editorShortcuts(c)
@@ -248,7 +257,8 @@ func (m *editorApp) editorPage(c ui.C, blocked bool) {
 			}
 			m.declareEditorWorkArea(c, upper, t, blocked)
 			if m.tools.terminalOpen {
-				ui.Splitter(c.Part("tools-split"), &m.tools.split).Mins(150, 150).SplitterThickness(7).Label(uiText("调整底部面板高度"))
+				workspaceSplitter(ui.Splitter(c.Part("tools-split"), &m.tools.split).Mins(150, 150).
+					SplitterThickness(7).Label(uiText("调整底部面板高度")), m.theme.Card)
 				m.terminalPanel(c.Part("terminal"), blocked)
 			} else {
 				m.directoryResultsPanel(c.Part("directory-results"), blocked)
@@ -265,12 +275,23 @@ func (m *editorApp) declareEditorWorkArea(c ui.C, upper ui.Box, t *editorTab, bl
 		project := func(box ui.Box) {
 			box.PadBottom(6).Children(func() { m.sidebar(c, t, blocked) })
 		}
+		if m.showFiles && m.projectPanelEdge() == "right" {
+			split := &m.ide.projectRightSplit
+			if split.Ratio == 0 {
+				split.Ratio = .73
+			}
+			ui.Column(c.Part("right-project-editor")).Width(split.Pos).Shrink(0).FillHeight().MinWidth(0).Children(func() {
+				m.editorWorkbench(c, t, blocked)
+			})
+			workspaceSplitter(ui.Splitter(c.Part("right-project-split"), split).Mins(250, 190).
+				SplitterThickness(workspaceInset).Label(uiText("调整项目栏宽度")), m.theme.Card)
+			project(m.workspacePanel(c.Part("sidebar")).Grow(1).MarginRight(workspaceInset))
+			return
+		}
 		if m.showFiles {
 			project(m.workspacePanel(c.Part("sidebar")).Width(m.filesSplit.Pos).Shrink(0))
-			splitter := ui.Splitter(c, &m.filesSplit).Mins(210, 580).SplitterThickness(workspaceInset).Label(uiText("调整项目栏宽度"))
-			if m.ide != nil {
-				ideWorkspaceSplitter(splitter, m.theme.Card)
-			}
+			workspaceSplitter(ui.Splitter(c, &m.filesSplit).Mins(210, 580).
+				SplitterThickness(workspaceInset).Label(uiText("调整项目栏宽度")), m.theme.Card)
 		}
 		m.editorWorkbench(c, t, blocked)
 	})
@@ -303,8 +324,8 @@ func (m *editorApp) editorWorkbench(c ui.C, t *editorTab, blocked bool) {
 				box.Children(func() { m.sideToolPanel(c, blocked) })
 			}
 			divider := func(first, second float32) {
-				ui.Splitter(c.Part("tool-split"), dock).Mins(first, second).SplitterThickness(8).
-					Label(uiText("调整工具面板高度"))
+				workspaceSplitter(ui.Splitter(c.Part("tool-split"), dock).Mins(first, second).SplitterThickness(workspaceInset).
+					Label(uiText("调整工具面板高度")), m.theme.Card)
 			}
 			if top {
 				panel(true)
@@ -354,6 +375,9 @@ func (m *editorApp) workbenchDocuments(c ui.C, workbench ui.Box, t *editorTab, b
 				})
 				return
 			}
+			if m.ide != nil {
+				m.ideDocumentPath(c.Part("document-path"), t, blocked)
+			}
 			m.fileChangeBar(c.Part("disk-change"), t, blocked)
 			m.macroRecordingBar(c.Part("macro-recording"), t)
 			m.documentHeader(c, t, blocked)
@@ -394,7 +418,12 @@ func (m *editorApp) toolPanelDivider(c ui.C, split *ui.SplitterState, left bool)
 		divider.Mins(230, panelMin)
 	}
 	if m.ai.open {
-		divider.SplitterThickness(12).Label(uiText("调整编辑区与 AI 助手宽度")).DrawOver(func(d *ui.DrawContext) { m.drawAIResizeGrip(d, split, true) })
+		divider.SplitterThickness(12).Label(uiText("调整编辑区与 AI 助手宽度")).DrawOver(func(d *ui.DrawContext) {
+			paintSplitterGap(d, m.theme.Card)
+			m.drawAIResizeGrip(d, split, true)
+		})
+	} else {
+		workspaceSplitter(divider, m.theme.Card)
 	}
 }
 
@@ -409,7 +438,8 @@ func (m *editorApp) documentPanes(c ui.C, t *editorTab, blocked bool) {
 		if showOutline && t.format() == "Markdown" && m.showOutline && !t.showingDocumentTranslation() {
 			ui.Column(c.Part("outline")).Width(m.outlineSplit.Pos).Shrink(0).FillHeight().Clip().
 				Children(func() { m.outlinePanel(c, t) })
-			ui.Splitter(c, &m.outlineSplit).Mins(160, 420).SplitterThickness(workspaceInset).Label(uiText("调整大纲宽度"))
+			workspaceSplitter(ui.Splitter(c, &m.outlineSplit).Mins(160, 420).SplitterThickness(workspaceInset).
+				Label(uiText("调整大纲宽度")), m.theme.Background)
 		}
 		document := ui.Column(c.Part("document-content")).MinWidth(0).FillHeight()
 		if javaStructure {
@@ -427,14 +457,14 @@ func (m *editorApp) documentPanes(c ui.C, t *editorTab, blocked bool) {
 			}
 			body.Children(func() { m.splitDocumentView(c, t, blocked) })
 			if showInlineResults {
-				ui.Splitter(c, &m.results.split).Mins(120, 100).SplitterThickness(6)
+				workspaceSplitter(ui.Splitter(c, &m.results.split).Mins(120, 100).SplitterThickness(6), m.theme.Background)
 				m.searchResultsView(c)
 			}
 		})
 		if javaStructure {
 			splitter := ui.Splitter(c.Part("structure-split"), &m.ide.structureSplit).Mins(220, 155).
 				SplitterThickness(workspaceInset).Label(uiText("调整大纲宽度"))
-			ideWorkspaceSplitter(splitter, m.theme.Background)
+			workspaceSplitter(splitter, m.theme.Background)
 			ui.Column(c.Part("java-outline")).Grow(1).MinWidth(0).FillHeight().Clip().
 				Children(func() { m.javaStructurePanel(c, t, blocked) })
 		}
@@ -533,7 +563,7 @@ func (m *editorApp) paintToolRail(c ui.C, edge string, blocked, floating bool) {
 	if horizontal {
 		layout = ui.Row
 	}
-	rail := layout(c).Shrink(0).PadX(6).Gap(5).Radius(12)
+	rail := layout(c).Shrink(0).PadX(6).Gap(5).Radius(13)
 	if horizontal {
 		rail.FillWidth().Height(41).Items(ui.Center)
 	} else {
@@ -549,6 +579,9 @@ func (m *editorApp) paintToolRail(c ui.C, edge string, blocked, floating bool) {
 		}
 	}
 	background := m.theme.Background
+	if floating && !preferences.Transparent {
+		background = m.theme.Popover
+	}
 	if preferences.Transparent {
 		percent := preferences.transparencyPercent()
 		if m.appSettings.open && m.appSettings.sidebarTransparency.Dragging() {
@@ -791,8 +824,10 @@ func (m *editorApp) tabBar(c ui.C, blocked bool) {
 				}
 			}
 		}
+		m.fileTabScopePicker(c.Part("file-tab-scope"), blocked)
 		scroll := ui.Scroll(c).Sideways().Scrollbars().Grow(1).MinWidth(0).FillHeight()
 		m.tabStrip(c, scroll, blocked)
+		m.fileRefreshControls(c.Part("file-refresh"), m.active, blocked)
 		if ui.Button(c, m.menuText("新建标签")).Icon(plusIcon).IconOnly().Ghost().Size(30, 30).MarginX(5).
 			Shrink(0).Radius(10).Tooltip(m.shortcutHint(uiText("新建标签"), shortcutNewFile)).Disabled(blocked).Clicked() {
 			c.After(m.newDocument)
@@ -931,7 +966,6 @@ func (m *editorApp) documentHeader(c ui.C, t *editorTab, blocked bool) {
 			}
 		}
 	})
-	ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
 }
 
 func (m *editorApp) documentView(c ui.C, t *editorTab, blocked bool) {
@@ -997,7 +1031,7 @@ func (m *editorApp) documentView(c ui.C, t *editorTab, blocked bool) {
 					})
 				}
 				if t.markdownMode == "分屏" {
-					ui.Splitter(c, &t.split).Mins(180, 180).SplitterThickness(1)
+					workspaceSplitter(ui.Splitter(c, &t.split).Mins(180, 180).SplitterThickness(1), m.theme.Background)
 				}
 				if t.markdownMode != "编辑" {
 					m.markdownPreview(c, t)
@@ -1087,9 +1121,6 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 		status, color = uiText("正在输入"), m.theme.Ring
 	}
 	status, color = m.fileStatus(t, status, color)
-	if m.ide == nil {
-		ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
-	}
 	ui.Row(c).FillWidth().Height(28).PadX(14).Gap(18).Items(ui.Center).Background(m.theme.Card).Children(func() {
 		ui.Text(c, "●").FontSize(7).Color(color)
 		ui.Text(c, status).Color(color).FontSize(12).Grow(1).MinWidth(0).Ellipsis()

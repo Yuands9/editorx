@@ -3,6 +3,9 @@ package editor
 import (
 	"context"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,10 +40,28 @@ func TestNativeOpenTiming(t *testing.T) {
 	sheet := filepath.Join(directory, "中文.xlsx")
 	word := filepath.Join(directory, "中文.docx")
 	pdf := filepath.Join(directory, "页面 & 说明 + 预览.pdf")
+	picture := filepath.Join(directory, "缩略图.png")
 	for path, data := range map[string][]byte{sheet: sampleWorkbook(t), word: sampleDocx(t), pdf: previewFixturePDF()} {
 		if err := os.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	thumbnail := image.NewRGBA(image.Rect(0, 0, 1800, 1200))
+	for y := 0; y < thumbnail.Bounds().Dy(); y++ {
+		for x := 0; x < thumbnail.Bounds().Dx(); x++ {
+			thumbnail.SetRGBA(x, y, color.RGBA{R: 32, G: uint8(x + y), B: 94, A: 255})
+		}
+	}
+	output, err := os.Create(picture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(output, thumbnail); err != nil {
+		output.Close()
+		t.Fatal(err)
+	}
+	if err := output.Close(); err != nil {
+		t.Fatal(err)
 	}
 	m := newIDEEditorApp()
 	m.dataDirectory = directory
@@ -49,21 +70,24 @@ func TestNativeOpenTiming(t *testing.T) {
 		t.Fatal(err)
 	}
 	samples := []struct {
-		label string
-		open  func()
-		ready func() (bool, string)
-		check func()
+		label, path string
+		open        func()
+		ready       func() (bool, string)
+		check       func()
 	}{
-		{"Excel", func() { m.load(sheet) }, func() (bool, string) {
+		{"Image", picture, func() { m.load(picture) }, func() (bool, string) {
+			return m.active.picture != nil, ""
+		}, nil},
+		{"Excel", sheet, func() { m.load(sheet) }, func() (bool, string) {
 			return m.active.office.ready, m.active.office.errorText
 		}, nil},
-		{"Word", func() { m.load(word) }, func() (bool, string) {
+		{"Word", word, func() { m.load(word) }, func() (bool, string) {
 			if preview := m.active.preview; preview != nil {
 				return preview.ready, preview.issue
 			}
 			return m.active.office.ready, m.active.office.errorText
 		}, nil},
-		{"PDF", func() { m.load(pdf) }, func() (bool, string) {
+		{"PDF", pdf, func() { m.load(pdf) }, func() (bool, string) {
 			return m.active.preview.ready, m.active.preview.issue
 		}, func() {
 			view := m.active.preview.view
@@ -72,15 +96,15 @@ func TestNativeOpenTiming(t *testing.T) {
 			m.setLightMode(false)
 			view.Eval(checkPDFPreviewJS)
 		}},
-		{"Linked PDF", func() { m.openLoadedFile(linkedPDF) }, func() (bool, string) {
+		{"Linked PDF", "", func() { m.openLoadedFile(linkedPDF) }, func() (bool, string) {
 			return m.active.preview.ready, m.active.preview.issue
 		}, func() {
 			m.active.preview.view.Eval(checkLinkedPDFPreviewJS)
 		}},
-		{"PowerShell", func() { m.openLocalShell(directory) }, func() (bool, string) {
+		{"PowerShell", "", func() { m.openLocalShell(directory) }, func() (bool, string) {
 			return m.tools.terminal.viewReady.Load() && m.tools.terminal.process != nil, m.tools.terminal.issue
 		}, nil},
-		{"Git", func() { m.openProjectGit(directory) }, func() (bool, string) {
+		{"Git", "", func() { m.openProjectGit(directory) }, func() (bool, string) {
 			return m.tools.git.request == nil && m.tools.git.snapshot.root != "", m.tools.git.issue
 		}, nil},
 	}
@@ -116,12 +140,18 @@ func TestNativeOpenTiming(t *testing.T) {
 						if started.IsZero() {
 							started = time.Now()
 							current.open()
-							t.Logf("%s UI command returned in %s", current.label, time.Since(started).Round(time.Millisecond))
+							t.Logf("%s UI command returned in %s", current.label, time.Since(started).Round(time.Microsecond))
 							m.invalidator.Invalidate()
 							return
 						}
 						if m.showError {
 							finish(fmt.Errorf("%s: %s", current.label, m.errorText))
+							return
+						}
+						if current.path != "" && (m.active == nil || m.active.doc.path != current.path) {
+							if time.Since(started) > 20*time.Second {
+								finish(fmt.Errorf("%s did not produce an active tab", current.label))
+							}
 							return
 						}
 						ready, problem := current.ready()

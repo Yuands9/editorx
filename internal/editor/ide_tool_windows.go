@@ -236,7 +236,7 @@ func ideToolButtonEdge(tool ideToolWindow) string {
 
 func (m *editorApp) ideToolEdgeAvailable(edge string) bool {
 	p := m.sidebarPrefs
-	if edge == "left" && (!p.HideProject || !p.HideCommit || !p.HideSearch || !p.HideGit) ||
+	if edge == m.projectPanelEdge() && !p.HideProject || edge == "left" && (!p.HideCommit || !p.HideSearch || !p.HideGit) ||
 		edge == "right" && !p.HideStructure {
 		return true
 	}

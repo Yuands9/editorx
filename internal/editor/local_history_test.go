@@ -254,7 +254,7 @@ func TestLocalHistoryThroughStorageSettings(t *testing.T) {
 	check(session.ClickLabel("button:清空历史"))
 	check(session.ClickLabel("button:确认清空"))
 	waitForCount(0)
-	check(session.ClickLabel("button:存储概览"))
+	check(session.ClickLabel("button:返回上一页"))
 	check(session.WaitFor(func(app.Snapshot) bool {
 		return state.overview.ready && state.overview.usage.history == 0
 	}, 3*time.Second))

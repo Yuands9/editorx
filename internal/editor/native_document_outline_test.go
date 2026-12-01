@@ -66,13 +66,20 @@ func TestNativeDocumentOutline(t *testing.T) {
 							return
 						}
 						sample := samples[index]
+						path := filepath.Join(directory, sample.name)
 						if started.IsZero() {
 							started = time.Now()
-							m.load(filepath.Join(directory, sample.name))
+							m.load(path)
 							m.invalidator.Invalidate()
 						}
-						if m.showError || m.active == nil {
+						if m.showError {
 							finish(fmt.Errorf("open %s: %s", sample.name, m.errorText))
+							return
+						}
+						if m.active == nil || m.active.doc.path != path {
+							if time.Since(started) > 20*time.Second {
+								finish(fmt.Errorf("%s did not produce an active tab", sample.name))
+							}
 							return
 						}
 						var view *app.WebView

@@ -13,8 +13,8 @@
 // A newline inside a paragraph is a line break, as it is in chat. Text that is
 // not closed (a "**" with no partner, a fence nobody ended yet) stays as typed,
 // so half a message that is still arriving reads sensibly. Links are kept only
-// when they point to http, https or mailto; any other destination is shown as
-// plain text. HTML, footnotes and indented code are not interpreted; an image is a
+// when they point to http, https or mailto by default. Applications can opt
+// into same-document wiki links. Other destinations are shown as plain text. HTML, footnotes and indented code are not interpreted; an image is a
 // Span whose Image is its destination.
 package markdown
 
@@ -54,7 +54,8 @@ type Span struct {
 	Text  string
 	Style Style
 	// Link is the destination when the text is a link, and empty otherwise.
-	// Only http, https and mailto destinations are ever set.
+	// HTTP, HTTPS and mailto destinations are supported. Same-document heading
+	// fragments are available when WikiHeadingLinks is set.
 	Link string
 	// Image is the destination of an image (![alt](destination)) as written,
 	// whatever its scheme, and empty for text; Text is then the alt text. The
@@ -113,6 +114,8 @@ type Block struct {
 // Document is a parsed text. The zero value is empty and ready for Parse.
 type Document struct {
 	Blocks []Block
+	// WikiHeadingLinks enables [[#Heading]] and [[#Heading|label]].
+	WikiHeadingLinks bool
 
 	spans []Span
 	cells []Cell

@@ -528,10 +528,26 @@ func TestTodoXWorkflowAndTaskSorting(t *testing.T) {
 	check(session.ClickLabel("menuitem:待办设置"))
 	click("添加时间")
 	check(session.ClickLabel("switch:免打扰"))
+	if p.preferences.backupKeep.Text() != "9" {
+		t.Fatal("the backup count did not reload")
+	}
+	p.preferences.backupKeep.SetText(strconv.Itoa(todoXMaxBackupKeep))
+	check(session.Frame())
+	wheelUp("增加保留备份数")
+	if p.preferences.backupKeep.Text() != strconv.Itoa(todoXMaxBackupKeep) {
+		t.Fatal("the backup count went above its upper limit")
+	}
+	p.preferences.backupKeep.SetText(strconv.Itoa(todoXMinBackupKeep))
+	check(session.Frame())
+	click("减少保留备份数")
+	if p.preferences.backupKeep.Text() != strconv.Itoa(todoXMinBackupKeep) {
+		t.Fatal("the backup count went below its lower limit")
+	}
 	click("保存待办设置")
 	wait(func() bool { return p.preferences == nil && !service.current.settings.SortByDue })
-	if settings := service.current.settings; settings.QuietStart != "" || settings.QuietEnd != "" {
-		t.Fatal("disabling quiet hours did not clear the active range")
+	if settings := service.current.settings; settings.QuietStart != "" || settings.QuietEnd != "" ||
+		settings.BackupKeep != todoXMinBackupKeep {
+		t.Fatalf("quiet hours or backup count did not save: %+v", settings)
 	}
 	if !(position("加急任务") < position("新建任务示例") && position("新建任务示例") < position("发版流程")) {
 		t.Fatal("date-added sort did not preserve urgent priority")
@@ -557,6 +573,28 @@ func TestTodoXWorkflowAndTaskSorting(t *testing.T) {
 	click("退回一步")
 	lastStage := service.current.stages[1].ID
 	wait(func() bool { return p.detail.original.State == todo.Active && p.detail.original.StageID == lastStage })
+}
+
+func TestTodoXTaskRollbackWhenStageIsUnavailable(t *testing.T) {
+	stages := []todo.Stage{{ID: 1, Name: "进行中"}, {ID: 2, Name: "验收"}}
+	for _, state := range []todo.State{todo.Active, todo.Done} {
+		for _, missing := range []int64{0, 99} {
+			task := todo.Task{State: state, StageID: missing}
+			action := previousTodoXTaskAction(task, stages)
+			if action.label == "" || action.state != todo.Pending || action.stage != 0 {
+				t.Fatalf("state %d, missing stage %d: got %+v, want a rollback to pending", state, missing, action)
+			}
+		}
+	}
+	for _, task := range []todo.Task{
+		{State: todo.Active, StageID: 2, Archived: true},
+		{State: todo.Pending},
+		{State: todo.Paused, StageID: 2},
+	} {
+		if action := previousTodoXTaskAction(task, stages); action.label != "" {
+			t.Fatalf("task %+v should not offer rollback", task)
+		}
+	}
 }
 
 func TestTodoXImportsAndExportsStandaloneZIP(t *testing.T) {

@@ -56,7 +56,8 @@ func javaParseMapping(tokens []javaSourceToken) (javaSourceMapping, bool) {
 	return mapping, true
 }
 
-func (index *javaSourceIndex) collectRoutes() {
+func (index *javaSourceIndex) sourceRoutes() []javaSourceRoute {
+	var routes []javaSourceRoute
 	for _, types := range index.types {
 		for _, typ := range types {
 			baseMappings := typ.mappings
@@ -73,7 +74,7 @@ func (index *javaSourceIndex) collectRoutes() {
 									verbs = base.verbs
 								}
 								for _, verb := range verbs {
-									index.routes = append(index.routes, javaSourceRoute{verb, path.Join("/", prefix, suffix), typ.fullName + "." + method.name, method.location.in(typ.file)})
+									routes = append(routes, javaSourceRoute{verb, path.Join("/", prefix, suffix), typ.fullName + "." + method.name, method.location.in(typ.file)})
 								}
 							}
 						}
@@ -82,7 +83,7 @@ func (index *javaSourceIndex) collectRoutes() {
 			}
 		}
 	}
-	slices.SortFunc(index.routes, func(a, b javaSourceRoute) int {
+	slices.SortFunc(routes, func(a, b javaSourceRoute) int {
 		if a.path != b.path {
 			return strings.Compare(a.path, b.path)
 		}
@@ -91,6 +92,7 @@ func (index *javaSourceIndex) collectRoutes() {
 		}
 		return strings.Compare(a.owner, b.owner)
 	})
+	return routes
 }
 
 var javaRouteMethods = []string{"", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "ANY"}

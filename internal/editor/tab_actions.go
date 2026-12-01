@@ -82,9 +82,10 @@ func (m *editorApp) tabContextMenu(c ui.C, target ui.Box, index int, tab *editor
 			{"关闭左侧全部标签页", m.tabs[:index]},
 			{"关闭右侧全部标签页", m.tabs[index+1:]},
 		} {
-			if menu.Item(m.menuText(action.label)).Icon(blankMenuIcon).Disabled(!hasUnpinnedTab(action.tabs)).Clicked() {
-				tabs := slices.Clone(action.tabs)
-				c.After(func() { m.closeTabs(tabs, true) })
+			tabs := m.scopedFileTabs(action.tabs)
+			if menu.Item(m.menuText(action.label)).Icon(blankMenuIcon).Disabled(!hasUnpinnedTab(tabs)).Clicked() {
+				targets := slices.Clone(tabs)
+				c.After(func() { m.closeTabs(targets, true) })
 			}
 		}
 	})

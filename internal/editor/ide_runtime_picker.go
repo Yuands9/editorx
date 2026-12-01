@@ -97,6 +97,9 @@ func detectIDERuntimePaths(ctx context.Context, kind, project, automatic string)
 			path = ideProjectJDKPath(path)
 			binary = filepath.Join(path, "bin", "javac.exe")
 		}
+		if kind == "Maven" {
+			path = mavenInstallPath(path)
+		}
 		lower := strings.ToLower(filepath.ToSlash(path))
 		if seen[lower] || kind == "Python" && strings.Contains(lower, "/microsoft/windowsapps/") {
 			return

@@ -23,9 +23,17 @@ func (m *editorApp) directoryResultsPanel(c ui.C, blocked bool) {
 	box.Children(func() {
 		ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
 			ui.Text(c, fmt.Sprintf(uiText("目录搜索 · %d 个匹配"), len(s.result.hits))).FontSize(12).Bold()
-			ui.Text(c, s.root.Text()).FontSize(11).Muted().Grow(1).MinWidth(0).Ellipsis()
+			scope := s.root.Text()
+			if s.allProjects {
+				scope = uiText("所有已打开项目")
+			}
+			ui.Text(c, scope).FontSize(11).Muted().Grow(1).MinWidth(0).Ellipsis()
 			if ui.Button(c, uiText("搜索选项")).Icon(searchIcon).Ghost().Height(26).Disabled(busy || blocked).Clicked() {
-				c.After(func() { m.openDirectorySearch(s.root.Text()) })
+				c.After(func() {
+					allProjects := s.allProjects
+					m.openDirectorySearch(s.root.Text())
+					s.allProjects = allProjects
+				})
 			}
 			if ui.Button(c, uiText("关闭目录搜索结果")).Icon(closeIcon).IconOnly().Ghost().Size(26, 26).Tooltip(uiText("关闭结果面板")).Clicked() {
 				if m.ide != nil {
@@ -106,7 +114,7 @@ func (m *editorApp) directoryResultsPanel(c ui.C, blocked bool) {
 			message += " · 结果不完整，请缩小搜索范围后替换"
 		}
 		if s.request != nil {
-			message = "正在搜索，可继续编辑文件…"
+			message = uiText("正在搜索…") + " · " + message
 		}
 		if s.planRequest != nil {
 			message = "正在生成替换预览…"

@@ -13,6 +13,63 @@ import (
 	"github.com/vivaui/viva/text"
 )
 
+func (m *editorApp) mybatisXMLTab(tab *editorTab) bool {
+	return tab != nil && tab.protection == nil && strings.EqualFold(filepath.Ext(tab.doc.path), ".xml") &&
+		tab.largeText == nil && tab.office == nil && !tab.readOnlyPreview() && len(tab.source.text.CommittedString()) <= 4<<20
+}
+
+func mybatisMapperAt(source string, caret int) (namespace, method string) {
+	decoder := xml.NewDecoder(strings.NewReader(source))
+	depth := 0
+	for {
+		start := int(decoder.InputOffset())
+		if start > caret {
+			return "", ""
+		}
+		token, err := decoder.Token()
+		if err != nil {
+			return "", ""
+		}
+		switch token := token.(type) {
+		case xml.StartElement:
+			depth++
+			if depth == 1 {
+				if token.Name.Local != "mapper" {
+					return "", ""
+				}
+				namespace = mybatisXMLAttribute(token, "namespace")
+				if namespace == "" {
+					return "", ""
+				}
+			}
+			end := int(decoder.InputOffset())
+			if depth == 2 && caret <= end {
+				name, span := mybatisStatementAt(source[start:end])
+				if name != "" && start+span.Start <= caret && caret <= start+span.End {
+					return namespace, name
+				}
+				return "", ""
+			}
+		case xml.EndElement:
+			depth--
+		}
+	}
+}
+
+func (index *javaSourceIndex) mybatisMapperDefinition(namespace, method string) []lspLocation {
+	var locations []javaSourceTarget
+	for _, mapper := range index.types[namespace] {
+		if mapper.kind == "interface" {
+			for _, candidate := range index.sourceMethods(mapper.fullName, method, -1, make(map[string]bool)) {
+				if candidate.owner.kind == "interface" && !candidate.method.generated {
+					locations = append(locations, candidate)
+				}
+			}
+		}
+	}
+	return javaUniqueLocations(locations)
+}
+
 func (index *javaSourceIndex) mybatisImplementations(ctx context.Context, path, source string, caret int, catalog *projectFileCatalog) ([]lspLocation, error) {
 	file := index.files[strings.ToLower(path)]
 	if file == nil {

@@ -21,6 +21,7 @@ type javaSymbolSearch struct {
 type javaSymbolResult struct {
 	index *javaSourceIndex
 	items []navigationItem
+	cache *javaIndexCacheWrite
 }
 
 func (m *editorApp) javaSymbolRoot() string {
@@ -29,6 +30,11 @@ func (m *editorApp) javaSymbolRoot() string {
 	}
 	if m.javaTab(m.active) {
 		return m.javaProject(m.active)
+	}
+	if m.active != nil && strings.EqualFold(filepath.Ext(m.active.doc.path), ".xml") {
+		if root := m.projectRoot(m.active.doc.path); root != "" {
+			return root
+		}
 	}
 	return m.currentToolbarProject()
 }
@@ -77,11 +83,11 @@ func (m *editorApp) updateJavaSymbols(c ui.C, palette *navigationPalette) {
 			directory = ""
 		}
 		state.job = ui.NewEffect[javaSymbolResult, int](func(ctx context.Context) (javaSymbolResult, error) {
-			index, _, err := refreshIDEJavaProjectIndex(ctx, directory, root, previous, drafts, nil, catalog)
+			index, cache, err := prepareIDEJavaProjectIndex(ctx, directory, root, previous, drafts, nil, catalog)
 			if err != nil {
 				return javaSymbolResult{}, err
 			}
-			return javaSymbolResult{index, index.findJavaSymbols(ctx, query)}, ctx.Err()
+			return javaSymbolResult{index, index.findJavaSymbols(ctx, query), cache}, ctx.Err()
 		})
 	}
 	if state.job == nil {
@@ -96,6 +102,7 @@ func (m *editorApp) updateJavaSymbols(c ui.C, palette *navigationPalette) {
 		}
 		state.index = result.index
 		java := &m.ide.java
+		java.queueIndexCache(result.cache)
 		if java.request == nil && java.warm == nil && (java.index == nil || strings.EqualFold(java.index.root, state.root)) {
 			java.root, java.index = state.root, result.index
 		}

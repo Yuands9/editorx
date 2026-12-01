@@ -58,12 +58,13 @@ func TestJavaSourceNavigationAndRoutes(t *testing.T) {
 	if err != nil || len(references) != 1 || lspURIPath(references[0].URI) != path {
 		t.Fatalf("references included declarations, comments or unrelated types: %+v %v", references, err)
 	}
-	if len(index.routes) != 2 {
-		t.Fatalf("routes: %+v", index.routes)
+	routes := index.sourceRoutes()
+	if len(routes) != 2 {
+		t.Fatalf("routes: %+v", routes)
 	}
 	for _, query := range []string{"/api/users", "GET https://localhost/api/users/123?x=1", "Controller.get"} {
 		found := false
-		for _, route := range index.routes {
+		for _, route := range routes {
 			if javaRouteMatches(route, query) {
 				found = true
 			}
@@ -72,7 +73,7 @@ func TestJavaSourceNavigationAndRoutes(t *testing.T) {
 			t.Fatalf("route lookup %q failed", query)
 		}
 	}
-	for _, route := range index.routes {
+	for _, route := range routes {
 		if javaRouteMatches(route, "POST /api/users/123") || strings.Contains(route.path, "bad") {
 			t.Fatal("incorrect route match", route)
 		}
@@ -129,11 +130,22 @@ func TestJavaSourceShortcutsDoNotStartJVM(t *testing.T) {
 	for _, action := range []string{"F12", "Ctrl+T"} {
 		m.load(from)
 		pane := m.active.source
-		pane.text.MoveTo(pane.text.RuneIndex(strings.Index(source, "service.fetch")+len("service.fe")), false)
-		pane.focused = true
+		offset := strings.Index(source, "service.fetch") + len("service.fe")
+		pane.text.MoveTo(pane.text.RuneIndex(offset), false)
 		if action == "Ctrl+T" {
+			pane.view.Code.Reveal(offset)
+			if err := s.Frame(); err != nil {
+				t.Fatal(err)
+			}
+			caret, visible := pane.view.Code.CaretBounds()
+			if !visible {
+				t.Fatal("Java source caret is outside the editor")
+			}
+			if err := s.Click(caret.X, caret.Y+caret.Height/2); err != nil {
+				t.Fatal(err)
+			}
 			if handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, 't'); err != nil || !handled {
-				t.Fatalf("shortcut %v %v", handled, err)
+				t.Fatalf("Ctrl+T handled=%v error=%v focused=%v blocked=%v", handled, err, pane.focused, m.interactionBlocked())
 			}
 		} else {
 			m.ideJavaKey(gfx.KeyEvent{Key: gfx.KeyF12})

@@ -152,9 +152,10 @@ func (m *editorApp) startBrowserDebug() {
 	d.output.SetText("")
 	d.state.status = uiText("正在启动浏览器调试…")
 	root := d.workingRoot
+	data, project := m.dataDirectory, d.project
 	d.launch = ui.NewEffect[*ideDebugSession, int](func(ctx context.Context) (*ideDebugSession, error) {
 		session, err := launchBrowserDebug(ctx, process, cancel, adapter, root, webRoot, address, browser, adapterType, nil,
-			breakpoints, log, m.invalidator.Invalidate)
+			breakpoints, log, m.invalidator.Invalidate, readIDERuntimeToolPaths(data, project)["Node.js"])
 		if err != nil {
 			cancel()
 		}

@@ -14,8 +14,8 @@ import (
 const javaIndexIdleTimeout = time.Minute
 
 type ideJavaWarmResult struct {
-	index    *javaSourceIndex
-	cacheErr error
+	index *javaSourceIndex
+	cache *javaIndexCacheWrite
 }
 
 type javaIndexProgress struct {
@@ -52,7 +52,7 @@ func (m *editorApp) updateJavaIndexWarm(c ui.C) {
 			s.warmProgress = progress
 			s.warm = ui.NewEffect[ideJavaWarmResult, int](func(ctx context.Context) (ideJavaWarmResult, error) {
 				var last time.Time
-				index, cacheErr, err := refreshIDEJavaProjectIndex(ctx, directory, root, nil, nil, func(done, total int) {
+				index, cache, err := prepareIDEJavaProjectIndex(ctx, directory, root, nil, nil, func(done, total int) {
 					progress.total.Store(int32(total))
 					progress.done.Store(int32(done))
 					if done == 0 || done == total || time.Since(last) > 80*time.Millisecond {
@@ -60,7 +60,7 @@ func (m *editorApp) updateJavaIndexWarm(c ui.C) {
 						invalidator.Invalidate()
 					}
 				}, catalog)
-				return ideJavaWarmResult{index, cacheErr}, err
+				return ideJavaWarmResult{index, cache}, err
 			})
 		}
 	}
@@ -81,13 +81,42 @@ func (m *editorApp) updateJavaIndexWarm(c ui.C) {
 		if m.appSettings.section == settingsStorage && m.appSettings.history.overview.request == nil {
 			m.appSettings.history.overview.ready = false
 		}
-		if result.cacheErr != nil {
-			s.status += " · " + uiText("无法保存项目索引") + " · " + result.cacheErr.Error()
-		}
+		s.queueIndexCache(result.cache)
 	}
 	if action := s.afterWarm; action != nil {
 		s.afterWarm = nil
 		action()
+	}
+}
+
+func (s *ideJavaState) queueIndexCache(pending *javaIndexCacheWrite) {
+	if pending != nil && (s.cacheNext == nil || pending.ticket > s.cacheNext.ticket) {
+		s.cacheNext = pending
+	}
+}
+
+func (m *editorApp) updateJavaIndexCache(c ui.C) {
+	s := &m.ide.java
+	if s.cacheJob != nil {
+		root, err, done := s.cacheJob.Take()
+		if !done {
+			ui.Effect(c, s.cacheJob, 0)
+			return
+		}
+		s.cacheJob = nil
+		if err != nil && strings.EqualFold(root, s.root) {
+			s.status += " · " + uiText("无法保存项目索引") + " · " + err.Error()
+		}
+		if err == nil && m.appSettings.section == settingsStorage && m.appSettings.history.overview.request == nil {
+			m.appSettings.history.overview.ready = false
+		}
+	}
+	if pending := s.cacheNext; pending != nil {
+		s.cacheNext = nil
+		s.cacheJob = ui.NewEffect[string, int](func(ctx context.Context) (string, error) {
+			return pending.index.root, pending.save(ctx)
+		})
+		ui.Effect(c, s.cacheJob, 0)
 	}
 }
 

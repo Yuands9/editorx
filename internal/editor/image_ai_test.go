@@ -205,6 +205,9 @@ func TestImageAIWithoutConfiguredAPI(t *testing.T) {
 	if err := session.ClickLabel("button:打开 AI 设置"); err != nil || m.imageAI != nil || m.appSettings.section != settingsAI {
 		t.Fatal("could not open AI settings from the image dialog", err)
 	}
+	if err := session.ClickLabel("button:返回 AI 识图"); err != nil || m.appSettings.open || m.imageAI == nil || m.imageAI.tab != m.active {
+		t.Fatal("going back did not return to the image recognition dialog", err)
+	}
 }
 
 func TestImageAICancelsAnInFlightRequest(t *testing.T) {

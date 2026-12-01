@@ -2,7 +2,27 @@ package desktop
 
 import "math"
 
-func (art *ballArtwork) bodySurface(x, y, radius float64) (color, opacity uint32) {
+func ballBodyDistance(material BallMaterial, x, y float64) float64 {
+	if companion := companionFor(material); companion != nil {
+		return companion.outline.distance(x, y)
+	}
+	if material == BallCeramicKey {
+		return roundedKeyDistance(x, y, 1.04, .91, .35)
+	}
+	return 1 - math.Hypot(x, y)
+}
+
+// roundedKeyDistance is positive inside the outline, including the curved corners.
+func roundedKeyDistance(x, y, halfWidth, halfHeight, corner float64) float64 {
+	dx, dy := math.Abs(x)-halfWidth+corner, math.Abs(y)-halfHeight+corner
+	return corner - (math.Hypot(max(dx, 0), max(dy, 0)) + min(max(dx, dy), 0))
+}
+
+func (art *ballArtwork) bodySurface(x, y, edge float64) (color, opacity uint32) {
+	if art.material == BallCeramicKey {
+		return art.ceramicKeySurface(x, y), 255
+	}
+	radius := 1 - edge
 	depth := math.Sqrt(max(0, 1-radius*radius))
 	light := clampUnit(.52 - .37*y - .22*x + .15*depth)
 	color = blendRGB(art.shade, art.highlight, uint32(255*light))
@@ -24,6 +44,18 @@ func (art *ballArtwork) bodySurface(x, y, radius float64) (color, opacity uint32
 	bottomWindow := smoothstep((x+.40)/.41) * smoothstep((.85-x)/.28)
 	caustic := bottomWindow * smoothstep(1-math.Abs(y-bottomArc)/.16)
 	return tintMaterial(color, 0xfffcfa, .49*glint+.26*caustic), 250 + uint32(5*rim)
+}
+
+func (art *ballArtwork) ceramicKeySurface(x, y float64) uint32 {
+	side := tintMaterial(art.shade, 0x8bd5bd, .18+.40*smoothstep((.45-.48*x-.32*y)/.98))
+	faceEdge := roundedKeyDistance(x*(1-.06*y)+.018, y+.16, .92, .73, .27)
+	if faceEdge < -.035 {
+		return side
+	}
+	face := tintMaterial(0x8ac8b2, art.highlight, .39+.51*smoothstep((.65-y-.30*x)/1.36))
+	glaze := smoothstep(1-math.Abs(faceEdge-.035)/.083) * smoothstep((.26-y-.29*x)/.74)
+	face = tintMaterial(face, 0xffffff, .46*glaze)
+	return tintMaterial(side, face, smoothstep((faceEdge+.035)/.066))
 }
 
 func clampUnit(value float64) float64 {

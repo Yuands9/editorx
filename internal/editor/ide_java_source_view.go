@@ -27,10 +27,15 @@ func (m *editorApp) requestJavaSource(action string) {
 	var path, source string
 	caret := 0
 	if action != "routes" {
-		if !m.javaTab(tab) || tab.source.text.CompositionActive() || m.editorSplit != nil {
+		mapper := action == "mapper-definition"
+		if !(m.javaTab(tab) || mapper && m.mybatisXMLTab(tab)) || tab.source.text.CompositionActive() || m.editorSplit != nil {
 			return
 		}
 		root, path, source = m.javaProject(tab), tab.doc.path, tab.source.text.CommittedString()
+		if mapper && m.projectRoot(path) == "" {
+			m.status = uiText("请先打开 Mapper XML 所属项目")
+			return
+		}
 		caret = tab.source.text.ByteOffset(tab.source.text.Caret())
 	}
 	if root == "" {
@@ -58,6 +63,9 @@ func (m *editorApp) requestJavaSource(action string) {
 		state.tab, state.revision, state.caret = tab, tab.source.text.TrackEdits(), caret
 	}
 	previous, directory := state.index, ideIndexCacheDirectory(m.dataDirectory)
+	if inspection := &state.inspection; inspection.index == previous && inspection.result.index != nil {
+		previous = inspection.result.index
+	}
 	catalog := m.watchedProjectCatalog(root)
 	if matchingProjectPath(m.projectDirectories(), root) == "" {
 		directory = ""
@@ -67,13 +75,25 @@ func (m *editorApp) requestJavaSource(action string) {
 	state.root, state.status = root, uiText("正在更新原生源码索引…")
 	state.request = ui.NewEffect[ideLanguageResult, int](func(ctx context.Context) (ideLanguageResult, error) {
 		reply := ideLanguageResult{action: action}
-		index, cacheErr, err := refreshIDEJavaProjectIndex(ctx, directory, root, previous, drafts, nil, catalog)
-		reply.cacheError = cacheErr
+		var namespace, method string
+		if action == "mapper-definition" {
+			namespace, method = mybatisMapperAt(source, caret)
+			if method == "" {
+				return reply, nil
+			}
+		}
+		index, cache, err := prepareIDEJavaProjectIndex(ctx, directory, root, previous, drafts, nil, catalog)
+		reply.cache = cache
 		if err != nil {
 			return reply, err
 		}
 		reply.index = index
+		if action == "mapper-definition" {
+			reply.locations = index.mybatisMapperDefinition(namespace, method)
+			return reply, nil
+		}
 		if action == "routes" {
+			reply.routes = index.sourceRoutes()
 			return reply, nil
 		}
 		if action == "completion" {

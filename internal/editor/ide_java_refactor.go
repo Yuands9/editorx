@@ -8,8 +8,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/vivaui/viva/components"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
+	"github.com/vivaui/viva/ui/codeeditor"
 )
 
 type javaRefactorEdit struct {
@@ -31,7 +34,24 @@ type javaRefactorDialog struct {
 	from, to, caret int
 	job             *ui.EffectState[[]javaRefactorFile, int]
 	plan            []javaRefactorFile
+	root            string
+	selected        int
+	choices         []int
+	preview         *ui.EffectState[javaRefactorDiff, int]
+	diff            codeeditor.Diff
+	changes         javaRefactorDiff
 	problem         string
+}
+
+type javaRefactorDiff struct {
+	historyDiff
+	updated string
+}
+
+type javaRefactorUndoFile struct {
+	path     string
+	tabID    int
+	revision uint64
 }
 
 var javaSignatureDefaults = map[string]string{
@@ -79,6 +99,7 @@ func (m *editorApp) previewJavaRefactor(dialog *javaRefactorDialog) {
 		return
 	}
 	root := m.projectRoot(dialog.tab.doc.path)
+	dialog.root = root
 	drafts, ok := m.javaDrafts(root)
 	if !ok {
 		dialog.problem = uiText(javaDraftLimitMessage)
@@ -324,9 +345,10 @@ func (index *javaSourceIndex) planJavaExtract(file *javaSourceFile, source, name
 
 func (m *editorApp) applyJavaRefactor(dialog *javaRefactorDialog) {
 	type applyFile struct {
-		file javaRefactorFile
-		tab  *editorTab
-		doc  document
+		file  javaRefactorFile
+		tab   *editorTab
+		doc   document
+		edits []text.Replacement
 	}
 	var ready []applyFile
 	for _, file := range dialog.plan {
@@ -348,27 +370,87 @@ func (m *editorApp) applyJavaRefactor(dialog *javaRefactorDialog) {
 				return
 			}
 		}
-		ready = append(ready, applyFile{file, tab, doc})
+		var editor *text.Editor
+		if tab == nil {
+			editor = text.NewEditor(doc.saved)
+		} else {
+			editor = tab.source.text
+		}
+		edits := make([]text.Replacement, 0, len(file.edits))
+		for _, edit := range file.edits {
+			edits = append(edits, text.Replacement{Range: text.Range{Start: editor.RuneIndex(edit.start), End: editor.RuneIndex(edit.end)}, Text: edit.value})
+		}
+		if err := editor.ValidateReplaceRanges(edits, text.ReplaceRangesOptions{}); err != nil {
+			dialog.problem = fmt.Sprintf(uiText("无法修改 %s：%v"), filepath.Base(file.path), err)
+			return
+		}
+		ready = append(ready, applyFile{file, tab, doc, edits})
 	}
-	m.ide.java.refactor = nil
+	var undo []javaRefactorUndoFile
+	var applied []*text.Editor
 	for _, item := range ready {
 		tab := item.tab
 		if tab == nil {
 			tab = m.addTab(item.doc, filepath.Base(item.file.path))
 		}
 		editor := tab.source.text
-		edits := make([]text.Replacement, 0, len(item.file.edits))
-		for _, edit := range item.file.edits {
-			edits = append(edits, text.Replacement{Range: text.Range{Start: editor.RuneIndex(edit.start), End: editor.RuneIndex(edit.end)}, Text: edit.value})
+		if err := editor.ReplaceRanges(item.edits); err != nil {
+			for _, prior := range slices.Backward(applied) {
+				prior.Undo()
+			}
+			dialog.problem = fmt.Sprintf(uiText("无法修改 %s：%v"), filepath.Base(item.file.path), err)
+			return
 		}
-		if err := editor.ReplaceRanges(edits); err != nil {
-			m.fail(err)
-			break
-		}
+		applied = append(applied, editor)
+		undo = append(undo, javaRefactorUndoFile{item.file.path, tab.id, editor.TrackEdits()})
 		tab.projectPreview = false
 	}
+	m.ide.java.refactor, m.ide.java.refactorUndo = nil, undo
+	m.status = fmt.Sprintf(uiText("已重构 %d 个文件，可从代码菜单整批撤销"), len(ready))
 	m.activate(dialog.tab)
 	dialog.tab.source.focus = true
+}
+
+func (m *editorApp) undoJavaRefactor() {
+	var editors []*text.Editor
+	for _, file := range m.ide.java.refactorUndo {
+		tab := m.tabAtPath(file.path)
+		if tab == nil || tab.id != file.tabID || tab.source.readOnly || tab.savingText != nil || tab.source.text.CompositionActive() ||
+			tab.source.text.TrackEdits() != file.revision || !tab.source.text.CanUndo() || tab.diskChange != nil && (tab.diskChange.changed || tab.diskChange.missing) {
+			m.status = uiText("重构文件已关闭或变化，无法整批撤销") + " · " + filepath.Base(file.path)
+			return
+		}
+		editors = append(editors, tab.source.text)
+	}
+	for _, editor := range slices.Backward(editors) {
+		editor.Undo()
+	}
+	m.ide.java.refactorUndo = nil
+	m.status = fmt.Sprintf(uiText("已撤销重构 · %d 个文件"), len(editors))
+}
+
+func (dialog *javaRefactorDialog) selectFile(index int) {
+	dialog.selected, dialog.changes, dialog.diff = index, javaRefactorDiff{}, codeeditor.Diff{}
+	file := dialog.plan[index]
+	dialog.preview = ui.NewEffect[javaRefactorDiff, int](func(ctx context.Context) (javaRefactorDiff, error) {
+		var updated strings.Builder
+		updated.Grow(len(file.source))
+		previous := 0
+		for _, edit := range file.edits {
+			if err := ctx.Err(); err != nil {
+				return javaRefactorDiff{}, err
+			}
+			if edit.start < previous || edit.end < edit.start || edit.end > len(file.source) {
+				return javaRefactorDiff{}, errors.New(uiText("重构范围已失效，请重新预览"))
+			}
+			updated.WriteString(file.source[previous:edit.start])
+			updated.WriteString(edit.value)
+			previous = edit.end
+		}
+		updated.WriteString(file.source[previous:])
+		value := updated.String()
+		return javaRefactorDiff{compareHistoryLines(file.source, value), value}, ctx.Err()
+	})
 }
 
 func (m *editorApp) javaRefactorWindow(c ui.C) {
@@ -386,10 +468,20 @@ func (m *editorApp) javaRefactorWindow(c ui.C) {
 				dialog.problem = uiText("没有找到可重构的源码位置")
 			} else {
 				dialog.plan = plan
+				dialog.choices = make([]int, len(plan))
+				for i := range plan {
+					dialog.choices[i] = i
+				}
+				index := slices.IndexFunc(plan, func(file javaRefactorFile) bool { return file.path == dialog.tab.doc.path })
+				dialog.selectFile(max(0, index))
 			}
 		}
 	}
-	dismissed := ui.ModalWith(c, &dialog.open, uiText(dialog.title), ui.ModalSpec{Width: 510}, func() {
+	width := float32(510)
+	if len(dialog.plan) != 0 {
+		width = min(1040, c.Bounds().Width-36)
+	}
+	dismissed := ui.ModalWith(c, &dialog.open, uiText(dialog.title), ui.ModalSpec{Width: width}, func() {
 		if len(dialog.plan) == 0 {
 			ui.TextField(c.Part("name"), &dialog.name, uiText("新名称"), uiText("输入新名称")).FillWidth().Height(32).Disabled(dialog.job != nil).AutoFocus()
 			if dialog.action == "signature" {
@@ -398,13 +490,7 @@ func (m *editorApp) javaRefactorWindow(c ui.C) {
 				ui.Text(c, uiText("现有调用会补上默认值")+" · "+javaSignatureDefaults[dialog.parameterType]).Muted().FontSize(12)
 			}
 		} else {
-			ui.Scroll(c.Part("files")).FillWidth().MaxHeight(220).Scrollbars().Children(func() {
-				ui.Column(c).FillWidth().Gap(5).Children(func() {
-					for _, file := range dialog.plan {
-						ui.Text(c.Key(file.path), fmt.Sprintf("%s · %d", filepath.Base(file.path), len(file.edits))).FillWidth().Ellipsis()
-					}
-				})
-			})
+			m.javaRefactorPreview(c.Part("changes"), dialog)
 		}
 		if dialog.problem != "" {
 			ui.Wrap(c.Part("problem"), dialog.problem).FillWidth().FontSize(12).Muted()
@@ -414,7 +500,7 @@ func (m *editorApp) javaRefactorWindow(c ui.C) {
 			c.After(func() { m.ide.java.refactor = nil })
 		}
 		if len(dialog.plan) != 0 {
-			if ui.Button(c.Part("apply"), uiText("应用修改")).Clicked() {
+			if ui.Button(c.Part("apply"), uiText("应用修改")).Disabled(dialog.preview != nil || len(dialog.changes.blocks) == 0).Clicked() {
 				c.After(func() { m.applyJavaRefactor(dialog) })
 			}
 		} else if ui.Button(c.Part("preview-action"), uiText("预览修改")).Disabled(dialog.job != nil).Clicked() {
@@ -424,4 +510,43 @@ func (m *editorApp) javaRefactorWindow(c ui.C) {
 	if dismissed || !dialog.open {
 		m.ide.java.refactor = nil
 	}
+}
+
+func (m *editorApp) javaRefactorPreview(c ui.C, dialog *javaRefactorDialog) {
+	selected := dialog.selected
+	ui.Select(c.Part("file"), &selected, dialog.choices, func(index int) string {
+		file := dialog.plan[index]
+		path, err := filepath.Rel(dialog.root, file.path)
+		if err != nil {
+			path = file.path
+		}
+		return fmt.Sprintf(uiText("%s · %d 处"), path, len(file.edits))
+	}).Label(uiText("修改的文件")).FillWidth().Height(30)
+	if selected != dialog.selected {
+		dialog.selectFile(selected)
+	}
+	if dialog.preview != nil {
+		ui.Effect(c.Part("diff-work"), dialog.preview, 0)
+		if diff, err, done := dialog.preview.Take(); done {
+			dialog.preview = nil
+			dialog.changes = diff
+			if err != nil {
+				dialog.problem = err.Error()
+			}
+		} else {
+			ui.Text(c, uiText("正在生成差异…")).Muted()
+			return
+		}
+	}
+	ui.Row(c.Part("labels")).FillWidth().Height(25).Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(c, uiText("修改前")).Grow(1).Basis(0).FontSize(12).Bold()
+		ui.Text(c, uiText("修改后")).Grow(1).Basis(0).FontSize(12).Bold()
+	})
+	dialog.diff.Snapshot = components.CodeDiffSnapshot{
+		Result: dialog.changes.changes, Value: dialog.changes.updated, ReadOnly: true, CenterGutters: true, RowSeparators: dialog.changes.separators,
+		Language: "Java", Highlight: m.highlightHistoryLine, FontSize: float32(m.editorPrefs.FontSize),
+		TabWidth: m.editorPrefs.TabWidth, MonoFace: gfx.MonoFamily(m.editorPrefs.FontFamily),
+		VerticalScrollbarID: gfx.Item(1), HorizontalScrollbarID: gfx.Item(2),
+	}
+	codeeditor.DiffView(c.Part("diff"), uiText("Java 重构差异"), &dialog.diff).FillWidth().Height(min(400, max(156, c.Bounds().Height-220)))
 }

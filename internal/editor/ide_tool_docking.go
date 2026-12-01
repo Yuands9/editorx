@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 )
 
@@ -71,16 +70,6 @@ func (m *editorApp) ideToolMoveMenu(c ui.C, tool ideToolWindow, blocked bool) {
 				})
 			}
 		}
-	})
-}
-
-func ideWorkspaceSplitter(splitter ui.Box, surface gfx.Color) ui.Box {
-	return splitter.DrawOver(func(d *ui.DrawContext) {
-		id := d.Node.ID
-		if d.Canvas.Hovered() == id || d.Canvas.Pressed() == id || d.Canvas.FocusVisible() == id {
-			return
-		}
-		d.Canvas.Fill(d.Rect, d.Fade(surface))
 	})
 }
 
@@ -154,7 +143,7 @@ func (m *editorApp) ideDockedEditor(c ui.C, tab *editorTab, blocked bool) {
 			if horizontal {
 				minTool, minEditor, adjust = 220, 320, "调整工具窗口宽度"
 			}
-			splitter := ideWorkspaceSplitter(ui.Splitter(scope.Part("split"), dimensions).Label(uiText(adjust)), m.theme.Card)
+			splitter := workspaceSplitter(ui.Splitter(scope.Part("split"), dimensions).Label(uiText(adjust)), m.theme.Card)
 			if toolFirst {
 				splitter.Mins(minTool, minEditor)
 				drawEditor(false)

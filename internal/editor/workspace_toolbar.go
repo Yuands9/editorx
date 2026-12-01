@@ -19,27 +19,43 @@ type workspaceToolbarState struct {
 	projectMenu, runMenu bool
 	clone                *cloneProjectDialog
 	git                  gitWorkspaceState
+	springRuns           map[string]string
+	recentTabs           map[string]int
+	projectTabView       projectTabViewport
+	fileTabsScoped       bool
+	fileTabsMenu         bool
+}
+
+type projectTabViewport struct {
+	project string
+	index   int
+	width   float32
 }
 
 func (m *editorApp) currentToolbarProject() string {
-	projects := m.projectDirectories()
-	if selected := m.workspaceToolbar.project; selected != "" && slices.ContainsFunc(projects, func(path string) bool {
-		return strings.EqualFold(selected, path)
-	}) {
-		return selected
+	if m.workspace == nil || len(m.workspace.roots) == 0 {
+		return ""
 	}
-	if len(projects) > 0 {
-		return projects[0]
+	if selected := m.workspaceToolbar.project; selected != "" {
+		for _, root := range m.workspace.roots {
+			if strings.EqualFold(selected, root.path) {
+				return selected
+			}
+		}
 	}
-	return ""
+	return m.workspace.roots[0].path
 }
 
 func (m *editorApp) chooseToolbarProject(path string) {
 	if !strings.EqualFold(m.workspaceToolbar.project, path) {
 		m.workspaceToolbar.git.selectRepository("")
 		m.workspaceToolbar.git.common = false
+		if m.ide != nil && m.workspace != nil && m.workspace.selectedPath != "" && !strings.EqualFold(m.projectRoot(m.workspace.selectedPath), path) {
+			m.workspace.selectedPath = ""
+		}
 	}
 	m.workspaceToolbar.project = path
+	m.syncProjectTreeScope()
 }
 
 func (m *editorApp) focusToolbarProject(path string) {
@@ -53,6 +69,12 @@ func (m *editorApp) focusToolbarProject(path string) {
 	if m.active != nil && strings.EqualFold(m.projectRoot(m.active.doc.path), path) {
 		return
 	}
+	if id := m.workspaceToolbar.recentTabs[strings.ToLower(path)]; id != 0 {
+		if tab := m.aiTab(id); tab != nil && strings.EqualFold(m.projectRoot(tab.doc.path), path) {
+			m.activate(tab)
+			return
+		}
+	}
 	for _, tab := range m.tabs {
 		if strings.EqualFold(m.projectRoot(tab.doc.path), path) {
 			m.activate(tab)
@@ -65,19 +87,138 @@ func (m *editorApp) focusToolbarProject(path string) {
 
 func (m *editorApp) workspaceTopBar(c ui.C, blocked bool) {
 	project := m.currentToolbarProject()
-	ui.Row(c).FillWidth().Height(workspaceToolbarHeight).PadX(8).Gap(6).Items(ui.Center).Children(func() {
+	multipleProjects := m.projectsInTopBar()
+	ui.Row(c).FillWidth().Height(workspaceToolbarHeight).PadX(8).Gap(6).Items(ui.Center).Background(m.theme.Card).Children(func() {
 		m.mainMenu(c.Part("main-menu"), m.active, blocked)
-		m.projectToolbarButton(c.Part("project"), project, blocked)
+		m.projectToolbarButton(c.Part("project"), project, multipleProjects, blocked)
+		if !multipleProjects && project != "" && m.projectPanelEdge() == "left" {
+			m.toolbarProjectClose(c.Part("close-single-project"), m.workspace.project(project), blocked)
+		}
 		if project != "" {
 			m.gitWorkspaceButton(c.Part("git"), project, blocked)
 		}
 		if m.ide.restore != nil {
 			ui.Text(c, uiText("正在恢复 EditorX IDE 会话…")).FontSize(12).Muted().Ellipsis()
 		}
-		ui.Slot(c.Part("spacer")).Grow(1)
+		if multipleProjects {
+			m.workspaceProjectTabs(c.Part("projects"), project, blocked)
+		} else {
+			m.workspaceToolbar.projectTabView = projectTabViewport{}
+			ui.Slot(c.Part("left-space")).Grow(1)
+		}
+		search := ui.Button(c.Part("search"), uiText("全局搜索")).Icon(searchIcon).Ghost().Height(27).Radius(8).
+			Tooltip(uiText("搜索文件、Java 符号或命令 · 双击 Shift")).Shrink(0).Disabled(blocked)
+		if multipleProjects || c.Bounds().Width < 650 {
+			search.IconOnly().Size(32, 30)
+		}
+		if search.Clicked() {
+			c.After(m.openIDESearchEverywhere)
+		}
+		if !multipleProjects {
+			ui.Slot(c.Part("right-space")).Grow(1)
+		}
 		m.ideRunButton(c, blocked)
 		if m.desktop != nil {
 			m.windowModeButton(c.Part("text-editor"), blocked)
+		}
+	})
+}
+
+func (m *editorApp) workspaceProjectTabs(c ui.C, project string, blocked bool) {
+	const tabMinWidth, tabGap = 128, 4
+	roots := m.workspace.roots
+	active := 0
+	scroll := ui.Scroll(c).Sideways().Scrollbars().ScrollbarSize(4).Grow(1).Basis(0).MinWidth(0).Height(32)
+	state := scroll.ScrollState()
+	if state.ViewportWidth == 0 {
+		m.workspaceToolbar.projectTabView = projectTabViewport{}
+	}
+	scroll.Children(func() {
+		width := float32(len(roots)*tabMinWidth + (len(roots)-1)*tabGap)
+		ui.Row(c.Part("tabs")).FillWidth().MinWidth(width).Height(32).Gap(tabGap).Items(ui.Center).Children(func() {
+			for index, root := range roots {
+				path := root.path
+				label := filepath.Base(path)
+				item := c.Key(path)
+				selected := strings.EqualFold(path, project)
+				fill, foreground := m.theme.Muted.WithAlpha(.65), m.theme.MutedForeground
+				if selected {
+					active = index
+					fill, foreground = m.theme.Secondary, m.theme.SecondaryForeground
+				}
+				tab := ui.Row(item).Width(tabMinWidth).Grow(1).Basis(0).MinWidth(tabMinWidth).Height(32).PadX(8).Gap(6).
+					Items(ui.Center).Radius(8).Background(fill).
+					HitWith(ui.ID(item), label, gfx.HitOptions{Role: gfx.RoleTab, Selected: selected, Disabled: blocked}).
+					Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Ring(1, m.theme.Ring)).Tooltip(path)
+				tab.Children(func() {
+					ui.Row(item.Part("title")).Grow(1).MinWidth(0).Gap(6).Items(ui.Center).Justify(ui.Center).Children(func() {
+						ui.Icon(item, folderIcon).Size(14, 14).Shrink(0).Color(foreground)
+						ui.Text(item, label).FontSize(13).Bold().MinWidth(0).Ellipsis().Color(foreground)
+					})
+					m.toolbarProjectClose(item.Part("close"), root, blocked)
+				})
+				if !blocked {
+					ui.ContextMenu(item.Part("actions"), tab, func(menu *ui.MenuItems) { m.projectActions(item, menu, root, true) })
+				}
+				if tab.Clicked() && !blocked {
+					c.After(func() { m.focusToolbarProject(path) })
+				}
+			}
+		})
+	})
+	scroll.DrawOver(func(d *ui.DrawContext) {
+		viewport := projectTabViewport{project: project, index: active, width: state.ViewportWidth}
+		if viewport.width <= 0 || viewport == m.workspaceToolbar.projectTabView {
+			return
+		}
+		m.workspaceToolbar.projectTabView = viewport
+		if state.MaxX() == 0 {
+			return
+		}
+		left := float32(active * (tabMinWidth + tabGap))
+		offset := min(left, max(state.OffsetX, left+tabMinWidth-viewport.width))
+		if offset != state.OffsetX {
+			state.ScrollToX(offset)
+			d.Canvas.RequestFrameIn(0)
+		}
+	})
+}
+
+func (m *editorApp) toolbarProjectClose(c ui.C, root *fileNode, blocked bool) {
+	label := fmt.Sprintf(uiText("关闭项目 %s"), root.name)
+	if ui.Button(c, label).Icon(closeIcon).IconTransform(gfx.IconTransform{Scale: .9}).IconOnly().Ghost().
+		Size(24, 24).Shrink(0).Radius(6).Tooltip(label).Disabled(blocked).Clicked() {
+		c.After(func() { m.closeProjectTabsAndRemove(root) })
+	}
+}
+
+func (m *editorApp) ideDocumentPath(c ui.C, tab *editorTab, blocked bool) {
+	root := m.projectRoot(tab.doc.path)
+	if root == "" {
+		return
+	}
+	relative, err := filepath.Rel(root, tab.doc.path)
+	if err != nil || relative == "." {
+		return
+	}
+	ui.Row(c).FillWidth().Height(25).PadX(6).Gap(3).Items(ui.Center).Children(func() {
+		if ui.Button(c.Part("project"), filepath.Base(root)).Ghost().FontSize(11).Height(21).PadX(5).MaxWidth(142).
+			Tooltip(root).Disabled(blocked).Clicked() {
+			c.After(func() { m.revealProjectFile(root) })
+		}
+		ui.Icon(c, chevronRightIcon).Size(9, 9).Color(m.theme.MutedForeground)
+		if directory := filepath.Dir(relative); directory != "." {
+			label := strings.ReplaceAll(filepath.ToSlash(directory), "/", " / ")
+			full := filepath.Join(root, directory)
+			if ui.Button(c.Part("folder"), label).Ghost().FontSize(11).Height(21).PadX(5).Shrink(1).MinWidth(0).
+				Tooltip(full).Disabled(blocked).Clicked() {
+				c.After(func() { m.revealProjectFile(full) })
+			}
+			ui.Icon(c, chevronRightIcon).Size(9, 9).Color(m.theme.MutedForeground)
+		}
+		if ui.Button(c.Part("file"), filepath.Base(relative)).Ghost().FontSize(11).Height(21).PadX(5).MaxWidth(230).
+			Tooltip(tab.doc.path).Disabled(blocked).Clicked() {
+			c.After(func() { m.revealProjectFile(tab.doc.path) })
 		}
 	})
 }
@@ -110,7 +251,7 @@ func (m *editorApp) windowModeButton(c ui.C, blocked bool) {
 	}
 }
 
-func (m *editorApp) projectToolbarButton(c ui.C, project string, blocked bool) {
+func (m *editorApp) projectToolbarButton(c ui.C, project string, compact, blocked bool) {
 	state := &m.workspaceToolbar
 	label := uiText("项目")
 	if project != "" {
@@ -119,13 +260,21 @@ func (m *editorApp) projectToolbarButton(c ui.C, project string, blocked bool) {
 	button := ui.Row(c.Part("button")).MinWidth(67).MaxWidth(185).Height(28).PadX(8).Gap(6).Items(ui.Center).Radius(7).
 		HitWith(ui.ID(c.Part("project-button")), uiText("切换项目"), gfx.HitOptions{Role: gfx.RoleButton, Value: label, Disabled: blocked}).
 		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover))
+	if compact {
+		button.Width(42).MinWidth(0).PadX(4).Justify(ui.Center).Tooltip(uiText("切换项目"))
+	}
 	button.Children(func() {
 		ui.Icon(c, folderIcon).Size(14, 14).Shrink(0).Color(m.theme.Ring)
-		ui.Text(c, label).FontSize(13).Bold().MinWidth(0).Ellipsis()
+		if !compact {
+			ui.Text(c, label).FontSize(13).Bold().MinWidth(0).Ellipsis()
+		}
 		ui.Icon(c, chevronDownIcon).Size(10, 10).Shrink(0).Color(m.theme.MutedForeground)
 	})
 	if blocked {
 		state.projectMenu = false
+	} else if !compact && project != "" && m.projectPanelEdge() == "left" {
+		root := m.workspace.project(project)
+		ui.ContextMenu(c.Part("project-actions"), button, func(menu *ui.MenuItems) { m.projectActions(c, menu, root, true) })
 	}
 	if button.Clicked() && !blocked {
 		state.projectMenu = !state.projectMenu

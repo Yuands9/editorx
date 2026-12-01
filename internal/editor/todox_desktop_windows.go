@@ -105,6 +105,10 @@ func (d *editorDesktop) refreshTodoXBallTheme() {
 	}
 }
 
+func todoXBallDockOptions(settings todo.Settings) tododesktop.DockOptions {
+	return tododesktop.DockOptions{Opacity: settings.BallOpacity, AutoHide: settings.BallAutoHide, DisableAnimation: !settings.BallAnimations}
+}
+
 func (d *editorDesktop) syncTodoXDesktop() {
 	state := &d.todoDesktop
 	data := d.todoWorkbench.current
@@ -130,7 +134,7 @@ func (d *editorDesktop) syncTodoXDesktop() {
 	} else {
 		settings := data.settings
 		light, appearance := d.todoXBallAppearance()
-		dock := tododesktop.DockOptions{Opacity: settings.BallOpacity, AutoHide: settings.BallAutoHide, DisableAnimation: !settings.BallAnimations}
+		dock := todoXBallDockOptions(settings)
 		if state.ball == nil {
 			var err error
 			state.ball, err = tododesktop.NewBall(true, light, appearance, data.placement, dock, func(action tododesktop.Action, anchor tododesktop.Anchor) {

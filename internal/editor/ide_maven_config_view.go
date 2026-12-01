@@ -2,48 +2,68 @@ package editor
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
-	"strings"
-	"time"
 
 	"github.com/vivaui/viva/ui"
 )
 
+type mavenPathInput struct {
+	installation, settings string
+}
+
+type mavenPathDetection struct {
+	target   ideBuildTarget
+	defaults ideJavaDefaults
+}
+
 type ideMavenConfig struct {
 	open                            bool
 	problem                         string
-	profiles                        ui.Field
 	maven, mavenSettings, mavenRepo ideAutomaticPath
-	moduleDirectory, globalSettings ui.Field
 	context                         ideRuntimeContext
-	defaults                        ideJavaDefaults
-	programHint, settingsHint       string
-	ready                           bool
-	request                         *ui.EffectState[ideJavaDefaults, int]
-	picker                          ideRuntimePicker
 	targets                         []ideBuildTarget
-	due                             time.Time
-	offline, skipTests              bool
+	target                          ideBuildTarget
+	input                           mavenPathInput
+	request                         *ui.EffectState[mavenPathDetection, int]
+	picker                          ideRuntimePicker
 }
 
 func (m *editorApp) openIDEMavenSettings() {
 	prefs, err := m.javaSettings()
-	d := &ideMavenConfig{open: true, offline: prefs.MavenOffline, skipTests: prefs.SkipTests, context: m.runtimeContext()}
-	if selected := m.ide.maven.selected; selected.directory != "" && gitPathWithin(d.context.root, selected.directory) {
-		d.context.selected = selected
+	runtime := m.runtimeContext()
+	if selected := m.ide.maven.selected; selected.directory != "" && gitPathWithin(runtime.root, selected.directory) {
+		runtime.selected = selected
 	}
-	d.picker = newIDERuntimePicker("Maven", firstRuntimePath(d.context.selected.directory, d.context.root))
-	d.targets = slices.Clone(m.ide.maven.tree.modules)
-	d.maven.load(prefs.Maven)
+	d := &ideMavenConfig{
+		open: true, context: runtime, targets: slices.Clone(m.ide.maven.tree.modules),
+		picker: newIDERuntimePicker("Maven", firstRuntimePath(runtime.selected.directory, runtime.root)),
+	}
+	d.maven.load(mavenInstallPath(prefs.Maven))
 	d.mavenSettings.load(prefs.MavenSettings)
 	d.mavenRepo.load(prefs.MavenRepo)
-	d.profiles.SetText(prefs.MavenProfiles)
+	d.detectPaths(d.pathInput())
 	if err != nil {
 		d.problem = err.Error()
 	}
 	m.ide.mavenConfig = d
 	m.invalidator.Invalidate()
+}
+
+func (d *ideMavenConfig) pathInput() mavenPathInput {
+	return mavenPathInput{installation: d.maven.override(), settings: d.mavenSettings.override()}
+}
+
+func (d *ideMavenConfig) detectPaths(input mavenPathInput) {
+	d.input = input
+	target, runtime, targets := d.target, d.context, d.targets
+	d.request = ui.NewEffect[mavenPathDetection, int](func(ctx context.Context) (mavenPathDetection, error) {
+		if target.tool == "" {
+			target = runtime.mavenSettingsTarget(ctx, targets)
+		}
+		program, _ := runtimePathSelection("Maven 安装目录", input.installation)
+		settings, _ := runtimePathSelection("Maven settings.xml", input.settings)
+		return mavenPathDetection{target, resolveIDEJavaDefaults(target, program, settings)}, ctx.Err()
+	})
 }
 
 func (m *editorApp) ideMavenSettingsDialog(c ui.C) {
@@ -52,108 +72,72 @@ func (m *editorApp) ideMavenSettingsDialog(c ui.C) {
 		return
 	}
 	d.picker.update(c.Part("detect"), nil)
-	program, settings := d.maven.override(), d.mavenSettings.override()
-	now := time.Now()
-	if program != d.programHint || settings != d.settingsHint {
-		d.programHint, d.settingsHint = program, settings
-		d.request, d.ready, d.due = nil, false, now.Add(180*time.Millisecond)
-	}
-	if d.request == nil && !d.ready && !now.Before(d.due) {
-		runtime, targets, directory := d.context, d.targets, d.defaults.directory
-		d.request = ui.NewEffect[ideJavaDefaults, int](func(ctx context.Context) (ideJavaDefaults, error) {
-			target := ideBuildTarget{directory: directory, tool: "Maven"}
-			if directory == "" {
-				target = runtime.mavenSettingsTarget(ctx, targets)
-			}
-			return resolveIDEJavaDefaults(target, program, settings), ctx.Err()
-		})
-	}
-	if d.request == nil && !d.ready && c.Canvas() != nil {
-		c.Canvas().RequestFrameIn(max(time.Millisecond, d.due.Sub(now)))
+	if input := d.pathInput(); input != d.input {
+		d.detectPaths(input)
 	}
 	if d.request != nil {
 		ui.Effect(c.Part("defaults"), d.request, 0)
-		if defaults, _, done := d.request.Take(); done {
-			d.defaults, d.ready, d.request = defaults, true, nil
-			d.maven.setDefault(defaults.maven)
-			d.mavenSettings.setDefault(defaults.settings)
-			d.mavenRepo.setDefault(defaults.repository)
-			d.moduleDirectory.SetText(defaults.directory)
-			d.globalSettings.SetText(defaults.globalSettings)
+		if detection, _, done := d.request.Take(); done {
+			d.target, d.request = detection.target, nil
+			d.maven.setDefault(mavenInstallPath(detection.defaults.maven))
+			d.mavenSettings.setDefault(detection.defaults.settings)
+			d.mavenRepo.setDefault(detection.defaults.repository)
 		}
 	}
-	hint := "未找到可用路径"
-	if !d.ready {
+	hint := "自动检测"
+	if d.request != nil {
 		hint = "正在检测运行环境…"
 	}
-	dismissed := ui.ModalWith(c, &d.open, uiText("Maven 设置"), ui.ModalSpec{Width: 660}, func() {
-		ui.Scroll(c.Part("form")).FillWidth().Height(min(416, max(160, c.Bounds().Height-145))).Scrollbars().Children(func() {
-			ui.Column(c).FillWidth().Gap(6).PadRight(8).Children(func() {
-				for _, row := range []struct {
-					label     string
-					field     *ideAutomaticPath
-					directory bool
-				}{
-					{"Maven 程序", &d.maven, false},
-					{"Maven settings.xml", &d.mavenSettings, false},
-					{"本地仓库（localRepository）", &d.mavenRepo, true},
-				} {
-					if row.field == &d.maven {
-						m.ideToolPathRow(c.Key(row.label), row.label, hint, &row.field.Field, row.directory, &d.problem, row.field, &d.picker)
-					} else {
-						m.ideToolPath(c.Key(row.label), row.label, hint, &row.field.Field, row.directory, &d.problem)
-					}
-				}
-				if d.defaults.globalSettings != "" {
-					ideResolvedPath(c.Part("global-settings"), "Maven 全局设置", &d.globalSettings)
-				}
-				if d.defaults.directory != "" {
-					ideResolvedPath(c.Part("module-directory"), "当前 Maven 模块", &d.moduleDirectory)
-				}
-				ui.Text(c, uiText("构建 Profiles")).FontSize(12).Bold()
-				ui.TextField(c.Part("profiles"), &d.profiles, uiText("构建 Profiles"), uiText("逗号分隔，如 dev,local")).FillWidth().Height(31)
-				ui.Row(c).FillWidth().Gap(10).Children(func() {
-					ui.Checkbox(c.Part("offline"), &d.offline, uiText("Maven 离线")).Height(28)
-					ui.Checkbox(c.Part("skip"), &d.skipTests, uiText("跳过测试")).Height(28)
-				})
-			})
+	dismiss := func() { m.ide.mavenConfig = nil }
+	if ui.ModalWith(c, &d.open, uiText("Maven 设置"), ui.ModalSpec{Width: 600}, func() {
+		ui.Column(c.Part("paths")).FillWidth().Gap(6).Children(func() {
+			m.ideToolPathRow(c.Part("maven"), "Maven 安装目录", hint, &d.maven.Field, true, &d.problem, &d.maven, &d.picker)
+			m.ideToolPath(c.Part("settings"), "Maven settings.xml", hint, &d.mavenSettings.Field, false, &d.problem)
+			m.ideToolPath(c.Part("repository"), "Maven 本地仓库", hint, &d.mavenRepo.Field, true, &d.problem)
+			ui.Wrap(c.Part("settings-hint"), uiText("自动显示安装目录的 settings.xml。仓库路径来自 Maven 生效的配置，清空手动路径可恢复自动检测。")).FontSize(12).Muted().FillWidth()
 		})
 		if d.problem != "" {
 			ui.Wrap(c, d.problem).FontSize(12).Color(m.theme.Danger).FillWidth()
 		}
 	}, func() {
-		if ui.Button(c.Part("cancel"), uiText("取消")).Outline().Clicked() {
-			c.After(func() { m.ide.mavenConfig = nil })
+		if ui.Button(c.Part("cancel"), uiText("取消")).Ghost().Clicked() {
+			c.After(dismiss)
 		}
-		if ui.Button(c.Part("save"), uiText("保存配置")).Clicked() {
+		if ui.Button(c.Part("save"), uiText("保存配置")).Disabled(d.request != nil).Clicked() {
 			c.After(func() {
-				p, err := m.javaSettings()
+				prefs, err := m.javaSettings()
 				if err != nil {
 					d.problem = err.Error()
 					return
 				}
-				previous := p
-				p.Maven, p.MavenSettings, p.MavenRepo = d.maven.override(), d.mavenSettings.override(), d.mavenRepo.override()
-				p.MavenProfiles, p.MavenOffline, p.SkipTests = strings.TrimSpace(d.profiles.Text()), d.offline, d.skipTests
-				for _, path := range []string{p.Maven, p.MavenSettings, p.MavenRepo} {
-					if path != "" && !filepath.IsAbs(path) {
-						d.problem = uiText("工具和配置文件请使用绝对路径")
-						return
-					}
-				}
-				if err := m.saveIDEToolPreferences(&p, nil); err != nil {
+				program, err := runtimePathSelection("Maven 安装目录", d.maven.override())
+				if err != nil {
 					d.problem = err.Error()
 					return
 				}
-				m.ide.mavenConfig = nil
-				if p.Maven != previous.Maven || p.MavenSettings != previous.MavenSettings || p.MavenRepo != previous.MavenRepo ||
-					p.MavenProfiles != previous.MavenProfiles || p.MavenOffline != previous.MavenOffline {
+				settings, err := runtimePathSelection("Maven settings.xml", d.mavenSettings.override())
+				if err != nil {
+					d.problem = err.Error()
+					return
+				}
+				repository, err := runtimePathSelection("Maven 本地仓库", d.mavenRepo.override())
+				if err != nil {
+					d.problem = err.Error()
+					return
+				}
+				changed := prefs.Maven != program || prefs.MavenSettings != settings || prefs.MavenRepo != repository
+				prefs.Maven, prefs.MavenSettings, prefs.MavenRepo = program, settings, repository
+				if err := m.saveIDEToolPreferences(&prefs, nil); err != nil {
+					d.problem = err.Error()
+					return
+				}
+				dismiss()
+				if changed {
 					m.refreshMavenSettings()
 				}
 			})
 		}
-	})
-	if dismissed {
-		m.ide.mavenConfig = nil
+	}) {
+		dismiss()
 	}
 }

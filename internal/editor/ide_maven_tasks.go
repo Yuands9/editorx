@@ -39,7 +39,7 @@ func (prefs ideJavaSettings) mavenGoalSkipped(target ideBuildTarget, goal string
 func (prefs ideJavaSettings) enabledMavenGoals(target ideBuildTarget, action string) string {
 	goals := strings.Fields(action)
 	goals = slices.DeleteFunc(goals, func(goal string) bool {
-		return prefs.SkipTests && goal == "test" || prefs.mavenGoalSkipped(target, goal)
+		return prefs.mavenGoalSkipped(target, goal)
 	})
 	return strings.Join(goals, " ")
 }
@@ -83,16 +83,6 @@ func (m *editorApp) saveMavenPreferences(prefs ideJavaSettings) {
 	m.status = status
 }
 
-func (m *editorApp) setMavenSkipTests(skip bool) {
-	prefs, err := m.javaSettings()
-	if err != nil {
-		m.fail(err)
-		return
-	}
-	prefs.SkipTests = skip
-	m.saveMavenPreferences(prefs)
-}
-
 func (m *editorApp) runMavenTask(task mavenTask) {
 	m.runMavenTasks([]mavenTask{task})
 }
@@ -117,6 +107,7 @@ type mavenRunTab struct {
 	id        int
 	tasks     []mavenTask
 	commands  []mavenTask
+	options   ideBuildOptions
 	scroll    *gfx.Point
 	selection text.Range
 }
@@ -156,6 +147,12 @@ func (tab *mavenRunTab) refreshOutput() {
 }
 
 func (tab *mavenRunTab) title() string {
+	if tab.options.spring.Name != "" {
+		return tab.options.spring.Name
+	}
+	if failure := tab.options.test; failure.class != "" {
+		return filepath.Base(failure.module) + " · " + failure.name
+	}
 	first := tab.commands[0]
 	if len(tab.commands) == 1 {
 		return filepath.Base(first.target.directory) + " [" + first.goals + "]"
@@ -170,14 +167,21 @@ func (tab *mavenRunTab) title() string {
 }
 
 func (m *editorApp) runMavenTasks(tasks []mavenTask) {
+	m.runMavenInvocations(tasks, ideBuildOptions{})
+}
+
+func (m *editorApp) runMavenInvocations(tasks []mavenTask, options ideBuildOptions) {
 	commands := m.runnableMavenTasks(tasks)
+	if options.specialMavenRun() && len(tasks) == 1 && m.projectRoot(tasks[0].target.directory) != "" {
+		commands = slices.Clone(tasks)
+	}
 	if len(commands) == 0 {
 		return
 	}
 	build := &m.ide.build
 	var tab *mavenRunTab
 	for _, prior := range build.mavenTabs {
-		if slices.Equal(prior.tasks, tasks) {
+		if prior.options == options && slices.Equal(prior.tasks, tasks) {
 			tab = prior
 			if prior.run != nil {
 				m.showMavenRun(prior)
@@ -214,7 +218,7 @@ func (m *editorApp) runMavenTasks(tasks []mavenTask) {
 	}
 	if tab == nil {
 		build.nextMavenTab++
-		tab = &mavenRunTab{id: build.nextMavenTab, tasks: slices.Clone(tasks)}
+		tab = &mavenRunTab{id: build.nextMavenTab, tasks: slices.Clone(tasks), options: options}
 		build.mavenTabs = append(build.mavenTabs, tab)
 	}
 	tab.commands = commands
@@ -223,7 +227,7 @@ func (m *editorApp) runMavenTasks(tasks []mavenTask) {
 		m.ide.maven.goal = tasks[0]
 	}
 	tab.scroll = nil
-	m.startIDEBuild(&tab.ideBuildOutput, commands, "")
+	m.startIDEBuild(&tab.ideBuildOutput, commands, options)
 	m.showMavenRun(tab)
 }
 
@@ -350,9 +354,12 @@ func (m *editorApp) mavenConsolePanel(c ui.C, blocked bool) {
 			}
 		}).Children(func() {
 			label := uiText("重新运行 Maven 目标")
+			if tab.options.specialMavenRun() {
+				label = uiText("重新运行")
+			}
 			if ui.Button(c.Part("rerun"), label).Icon(refreshIcon).IconOnly().Ghost().Size(27, 27).
-				Disabled(blocked || running || len(m.runnableMavenTasks(tab.tasks)) == 0).Clicked() {
-				c.After(func() { m.runMavenTasks(tab.tasks) })
+				Disabled(blocked || running || !tab.options.specialMavenRun() && len(m.runnableMavenTasks(tab.tasks)) == 0).Clicked() {
+				c.After(func() { m.runMavenInvocations(tab.tasks, tab.options) })
 			}
 			label = uiText("停止构建")
 			if ui.Button(c.Part("stop"), label).Icon(stopExpandingIcon).IconOnly().Ghost().Size(27, 27).
@@ -415,17 +422,15 @@ func (m *editorApp) mavenBuildPreferences(target ideBuildTarget, prefs ideJavaSe
 	if len(changes) == 0 {
 		return prefs
 	}
-	profiles := configuredMavenProfiles(prefs.MavenProfiles)
-	maps.Copy(profiles, changes)
 	var options []string
-	for _, name := range slices.Sorted(maps.Keys(profiles)) {
-		if profiles[name] {
+	for _, name := range slices.Sorted(maps.Keys(changes)) {
+		if changes[name] {
 			options = append(options, name)
 		} else {
 			options = append(options, "!"+name)
 		}
 	}
-	prefs.MavenProfiles = strings.Join(options, ",")
+	prefs.mavenProfiles = strings.Join(options, ",")
 	return prefs
 }
 
@@ -453,12 +458,11 @@ func (m *editorApp) setMavenProfile(id string, active bool) {
 
 func (m *editorApp) mavenProfileActive(id string) bool {
 	state := &m.ide.maven
-	prefs, _ := m.javaSettings()
 	profiles := maps.Clone(state.runtimeProfiles.active)
 	if profiles == nil {
 		profiles = make(map[string]bool)
 	}
-	maps.Copy(profiles, configuredMavenProfiles(m.mavenBuildPreferences(state.selected, prefs).MavenProfiles))
+	maps.Copy(profiles, m.ide.mavenProfiles[state.project])
 	if active, configured := profiles[id]; configured {
 		return active
 	}

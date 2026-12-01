@@ -119,8 +119,7 @@ func (state *mavenToolState) rows() []mavenTreeRow {
 func (m *editorApp) mavenToolPanel(c ui.C, blocked bool) {
 	state := &m.ide.maven
 	busy := state.discovery != nil
-	prefs, settingsError := m.javaSettings()
-	skipTests := prefs.SkipTests
+	prefs, _ := m.javaSettings()
 	tasks := state.selectedMavenTasks()
 	ui.Column(c).Fill().Pad(7).Gap(6).Children(func() {
 		ui.Row(c.Part("actions")).FillWidth().Gap(3).Items(ui.Center).Children(func() {
@@ -145,14 +144,6 @@ func (m *editorApp) mavenToolPanel(c ui.C, blocked bool) {
 				}
 			}
 			ui.Slot(c.Part("settings-gap")).Width(3)
-			skipButton := ui.Button(c.Part("skip-tests"), uiText("跳过测试")).Icon(mavenSkipIcon).IconOnly().Ghost().Size(25, 27).
-				Disabled(blocked || settingsError != nil)
-			if skipTests {
-				skipButton.Secondary()
-			}
-			if skipButton.Clicked() {
-				c.After(func() { m.setMavenSkipTests(!skipTests) })
-			}
 			if ui.Button(c.Part("settings"), uiText("Maven 设置")).Icon(settingsIcon).IconOnly().Ghost().
 				Size(25, 27).Disabled(blocked).Clicked() {
 				c.After(m.openIDEMavenSettings)
@@ -195,9 +186,7 @@ func (m *editorApp) mavenTreeItem(c ui.C, item mavenTreeRow, blocked, busy bool,
 		task.goals = ""
 	}
 	lifecycle := item.kind == "group" && strings.HasSuffix(item.key, "|lifecycle")
-	testDisabled := prefs.SkipTests && item.kind == "goal" && item.label == "test"
-	goalSkipped := item.kind == "goal" && prefs.mavenGoalSkipped(item.target, item.label)
-	skipped := testDisabled || goalSkipped
+	skipped := item.kind == "goal" && prefs.mavenGoalSkipped(item.target, item.label)
 	indent := float32(6 + min(item.depth, 14)*13)
 	selected := item.kind == "module" && state.selected == item.target ||
 		item.kind == "goal" && state.goal == task
@@ -218,7 +207,7 @@ func (m *editorApp) mavenTreeItem(c ui.C, item mavenTreeRow, blocked, busy bool,
 		return
 	}
 	entry := ui.Row(c).FillWidth().Height(25).PadLeft(indent).PadRight(5).Gap(5).Items(ui.Center).Radius(5).
-		HitWith(ui.ID(c), item.label, gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked || testDisabled}).
+		HitWith(ui.ID(c), item.label, gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked}).
 		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover))
 	if selected {
 		entry.Background(m.theme.Selection)
@@ -267,9 +256,9 @@ func (m *editorApp) mavenTreeItem(c ui.C, item mavenTreeRow, blocked, busy bool,
 				d.Canvas.Fill(gfx.Rect{X: d.Rect.X, Y: d.Rect.Y + d.Rect.Height/2, Width: width, Height: 1}, d.Theme.MutedForeground)
 			})
 		}
-		if item.kind == "goal" && (selected || goalSkipped) && !testDisabled {
+		if item.kind == "goal" && (selected || skipped) {
 			label := "跳过 Maven 目标"
-			if goalSkipped {
+			if skipped {
 				label = "恢复 Maven 目标"
 			}
 			if ui.Button(c.Part("skip-goal"), uiText(label)+" · "+item.label).Icon(mavenSkipIcon).
@@ -278,7 +267,7 @@ func (m *editorApp) mavenTreeItem(c ui.C, item mavenTreeRow, blocked, busy bool,
 			}
 		}
 	})
-	if blocked || testDisabled {
+	if blocked {
 		return
 	}
 	if entry.Clicked() && entry.ClickModifiers()&(ui.Ctrl|gfx.ModifierMeta) != 0 && (item.kind == "module" || item.kind == "goal") {
@@ -347,7 +336,7 @@ func (m *editorApp) mavenTreeItem(c ui.C, item mavenTreeRow, blocked, busy bool,
 					c.After(func() { m.runMavenTask(task) })
 				}
 				label := "跳过 Maven 目标"
-				if goalSkipped {
+				if skipped {
 					label = "恢复 Maven 目标"
 				}
 				if menu.Item(uiText(label)).Icon(mavenSkipIcon).Disabled(busy).Clicked() {

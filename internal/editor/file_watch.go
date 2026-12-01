@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -28,6 +30,8 @@ type diskChangeState struct {
 	beforeResult                                             uint64
 	beforeOffice                                             *officeDocument
 	beforeOfficeRevision                                     int
+	beforePage                                               int64
+	refreshAt                                                time.Time
 }
 type diskReadResult struct {
 	digest     [32]byte
@@ -60,16 +64,31 @@ func (m *editorApp) updateFileWatches(c ui.C) {
 	}
 	for _, tab := range m.tabs {
 		s := tab.diskChange
+		if tab.refreshSeconds > 0 && watchedTextTab(tab) && (s == nil || s.path != tab.doc.path) {
+			s = &diskChangeState{path: tab.doc.path}
+			tab.diskChange = s
+		}
 		if s == nil {
 			continue
 		}
 		s.pending = s.pending || m.watchFiles && m.checkFiles && watchedTextTab(tab)
 		if s.request != nil {
-			ui.Effect(c.Part("read").KeyInt(tab.id), s.request, 0)
 			if result, err, ready := s.request.Take(); ready {
 				s.request = nil
 				m.acceptDiskRead(tab, s, result, err)
 				s.before, s.beforeFormat, s.beforeRevision, s.beforeOffice = "", document{}, nil, nil
+			}
+		}
+		if tab.refreshSeconds > 0 && watchedTextTab(tab) {
+			now := time.Now()
+			if !now.Before(s.refreshAt) {
+				s.refreshAt = now.Add(time.Duration(tab.refreshSeconds) * time.Second)
+				if s.request == nil && !tab.modified() && !tab.hasResultDraft() {
+					m.refreshFileFromDisk(tab, false)
+				}
+			}
+			if canvas := c.Canvas(); canvas != nil {
+				canvas.RequestFrameIn(max(time.Millisecond, time.Until(s.refreshAt)))
 			}
 		}
 		if m.watchFiles && watchedTextTab(tab) && s.request == nil && s.pending && tab.savingText == nil && (tab.largeText == nil || !tab.largeText.busyEditing()) {
@@ -78,12 +97,82 @@ func (m *editorApp) updateFileWatches(c ui.C) {
 				action = "follow"
 			}
 			m.startDiskRead(tab, action)
-			if s.request != nil {
-				ui.Effect(c.Part("read").KeyInt(tab.id), s.request, 0)
-			}
+		}
+		if s.request != nil {
+			ui.Effect(c.Part("read").KeyInt(tab.id), s.request, 0)
 		}
 	}
 	m.checkFiles = false
+}
+
+var fileRefreshIntervals = []int{0, 1, 3, 5, 10, 30, 60}
+
+func (m *editorApp) refreshFileFromDisk(tab *editorTab, manual bool) {
+	if !watchedTextTab(tab) || tab.largeText != nil && tab.largeText.editing != nil {
+		return
+	}
+	if tab.diskChange == nil || tab.diskChange.path != tab.doc.path {
+		tab.diskChange = &diskChangeState{path: tab.doc.path}
+	}
+	if tab.hasResultDraft() {
+		if manual {
+			m.status = uiText("请先处理未保存的预览修改，再刷新文件")
+		}
+		return
+	}
+	if tab.modified() {
+		if manual {
+			tab.diskChange.confirmReload = true
+			m.invalidator.Invalidate()
+		}
+		return
+	}
+	action := "refresh"
+	if tab.largeText != nil {
+		action = "refresh-page"
+		if tab.largeText.following {
+			action = "follow"
+		}
+	} else if manual {
+		action = "reload"
+	}
+	m.startDiskRead(tab, action)
+}
+
+func (m *editorApp) fileRefreshControls(c ui.C, tab *editorTab, blocked bool) {
+	if !watchedTextTab(tab) || tab.largeText != nil && tab.largeText.editing != nil {
+		return
+	}
+	if ui.Button(c.Part("refresh"), uiText("刷新文件")).Icon(refreshIcon).IconOnly().Ghost().Size(28, 28).
+		Tooltip(uiText("从磁盘刷新文件")).Disabled(blocked || tab.diskChange != nil && tab.diskChange.request != nil).Clicked() {
+		c.After(func() { m.refreshFileFromDisk(tab, true) })
+	}
+	label := uiText("自动刷新")
+	if tab.refreshSeconds > 0 {
+		label = fmt.Sprintf(uiText("%d 秒"), tab.refreshSeconds)
+	}
+	menu := ui.Button(c.Part("interval"), label).Icon(chevronDownIcon).Ghost().Height(28).FontSize(11).
+		Tooltip(uiText("设置当前文件的自动刷新")).Disabled(blocked)
+	if menu.Clicked() {
+		tab.refreshMenu = !tab.refreshMenu
+	}
+	ui.Menu(c, menu, &tab.refreshMenu, func(items *ui.MenuItems) {
+		for _, seconds := range fileRefreshIntervals {
+			text := uiText("关闭自动刷新")
+			if seconds > 0 {
+				text = fmt.Sprintf(uiText("每 %d 秒刷新"), seconds)
+			}
+			if items.Item(text).Checked(tab.refreshSeconds == seconds).Clicked() {
+				c.After(func() {
+					tab.refreshSeconds = seconds
+					if tab.diskChange != nil {
+						tab.diskChange.refreshAt = time.Now().Add(time.Duration(seconds) * time.Second)
+					}
+					m.invalidator.Invalidate()
+				})
+			}
+		}
+	})
 }
 
 func (m *editorApp) collectFileWatchChanges() {
@@ -180,6 +269,7 @@ func (m *editorApp) startDiskRead(tab *editorTab, action string) {
 	var revision *largeEditRevision
 	if large != nil {
 		largeFile = large.file
+		s.beforePage = large.index
 		if large.editing != nil {
 			revision = large.editing.revision
 			s.beforeRevision = revision
@@ -188,13 +278,17 @@ func (m *editorApp) startDiskRead(tab *editorTab, action string) {
 	current := tab.doc
 	current.saved = s.before
 	var history *localHistoryStore
-	autoReload := m.ide != nil && action == "check" && tab.autoSaveDocument() &&
+	autoReload := (action == "refresh" || m.ide != nil && action == "check" && tab.autoSaveDocument()) &&
 		!tab.modified() && !tab.hasResultDraft()
 	if autoReload {
 		history = m.documentHistory()
 	}
+	pageIndex := s.beforePage
 	s.request = ui.NewEffect[diskReadResult, int](func(ctx context.Context) (diskReadResult, error) {
 		switch action {
+		case "refresh-page":
+			page, err := readLargeTextPage(path, pageIndex, -1, "", enc)
+			return diskReadResult{page: &page, missing: errors.Is(err, os.ErrNotExist)}, err
 		case "follow":
 			page, err := readLargeTextPage(path, -1, -1, "", enc)
 			return diskReadResult{page: &page, missing: errors.Is(err, os.ErrNotExist)}, err
@@ -244,7 +338,7 @@ func (m *editorApp) startDiskRead(tab *editorTab, action string) {
 				return result, err
 			}
 			file, err := readEditorFile(path, enc)
-			if err != nil || file.office != nil || file.preview != nil || file.picture != nil {
+			if err != nil || file.protected || file.office != nil || file.preview != nil || file.picture != nil {
 				return result, nil
 			}
 			if file.largeText == nil && file.doc.diskHash == current.diskHash {
@@ -275,7 +369,7 @@ func (m *editorApp) acceptDiskRead(tab *editorTab, s *diskChangeState, result di
 		}
 		return
 	}
-	if s.action == "check" && result.reloaded {
+	if (s.action == "check" || s.action == "refresh") && result.reloaded {
 		s.digest, s.missing, s.changed = result.digest, false, true
 		if tab.modified() || tab.hasResultDraft() {
 			return
@@ -283,9 +377,24 @@ func (m *editorApp) acceptDiskRead(tab *editorTab, s *diskChangeState, result di
 		s.action = "reload-external"
 	}
 	switch s.action {
+	case "refresh-page":
+		if tab.largeText != nil && tab.largeText.editing == nil && !tab.largeText.following && tab.largeText.index == s.beforePage && tab.doc == s.beforeFormat {
+			if sameTextFile(tab.largeText.file, result.page.file) {
+				return
+			}
+			caret, scroll := tab.source.text.Caret(), &gfx.Point{X: tab.source.view.Code.ScrollX(), Y: tab.source.view.Code.ScrollY()}
+			tab.applyLargeTextPage(*result.page)
+			tab.source.text.MoveTo(min(caret, tab.source.text.RuneCount()), false)
+			tab.source.restoreScroll = scroll
+			s.changed, s.missing = false, false
+		}
 	case "compare":
 		m.openTextComparison(*result.comparison, tab, tab.tabTitle()+" · 磁盘内容")
 	case "reload", "reload-save-conflict", "reload-external":
+		if result.file.protected {
+			s.problem = uiText("磁盘上的文件已变为受保护文件，请重新打开。")
+			return
+		}
 		var revision *largeEditRevision
 		if tab.largeText != nil && tab.largeText.editing != nil {
 			revision = tab.largeText.editing.revision
@@ -304,7 +413,12 @@ func (m *editorApp) acceptDiskRead(tab *editorTab, s *diskChangeState, result di
 			return
 		}
 		caret := tab.source.text.Caret()
-		if s.action == "reload-external" && result.file.largeText == nil && tab.source.restoreScroll == nil {
+		if s.action == "reload" && !tab.modified() && tab.largeText == nil && result.file.largeText == nil &&
+			result.file.doc.diskHash == tab.doc.diskHash {
+			s.changed, s.missing, s.confirmReload, s.problem = false, false, false, ""
+			return
+		}
+		if s.action != "reload-save-conflict" && result.file.largeText == nil && tab.source.restoreScroll == nil {
 			tab.source.restoreScroll = &gfx.Point{X: tab.source.view.Code.ScrollX(), Y: tab.source.view.Code.ScrollY()}
 		}
 		tab.doc = result.file.doc
@@ -403,7 +517,7 @@ func (m *editorApp) toggleLogFollow(tab *editorTab) {
 
 func (m *editorApp) fileChangeBar(c ui.C, tab *editorTab, blocked bool) {
 	s := tab.diskChange
-	if s == nil || !s.changed && s.problem == "" {
+	if s == nil || !s.changed && !s.confirmReload && s.problem == "" {
 		return
 	}
 	ink, surface := m.diskWarningColors()

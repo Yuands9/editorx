@@ -22,6 +22,17 @@ func (m *editorApp) ideProjectSettings(c ui.C) {
 			c.After(m.saveApplicationSettings)
 		}
 	})
+	label = uiText("多项目显示位置")
+	m.applicationSetting(c.Part("project-placement"), label, uiText("在顶栏切换项目，或在右侧项目面板中同时查看全部项目。"), func() {
+		if ui.Select(c.Part("placement"), &draft.Sidebar.ProjectsOnRight, []bool{false, true}, func(right bool) string {
+			if right {
+				return uiText("右侧项目面板")
+			}
+			return uiText("顶栏")
+		}).Label(label).Width(165).Height(32).Changed() {
+			c.After(m.saveApplicationSettings)
+		}
+	})
 	label = uiText("构建任务执行方式")
 	m.applicationSetting(c.Part("build-action"), label, uiText("用于 Maven 目标、构建任务和运行脚本。"), func() {
 		if ui.Select(c.Part("action"), &draft.Sidebar.BuildAction, []string{"", "single", "double"}, func(value string) string {
@@ -42,13 +53,13 @@ func (m *editorApp) ideProjectSettings(c ui.C) {
 			c.After(m.openIDEJavaSettings)
 		}
 	})
-	m.applicationSetting(c.Part("maven"), uiText("Maven 设置"), uiText("配置 Maven 程序、settings.xml 和本地仓库。"), func() {
+	m.applicationSetting(c.Part("maven"), uiText("Maven 设置"), uiText("选择 Maven 安装目录，并查看或修改 settings.xml 和本地仓库。"), func() {
 		if ui.Button(c.Part("configure"), uiText("配置 Maven")).Secondary().Height(32).Clicked() {
 			c.After(m.openIDEMavenSettings)
 		}
 	})
-	m.applicationSetting(c.Part("runtime-environment"), uiText("运行环境"), uiText("查看当前项目使用的工具路径。"), func() {
-		if settingsAction(c.Part("view"), uiText("查看运行环境")).Icon(settingsIcon).Clicked() {
+	m.applicationSetting(c.Part("runtime-environment"), uiText("运行环境"), uiText("查看和修改项目使用的运行工具路径。"), func() {
+		if settingsAction(c.Part("view"), uiText("配置运行环境")).Icon(settingsIcon).Clicked() {
 			c.After(m.openIDERuntimeEnvironment)
 		}
 	})
@@ -70,7 +81,7 @@ func (m *editorApp) ideSidebarTools(c ui.C, edge string, lower, blocked bool) {
 		hidden, active, disabled bool
 		run                      func()
 	}{
-		{"left", "项目工具窗口", folderIcon, p.HideProject, m.showFiles && !m.appSettings.open, false, m.toggleFiles},
+		{m.projectPanelEdge(), "项目工具窗口", folderIcon, p.HideProject, m.showFiles && !m.appSettings.open, false, m.toggleFiles},
 		{"left", "Commit", gitCommitIcon, p.HideCommit, m.tools.gitOpen && m.ide.gitCommitRail && m.tools.git.stashPage == "", false, func() {
 			if m.tools.gitOpen && m.ide.gitCommitRail && m.tools.git.stashPage == "" && !m.vaultActive() {
 				m.useTool("Git")

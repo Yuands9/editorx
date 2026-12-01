@@ -100,8 +100,8 @@ func runtimeExecutable(name string) string {
 }
 
 type ideJavaDefaults struct {
-	projectJDK, maven, settings, globalSettings, repository, directory string
-	profiles                                                           mavenProfileEnvironment
+	maven, settings, repository string
+	profiles                    mavenProfileEnvironment
 }
 
 type mavenProfileEnvironment struct {
@@ -118,36 +118,45 @@ type mavenSettingsFile struct {
 }
 
 func resolveIDEJavaDefaults(target ideBuildTarget, tool, settings string) ideJavaDefaults {
-	defaults := ideJavaDefaults{directory: target.directory, projectJDK: defaultProjectJavaPath()}
+	var defaults ideJavaDefaults
 	defaults.maven, _ = target.executable(ideJavaSettings{})
 	if tool == "" {
 		tool = defaults.maven
 	}
 	home, _ := os.UserHomeDir()
 	if home != "" {
-		defaults.settings = filepath.Join(home, ".m2", "settings.xml")
 		defaults.repository = filepath.Join(home, ".m2", "repository")
 	}
-	if tool != "" && !strings.EqualFold(filepath.Base(tool), "mvnw.cmd") {
-		if resolved, err := filepath.EvalSymlinks(tool); err == nil {
-			tool = resolved
-		}
-		mavenHome := filepath.Dir(filepath.Dir(tool))
-		defaults.globalSettings = filepath.Join(mavenHome, "conf", "settings.xml")
-	}
 	projectArgs := mavenProjectArguments(target.directory)
-	if path := mavenPathOption(projectArgs, "-s", "--settings"); path != "" {
-		defaults.settings = mavenAbsolutePath(target.directory, path)
-	}
+	installation := mavenInstallationHome(tool)
+	globalPath := ""
 	if path := mavenPathOption(projectArgs, "-gs", "--global-settings"); path != "" {
-		defaults.globalSettings = mavenAbsolutePath(target.directory, path)
+		globalPath = mavenAbsolutePath(target.directory, path)
+	} else if installation != "" {
+		path := filepath.Join(installation, "conf", "settings.xml")
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			globalPath = path
+		}
 	}
-	global := readMavenSettings(defaults.globalSettings)
-	user := readMavenSettings(firstRuntimePath(settings, defaults.settings))
+	userPath := ""
+	if projectSettings := mavenPathOption(projectArgs, "-s", "--settings"); projectSettings != "" {
+		userPath = mavenAbsolutePath(target.directory, projectSettings)
+		defaults.settings = userPath
+	} else {
+		if home != "" {
+			path := filepath.Join(home, ".m2", "settings.xml")
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+				userPath = path
+			}
+		}
+		defaults.settings = firstRuntimePath(globalPath, userPath)
+	}
+	global := readMavenSettings(globalPath)
+	user := readMavenSettings(firstRuntimePath(settings, userPath))
 	if repository := mavenPathOption(projectArgs, "-Dmaven.repo.local"); repository != "" {
 		defaults.repository = mavenAbsolutePath(target.directory, repository)
 	} else if repository := firstRuntimePath(strings.TrimSpace(user.Repository), strings.TrimSpace(global.Repository)); repository != "" {
-		repository = expandMavenSettingsPath(repository, home)
+		repository = expandMavenSettingsPath(repository, home, installation)
 		if !strings.Contains(repository, "${") {
 			repository = mavenAbsolutePath(target.directory, repository)
 		}
@@ -155,6 +164,20 @@ func resolveIDEJavaDefaults(target ideBuildTarget, tool, settings string) ideJav
 	}
 	defaults.profiles = resolveMavenProfiles(global, user, projectArgs)
 	return defaults
+}
+
+func mavenInstallationHome(program string) string {
+	if program == "" || strings.EqualFold(filepath.Base(program), "mvnw.cmd") {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(program); err == nil {
+		program = resolved
+	}
+	installation := mavenInstallPath(program)
+	if installation == program {
+		return filepath.Dir(program)
+	}
+	return installation
 }
 
 func mavenProjectArguments(directory string) []string {
@@ -262,10 +285,13 @@ func resolveMavenProfiles(global, user mavenSettingsFile, args []string) mavenPr
 	return profiles
 }
 
-func expandMavenSettingsPath(value, home string) string {
+func expandMavenSettingsPath(value, home, installation string) string {
 	return os.Expand(value, func(key string) string {
 		if key == "user.home" && home != "" {
 			return home
+		}
+		if key == "maven.home" && installation != "" {
+			return installation
 		}
 		if name, ok := strings.CutPrefix(key, "env."); ok {
 			if value, present := os.LookupEnv(name); present {
@@ -279,33 +305,36 @@ func expandMavenSettingsPath(value, home string) string {
 type ideRuntimePath struct{ label, path string }
 
 type ideRuntimeDialog struct {
-	open    bool
-	root    string
-	request *ui.EffectState[[]ideRuntimePath, int]
-	paths   []ideRuntimePath
-	fields  []ui.Field
+	open       bool
+	root       string
+	pythonRoot string
+	problem    string
+	request    *ui.EffectState[[]ideRuntimePath, int]
+	paths      []ideRuntimePath
+	fields     []ui.Field
 }
 
 func (m *editorApp) openIDERuntimeEnvironment() {
 	runtime := m.runtimeContext()
 	kind, data := m.activeIDEProjectType(), m.dataDirectory
 	pythonRoot, _ := m.pythonContext()
-	m.ide.runtime = &ideRuntimeDialog{open: true, root: runtime.root,
+	m.ide.runtime = &ideRuntimeDialog{open: true, root: runtime.root, pythonRoot: pythonRoot,
 		request: ui.NewEffect[[]ideRuntimePath, int](func(ctx context.Context) ([]ideRuntimePath, error) {
 			targets := runtime.buildTargets(ctx)
 			var paths []ideRuntimePath
 			add := func(label, path string) {
 				paths = append(paths, ideRuntimePath{label, path})
 			}
-			if kind&ideProjectJava != 0 {
+			if kind&ideProjectJava != 0 || kind&ideProjectMaven != 0 || slices.ContainsFunc(targets, func(target ideBuildTarget) bool { return target.tool == "Gradle" || target.tool == "Maven" }) {
 				prefs, _ := readIDEJavaSettings(data)
+				add("项目 JDK", firstRuntimePath(prefs.ProjectJDK, defaultProjectJavaPath()))
 				target := runtime.target(targets, "Maven")
-				tool, _ := target.executable(prefs)
-				defaults := resolveIDEJavaDefaults(target, prefs.Maven, prefs.MavenSettings)
-				add("项目 JDK", firstRuntimePath(prefs.ProjectJDK, defaults.projectJDK))
-				add("Maven 程序", tool)
-				add("Maven settings.xml", firstRuntimePath(prefs.MavenSettings, defaults.settings))
-				add("Maven 本地仓库", firstRuntimePath(prefs.MavenRepo, defaults.repository))
+				if slices.Contains(targets, target) {
+					defaults := resolveIDEJavaDefaults(target, prefs.Maven, prefs.MavenSettings)
+					add("Maven 安装目录", mavenInstallPath(firstRuntimePath(prefs.Maven, defaults.maven)))
+					add("Maven settings.xml", firstRuntimePath(prefs.MavenSettings, defaults.settings))
+					add("Maven 本地仓库", firstRuntimePath(prefs.MavenRepo, defaults.repository))
+				}
 			}
 			for _, tool := range []string{"Gradle", "Go"} {
 				target := runtime.target(targets, tool)
@@ -318,17 +347,12 @@ func (m *editorApp) openIDERuntimeEnvironment() {
 				prefs, _ := configuredPython(data, pythonRoot)
 				python, _, _ := prefs.interpreter(pythonRoot)
 				add("Python 解释器", python)
-				add("工作目录", prefs.workingDirectory(pythonRoot))
 			}
 			if kind&ideProjectFrontend != 0 || frontendLanguageID(runtime.file) != "" {
 				target := runtime.target(targets, ideNodeTool)
 				directory := target.directory
 				if directory == "" {
 					directory = filepath.Dir(runtime.file)
-				}
-				file := runtime.file
-				if frontendLanguageID(file) == "" || !gitPathWithin(directory, file) {
-					file = filepath.Join(directory, "package.json")
 				}
 				root := firstRuntimePath(runtime.root, directory)
 				add("Node.js", runtimeExecutable("node.exe"))
@@ -337,19 +361,10 @@ func (m *editorApp) openIDERuntimeEnvironment() {
 					path, _ := ideNodePackageExecutable(manager)
 					add(manager, path)
 				}
-				modules, _ := findFrontendModules(root, data)
-				add("TypeScript SDK", frontendTypeScriptSDK(root, file, modules))
-				for _, tool := range []struct{ label, name string }{{"ESLint", "eslint"}, {"Prettier", "prettier"}} {
-					path, _, _ := frontendToolPath(root, file, tool.name)
-					add(tool.label, path)
-				}
 			}
-			if len(paths) == 0 {
-				add("Node.js", runtimeExecutable("node.exe"))
-				add("Go", runtimeExecutable("go.exe"))
-				if python, _, err := (idePythonSettings{}).interpreter(""); err == nil {
-					add("Python 解释器", python)
-				}
+			tools := readIDERuntimeToolPaths(data, runtime.root)
+			for index := range paths {
+				paths[index].path = firstRuntimePath(tools[paths[index].label], paths[index].path)
 			}
 			return paths, ctx.Err()
 		})}
@@ -379,23 +394,42 @@ func (m *editorApp) ideRuntimeEnvironmentDialog(c ui.C) {
 	}
 	dismiss := func() { m.ide.runtime = nil }
 	if ui.ModalWith(c, &d.open, uiText("运行环境"), ui.ModalSpec{Width: 660}, func() {
-		if d.root != "" {
-			ui.Text(c.Part("project"), d.root).Muted().FontSize(12).FillWidth().Ellipsis()
-		}
 		if d.request != nil {
 			ui.Text(c.Part("loading"), uiText("正在检测运行环境…")).Muted()
 			return
 		}
-		ui.Scroll(c.Part("paths")).FillWidth().Height(min(360, max(140, c.Bounds().Height-155))).Scrollbars().Children(func() {
+		if len(d.paths) == 0 {
+			ui.Text(c.Part("empty"), uiText("当前项目无需配置运行工具。")).Muted()
+			return
+		}
+		height := min(float32(len(d.paths))*66, min(430, max(140, c.Bounds().Height-155)))
+		ui.Scroll(c.Part("paths")).FillWidth().Height(height).Scrollbars().Children(func() {
 			ui.Column(c).FillWidth().Gap(8).PadRight(8).Children(func() {
 				for index, item := range d.paths {
-					ideResolvedPath(c.KeyInt(index), item.label, &d.fields[index])
+					m.ideRuntimeEditablePath(c.KeyInt(index), d, item.label, &d.fields[index])
 				}
 			})
 		})
+		if d.problem != "" {
+			ui.Wrap(c.Part("problem"), d.problem).FillWidth().FontSize(12).Color(m.theme.Danger)
+		}
 	}, func() {
-		if ui.Button(c.Part("close"), uiText("关闭")).Secondary().Clicked() {
+		canSave := len(d.paths) != 0
+		closeLabel := "关闭"
+		if canSave {
+			closeLabel = "取消"
+		}
+		if ui.Button(c.Part("close"), uiText(closeLabel)).Ghost().Clicked() {
 			c.After(dismiss)
+		}
+		if canSave && ui.Button(c.Part("save"), uiText("保存配置")).Disabled(d.request != nil).Clicked() {
+			c.After(func() {
+				if err := m.saveIDERuntimeEnvironment(d); err != nil {
+					d.problem = err.Error()
+					return
+				}
+				dismiss()
+			})
 		}
 	}) {
 		dismiss()

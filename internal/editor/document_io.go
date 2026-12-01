@@ -61,14 +61,19 @@ func (m *editorApp) loadTextFile(path string, enc textEncoding, complete func(*e
 			return
 		}
 	}
-	// Small local files retain their immediate open path. Large decoding and
-	// content detection run sequentially off the UI thread, including multi-drop.
 	info, err := os.Stat(path)
 	if err != nil {
 		m.fail(fmt.Errorf(uiText("打开 %s 失败\n%w"), path, err))
 		return
 	}
-	if (info.Size() < backgroundTextBytes || largeTextFile(path) && (enc != "" || !delimitedFileName(path))) && len(m.textOpens) == 0 {
+	inline := info.Size() < backgroundTextBytes
+	if m.nativeWindow != nil || m.desktop != nil {
+		// Small documents can still contain costly image or workbook data.
+		inline = inline && !isImageFile(path) && officeKind(path) == "" && previewFormat(path) == ""
+	} else if !inline && info.Size() >= largeTextThreshold && (enc != "" || !delimitedFileName(path)) {
+		inline = largeTextFile(path)
+	}
+	if inline && len(m.textOpens) == 0 {
 		file, err := readEditorFile(path, enc)
 		if err != nil {
 			m.fail(fmt.Errorf(uiText("打开 %s 失败\n%w"), path, err))
@@ -147,6 +152,7 @@ func (m *editorApp) saveTextSnapshot(t *editorTab, path, value string, overwrite
 func (m *editorApp) queueTextSave(t *editorTab, path, value string, doc document, history *localHistoryStore, complete func(bool), automatic bool) {
 	job := &textSaveJob{path: path, doc: doc, complete: complete, automatic: automatic}
 	root := m.frontendFormatRoot(t, path, value)
+	data := m.dataDirectory
 	if root != "" {
 		job.editor, job.revision = t.source.text, t.source.text.TrackEdits()
 	}
@@ -154,7 +160,7 @@ func (m *editorApp) queueTextSave(t *editorTab, path, value string, doc document
 		result := textSaveResult{doc: doc}
 		snapshot := value
 		if root != "" {
-			formatted, err := formatFrontend(ctx, root, path, value)
+			formatted, err := formatFrontend(ctx, root, path, value, readIDERuntimeToolPaths(data, root))
 			if err == nil {
 				snapshot, result.formatted = formatted, formatted != value
 			} else if !errors.Is(err, errFrontendToolMissing) {
@@ -197,7 +203,6 @@ func (m *editorApp) updateTextIO(c ui.C) {
 	var completions []func()
 	if len(m.textOpens) > 0 {
 		job := m.textOpens[0]
-		ui.Effect(c.Part("open"), job.request, 0)
 		if file, err, done := job.request.Take(); done {
 			m.textOpens[0] = nil
 			m.textOpens = m.textOpens[1:]
@@ -215,6 +220,9 @@ func (m *editorApp) updateTextIO(c ui.C) {
 				}
 			}
 		}
+	}
+	if len(m.textOpens) > 0 {
+		ui.Effect(c.Part("open"), m.textOpens[0].request, 0)
 	}
 	for _, tab := range m.tabs {
 		job := tab.savingText

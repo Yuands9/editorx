@@ -21,8 +21,9 @@ type modePreferences struct {
 }
 
 type ideToolPreferences struct {
-	Java   *ideJavaSettings             `json:"java,omitempty"`
-	Python map[string]idePythonSettings `json:"python"`
+	Java    *ideJavaSettings               `json:"java,omitempty"`
+	Python  map[string]idePythonSettings   `json:"python"`
+	Runtime map[string]ideRuntimeToolPaths `json:"runtime,omitempty"`
 }
 
 func (preferences applicationPreferences) ideTools() *ideToolPreferences {
@@ -32,7 +33,7 @@ func (preferences applicationPreferences) ideTools() *ideToolPreferences {
 	return nil
 }
 
-func (m *editorApp) saveIDEToolPreferences(java *ideJavaSettings, python map[string]idePythonSettings) error {
+func (m *editorApp) saveIDEToolPreferences(java *ideJavaSettings, python map[string]idePythonSettings, runtime ...map[string]ideRuntimeToolPaths) error {
 	preferences, err := m.allApplicationPreferences()
 	if err != nil {
 		return err
@@ -45,7 +46,8 @@ func (m *editorApp) saveIDEToolPreferences(java *ideJavaSettings, python map[str
 	}
 	javaChanged := java != nil && (tools.Java == nil || !reflect.DeepEqual(*tools.Java, *java))
 	pythonChanged := python != nil && !maps.Equal(tools.Python, python)
-	if !javaChanged && !pythonChanged {
+	runtimeChanged := len(runtime) != 0 && !reflect.DeepEqual(tools.Runtime, runtime[0])
+	if !javaChanged && !pythonChanged && !runtimeChanged {
 		return nil
 	}
 	if javaChanged {
@@ -53,6 +55,9 @@ func (m *editorApp) saveIDEToolPreferences(java *ideJavaSettings, python map[str
 	}
 	if pythonChanged {
 		tools.Python = python
+	}
+	if runtimeChanged {
+		tools.Runtime = runtime[0]
 	}
 	mode.Tools = &tools
 	preferences.IDE = &mode
@@ -75,6 +80,13 @@ func (m *editorApp) saveIDEToolPreferences(java *ideJavaSettings, python map[str
 			key := strings.ToLower(window.ide.python.root)
 			if previous == nil || previous.Python == nil || previous.Python[key].Interpreter != python[key].Interpreter {
 				window.ide.python.stopLanguage()
+			}
+		}
+		if runtimeChanged {
+			window.ide.python.stopLanguage()
+			window.ide.frontend.stop()
+			for _, tab := range window.tabs {
+				tab.frontendProblems = nil
 			}
 		}
 		window.invalidator.Invalidate()

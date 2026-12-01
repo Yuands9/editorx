@@ -161,6 +161,18 @@ func TestIDEMyBatisMapperNavigation(t *testing.T) {
 			if m.active != tab || tab.source.text.ByteOffset(tab.source.text.Caret()) != caret {
 				t.Fatal("method return did not restore caller and column")
 			}
+			mapperTab := m.tabAtPath(xmlFile)
+			m.activate(mapperTab)
+			mapperTab.source.text.MoveTo(mapperTab.source.text.RuneIndex(lineOffset+len(`<update id="cl`)), false)
+			if err := s.Keys("F12"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.WaitFor(func(app.Snapshot) bool { return m.active == tab }, 6*time.Second); err != nil {
+				t.Fatalf("F12 did not open the Java Mapper method: %v (%s)", err, m.ide.java.status)
+			}
+			if position := tab.source.text.ByteOffset(tab.source.text.Caret()); position != strings.Index(source, "cleanPhone") {
+				t.Fatalf("F12 did not land on the Java method name: %d", position)
+			}
 		})
 	}
 }

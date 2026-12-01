@@ -32,6 +32,16 @@ const ideBuildDisplayLimit = 48 << 10
 
 type ideBuildTarget struct{ directory, tool string }
 
+type ideBuildOptions struct {
+	script string
+	spring springRunConfig
+	test   mavenTestFailure
+}
+
+func (options ideBuildOptions) specialMavenRun() bool {
+	return options.spring.Name != "" || options.test.class != ""
+}
+
 type ideBuildState struct {
 	ideBuildOutput
 	open, refresh  bool
@@ -60,6 +70,9 @@ type ideBuildOutput struct {
 	mavenPane     *editorPane
 	mavenSummary  mavenBuildSummary
 	mavenProblems bool
+	testFailures  []mavenTestFailure
+	showTests     bool
+	testList      ui.ListState
 	run           *ideBuildRun
 	output        *ideBuildRun
 	field         ui.Field
@@ -81,6 +94,7 @@ type ideBuildRun struct {
 	compressedLog    []byte
 	writes           uint64
 	maven            *mavenBuildSummary
+	testFailures     []mavenTestFailure
 	cut              bool
 }
 
@@ -218,11 +232,12 @@ func scanIDEBuildTargets(ctx context.Context, project string, paths []string) ([
 	return targets, ctx.Err()
 }
 
-func (target ideBuildTarget) command(ctx context.Context, action string, prefs ideJavaSettings) (*exec.Cmd, error) {
+func (target ideBuildTarget) command(ctx context.Context, action string, prefs ideJavaSettings, mavenOptions ...string) (*exec.Cmd, error) {
 	var args []string
 	switch target.tool {
 	case "Maven":
 		args = append([]string{"-B", "-Dstyle.color=never"}, prefs.mavenArguments()...)
+		args = append(args, mavenOptions...)
 		args = append(args, strings.Fields(action)...)
 	case "Gradle":
 		args = []string{"--no-daemon", "--console=plain", action}
@@ -254,6 +269,11 @@ func (target ideBuildTarget) command(ctx context.Context, action string, prefs i
 }
 
 func (target ideBuildTarget) executable(prefs ideJavaSettings) (string, error) {
+	if target.tool == "Go" || target.tool == "Gradle" {
+		if path := prefs.runtimeTools[target.tool]; path != "" {
+			return path, nil
+		}
+	}
 	var wrapper, name string
 	switch target.tool {
 	case "Maven":
@@ -384,6 +404,9 @@ func (build *ideBuildOutput) finishTask() {
 	if build.run != nil {
 		select {
 		case err := <-build.run.done:
+			build.testFailures = build.run.testFailures
+			build.showTests = len(build.testFailures) != 0
+			build.testList = ui.ListState{}
 			build.run.cancel()
 			build.run = nil
 			build.failed = err != nil && !errors.Is(err, context.Canceled)
@@ -462,11 +485,12 @@ func (m *editorApp) startIDETask(target ideBuildTarget, action, script string) {
 		return
 	}
 	if m.ide.build.run == nil && target.directory != "" {
-		m.startIDEBuild(&m.ide.build.ideBuildOutput, []mavenTask{{target, action}}, script)
+		m.startIDEBuild(&m.ide.build.ideBuildOutput, []mavenTask{{target, action}}, ideBuildOptions{script: script})
 	}
 }
 
-func (m *editorApp) startIDEBuild(build *ideBuildOutput, commands []mavenTask, script string) {
+func (m *editorApp) startIDEBuild(build *ideBuildOutput, commands []mavenTask, options ideBuildOptions) {
+	script := options.script
 	target, action := commands[0].target, commands[0].goals
 	python := target.tool == "Python"
 	build.statusPython, build.failed = python, true
@@ -501,13 +525,29 @@ func (m *editorApp) startIDEBuild(build *ideBuildOutput, commands []mavenTask, s
 	for index := range commands {
 		command := &commands[index]
 		settings := prefs
+		settings.runtimeTools = readIDERuntimeToolPaths(m.dataDirectory, m.projectRoot(command.target.directory))
 		if target.tool == "Maven" {
-			command.goals = prefs.enabledMavenGoals(command.target, command.goals)
-			if command.goals == "" {
-				return
-			}
 			settings = m.mavenBuildPreferences(command.target, settings)
-			settings.SkipTests = settings.SkipTests || settings.mavenGoalSkipped(command.target, "test")
+			if options.test.class == "" && options.spring.Name == "" {
+				command.goals = prefs.enabledMavenGoals(command.target, command.goals)
+				if command.goals == "" {
+					return
+				}
+				settings.skipMavenTests = settings.mavenGoalSkipped(command.target, "test")
+			}
+			if settings.Maven == "" && options.specialMavenRun() {
+				root := m.projectRoot(command.target.directory)
+				for path := command.target.directory; gitPathWithin(root, path); path = filepath.Dir(path) {
+					wrapper := filepath.Join(path, "mvnw.cmd")
+					if info, err := os.Stat(wrapper); err == nil && info.Mode().IsRegular() {
+						settings.Maven = wrapper
+						break
+					}
+					if strings.EqualFold(root, path) || filepath.Dir(path) == path {
+						break
+					}
+				}
+			}
 		}
 		commandPrefs = append(commandPrefs, settings)
 	}
@@ -515,6 +555,7 @@ func (m *editorApp) startIDEBuild(build *ideBuildOutput, commands []mavenTask, s
 	task := &ideBuildRun{cancel: cancel, done: make(chan error, 1), python: python, directory: target.directory}
 	build.diagnostics, build.problemList, build.problemScroll, build.showProblems = nil, ui.ListState{}, 0, false
 	build.mavenPane, build.mavenSummary, build.mavenProblems = nil, mavenBuildSummary{}, false
+	build.testFailures, build.showTests = nil, false
 	build.field = ui.Field{ReadOnly: true}
 	if target.tool == "Maven" {
 		task.maven = &mavenBuildSummary{}
@@ -526,6 +567,9 @@ func (m *editorApp) startIDEBuild(build *ideBuildOutput, commands []mavenTask, s
 	}
 	if python {
 		build.status = uiText("正在运行 Python 任务…")
+	}
+	if options.spring.Name != "" {
+		build.status = uiText("正在运行 Spring Boot…") + " · " + options.spring.Name
 	}
 	directory, workspace := m.dataDirectory, m.currentToolbarProject()
 	if d := m.desktop; d != nil {
@@ -542,6 +586,12 @@ func (m *editorApp) startIDEBuild(build *ideBuildOutput, commands []mavenTask, s
 			}
 			target, action := invocation.target, invocation.goals
 			var command *exec.Cmd
+			var modules []ideBuildTarget
+			var previousReports map[string]mavenTestReport
+			if target.tool == "Maven" && options.spring.Name == "" && mavenMayRunTests(action) {
+				modules = expandMavenModules(ctx, target.directory, []ideBuildTarget{target})
+				previousReports = snapshotMavenReports(ctx, modules)
+			}
 			if len(commands) > 1 {
 				task.mu.Lock()
 				task.commandDirectory = target.directory
@@ -552,9 +602,17 @@ func (m *editorApp) startIDEBuild(build *ideBuildOutput, commands []mavenTask, s
 			case python:
 				command, err = runIDEPythonCommand(ctx, directory, target.directory, action, script)
 			case target.tool == ideNodeTool:
-				command, err = ideNodeCommand(ctx, target.directory, workspace, action, script)
+				command, err = ideNodeCommand(ctx, target.directory, workspace, action, script, commandPrefs[index].runtimeTools)
 			default:
-				command, err = target.command(ctx, action, commandPrefs[index])
+				var extra []string
+				if options.spring.Name != "" {
+					extra = options.spring.mavenArguments(target.directory)
+				}
+				if options.test.class != "" {
+					_, selector := options.test.invocation()
+					extra = append(extra, "-DskipTests=false", "-Dmaven.test.skip=false", selector)
+				}
+				command, err = target.command(ctx, action, commandPrefs[index], extra...)
 			}
 			if err == nil {
 				command.Stdout, command.Stderr = task, task
@@ -565,6 +623,9 @@ func (m *editorApp) startIDEBuild(build *ideBuildOutput, commands []mavenTask, s
 				}
 				// Complete the last diagnostic before the directory changes.
 				_, _ = task.Write([]byte("\n"))
+				if len(modules) != 0 && ctx.Err() == nil {
+					task.testFailures = append(task.testFailures, readMavenTestFailures(ctx, modules, previousReports)...)
+				}
 			}
 			if err != nil {
 				if len(commands) > 1 {

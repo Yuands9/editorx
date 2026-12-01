@@ -57,7 +57,9 @@ var projectCatalogChange atomic.Uint64
 var errProjectCatalogLimit = errors.New("project catalog entry limit exceeded")
 
 func newProjectFileCatalog(root string) *projectFileCatalog {
-	return &projectFileCatalog{root: root, gate: make(chan struct{}, 1)}
+	catalog := &projectFileCatalog{root: root, gate: make(chan struct{}, 1)}
+	catalog.version.Store(projectCatalogChange.Add(1))
+	return catalog
 }
 
 func projectCatalogExcluded(name string) bool {
@@ -82,7 +84,7 @@ func (catalog *projectFileCatalog) note(changes app.DirectoryChanges) {
 	}
 	catalog.mu.Lock()
 	defer catalog.mu.Unlock()
-	catalog.version.Add(1)
+	catalog.version.Store(projectCatalogChange.Add(1))
 	if changes.Resync || len(catalog.pending)+len(changes.Names) > 2048 {
 		catalog.resync = true
 		catalog.pending = nil

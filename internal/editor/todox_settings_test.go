@@ -158,6 +158,30 @@ func TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference(t *testing
 	if !m.appSettings.open || m.appSettings.shortcutEdit.recording() || !session.HasText("Ctrl+Shift+T") {
 		t.Fatal("canceling shortcut recording should keep the previous binding and settings page")
 	}
+	check(session.ClickLabel("button:返回上一页"))
+	if !m.appSettings.open || m.appSettings.section != settingsOther || !session.HasText(todoXBuiltInLabel) {
+		t.Fatal("the shortcut settings back button did not return to the TodoX settings page")
+	}
+	check(session.ClickLabel("button:打开待办"))
+	check(session.ClickLabel("button:待办操作"))
+	check(session.ClickLabel("menuitem:待办设置"))
+	form := m.todoPanel.preferences
+	backup, err := session.Locate("combobox:自动备份")
+	check(err)
+	shortcut, err := session.Locate("button:设置快捷键…")
+	check(err)
+	if shortcut.Bounds.Y <= backup.Bounds.Bottom() {
+		t.Fatal("the shortcut link should be below the backup settings")
+	}
+	check(session.ClickLabel("button:设置快捷键…"))
+	check(session.ClickLabel("button:返回上一页"))
+	if m.appSettings.open || m.todoPanel == nil || m.todoPanel.preferences != form || !session.HasText("待办设置") {
+		t.Fatal("going back did not restore the TodoX workbench settings")
+	}
+	check(session.ClickLabel("button:返回上一页"))
+	if m.todoPanel == nil || m.todoPanel.preferences != nil {
+		t.Fatal("leaving TodoX settings did not restore the task list")
+	}
 }
 
 func TestTodoXDownloadEntry(t *testing.T) {

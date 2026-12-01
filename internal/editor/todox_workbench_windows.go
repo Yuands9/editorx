@@ -79,7 +79,8 @@ func (m *editorApp) submitTodoX(operation func(context.Context, *todo.Store) err
 }
 
 func (m *editorApp) hasTodoXView() bool {
-	return m.todoPanel != nil || m.appSettings.open && m.appSettings.section == settingsShortcuts
+	return m.todoPanel != nil || m.appSettings.open &&
+		(m.appSettings.section == settingsShortcuts || m.appSettings.section == settingsTodoXBall)
 }
 
 func (d *editorDesktop) refreshTodoXViews() {

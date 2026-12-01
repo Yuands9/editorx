@@ -62,11 +62,17 @@ func TestCompactSessionFallbackAndClosedWindow(t *testing.T) {
 	if len(restored.windows) != 2 || restored.windows[0].tabs[0].source.text.String() != source || restored.windows[0].tabs[0].modified() {
 		t.Fatal("missing clean file fallback lost content or became modified")
 	}
-	if restored.windows[0].tabs[0].result.text.String() != result || restored.windows[0].tabs[0].result.restoreScroll.Y != 37 {
-		t.Fatal("JSON result or view state not rebuilt")
-	}
 	if restored.windows[0].active.source.text.String() != "草稿新版本" || restored.windows[1].active.source.text.String() != "另一个窗口继续编辑" {
 		t.Fatal("multiwindow drafts not restored")
+	}
+	first := restored.windows[0]
+	config := first.tabs[0]
+	if config.jsonRestore == nil || config.resultReady {
+		t.Fatal("opening a session rendered an inactive JSON preview")
+	}
+	first.activate(config)
+	if config.result.text.String() != result || config.result.restoreScroll == nil || config.result.restoreScroll.Y != 37 {
+		t.Fatal("first activation did not rebuild the JSON result or restore the view position")
 	}
 }
 

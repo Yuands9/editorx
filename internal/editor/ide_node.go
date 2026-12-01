@@ -66,7 +66,7 @@ func ideNodePackageManager(directory, workspace string, manifest ideNodePackage)
 	}
 }
 
-func ideNodeCommand(ctx context.Context, directory, workspace, action, script string) (*exec.Cmd, error) {
+func ideNodeCommand(ctx context.Context, directory, workspace, action, script string, overrides ...ideRuntimeToolPaths) (*exec.Cmd, error) {
 	manifest, err := readIDENodePackage(directory)
 	if err != nil {
 		return nil, fmt.Errorf(uiText("无法读取 package.json：%w"), err)
@@ -79,13 +79,23 @@ func ideNodeCommand(ctx context.Context, directory, workspace, action, script st
 		}
 		args = []string{"run", script}
 	}
-	executable, err := ideNodePackageExecutable(manager)
+	var tools ideRuntimeToolPaths
+	if len(overrides) != 0 {
+		tools = overrides[0]
+	}
+	executable := tools[manager]
+	if executable == "" {
+		executable, err = ideNodePackageExecutable(manager)
+	}
 	if err != nil {
 		return nil, fmt.Errorf(uiText("未找到 %s，请安装后将它加入 PATH。"), manager)
 	}
 	command, err := ideBuildToolCommand(ctx, executable, args)
 	if err == nil {
 		command.Dir = directory
+		if node := tools["Node.js"]; node != "" {
+			command.Env = append(command.Environ(), "PATH="+filepath.Dir(node)+string(os.PathListSeparator)+os.Getenv("PATH"))
+		}
 	}
 	return command, err
 }

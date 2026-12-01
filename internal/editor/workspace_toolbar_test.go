@@ -2,15 +2,165 @@ package editor
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 )
+
+func TestIDEProjectTreeAndFileTabScope(t *testing.T) {
+	parent := t.TempDir()
+	first, second := filepath.Join(parent, "first-project"), filepath.Join(parent, "second-project")
+	firstFile, secondFile := filepath.Join(first, "alpha.txt"), filepath.Join(second, "beta.txt")
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{firstFile, secondFile} {
+		check(os.MkdirAll(filepath.Dir(path), 0700))
+		check(os.WriteFile(path, []byte("example"), 0600))
+	}
+	m := newIDEEditorApp()
+	m.dataDirectory = t.TempDir()
+	m.addProjects(first, second)
+	session := openTestSession(t, m)
+	check(session.Resize(1200, 800))
+	m.load(firstFile)
+	firstTab := m.active
+	m.load(secondFile)
+	secondTab := m.active
+	check(session.Frame())
+	treeRootNames := func() []string {
+		var names []string
+		for _, row := range m.workspace.rows {
+			if row.depth == 0 {
+				names = append(names, row.node.name)
+			}
+		}
+		return names
+	}
+	fileTabHit := func(tab *editorTab) (gfx.Hit, bool) {
+		for _, hit := range session.Snapshot().Hits {
+			if hit.ID == tab.tabHit && !hit.IsLabel {
+				return hit, true
+			}
+		}
+		return gfx.Hit{}, false
+	}
+	hasFileTab := func(tab *editorTab) bool {
+		_, visible := fileTabHit(tab)
+		return visible
+	}
+	if !slices.Equal(treeRootNames(), []string{"second-project"}) || !hasFileTab(firstTab) || !hasFileTab(secondTab) {
+		t.Fatal("top bar should show only the active project tree and display all file tabs by default", treeRootNames())
+	}
+	check(session.ClickLabel("button:文件标签范围"))
+	check(session.ClickLabel("menuitem:first-project"))
+	if !m.onlyProjectFileTabs() || m.active != firstTab || !hasFileTab(firstTab) || hasFileTab(secondTab) || len(m.tabs) != 2 ||
+		!slices.Equal(treeRootNames(), []string{"first-project"}) {
+		t.Fatal("setting the file scope should switch the tree and hide the other project's file tab")
+	}
+	m.stepTab(1)
+	if m.active != firstTab {
+		t.Fatal("tab cycling moved outside the current project scope")
+	}
+	clickProjectTab := func(name string) {
+		t.Helper()
+		for _, hit := range session.Snapshot().Hits {
+			if hit.Role == gfx.RoleTab && !hit.IsLabel && hit.Label == name {
+				check(session.Click(hit.Bounds.X+hit.Bounds.Width/2, hit.Bounds.Y+hit.Bounds.Height/2))
+				return
+			}
+		}
+		t.Fatalf("missing project tab %q", name)
+	}
+	clickProjectTab("second-project")
+	if m.active != secondTab || hasFileTab(firstTab) || !hasFileTab(secondTab) ||
+		!slices.Equal(treeRootNames(), []string{"second-project"}) {
+		t.Fatal("the filtered file tabs and tree did not follow the top project tab")
+	}
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		check(session.Screenshot(filepath.Join(preview, "ide-project-scope-top.png")))
+	}
+
+	m.showSettings(settingsProject)
+	check(session.Frame())
+	check(session.ClickLabel("combobox:多项目显示位置"))
+	check(session.ClickLabel("option:右侧项目面板"))
+	check(session.ClickLabel("button:返回上一页"))
+	preferences, err := readApplicationPreferences(m.dataDirectory)
+	check(err)
+	if !preferences.forMode(true).Sidebar.ProjectsOnRight || !slices.Equal(treeRootNames(), []string{"first-project", "second-project"}) {
+		t.Fatal("the right-side layout did not persist or show both projects")
+	}
+	for _, hit := range session.Snapshot().Hits {
+		if hit.Role == gfx.RoleTab && (hit.Label == "first-project" || hit.Label == "second-project") {
+			t.Fatal("the right-side layout still published top project tabs")
+		}
+	}
+	file, visible := fileTabHit(secondTab)
+	if !visible {
+		t.Fatal("the active file tab was hidden after changing the project layout")
+	}
+	project, err := session.Locate("button:项目操作 " + first)
+	check(err)
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		check(session.Screenshot(filepath.Join(preview, "ide-project-scope-right.png")))
+	}
+	if project.Bounds.X <= file.Bounds.X+file.Bounds.Width {
+		t.Fatalf("the project panel was not on the right of the document area: project = %+v, file = %+v, split = %+v", project.Bounds, file.Bounds, m.ide.projectRightSplit)
+	}
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		check(session.Screenshot(filepath.Join(preview, "ide-project-scope-right.png")))
+	}
+	row := m.workspace.state.RowID(0)
+	clicked := false
+	for _, hit := range session.Snapshot().Hits {
+		if hit.ID == row && !hit.IsLabel {
+			check(session.Click(hit.Bounds.X+hit.Bounds.Width/2, hit.Bounds.Y+hit.Bounds.Height/2))
+			clicked = true
+			break
+		}
+	}
+	if !clicked || m.active != firstTab || m.currentToolbarProject() != first || hasFileTab(secondTab) {
+		t.Fatal("selecting a project on the right did not update the current file scope")
+	}
+	m.removeTab(firstTab)
+	if m.active != nil || !m.onlyProjectFileTabs() || len(m.tabs) != 1 || m.tabs[0] != secondTab {
+		t.Fatal("closing the last file in the current scope switched to a hidden project")
+	}
+	restored := newIDEEditorApp()
+	restored.applyModePreferences(preferences.forMode(true))
+	restored.restoreSession(m.snapshotSession())
+	if restored.currentToolbarProject() != first || !restored.onlyProjectFileTabs() || restored.active != nil || len(restored.tabs) != 1 {
+		t.Fatal("session restore lost the active project, file-tab scope, or hidden file")
+	}
+	m.newDocument()
+	check(session.Frame())
+	if m.onlyProjectFileTabs() || !hasFileTab(secondTab) {
+		t.Fatal("opening an unassigned document did not reset the file scope")
+	}
+
+	m.showSettings(settingsProject)
+	check(session.Frame())
+	check(session.ClickLabel("combobox:多项目显示位置"))
+	check(session.ClickLabel("option:顶栏"))
+	check(session.ClickLabel("button:返回上一页"))
+	m.addProjects(filepath.Join(parent, "missing-project"))
+	waitProjectLoads(t, m, session)
+	if m.currentToolbarProject() != first || !slices.Equal(treeRootNames(), []string{"first-project"}) {
+		t.Fatal("failed project loading did not restore the active project tree", treeRootNames())
+	}
+}
 
 func TestWorkspaceToolbarOpenSwitchAndCreateProjects(t *testing.T) {
 	parent := t.TempDir()
@@ -46,6 +196,116 @@ func TestWorkspaceToolbarOpenSwitchAndCreateProjects(t *testing.T) {
 	check(session.ClickLabel("button:创建项目"))
 	if m.currentToolbarProject() != filepath.Join(parent, "created") {
 		t.Fatal("created folder was not opened")
+	}
+}
+
+func TestWorkspaceToolbarProjectTabActions(t *testing.T) {
+	parent := t.TempDir()
+	first, second := filepath.Join(parent, "first-project"), filepath.Join(parent, "second-project")
+	firstFile, secondFile := filepath.Join(first, "first.txt"), filepath.Join(second, "second.txt")
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{firstFile, secondFile} {
+		check(os.MkdirAll(filepath.Dir(path), 0700))
+		check(os.WriteFile(path, []byte("on disk"), 0600))
+	}
+	m := newIDEEditorApp()
+	m.dataDirectory = t.TempDir()
+	m.addProjects(first, second)
+	m.load(firstFile)
+	firstTab := m.active
+	firstTab.source.replace("unsaved draft")
+	m.load(secondFile)
+	secondTab := m.active
+	session := openTestSession(t, m)
+	check(session.Resize(1180, 760))
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		check(session.Screenshot(filepath.Join(preview, "project-tabs-close.png")))
+	}
+	check(session.RightClickLabel("tab:first-project"))
+	for _, label := range []string{"打开项目文件夹", "刷新项目", "在终端中打开", "关闭项目"} {
+		_, err := session.Locate("menuitem:" + label)
+		check(err)
+	}
+	if m.active != secondTab || m.currentToolbarProject() != second {
+		t.Fatal("right clicking an inactive project changed the selected project")
+	}
+	check(session.ClickLabel("menuitem:关闭项目"))
+	if m.confirmTab != firstTab {
+		t.Fatal("closing the right-clicked project did not ask about its unsaved tab")
+	}
+	check(session.ClickLabel("button:取消"))
+	if len(m.workspace.roots) != 2 || len(m.tabs) != 2 || firstTab.source.text.String() != "unsaved draft" {
+		t.Fatal("canceling the close lost a project, tab, or its draft")
+	}
+	check(session.ClickLabel("button:关闭项目 first-project"))
+	check(session.ClickLabel("button:放弃修改"))
+	if len(m.workspace.roots) != 1 || len(m.tabs) != 1 || m.active != secondTab || m.currentToolbarProject() != second {
+		t.Fatal("closing a tab did not keep the other project and its open file")
+	}
+	content, err := os.ReadFile(firstFile)
+	check(err)
+	if string(content) != "on disk" {
+		t.Fatalf("closing the project changed the source file: %q", content)
+	}
+	check(session.ClickLabel("button:关闭项目 second-project"))
+	if m.workspace != nil || len(m.tabs) != 0 {
+		t.Fatal("the last project could not be closed from the top bar")
+	}
+}
+
+func TestWorkspaceToolbarProjectTabsOverflow(t *testing.T) {
+	parent := t.TempDir()
+	m := newIDEEditorApp()
+	m.dataDirectory = t.TempDir()
+	var roots []string
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i <= 13; i++ {
+		path := filepath.Join(parent, fmt.Sprintf("project-%02d", i))
+		check(os.Mkdir(path, 0700))
+		roots = append(roots, path)
+	}
+	m.addProjects(roots...)
+	session := openTestSession(t, m)
+	check(session.Resize(900, 620))
+	search, err := session.Locate("button:全局搜索")
+	check(err)
+	git, err := session.Locate("button:Git 分支")
+	check(err)
+	visible := func(frame app.Snapshot, path string) bool {
+		for _, hit := range frame.Hits {
+			if hit.Role == gfx.RoleTab && hit.Label == filepath.Base(path) && !hit.IsLabel &&
+				hit.Bounds.X >= git.Bounds.X+git.Bounds.Width && hit.Bounds.X+hit.Bounds.Width <= search.Bounds.X &&
+				hit.Bounds.Y < workspaceToolbarHeight && hit.Bounds.Width >= 90 {
+				return true
+			}
+		}
+		return false
+	}
+	if !visible(session.Snapshot(), roots[0]) || visible(session.Snapshot(), roots[12]) {
+		t.Fatal("a crowded toolbar did not keep project tabs at a usable width")
+	}
+	m.focusToolbarProject(roots[12])
+	check(session.WaitFor(func(frame app.Snapshot) bool { return visible(frame, roots[12]) }, 2*time.Second))
+	check(session.ClickLabel("button:设置"))
+	check(session.ClickLabel("button:返回上一页"))
+	check(session.WaitFor(func(frame app.Snapshot) bool { return visible(frame, roots[12]) }, 2*time.Second))
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		check(session.Screenshot(filepath.Join(preview, "ide-project-tabs-overflow.png")))
+	}
+	check(session.Scroll(gfx.ScrollEvent{X: (git.Bounds.X + git.Bounds.Width + search.Bounds.X) / 2,
+		Y: search.Bounds.Y + search.Bounds.Height/2, DeltaX: -2000, Precise: true}))
+	if !visible(session.Snapshot(), roots[0]) || m.currentToolbarProject() != roots[12] {
+		t.Fatal("scrolling the strip did not reveal earlier projects or changed the selection")
 	}
 }
 

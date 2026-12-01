@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -20,9 +21,19 @@ type frontendDocumentProblems struct {
 	editor                   *text.Editor
 	path                     string
 	revision                 uint64
+	root                     string
+	catalogVersion           uint64
+	drafts                   []frontendDiagnosticDraft
+	due                      time.Time
 	typeStarted, lintStarted bool
 	types, lint              []frontendDiagnostic
 	typeError, lintError     string
+}
+
+type frontendDiagnosticDraft struct {
+	tabID    int
+	path     string
+	revision uint64
 }
 
 func (check *frontendDocumentProblems) current(tab *editorTab) bool {
@@ -78,21 +89,66 @@ func frontendTypeDiagnostics(ctx context.Context, server *ideLanguageServer, pat
 
 func (m *editorApp) updateFrontendChecks(c ui.C) {
 	s := &m.ide.frontend
+	defer func() {
+		if s.lint != nil {
+			ui.Effect(c.Part("eslint"), s.lint, 0)
+		}
+	}()
+	if s.lint != nil {
+		if problems, err, done := s.lint.Take(); done {
+			check := s.lintCheck
+			s.lint, s.lintCheck = nil, nil
+			check.lint = problems
+			if err != nil {
+				check.lintError = err.Error()
+			}
+		}
+	}
 	tab := m.active
 	if m.editorPrefs.DisableFrontendDiagnostics || !m.frontendTab(tab) || m.editorSplit != nil ||
-		tab.source.text.CompositionActive() || m.projectRoot(tab.doc.path) == "" {
-		s.lint, s.checkingTab = nil, nil
+		tab.source.text.CompositionActive() {
+		s.checkingTab = nil
+		return
+	}
+	root := m.projectRoot(tab.doc.path)
+	if root == "" {
+		s.checkingTab = nil
 		return
 	}
 	now := time.Now()
-	if s.checkingTab != tab || !tab.frontendProblems.current(tab) {
-		s.lint, s.checkingTab, s.checkDue = nil, tab, now.Add(frontendCheckDelay)
-		tab.frontendProblems = &frontendDocumentProblems{editor: tab.source.text, path: tab.doc.path, revision: tab.source.text.TrackEdits()}
+	catalog := m.watchedProjectCatalog(root)
+	var version uint64
+	if catalog != nil {
+		version = catalog.version.Load()
 	}
+	drafts := s.checkDrafts[:0]
+	for _, other := range m.tabs {
+		if m.frontendTab(other) && gitPathWithin(root, other.doc.path) && other.modified() {
+			drafts = append(drafts, frontendDiagnosticDraft{other.id, other.doc.path, other.source.text.TrackEdits()})
+		}
+	}
+	if len(drafts) < len(s.checkDrafts) {
+		clear(s.checkDrafts[len(drafts):])
+	}
+	s.checkDrafts = drafts
 	check := tab.frontendProblems
-	if now.Before(s.checkDue) {
+	if !check.current(tab) || check.root != root || check.catalogVersion != version || !slices.Equal(check.drafts, drafts) {
+		if s.lintCheck != nil && s.lintCheck == check {
+			s.lint, s.lintCheck = nil, nil
+		}
+		check = &frontendDocumentProblems{
+			editor: tab.source.text, path: tab.doc.path, revision: tab.source.text.TrackEdits(),
+			root: root, catalogVersion: version, drafts: slices.Clone(drafts), due: now.Add(frontendCheckDelay),
+		}
+		tab.frontendProblems = check
+	}
+	s.checkingTab = tab
+	if check.lintStarted && check.typeStarted {
+		return
+	}
+	if now.Before(check.due) {
 		if canvas := c.Canvas(); canvas != nil {
-			canvas.RequestFrameIn(s.checkDue.Sub(now))
+			canvas.RequestFrameIn(check.due.Sub(now))
 		}
 		return
 	}
@@ -101,23 +157,14 @@ func (m *editorApp) updateFrontendChecks(c ui.C) {
 			check.typeStarted = true
 			m.requestFrontend("diagnostics")
 		}
-		if !check.lintStarted {
+		if !check.lintStarted && s.lint == nil {
 			check.lintStarted = true
-			root, path, source := m.projectRoot(tab.doc.path), check.path, tab.source.text.CommittedString()
+			s.lintCheck = check
+			path, source, data := check.path, tab.source.text.CommittedString(), m.dataDirectory
 			s.lint = ui.NewEffect[[]frontendDiagnostic, int](func(ctx context.Context) ([]frontendDiagnostic, error) {
-				problems, err := lintFrontend(ctx, root, path, source)
+				problems, err := lintFrontend(ctx, root, path, source, readIDERuntimeToolPaths(data, root))
 				return setFrontendDiagnosticSpans(source, problems), err
 			})
-		}
-	}
-	if s.lint != nil {
-		ui.Effect(c.Part("eslint"), s.lint, 0)
-		if problems, err, done := s.lint.Take(); done {
-			s.lint = nil
-			check.lint = problems
-			if err != nil {
-				check.lintError = err.Error()
-			}
 		}
 	}
 }

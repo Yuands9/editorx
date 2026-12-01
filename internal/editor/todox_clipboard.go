@@ -15,18 +15,26 @@ import (
 	"github.com/vivaui/viva/window"
 )
 
-// TodoX's fields accept images and file paths alongside Viva's native text paste.
+// The AI composer and TodoX fields accept images alongside Viva's native text paste.
 func (m *editorApp) withTodoXPaste(config app.Config) app.Config {
 	textInput := config.TextInput
 	config.TextInput = func(ctx window.TextInputContext) *window.TextInput {
 		input := textInput(ctx)
 		p := m.todoPanel
-		if input == nil || input.Editor == nil || ctx.Secure || p == nil || p.detail == nil {
+		if input == nil || input.Editor == nil || ctx.Secure {
 			return input
 		}
-		f := p.detail
-		if ctx.ID != f.title.ID && ctx.ID != f.source.ID && ctx.ID != f.notes.ID &&
-			ctx.ID != f.due.ID && ctx.ID != f.reminder.ID && ctx.ID != f.steps.ID {
+		var pasteImage func() bool
+		if m.ai.open && ctx.ID == m.ai.prompt.ID {
+			pasteImage = m.pasteAIImage
+		} else if p != nil && p.detail != nil {
+			f := p.detail
+			if ctx.ID == f.title.ID || ctx.ID == f.source.ID || ctx.ID == f.notes.ID ||
+				ctx.ID == f.due.ID || ctx.ID == f.reminder.ID || ctx.ID == f.steps.ID {
+				pasteImage = func() bool { return m.todoXPaste(p, f, false) }
+			}
+		}
+		if pasteImage == nil {
 			return input
 		}
 		editor := input.Editor
@@ -34,7 +42,7 @@ func (m *editorApp) withTodoXPaste(config app.Config) app.Config {
 		wrapped.Editor, wrapped.State = nil, app.TextStateOf(editor)
 		wrapped.OnEvent = func(event window.TextEvent) (window.TextState, error) {
 			paste := event.Kind == window.TextPaste || event.Kind == window.TextPasteNoText
-			if paste && !editor.CompositionActive() && m.todoXPaste(p, f, false) {
+			if paste && !editor.CompositionActive() && pasteImage() {
 				state := app.TextStateOf(editor)
 				state.Redraw = true
 				return state, nil
@@ -62,7 +70,7 @@ func (m *editorApp) todoXPaste(p *todoXPanel, f *todoXTaskForm, explicit bool) b
 		return false
 	}
 	if paths, err := app.ClipboardFiles(); err == nil && len(paths) != 0 {
-		m.todoXAddAttachmentPaths(p, f, paths)
+		m.todoXAddAttachmentPaths(p, f, paths, true)
 		return true
 	}
 	if app.HasClipboardImage() {
@@ -75,16 +83,18 @@ func (m *editorApp) todoXPaste(p *todoXPanel, f *todoXTaskForm, explicit bool) b
 			return true
 		}
 		f.problem = ""
-		alreadyAttached := slices.ContainsFunc(f.task.Attachments, func(file todo.Attachment) bool {
+		index := slices.IndexFunc(f.task.Attachments, func(file todo.Attachment) bool {
 			return len(file.Data) != 0 && bytes.Equal(file.Data, picture)
 		})
-		if !alreadyAttached {
+		if index < 0 {
 			if int64(len(picture)) > todoXAttachmentCapacity(f.task.Attachments) {
 				f.problem = uiText("截图超出任务的剩余附件空间")
 				return true
 			}
+			index = len(f.task.Attachments)
 			f.task.Attachments = append(f.task.Attachments, todoXClipboardAttachment(picture))
 		}
+		m.todoXPastedImage(p, f, index)
 		return true
 	}
 	if !explicit {
@@ -108,7 +118,7 @@ func todoXIsPictureAttachment(file todo.Attachment) bool {
 }
 
 func (m *editorApp) todoXOrganizeAttachedPicture(p *todoXPanel, f *todoXTaskForm, index int) {
-	if m.todoPanel != p || p.detail != f || p.ai != nil {
+	if m.todoPanel != p || p.detail != f || p.ai != nil || index < 0 || index >= len(f.task.Attachments) {
 		return
 	}
 	file := f.task.Attachments[index]

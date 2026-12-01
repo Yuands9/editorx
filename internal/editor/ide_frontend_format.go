@@ -54,7 +54,10 @@ func (m *editorApp) requestFrontendFormat() {
 		root = filepath.Dir(path)
 	}
 	job := &frontendFormatJob{tab: tab, editor: tab.source.text, revision: tab.source.text.TrackEdits(), path: path}
-	job.request = ui.NewEffect[string, int](func(ctx context.Context) (string, error) { return formatFrontend(ctx, root, path, source) })
+	data := m.dataDirectory
+	job.request = ui.NewEffect[string, int](func(ctx context.Context) (string, error) {
+		return formatFrontend(ctx, root, path, source, readIDERuntimeToolPaths(data, root))
+	})
 	m.ide.frontend.format = job
 	m.status = uiText("Prettier 正在格式化…")
 	m.invalidator.Invalidate()
