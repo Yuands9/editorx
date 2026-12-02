@@ -253,6 +253,7 @@ func TestProjectCreateOnCompactFolder(t *testing.T) {
 	check(os.MkdirAll(deep, 0700))
 	check(os.WriteFile(filepath.Join(deep, "已有文件.txt"), []byte("keep"), 0600))
 	m := newEditorApp()
+	m.sidebarPrefs.Templates = false
 	m.dataDirectory = t.TempDir()
 	m.addProjects(root)
 	s := openTestSession(t, m)

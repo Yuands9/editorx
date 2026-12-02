@@ -1,0 +1,27 @@
+diff --git a/vendor/github.com/vivaui/viva/components/code_editor.go b/vendor/github.com/vivaui/viva/components/code_editor.go
+index 37813ef..94fbb36 100644
+--- a/vendor/github.com/vivaui/viva/components/code_editor.go
++++ b/vendor/github.com/vivaui/viva/components/code_editor.go
+@@ -167,6 +167,9 @@ type CodeEditorSnapshot struct {
+ 	MarkerGutter bool
+ 	// GutterMarkers paint in a lane before the line numbers, or on their own.
+ 	GutterMarkers []CodeEditorGutterMarker
++	// LineNumberAccents contains optional per-line color indexes; zero is unmarked.
++	LineNumberAccents      []byte
++	LineNumberAccentColors [4]gfx.Color
+ 	// FoldGutter reserves a separate lane before the marker and line-number lanes.
+ 	FoldGutter bool
+ 	// FoldedLines change visible rows without changing the caller's text.
+@@ -583,6 +586,12 @@ func (editor *CodeEditor) Paint(canvas *gfx.Canvas, theme gfx.Theme, bounds gfx.
+ 			}
+ 		}
+ 		if snapshot.LineNumbers && editor.firstOfLine(index) {
++			if int(row.line) < len(snapshot.LineNumberAccents) {
++				accent := snapshot.LineNumberAccents[row.line]
++				if accent > 0 && int(accent) < len(snapshot.LineNumberAccentColors) {
++					canvas.Rounded(gfx.Rect{X: numberX, Y: y + 2, Width: 2, Height: lineHeight - 4}, 1, snapshot.LineNumberAccentColors[accent])
++				}
++			}
+ 			paint.lineNumber(row, y, numberX, numberLane, int(row.line) == int(editor.rows[caretRow].line))
+ 		}
+ 	}

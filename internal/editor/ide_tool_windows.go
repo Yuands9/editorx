@@ -20,6 +20,7 @@ const (
 	ideTerminal
 	ideDebug
 	ideMaven
+	ideTests
 	ideToolCount
 )
 
@@ -45,6 +46,7 @@ var ideToolEntries = [...]struct {
 	{ideEndpoints, "接口", "", linkIcon},
 	{ideProblems, "问题", "6", ideProblemIcon},
 	{ideBuild, "构建输出", "", ideBuildIcon},
+	{ideTests, "测试", "", runTaskIcon},
 	{ideDebug, "调试", "5", ideDebugIcon},
 	{ideTerminal, "终端", "F12", shellIcon},
 	{ideMaven, "Maven", "", mavenToolIcon},
@@ -186,6 +188,8 @@ func (m *editorApp) ideToolWindows(c ui.C, tool ideToolWindow, blocked bool) {
 			} else {
 				m.ideBuildPanel(c.Part("build"), blocked)
 			}
+		case ideTests:
+			m.ideTestExplorerPanel(c.Part("tests"), blocked)
 		case ideMaven:
 			m.mavenToolPanel(c.Part("maven"), blocked)
 		case ideTerminal:

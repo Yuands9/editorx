@@ -27,6 +27,7 @@ type documentTranslationState struct {
 	original, source, target string
 	result                   *editorPane
 	preview                  *uimarkdown.State
+	previewSelection         markdownPreviewInput
 	previewHeight            float32
 	problem                  string
 }

@@ -91,6 +91,10 @@ try {
     element("fit").onclick = () => { viewer.currentScaleValue = "page-width"; };
     events.on("pagesinit", () => {
       viewer.currentScaleValue = "auto";
+      const savedPosition = options.get("position");
+      if (savedPosition?.startsWith("#page=")) {
+        links.setHash(savedPosition.slice(1));
+      }
       page.max = documentPDF.numPages;
       page.disabled = false;
       element("total").textContent = "/ " + documentPDF.numPages;
@@ -101,6 +105,13 @@ try {
       bindDocumentOutline(() => readPDFOutline(documentPDF),
         (destination) => links.goToDestination(destination),
         () => text("这份 PDF 没有书签或已标记的标题。", "This PDF has no bookmarks or tagged headings."));
+    });
+    let lastPosition = "";
+    events.on("updateviewarea", ({location}) => {
+      if (location.pdfOpenParams !== lastPosition) {
+        lastPosition = location.pdfOpenParams;
+        send("position", lastPosition);
+      }
     });
     events.on("pagechanging", ({pageNumber}) => {
       page.value = pageNumber;

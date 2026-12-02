@@ -16,6 +16,7 @@ type javaSymbolSearch struct {
 	started, waiting     bool
 	job                  *ui.EffectState[javaSymbolResult, int]
 	index                *javaSourceIndex
+	matches              []navigationItem
 }
 
 type javaSymbolResult struct {
@@ -47,26 +48,26 @@ func (m *editorApp) openJavaSymbols() {
 	}
 }
 
-func (m *editorApp) updateJavaSymbols(c ui.C, palette *navigationPalette) {
-	state := palette.java
-	query := strings.TrimSpace(palette.query.Text())
+func (m *editorApp) updateJavaSymbolSearch(c ui.C, state *javaSymbolSearch, query string, canStart bool) bool {
 	catalog := m.watchedProjectCatalog(state.root)
 	var version uint64
 	if catalog != nil {
 		version = catalog.version.Load()
 	}
+	changed := false
 	if query == "" {
-		state.started, state.waiting, state.job, state.problem = false, false, nil, ""
-		palette.setJavaSymbolMatches(nil)
-		return
+		changed = len(state.matches) != 0
+		state.started, state.waiting, state.job, state.problem, state.matches = false, false, nil, "", nil
+		return changed
 	}
 	if !state.started || state.query != query || state.catalog != catalog || state.version != version {
 		state.query, state.catalog, state.version, state.job, state.problem = query, catalog, version, nil, ""
-		palette.setJavaSymbolMatches(nil)
-		state.waiting = m.ide.java.warm != nil && m.ide.java.warmRoot == state.root
+		changed = len(state.matches) != 0
+		state.matches = nil
+		state.waiting = !canStart || m.ide.java.warm != nil && m.ide.java.warmRoot == state.root
 		if state.waiting {
 			state.started = false
-			return
+			return changed
 		}
 		state.started = true
 		previous := state.index
@@ -76,7 +77,7 @@ func (m *editorApp) updateJavaSymbols(c ui.C, palette *navigationPalette) {
 		drafts, ok := m.javaDrafts(state.root)
 		if !ok {
 			state.problem = uiText(javaDraftLimitMessage)
-			return
+			return changed
 		}
 		root, directory := state.root, ideIndexCacheDirectory(m.dataDirectory)
 		if matchingProjectPath(m.projectDirectories(), root) == "" {
@@ -91,34 +92,73 @@ func (m *editorApp) updateJavaSymbols(c ui.C, palette *navigationPalette) {
 		})
 	}
 	if state.job == nil {
-		return
+		return changed
 	}
 	ui.Effect(c, state.job, 0)
 	if result, err, ready := state.job.Take(); ready {
 		state.job = nil
 		if err != nil {
 			state.problem = err.Error()
-			return
+			return changed
 		}
-		state.index = result.index
+		state.index, state.matches = result.index, result.items
 		java := &m.ide.java
 		java.queueIndexCache(result.cache)
-		if java.request == nil && java.warm == nil && (java.index == nil || strings.EqualFold(java.index.root, state.root)) {
+		if java.request == nil && java.warm == nil && strings.EqualFold(m.javaSymbolRoot(), state.root) {
 			java.root, java.index = state.root, result.index
 		}
-		palette.setJavaSymbolMatches(result.items)
+		return true
 	}
+	return changed
 }
 
-func (palette *navigationPalette) setJavaSymbolMatches(items []navigationItem) {
-	if palette.all {
-		palette.dirty = palette.dirty || len(items) != 0 || len(palette.symbols) != 0
-		palette.symbols = items
+func (m *editorApp) updateGlobalJavaSymbols(c ui.C, palette *navigationPalette) {
+	query := strings.TrimSpace(palette.query.Text())
+	if query == "" {
+		palette.dirty = palette.dirty || len(palette.symbols) != 0
+		palette.symbols, palette.javaProjects, palette.javaPending = nil, nil, false
 		return
 	}
-	palette.matches = items
-	palette.list.Select(0)
-	palette.list.ScrollIntoView(0)
+	var roots []string
+	for _, project := range palette.projects {
+		if !palette.currentOnly || strings.EqualFold(project.root, palette.currentProject) {
+			roots = append(roots, project.root)
+		}
+	}
+	if len(roots) == 0 && palette.java != nil {
+		roots = append(roots, palette.java.root)
+	}
+	if palette.javaProjects == nil {
+		palette.javaProjects = make(map[string]*javaSymbolSearch, len(roots))
+	}
+	changed := false
+	for root := range palette.javaProjects {
+		if !slices.Contains(roots, root) {
+			delete(palette.javaProjects, root)
+			changed = true
+		}
+	}
+	active := 0
+	palette.javaPending = false
+	for _, root := range roots {
+		state := palette.javaProjects[root]
+		if state == nil {
+			state = &javaSymbolSearch{root: root}
+			palette.javaProjects[root] = state
+		}
+		changed = m.updateJavaSymbolSearch(c.Key(root), state, query, active < 3) || changed
+		if state.job != nil {
+			active++
+		}
+		palette.javaPending = palette.javaPending || state.job != nil || state.waiting
+	}
+	if changed {
+		palette.symbols = palette.symbols[:0]
+		for _, root := range roots {
+			palette.symbols = append(palette.symbols, palette.javaProjects[root].matches...)
+		}
+		palette.dirty = true
+	}
 }
 
 func javaMethodLabel(method *javaSourceMethod) string {
@@ -192,14 +232,14 @@ func (index *javaSourceIndex) findJavaSymbols(ctx context.Context, query string)
 		}
 	}
 	var result []navigationItem
-	for _, bucket := range found {
+	for rank, bucket := range found {
 		for _, item := range bucket {
 			owner := item.owner
 			relative, err := filepath.Rel(index.root, owner.file.path)
 			if err != nil {
 				relative = owner.file.path
 			}
-			entry := navigationItem{label: owner.name, detail: owner.fullName + " · " + relative, javaLocation: owner.location.in(owner.file)}
+			entry := navigationItem{label: owner.name, detail: filepath.Base(index.root) + " · " + owner.fullName + " · " + relative, project: index.root, javaLocation: owner.location.in(owner.file), javaRank: rank}
 			if item.method != nil {
 				entry.label = javaMethodLabel(item.method)
 				entry.javaLocation = item.method.location.in(owner.file)

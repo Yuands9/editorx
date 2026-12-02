@@ -108,7 +108,26 @@ func newFolderTree() *folderTree {
 		return node
 	}
 	tree.state.Label = func(i int) string { return tree.rows[i].label }
+	tree.state.CanDrag = tree.canDragEntry
+	tree.state.CanDrop = tree.canMoveEntry
 	return tree
+}
+
+func (tree *folderTree) canDragEntry(index int) bool {
+	if tree.blocked || index < 0 || index >= len(tree.rows) {
+		return false
+	}
+	row := tree.rows[index]
+	return row.depth > 0 && tree.project(row.start.path) == nil
+}
+
+func (tree *folderTree) canMoveEntry(from, to int, where ui.TreeDrop) bool {
+	if where != ui.TreeDropInside || to < 0 || to >= len(tree.rows) || !tree.canDragEntry(from) {
+		return false
+	}
+	source, target := tree.rows[from], tree.rows[to]
+	return target.node.directory &&
+		!strings.EqualFold(filepath.Dir(source.start.path), target.node.path) && !gitPathWithin(source.start.path, target.node.path)
 }
 
 func (tree *folderTree) project(path string) *fileNode {
@@ -420,6 +439,9 @@ func (m *editorApp) removeProject(root *fileNode) {
 		*git = gitPanelState{}
 	}
 	if m.ide != nil {
+		if strings.EqualFold(m.ide.coverage.report.root, root.path) {
+			m.clearIDECoverage()
+		}
 		state := &m.ide.java
 		if strings.EqualFold(state.root, root.path) || strings.EqualFold(state.warmRoot, root.path) {
 			state.stop()
@@ -553,9 +575,22 @@ func (m *editorApp) filePanel(c ui.C, blocked bool) {
 				})
 			}
 		})
-	}).FillWidth().Grow(1).MinHeight(0).MarginX(8)
+	}).FillWidth().Grow(1).MinHeight(0).MarginX(8).DrawOver(func(d *ui.DrawContext) {
+		m.paintProjectDrag(d, tree)
+	})
 
 	if blocked {
+		return
+	}
+	if move, ok := tree.state.Dropped(); ok {
+		if tree.canMoveEntry(move.From, move.To, move.Where) {
+			source, directory := tree.rows[move.From].start.path, tree.rows[move.To].node.path
+			c.After(func() {
+				if err := m.moveProjectEntry(source, directory); err != nil {
+					m.fail(err)
+				}
+			})
+		}
 		return
 	}
 	if index, ok := tree.state.Toggled(); ok {
@@ -598,6 +633,61 @@ func (m *editorApp) filePanel(c ui.C, blocked bool) {
 			}
 		})
 	}
+}
+
+var projectDropUnavailableIcon = gfx.Icon{ViewBox: 24, Stroke: 2, Cap: gfx.CapRound, Commands: []gfx.PathCommand{
+	gfx.MoveTo(21, 12), gfx.CubicTo(21, 17, 17, 21, 12, 21), gfx.CubicTo(7, 21, 3, 17, 3, 12),
+	gfx.CubicTo(3, 7, 7, 3, 12, 3), gfx.CubicTo(17, 3, 21, 7, 21, 12), gfx.ClosePath(),
+	gfx.MoveTo(6, 6), gfx.LineTo(18, 18),
+}}
+
+func (m *editorApp) paintProjectDrag(d *ui.DrawContext, tree *folderTree) {
+	index, pointer, dragging := tree.state.DragSource()
+	if !dragging || !tree.canDragEntry(index) {
+		return
+	}
+	row := tree.rows[index]
+	source := row.start
+	icon, iconColor := m.fileAppearance(source.name)
+	if source.directory {
+		icon, iconColor = m.projectFolderAppearance(row)
+	}
+
+	const margin, height, iconSize, textLeft, padding = 6, 25, 14, 26, 8
+	_, validTarget := tree.state.DragTarget()
+	trailing := float32(padding)
+	if !validTarget {
+		trailing += iconSize + 6
+	}
+	viewport := d.Frame.GetBounds()
+	canvas := d.Canvas
+	style := gfx.TextStyle{Size: 13, Color: m.theme.Foreground}
+	width := min(canvas.TextWidthStyle(source.name, style)+textLeft+trailing, 280, viewport.Width-2*margin)
+	if width <= textLeft+trailing || viewport.Height < height+2*margin {
+		return
+	}
+
+	x, y := pointer.X+13, pointer.Y+10
+	if x+width > viewport.X+viewport.Width-margin {
+		x = max(viewport.X+margin, pointer.X-13-width)
+	}
+	if y+height > viewport.Y+viewport.Height-margin {
+		y = max(viewport.Y+margin, pointer.Y-10-height)
+	}
+	bounds := gfx.Rect{X: x, Y: y, Width: width, Height: height}
+	canvas.PushLayer(gfx.TooltipLayer)
+	canvas.PushOverlayClip(viewport)
+	canvas.Rounded(bounds, 5, m.theme.CardElevated.WithAlpha(0.96))
+	canvas.RoundedOutline(bounds, 5, 1, m.theme.Border)
+	iconY := y + (height-iconSize)/2.0
+	canvas.DrawIcon(icon, gfx.Rect{X: x + 7, Y: iconY, Width: iconSize, Height: iconSize}, iconColor)
+	textBounds := gfx.Rect{X: x + textLeft, Y: y, Width: width - textLeft - trailing, Height: height}
+	canvas.Label(canvas.FitLineMiddle(source.name, style.Size, style.Weight, textBounds.Width), textBounds, style)
+	if !validTarget {
+		canvas.DrawIcon(projectDropUnavailableIcon, gfx.Rect{X: x + width - padding - iconSize, Y: iconY, Width: iconSize, Height: iconSize}, m.theme.MutedForeground)
+	}
+	canvas.PopOverlayClip()
+	canvas.PopLayer()
 }
 
 func (m *editorApp) projectFolderAppearance(row fileRow) (gfx.Icon, gfx.Color) {

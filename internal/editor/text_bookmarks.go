@@ -29,21 +29,26 @@ func (tab *editorTab) syncBookmarks() {
 	if !ok {
 		return
 	}
+	bookmarks.lines = remapEditorLines(bookmarks.lines, changes, 0)
+}
+
+func remapEditorLines(lines []int, changes []text.LineEdit, base int) []int {
 	for _, change := range changes {
+		change.Line += base
 		delta := change.InsertedLines - change.RemovedLines
 		if delta == 0 {
 			continue
 		}
-		for i, line := range bookmarks.lines {
+		for i, line := range lines {
 			switch {
 			case line > change.Line+change.RemovedLines || change.AtLineStart && line >= change.Line+change.RemovedLines:
-				bookmarks.lines[i] = line + delta
+				lines[i] = line + delta
 			case line > change.Line:
-				bookmarks.lines[i] = change.Line
+				lines[i] = change.Line
 			}
 		}
 	}
-	bookmarks.lines = slices.Compact(bookmarks.lines)
+	return slices.Compact(lines)
 }
 
 func (tab *editorTab) bookmarkLine() (int, bool) {

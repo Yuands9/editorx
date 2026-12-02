@@ -16,7 +16,7 @@ func (m *editorApp) requestJavaSource(action string) {
 	}
 	state := &m.ide.java
 	if action == "debug" {
-		state.status = uiText("轻量模式不启动 Java 调试服务")
+		m.attachLocalJava()
 		return
 	}
 	if state.request != nil {
@@ -104,6 +104,14 @@ func (m *editorApp) requestJavaSource(action string) {
 		case "quick-fix", "parameters", "documentation", "super", "hierarchy":
 			reply.assistance, reply.locations, err = index.javaDetails(ctx, path, source, caret, action, drafts)
 			return reply, err
+		}
+		if action == "spring-injection" || action == "implementation" &&
+			(strings.Contains(source, "Autowired") || strings.Contains(source, "Qualifier") ||
+				strings.Contains(source, "@Resource") || strings.Contains(source, "@Inject")) {
+			reply.locations = index.springInjectionLocations(ctx, path, source, caret)
+			if action == "spring-injection" || len(reply.locations) != 0 {
+				return reply, ctx.Err()
+			}
 		}
 		if action == "implementation" {
 			reply.locations, err = index.mybatisImplementations(ctx, path, source, caret, catalog)
@@ -245,6 +253,9 @@ func (m *editorApp) javaRouteRow(c ui.C, route javaSourceRoute, blocked bool) {
 	}
 	if !blocked {
 		ui.ContextMenu(c, entry, func(menu *ui.MenuItems) {
+			if menu.Item(uiText("生成 .http 请求")).Icon(fileIcon).Clicked() {
+				c.After(func() { m.openJavaRouteRequest(route) })
+			}
 			if menu.Item(uiText("复制接口路径")).Icon(copyIcon).Clicked() {
 				c.After(func() {
 					if err := app.SetClipboardText(route.path); err != nil {

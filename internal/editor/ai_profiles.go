@@ -12,18 +12,19 @@ import (
 )
 
 type aiSettings struct {
-	ID           int        `json:"id"`
-	Name         string     `json:"name"`
-	Provider     string     `json:"provider"`
-	BaseURL      string     `json:"base_url"`
-	Model        string     `json:"model"`
-	CLIPath      string     `json:"cli_path,omitempty"`
-	Protocol     aiProtocol `json:"protocol"`
-	Auth         aiAuth     `json:"auth,omitempty"`
-	Direct       bool       `json:"direct,omitempty"`
-	Key          []byte     `json:"encrypted_key,omitempty"`
-	Headers      []byte     `json:"encrypted_headers,omitempty"`
-	cliDirectory string
+	ID            int        `json:"id"`
+	Name          string     `json:"name"`
+	Provider      string     `json:"provider"`
+	BaseURL       string     `json:"base_url"`
+	Model         string     `json:"model"`
+	CLIPath       string     `json:"cli_path,omitempty"`
+	Protocol      aiProtocol `json:"protocol"`
+	Auth          aiAuth     `json:"auth,omitempty"`
+	Direct        bool       `json:"direct,omitempty"`
+	ContextWindow int        `json:"context_window,omitempty"`
+	Key           []byte     `json:"encrypted_key,omitempty"`
+	Headers       []byte     `json:"encrypted_headers,omitempty"`
+	cliDirectory  string
 }
 
 type aiProviderPreset struct {

@@ -15,18 +15,35 @@ func TestTodoXDesktopPreferencesDefaultOffAndPreserveOptions(t *testing.T) {
 	if err != nil || preferences.TodoXEnabled || !preferences.TodoXBackground || !preferences.TodoXFloatingBall {
 		t.Fatalf("fresh preferences: %+v, %v", preferences, err)
 	}
+	for _, ide := range []bool{false, true} {
+		mode := preferences.forMode(ide)
+		if !mode.Sidebar.ShowTodoX || !mode.Sidebar.Templates || !mode.Sidebar.PasswordVault || !mode.TranslationEnabled {
+			t.Fatal("sidebar buttons should be present on a fresh install", ide)
+		}
+	}
+	legacyDefaults, err := decodeApplicationPreferences([]byte(`{"sidebar":{},"ide":{"sidebar":{}}}`))
+	if err != nil || legacyDefaults.TodoXEnabled || !legacyDefaults.Sidebar.ShowTodoX || !legacyDefaults.IDE.Sidebar.ShowTodoX {
+		t.Fatalf("missing old preferences must show the button without enabling TodoX: %+v %v", legacyDefaults, err)
+	}
 	preferences, err = decodeApplicationPreferences([]byte(`{"todoxBackground":false,"ide":{"sidebar":{"showTodoX":true}}}`))
 	if err != nil || !preferences.TodoXEnabled || preferences.TodoXBackground || !preferences.TodoXFloatingBall {
 		t.Fatalf("legacy preferences: %+v, %v", preferences, err)
 	}
 	preferences.TodoXEnabled = false
 	preferences.TodoXFloatingBall = false
+	preferences.Sidebar.ShowTodoX = false
+	preferences.Sidebar.Templates = false
+	preferences.Sidebar.PasswordVault = false
+	preferences.TranslationEnabled = false
 	if err := preferences.save(directory); err != nil {
 		t.Fatal(err)
 	}
 	preferences, err = readApplicationPreferences(directory)
 	if err != nil || preferences.TodoXEnabled || preferences.TodoXBackground || preferences.TodoXFloatingBall || !preferences.IDE.Sidebar.ShowTodoX {
 		t.Fatalf("saved opt-out: %+v, %v", preferences, err)
+	}
+	if preferences.Sidebar.ShowTodoX || preferences.Sidebar.Templates || preferences.Sidebar.PasswordVault || preferences.TranslationEnabled {
+		t.Fatal("explicit sidebar opt-outs must survive reading the settings again")
 	}
 }
 

@@ -162,6 +162,25 @@ func (m *editorApp) saveSpringRun(dialog *springRunDialog, remove bool) {
 	} else {
 		prefs.SpringRuns[key] = configs
 	}
+	if dialog.original != "" && (remove || dialog.original != config.Name) {
+		groups := slices.Clone(prefs.SpringGroups[key])
+		for i := range groups {
+			member := slices.Index(groups[i].Members, dialog.original)
+			if member < 0 {
+				continue
+			}
+			groups[i].Members = slices.Clone(groups[i].Members)
+			if remove {
+				groups[i].Members = slices.Delete(groups[i].Members, member, member+1)
+			} else {
+				groups[i].Members[member] = config.Name
+			}
+		}
+		if len(groups) != 0 {
+			prefs.SpringGroups = maps.Clone(prefs.SpringGroups)
+			prefs.SpringGroups[key] = groups
+		}
+	}
 	if err := m.saveIDEToolPreferences(&prefs, nil); err != nil {
 		dialog.problem = err.Error()
 		return

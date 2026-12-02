@@ -42,6 +42,7 @@ func TestNativeDocumentOutline(t *testing.T) {
 	var failure error
 	var started time.Time
 	index, checking, completed := 0, false, false
+	reopenStage := 0
 	stop := make(chan struct{})
 	defer close(stop)
 	err := app.RunApplication(func(application *app.Application) error {
@@ -101,6 +102,35 @@ func TestNativeDocumentOutline(t *testing.T) {
 							checking = true
 							*ready = false
 							view.Eval(outlineProbeStart + sample.probe + outlineProbeEnd)
+							return
+						}
+						if index == 0 && reopenStage == 0 {
+							tab := m.active
+							if tab.preview.position.PDFHash == "" {
+								return
+							}
+							m.newDocument()
+							m.reclaimBackgroundPreviews(time.Now().Add(backgroundPreviewIdle))
+							if tab.preview.view != nil || tab.preview.pdf != nil || tab.preview.server != nil {
+								finish(fmt.Errorf("PDF resources remained open after reclamation"))
+								return
+							}
+							m.activate(tab)
+							reopenStage = 1
+							return
+						}
+						if index == 0 && reopenStage == 1 {
+							*ready = false
+							view.Eval(`(async () => {
+								const until = Date.now() + 4000;
+								const page = document.querySelector("#page");
+								while (page.value !== "2" && Date.now() < until) {
+									await new Promise(resolve => setTimeout(resolve, 25));
+								}
+								const ok = page.value === "2";
+								window.viva.postMessage(JSON.stringify({kind:ok ? "ready" : "error", text:"PDF reading page did not restore"}));
+							})()`)
+							reopenStage = 2
 							return
 						}
 						t.Logf("native outline passed: %s", sample.name)
@@ -187,6 +217,16 @@ const checkPDFOutlineJS = `
 		second.click();
 		await waitFor(() => document.querySelector("#page").value === "2" &&
 			second.getAttribute("aria-current") === "location");
+		const bodyText = () => document.querySelector('.page[data-page-number="2"] .textLayer span[role="presentation"]');
+		await waitFor(() => bodyText()?.textContent === "Outline details");
+		const range = document.createRange();
+		range.selectNodeContents(bodyText());
+		const selection = getSelection();
+		selection.addRange(range);
+		if (getComputedStyle(bodyText()).userSelect === "none" || selection.toString() !== "Outline details") {
+			throw new Error("PDF text layer is not selectable");
+		}
+		selection.removeAllRanges();
 		toggle.click();
 		if (!panel.hidden) throw new Error("PDF outline did not close");
 `

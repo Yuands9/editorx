@@ -28,6 +28,9 @@ type editorTab struct {
 	diskChange        *diskChangeState
 	savingText        *textSaveJob
 	frontendProblems  *frontendDocumentProblems
+	javaTests         javaMavenTestSource
+	debugLines        textBookmarks
+	httpRequest       ideHTTPDocument
 	jsonPreview       *jsonPreviewJob
 	jsonRestore       *paneSession
 	id                int
@@ -76,6 +79,7 @@ type editorTab struct {
 	resultReady       bool
 	resultKind        string
 	markdown          uimarkdown.State
+	markdownInput     markdownPreviewInput
 	markdownMode      string
 	headings          []heading
 	outlineSource     string
@@ -154,6 +158,8 @@ func documentFormat(name string) string {
 		return "Markdown"
 	case ".html", ".htm":
 		return "HTML"
+	case ".http":
+		return "HTTP"
 	case ".vue":
 		return "Vue"
 	case ".xml", ".svg", ".xsd", ".xsl", ".xslt", ".wsdl", ".xhtml", ".plist", ".csproj":
@@ -232,6 +238,7 @@ type editorApp struct {
 	textOpens          []*textOpenJob
 	eolMenu            bool
 	palette            *navigationPalette
+	paletteProjects    map[string]paletteProjectResult
 	closedTabs         []closedEditorTab
 	editorSplit        *editorSplitState
 	navigation         editorNavigation
@@ -311,8 +318,12 @@ type editorApp struct {
 	store              *sessionStore
 	dataDirectory      string
 	showHistory        bool
+	openingMore        bool
 	webHost            app.WebHost
 	webReady           bool
+	backgroundPreviews []backgroundPreview
+	previewReclaim     *time.Timer
+	previewReclaimID   uint64
 	invalidator        app.Invalidator
 	droppedPaths       []string
 	post               func(func())
@@ -326,6 +337,7 @@ type editorApp struct {
 func newEditorApp() *editorApp {
 	return &editorApp{
 		theme: editorTheme(), status: uiText("就绪"), showFiles: true, showOutline: true, editorPrefs: defaultEditorPreferences(),
+		sidebarPrefs: defaultSidebarPreferences(), translationEnabled: true,
 		filesSplit:    ui.SplitterState{Pos: 252},
 		outlineSplit:  ui.SplitterState{Ratio: 0.20},
 		aiEditorSplit: ui.SplitterState{Ratio: 0.66},
@@ -366,7 +378,7 @@ func (m *editorApp) initializeTab(t *editorTab, doc document, name string, id in
 	t.scroll.enabled = true
 	t.markdown.Style = uimarkdown.Style{Size: 16, LineHeight: 27}
 	t.markdown.WikiHeadingLinks = true
-	t.markdown.Pointer = func(event gfx.PointerEvent) gfx.EventResult { return m.followMarkdownHeadingLink(t, event) }
+	t.markdownInput.link = func(event gfx.PointerEvent) gfx.EventResult { return m.followMarkdownHeadingLink(t, event) }
 	t.markdown.Scroll = func(event gfx.ScrollEvent) gfx.EventResult {
 		t.markdown.Offset = max(0, min(t.markdown.Offset+event.StepY(48), max(0, t.markdown.Height()-t.previewHeight)))
 		return gfx.EventResult{Handled: true, Repaint: true}
@@ -429,7 +441,12 @@ func (m *editorApp) activate(t *editorTab) {
 		m.active.comparison.text.CancelComposition()
 		m.active.search.query.CancelComposition()
 	}
+	previous := m.active
 	m.active = t
+	if previous != t {
+		m.openingMore = false
+		m.trackBackgroundPreview(previous)
+	}
 	if t != nil {
 		if project := m.projectRoot(t.doc.path); project != "" {
 			if m.ide != nil {
@@ -625,6 +642,7 @@ func (m *editorApp) removeTab(t *editorTab) {
 		return
 	}
 	m.rememberClosedTab(t)
+	m.untrackBackgroundPreview(t)
 	if t.protection != nil {
 		if t.protection.dirty() {
 			m.removeProtectedDraft(t)
@@ -1218,10 +1236,10 @@ func (m *editorApp) interactionBlocked() bool {
 }
 
 func (m *editorApp) otherInteractionsBlocked() bool {
-	if m.ide != nil && m.ide.springRun != nil {
+	if m.ide != nil && (m.ide.springRun != nil || m.ide.springGroup != nil || m.ide.testFailure != nil) {
 		return true
 	}
-	return m.todoX.open || m.todoXEnablePrompt != nil || m.todoXDownload.open || m.protectedDialog != nil || m.ide != nil && (m.ide.restore != nil || m.ide.java.config != nil || m.ide.mavenConfig != nil || m.ide.maven.batch != nil || m.ide.build.pythonConfig != nil || m.ide.runtime != nil || m.ide.java.assistance != nil || m.ide.java.refactor != nil || m.ide.maven.goalInput != nil || len(m.ide.openProjects) > 0 || m.ide.recentOpen) || m.comparePicker != nil || m.workflow != nil || m.directorySearch != nil && m.directorySearch.open || m.palette != nil || m.savingAll || m.windowClosed || m.windowClosePending || m.linkedFile.open || m.imageOCR != nil || m.imageAI != nil || m.confirm || m.showError || m.saveConflict != nil || m.showHistory || m.rename.open || m.gotoLine.open || m.update.open ||
+	return m.todoX.open || m.todoXEnablePrompt != nil || m.todoXDownload.open || m.protectedDialog != nil || m.ide != nil && (m.ide.restore != nil || m.ide.java.config != nil || m.ide.java.debugTools != nil || m.ide.java.debug.conditionDialog != nil || m.ide.mavenConfig != nil || m.ide.maven.batch != nil || m.ide.build.pythonConfig != nil || m.ide.runtime != nil || m.ide.java.assistance != nil || m.ide.java.refactor != nil || m.ide.maven.goalInput != nil || len(m.ide.openProjects) > 0 || m.ide.recentOpen) || m.comparePicker != nil || m.workflow != nil || m.directorySearch != nil && m.directorySearch.open || m.palette != nil || m.savingAll || m.windowClosed || m.windowClosePending || m.linkedFile.open || m.imageOCR != nil || m.imageAI != nil || m.confirm || m.showError || m.saveConflict != nil || m.showHistory || m.rename.open || m.gotoLine.open || m.update.open ||
 		m.templateDialog != nil || m.projectFolder != nil || m.projectRename != nil || m.projectDelete != nil || m.projectRemoval != nil || m.workspaceToolbar.clone != nil || m.workspaceToolbar.git.task != nil || (m.passwordVault != nil && m.passwordVault.dialog != nil) ||
 		m.tools.git.review != nil || m.tools.git.commitAttempt != nil && m.tools.git.commitAttempt.open || m.tools.git.branches.creating || m.tools.git.branches.switching || m.tools.git.stashConfirm ||
 		m.ai.reviewOpen || m.ai.conversationEdit.open || m.ai.settings.discardPending ||
@@ -1303,6 +1321,8 @@ func (m *editorApp) releaseWindowState() {
 		}
 	}
 	m.windowClosed = true
+	m.stopPreviewReclaim()
+	m.backgroundPreviews = nil
 	m.debug = editorDebugLog{}
 	m.closeFileWatches()
 	m.closeProjectWatches()

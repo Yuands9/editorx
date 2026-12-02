@@ -3,9 +3,13 @@ package editor
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/markdown"
+	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 	uimarkdown "github.com/vivaui/viva/ui/markdown"
 )
@@ -14,6 +18,19 @@ type heading struct {
 	title         string
 	level, offset int
 	children      bool
+}
+
+type markdownPreviewInput struct {
+	id        gfx.ID
+	preview   *uimarkdown.State
+	source    string
+	link      func(gfx.PointerEvent) gfx.EventResult
+	blocked   bool
+	selection components.TextSelection
+	press     gfx.Point
+	dragged   bool
+	menu      bool
+	menuAt    gfx.Point
 }
 
 func (t *editorTab) updateOutline() {
@@ -47,6 +64,103 @@ func (t *editorTab) jumpHeading(h heading) {
 	t.source.text.MoveTo(t.source.text.RuneIndex(h.offset), false)
 	t.source.focus = t.markdownMode != "预览"
 	t.previewJump = h.offset
+}
+
+func (input *markdownPreviewInput) pointer(event gfx.PointerEvent) gfx.EventResult {
+	if input.blocked {
+		return gfx.EventResult{}
+	}
+	point := gfx.Point{X: event.X, Y: event.Y}
+	if event.Button == gfx.PointerButtonSecondary {
+		if event.Kind == gfx.PointerDown && !input.selection.Empty() {
+			input.menu, input.menuAt = true, point
+			return gfx.EventResult{Handled: true, Focus: input.id, Repaint: true}
+		}
+		return gfx.EventResult{}
+	}
+	if event.Kind == gfx.PointerDown && event.Button == gfx.PointerButtonPrimary {
+		input.press, input.dragged = point, false
+	} else if input.selection.Dragging() && (event.Kind == gfx.PointerMove || event.Kind == gfx.PointerUp) {
+		dx, dy := point.X-input.press.X, point.Y-input.press.Y
+		input.dragged = input.dragged || dx*dx+dy*dy >= 16
+	}
+	selection := input.selection.Pointer(event, func(point gfx.Point) (components.TextPoint, bool) {
+		offset, ok := input.preview.OffsetAt(point)
+		return components.TextPoint{Offset: offset}, ok
+	})
+	if event.Kind == gfx.PointerUp && event.ClickCount == 2 && selection.Handled && !input.dragged {
+		if offset, ok := input.preview.OffsetAt(point); ok {
+			rendered := input.preview.View.SelectedText(uimarkdown.Selection{Focus: input.preview.TextLen()})
+			selectPreviewWord(&input.selection, rendered, offset)
+		}
+	}
+	input.preview.Selection = input.selection.In(0)
+	if input.link != nil && event.Kind == gfx.PointerUp && selection.Handled && input.selection.Empty() && !input.dragged {
+		if result := input.link(event); result.Handled {
+			return result
+		}
+	}
+	result := gfx.EventResult{Handled: selection.Handled, Repaint: selection.Changed}
+	if selection.Handled && event.Kind == gfx.PointerDown {
+		result.Focus = input.id
+	}
+	return result
+}
+
+func selectPreviewWord(selection *components.TextSelection, value string, offset int) {
+	offset = max(0, min(offset, len(value)))
+	lineStart := strings.LastIndexByte(value[:offset], '\n') + 1
+	line, _, _ := strings.Cut(value[lineStart:], "\n")
+	word := text.WordRange(line, utf8.RuneCountInString(value[lineStart:offset]))
+	first, last := len(line), len(line)
+	index := 0
+	for i := range line {
+		if index == word.Start {
+			first = i
+		}
+		if index == word.End {
+			last = i
+			break
+		}
+		index++
+	}
+	selection.Select(components.TextPoint{Offset: lineStart + first}, components.TextPoint{Offset: lineStart + last})
+}
+
+func (m *editorApp) selectableMarkdown(c ui.C, label string, state *uimarkdown.State, input *markdownPreviewInput, blocked bool) ui.Box {
+	if input.preview != state || input.source != state.Source {
+		input.preview, input.source = state, state.Source
+		input.selection.Clear()
+		input.menu = false
+		state.Selection = uimarkdown.Selection{}
+	}
+	if state.Pointer == nil {
+		state.Pointer = input.pointer
+	}
+	input.blocked = blocked
+	label = uiText(label)
+	box := uimarkdown.View(c, label, state)
+	input.id = box.N().ID
+	box.HitWith(input.id, label, gfx.HitOptions{Role: gfx.RoleGroup, Cursor: gfx.PointerCursorText, Disabled: blocked})
+	if blocked || input.selection.Empty() {
+		return box
+	}
+	copySelection := func() {
+		if value := state.SelectedText(); value != "" {
+			if err := app.SetClipboardText(value); err != nil {
+				m.fail(err)
+			}
+		}
+	}
+	if box.Shortcut(ui.Ctrl, "c") {
+		c.After(copySelection)
+	}
+	ui.ContextMenuAt(c, box, &input.menu, input.menuAt, func(menu *ui.MenuItems) {
+		if menu.Item(m.menuText("复制")).Icon(copyIcon).Clicked() {
+			c.After(copySelection)
+		}
+	})
+	return box
 }
 
 func (m *editorApp) followMarkdownHeadingLink(t *editorTab, event gfx.PointerEvent) gfx.EventResult {
@@ -132,11 +246,12 @@ func (m *editorApp) outlinePanel(c ui.C, t *editorTab) {
 	})
 }
 
-func (m *editorApp) markdownPreview(c ui.C, t *editorTab) {
+func (m *editorApp) markdownPreview(c ui.C, t *editorTab, blocked bool) {
 	t.markdown.Source = t.source.text.String()
 	ui.Column(c).FillHeight().Grow(1).MinWidth(0).PadX(24).Children(func() {
 		ui.Text(c, uiText("阅读预览")).Muted().FontSize(12).Height(36).PadY(9)
-		uimarkdown.View(c, "Markdown 预览", &t.markdown).FillWidth().Grow(1).DrawOver(func(d *ui.DrawContext) {
+		m.selectableMarkdown(c.Part("preview"), "Markdown 预览", &t.markdown, &t.markdownInput, blocked).
+			FillWidth().Grow(1).DrawOver(func(d *ui.DrawContext) {
 			t.previewHeight = d.Rect.Height
 			offset := t.markdown.Offset
 			if t.previewJump >= 0 {

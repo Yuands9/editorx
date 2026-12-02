@@ -17,7 +17,7 @@ type sidebarPreferences struct {
 	HideSave               bool   `json:"hideSave,omitempty"`
 	HideSearch             bool   `json:"hideSearch,omitempty"`
 	HideWrap               bool   `json:"hideWrap,omitempty"`
-	ShowTodoX              bool   `json:"showTodoX,omitempty"`
+	ShowTodoX              bool   `json:"showTodoX"`
 	HideAI                 bool   `json:"hideAI,omitempty"`
 	HideProject            bool   `json:"hideProject,omitempty"`
 	ProjectsOnRight        bool   `json:"projectsOnRight,omitempty"`
@@ -28,8 +28,12 @@ type sidebarPreferences struct {
 	HideTerminal           bool   `json:"hideTerminal,omitempty"`
 	HideTheme              bool   `json:"hideTheme,omitempty"`
 	HideSettings           bool   `json:"hideSettings,omitempty"`
-	Templates              bool   `json:"templates,omitempty"`
-	PasswordVault          bool   `json:"passwordVault,omitempty"`
+	Templates              bool   `json:"templates"`
+	PasswordVault          bool   `json:"passwordVault"`
+}
+
+func defaultSidebarPreferences() sidebarPreferences {
+	return sidebarPreferences{Position: "right", ShowTodoX: true, Templates: true, PasswordVault: true}
 }
 
 func (preferences sidebarPreferences) normalized() sidebarPreferences {

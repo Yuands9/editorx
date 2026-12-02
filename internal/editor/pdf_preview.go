@@ -65,6 +65,9 @@ func (m *editorApp) openPDFPreview(t *editorTab) {
 	}
 	preview.server = server
 	options := url.Values{"title": {t.title()}, "lang": {string(m.displayLanguage())}}
+	if preview.position.PDFHash != "" {
+		options.Set("position", preview.position.PDFHash)
+	}
 	if t.doc.path == "" {
 		options.Set("temporary", "1")
 	}
@@ -96,6 +99,10 @@ func (m *editorApp) openPDFPreview(t *editorTab) {
 			case "error":
 				preview.issue = message.Text
 				m.status = "PDF：" + message.Text
+			case "position":
+				if preview.view != nil && len(message.Text) <= 128 && strings.HasPrefix(message.Text, "#page=") {
+					preview.position.PDFHash = message.Text
+				}
 			case "external":
 				if t.doc.path != "" {
 					if err := app.OpenPath(t.doc.path); err != nil {

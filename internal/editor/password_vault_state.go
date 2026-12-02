@@ -79,6 +79,7 @@ type passwordVaultDialog struct {
 
 type passwordImportDraft struct {
 	name, site, account, secret ui.Field
+	note                        *ui.Field
 	source                      string
 	included                    bool
 }
@@ -779,12 +780,21 @@ func (d *passwordVaultDialog) parsePasswordImport() {
 		row.site.SetText(entry.Site)
 		row.account.SetText(entry.Account)
 		row.secret.SetText(entry.Secret)
+		if entry.Note != "" {
+			row.note = &ui.Field{}
+			row.note.SetText(entry.Note)
+		}
 		d.importRows = append(d.importRows, row)
 	}
 }
 
 func (row *passwordImportDraft) entry(group int) passwordEntry {
-	return passwordEntry{Group: group, Kind: vaultLogin, Name: strings.TrimSpace(row.name.Text()), Account: strings.TrimSpace(row.account.Text()), Site: strings.TrimSpace(row.site.Text()), Secret: row.secret.Text()}
+	entry := passwordEntry{Group: group, Kind: vaultLogin, Name: strings.TrimSpace(row.name.Text()),
+		Account: strings.TrimSpace(row.account.Text()), Site: strings.TrimSpace(row.site.Text()), Secret: row.secret.Text()}
+	if row.note != nil {
+		entry.Note = row.note.Text()
+	}
+	return entry
 }
 
 func (m *editorApp) savePasswordImport() {
@@ -798,7 +808,7 @@ func (m *editorApp) savePasswordImport() {
 		if !row.included {
 			continue
 		}
-		if passwordComposing(&row.name, &row.site, &row.account, &row.secret) {
+		if passwordComposing(&row.name, &row.site, &row.account, &row.secret) || row.note != nil && passwordComposing(row.note) {
 			return
 		}
 		entry := row.entry(d.group)

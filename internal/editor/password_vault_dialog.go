@@ -324,7 +324,7 @@ func (m *editorApp) passwordImportForm(c ui.C, v *passwordVaultView, d *password
 		ui.Column(c.Part("review")).Grow(1).MinWidth(0).Gap(6).Children(func() {
 			ui.Text(c, fmt.Sprintf(uiText("识别到 %d 条"), len(d.importRows))).Bold().FontSize(13)
 			if len(d.importRows) == 0 {
-				ui.Wrap(c, uiText("粘贴后自动回填。可识别带账号和密码标签的文本，以及 Markdown 表格。")).FillWidth().Muted().FontSize(12)
+				ui.Wrap(c, uiText("可粘贴整篇 Markdown 或带账号和密码标签的文本。识别后可逐条核对。")).FillWidth().Muted().FontSize(12)
 				return
 			}
 			ui.Scroll(c.Part("matches")).FillWidth().Height(96).Scrollbars().Children(func() {
@@ -365,6 +365,12 @@ func (m *editorApp) passwordImportForm(c ui.C, v *passwordVaultView, d *password
 					m.passwordSecretInput(c.Part("import-secret").KeyInt(d.id), d, &row.secret, "密码")
 				})
 			})
+			if row.note != nil {
+				ui.Text(c, uiText("备注")).Muted().FontSize(12)
+				if ui.TextArea(c.Part("import-note").KeyInt(d.id), row.note, uiText("备注"), uiText("输入备注")).FillWidth().Height(44).Changed() {
+					m.vaultTouch()
+				}
+			}
 			if issue := validatePasswordEntry(row.entry(d.group)); issue != nil {
 				ui.Wrap(c, issue.Error()).FillWidth().Muted().FontSize(12)
 			} else if before != nil {

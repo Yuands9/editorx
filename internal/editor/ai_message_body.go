@@ -231,6 +231,15 @@ func (body *aiMessageBody) pointAt(point gfx.Point) (components.TextPoint, bool)
 
 func (body *aiMessageBody) pointer(event gfx.PointerEvent) gfx.EventResult {
 	result := body.selection.Pointer(event, body.pointAt)
+	if event.Kind == gfx.PointerUp && event.ClickCount == 2 && result.Handled && body.selection.Empty() {
+		if point, ok := body.pointAt(gfx.Point{X: event.X, Y: event.Y}); ok {
+			value := body.source
+			if body.markdown != nil {
+				value = body.markdown.view.SelectedText(components.MarkdownSelection{Focus: body.markdown.view.TextLen()})
+			}
+			selectPreviewWord(&body.selection, value, point.Offset)
+		}
+	}
 	response := gfx.EventResult{Handled: result.Handled, Repaint: result.Changed}
 	if result.Handled && event.Kind == gfx.PointerDown {
 		response.Focus = event.Target

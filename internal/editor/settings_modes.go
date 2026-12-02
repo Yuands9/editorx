@@ -15,7 +15,7 @@ type modePreferences struct {
 	Shortcuts            shortcutOverrides   `json:"shortcuts,omitempty"`
 	ShortcutPreset       string              `json:"shortcutPreset,omitempty"`
 	SkipSaveConfirmation bool                `json:"skipSaveConfirmation,omitempty"`
-	TranslationEnabled   bool                `json:"translationEnabled,omitempty"`
+	TranslationEnabled   bool                `json:"translationEnabled"`
 	ProjectWindow        string              `json:"projectWindow,omitempty"`
 	Tools                *ideToolPreferences `json:"tools,omitempty"`
 }
@@ -119,7 +119,7 @@ func (m *editorApp) refreshIDEToolPreferences(pythonChanged bool) {
 func defaultIDEModePreferences() modePreferences {
 	return modePreferences{
 		Theme: themeSystem, MenuLanguage: menuChinese, Editor: defaultEditorPreferences(),
-		Sidebar: sidebarPreferences{Position: "right"},
+		Sidebar: defaultSidebarPreferences(), TranslationEnabled: true,
 	}
 }
 

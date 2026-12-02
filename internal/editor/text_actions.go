@@ -15,6 +15,7 @@ type gotoLineState struct {
 	open    bool
 	field   ui.Field
 	problem string
+	lines   int
 }
 
 func (m *editorApp) openGotoLine() {
@@ -26,6 +27,9 @@ func (m *editorApp) openGotoLine() {
 		return
 	}
 	m.gotoLine = gotoLineState{open: true}
+	if pane := tab.localSearchPane(); pane != nil && tab.largeText == nil {
+		m.gotoLine.lines = text.LineCount(pane.text.String())
+	}
 }
 
 func (m *editorApp) gotoLineDialog(c ui.C) {
@@ -36,12 +40,7 @@ func (m *editorApp) gotoLineDialog(c ui.C) {
 	}
 	total, hint := 0, uiText("正在读取行号…")
 	if large := tab.largeText; large == nil {
-		pane := tab.localSearchPane()
-		if pane == nil {
-			state.open = false
-			return
-		}
-		total = text.LineCount(pane.text.String())
+		total = state.lines
 	} else if large.editing != nil {
 		total = large.editing.revision.breaks + 1
 	} else if len(large.lines.breaks) > 0 {
@@ -55,7 +54,11 @@ func (m *editorApp) gotoLineDialog(c ui.C) {
 	submitted := false
 	ui.ModalWith(c, &state.open, uiText("转到行"), ui.ModalSpec{Width: 340}, func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			field := ui.TextField(c, &state.field, uiText("行号"), uiText("输入行号")).FillWidth().AutoFocus()
+			placeholder := uiText("输入行号")
+			if tab.largeText == nil {
+				placeholder = uiText("行号，或 行号:列号")
+			}
+			field := ui.TextField(c, &state.field, uiText("行号"), placeholder).FillWidth().AutoFocus()
 			submitted = field.Submitted()
 			ui.Text(c, hint).Muted().FontSize(12)
 			if state.problem != "" {
@@ -70,13 +73,27 @@ func (m *editorApp) gotoLineDialog(c ui.C) {
 		if total == 0 || !(button.Clicked() || submitted) {
 			return
 		}
-		line, err := strconv.Atoi(strings.TrimSpace(state.field.Text()))
+		value := strings.ReplaceAll(strings.TrimSpace(state.field.Text()), "：", ":")
+		row, col, withColumn := strings.Cut(value, ":")
+		line, err := strconv.Atoi(strings.TrimSpace(row))
 		if err != nil || line < 1 || line > total {
 			state.problem = uiText("请输入文件范围内的行号")
 			return
 		}
+		column := 1
+		if withColumn {
+			if tab.largeText != nil {
+				state.problem = uiText("大文件模式请只输入行号")
+				return
+			}
+			column, err = strconv.Atoi(strings.TrimSpace(col))
+			if err != nil || column < 1 {
+				state.problem = uiText("请输入有效列号")
+				return
+			}
+		}
 		c.After(func() {
-			if err := m.revealTextLine(tab, line); err != nil {
+			if err := m.revealTextPosition(tab, line, column); err != nil {
 				state.problem = err.Error()
 				return
 			}
@@ -86,6 +103,10 @@ func (m *editorApp) gotoLineDialog(c ui.C) {
 }
 
 func (m *editorApp) revealTextLine(tab *editorTab, line int) error {
+	return m.revealTextPosition(tab, line, 1)
+}
+
+func (m *editorApp) revealTextPosition(tab *editorTab, line, column int) error {
 	pane := tab.source
 	if tab.protection != nil {
 		pane = tab.protection.pane
@@ -127,7 +148,7 @@ func (m *editorApp) revealTextLine(tab *editorTab, line int) error {
 		if line < 1 || line > text.LineCount(value) {
 			return fmt.Errorf("%s", uiText("行号超出文件范围"))
 		}
-		offset = text.OffsetAt(value, text.Position{Line: line - 1})
+		offset = text.OffsetAt(value, text.Position{Line: line - 1, Column: column - 1})
 		if tab.format() == "Markdown" && tab.markdownMode == "预览" {
 			tab.markdownMode = "分屏"
 		}
@@ -139,6 +160,10 @@ func (m *editorApp) revealTextLine(tab *editorTab, line int) error {
 	pane.view.Code.Reveal(offset)
 	pane.focus = true
 	m.status = fmt.Sprintf(uiText("已跳到第 %d 行"), line)
+	if column > 1 {
+		position := text.PositionAt(pane.text.String(), offset)
+		m.status = fmt.Sprintf(uiText("已跳到第 %d 行，第 %d 列"), line, position.Column+1)
+	}
 	return nil
 }
 

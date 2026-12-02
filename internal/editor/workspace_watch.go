@@ -3,6 +3,7 @@ package editor
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,9 @@ type projectWatchState struct {
 	watch        *app.DirectoryWatch
 	catalog      *projectFileCatalog
 	dirty, ready bool
+	fullRefresh  bool
+	testsDirty   bool
+	parents      map[string]struct{}
 	attempted    bool
 	delay        *ui.EffectState[bool, int]
 }
@@ -24,7 +28,7 @@ func (m *editorApp) closeProjectWatches() {
 			state.watch.Close()
 		}
 	}
-	m.projectWatches = nil
+	m.projectWatches, m.paletteProjects = nil, nil
 }
 
 func (m *editorApp) updateProjectWatches(c ui.C) {
@@ -41,6 +45,7 @@ func (m *editorApp) updateProjectWatches(c ui.C) {
 				state.watch.Close()
 			}
 			delete(m.projectWatches, path)
+			delete(m.paletteProjects, path)
 		}
 	}
 	for _, root := range m.workspace.roots {
@@ -62,12 +67,32 @@ func (m *editorApp) updateProjectWatches(c ui.C) {
 			if state.catalog != nil {
 				state.catalog.note(changes)
 			}
-			state.dirty = state.dirty || changes.Resync || len(changes.Names) > 0 || m.checkFiles
+			state.dirty = state.dirty || changes.Resync || len(changes.Names) > 0
+			if m.ide != nil && !state.testsDirty {
+				state.testsDirty = changes.Resync || slices.ContainsFunc(changes.Names, affectsIDETestDiscovery)
+			}
+			if changes.Resync || len(state.parents)+len(changes.Names) > 32 {
+				state.fullRefresh, state.parents = true, nil
+			}
+			if !state.fullRefresh && len(changes.Names) > 0 {
+				if state.parents == nil {
+					state.parents = make(map[string]struct{})
+				}
+				for _, name := range changes.Names {
+					relative := filepath.Clean(filepath.FromSlash(name))
+					if filepath.IsLocal(relative) && relative != "." {
+						parent := filepath.Join(root.path, filepath.Dir(relative))
+						state.parents[parent] = struct{}{}
+					}
+				}
+			}
 			if changes.Resync {
 				state.watch.Close()
 				state.watch = nil
 				state.attempted = false
 			}
+		} else if m.checkFiles {
+			state.dirty, state.fullRefresh = true, true
 		}
 		if !state.dirty {
 			continue
@@ -98,8 +123,30 @@ func (m *editorApp) updateProjectWatches(c ui.C) {
 			}
 		}
 		if state.ready && !loading {
-			state.dirty, state.ready = false, false
-			m.workspace.queueDirectory(root, expandedProjectFolders(root), "")
+			if state.testsDirty && m.ide != nil && (m.ide.tests.project == "" || strings.EqualFold(m.ide.tests.project, root.path)) {
+				m.ide.tests.discoveryDirty = true
+			}
+			state.dirty, state.ready, state.testsDirty = false, false, false
+			if state.fullRefresh {
+				m.workspace.queueDirectory(root, expandedProjectFolders(root), "")
+			} else {
+				parents := make([]string, 0, len(state.parents))
+				for path := range state.parents {
+					parents = append(parents, path)
+				}
+				slices.SortFunc(parents, func(a, b string) int { return len(a) - len(b) })
+				var queued []string
+				for _, path := range parents {
+					if slices.ContainsFunc(queued, func(parent string) bool { return gitPathWithin(parent, path) }) {
+						continue
+					}
+					if node := m.workspace.findNode(path); node != nil && node.directory && (node.loaded || node.compactChecked) {
+						m.workspace.queueDirectory(node, expandedProjectFolders(node), "")
+						queued = append(queued, path)
+					}
+				}
+			}
+			state.fullRefresh, state.parents = false, nil
 		}
 	}
 }

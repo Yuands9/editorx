@@ -42,6 +42,7 @@ func TestNativeHTMLPreview(t *testing.T) {
 	tab := m.active
 	m.windowFrame = gfx.Rect{X: 50, Y: 50, Width: 1100, Height: 760}
 	var failure error
+	var originalPreview *app.WebView
 	completed := false
 	phase := 0
 	stop := make(chan struct{})
@@ -86,10 +87,21 @@ func TestNativeHTMLPreview(t *testing.T) {
 								return
 							}
 							phase = 1
-							tab.html.view.Eval(`(()=>{const ok=document.getElementById('title').textContent==='中文页面'&&getComputedStyle(document.getElementById('title')).color==='rgb(18, 52, 86)'&&window.externalScriptLoaded==='中文脚本'&&document.getElementById('picture').naturalWidth>0;window.scrollTo(0,ok?731:11)})();`)
+							tab.html.view.Eval(`(() => {
+								const title = document.getElementById('title');
+								const range = document.createRange();
+								range.selectNodeContents(title);
+								const selection = getSelection();
+								selection.addRange(range);
+								const selectable = getComputedStyle(title).userSelect !== 'none' && selection.toString() === '中文页面';
+								selection.removeAllRanges();
+								const ok = selectable && getComputedStyle(title).color === 'rgb(18, 52, 86)' &&
+									window.externalScriptLoaded === '中文脚本' && document.getElementById('picture').naturalWidth > 0;
+								window.scrollTo(0, ok ? 731 : 11);
+							})();`)
 						case 1:
 							if tab.html.scroll.Y == 11 {
-								finish(fmt.Errorf("relative CSS/JS/image or Chinese DOM check failed"))
+								finish(fmt.Errorf("relative assets or HTML text selection check failed"))
 								return
 							}
 							if tab.html.scroll.Y != 731 {
@@ -173,7 +185,41 @@ func TestNativeHTMLPreview(t *testing.T) {
 								finish(fmt.Errorf("restored window did not maximize"))
 								return
 							}
-							finish(nil)
+							originalPreview = tab.html.view
+							cachePath := tab.html.file
+							m.newDocument()
+							if len(m.backgroundPreviews) != 1 || tab.html.view != originalPreview {
+								finish(fmt.Errorf("recently hidden preview was not retained"))
+								return
+							}
+							m.reclaimBackgroundPreviews(time.Now().Add(backgroundPreviewIdle))
+							if tab.html.view != nil || tab.html.file != "" || tab.html.ready || tab.html.scroll.Y != 1151 || !tab.modified() {
+								finish(fmt.Errorf("idle reclaim did not release the view and preserve the draft and position"))
+								return
+							}
+							if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
+								finish(fmt.Errorf("idle preview cache still exists: %v", err))
+								return
+							}
+							m.activate(tab)
+							m.invalidator.Invalidate()
+							phase = 6
+						case 6:
+							if !tab.html.ready {
+								return
+							}
+							if tab.html.view == nil || tab.html.view == originalPreview {
+								finish(fmt.Errorf("preview was not recreated on activation"))
+								return
+							}
+							phase = 7
+							tab.html.view.Eval(`(()=>{const ok=document.getElementById('title').textContent==='修改后的中文页面'&&scrollY===1151;window.scrollTo(0,ok?1271:14)})();`)
+						case 7:
+							if tab.html.scroll.Y == 14 {
+								finish(fmt.Errorf("reclaimed preview lost content or scroll"))
+							} else if tab.html.scroll.Y == 1271 {
+								finish(nil)
+							}
 						}
 					})
 				}
@@ -190,5 +236,5 @@ func TestNativeHTMLPreview(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	t.Log("真实 WebView2：中文 DOM、相对 CSS/JavaScript/图片、未保存内容刷新、预览滚动和会话恢复通过；原文件不变，浏览器数据位于 D 盘测试目录。")
+	t.Log("真实 WebView2：中文 DOM、相对 CSS/JavaScript/图片、未保存内容刷新、预览滚动、会话恢复和闲置回收通过；原文件不变，浏览器数据位于 D 盘测试目录。")
 }

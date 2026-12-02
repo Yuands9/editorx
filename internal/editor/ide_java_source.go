@@ -49,6 +49,7 @@ type javaSourceMethod struct {
 	offset, end                                   int
 	location                                      javaSourceSpan
 	generated, static, private, varargs, concrete bool
+	junit                                         bool
 }
 type javaSourceVariable struct {
 	location           javaSourceSpan
@@ -67,6 +68,7 @@ type javaSourceType struct {
 	methods               []javaSourceMethod
 	variables             []javaSourceVariable
 	mappings              []javaSourceMapping
+	spring                *javaSpringMetadata
 	file                  *javaSourceFile
 }
 type javaSourceFile struct {
@@ -283,6 +285,7 @@ func parseJavaSource(path, source string) *javaSourceFile {
 	}
 	var annotations []javaSourceMapping
 	var lombok []javaLombokAnnotation
+	var spring javaSpringAnnotations
 	abstract := false
 	for i := 0; i < len(tokens); i++ {
 		if tokens[i].value == "@" {
@@ -290,6 +293,7 @@ func parseJavaSource(path, source string) *javaSourceFile {
 			if mapping, ok := javaParseMapping(tokens[i:next]); ok {
 				annotations = append(annotations, mapping)
 			}
+			spring.add(file, tokens[i:next])
 			if annotation, ok := javaParseLombok(file, tokens[i:next], source); ok {
 				lombok = append(lombok, annotation)
 			}
@@ -302,7 +306,7 @@ func parseJavaSource(path, source string) *javaSourceFile {
 		}
 		if kind != "class" && kind != "interface" && kind != "enum" && kind != "record" {
 			if !javaModifier(kind) {
-				annotations, lombok, abstract = nil, nil, false
+				annotations, lombok, abstract, spring = nil, nil, false, javaSpringAnnotations{}
 			}
 			continue
 		}
@@ -327,7 +331,10 @@ func parseJavaSource(path, source string) *javaSourceFile {
 				typ.fullName = outer.fullName + "." + name.value
 			}
 		}
-		annotations, abstract = nil, false
+		if spring.component && !typ.abstract {
+			typ.addSpringBean(spring, springComponentName(typ.name), typ.fullName, typ.location)
+		}
+		annotations, abstract, spring = nil, false, javaSpringAnnotations{}
 		_, header := javaSourceTypeParameters(tokens, i+2)
 		for j := header; j < open; j++ {
 			if tokens[j].value != "extends" && tokens[j].value != "implements" {
@@ -417,6 +424,19 @@ func (file *javaSourceFile) shareNames(clone bool) {
 			variable := &typ.variables[i]
 			variable.name, variable.typeName = intern(variable.name), intern(variable.typeName)
 		}
+		if typ.spring != nil {
+			for i := range typ.spring.beans {
+				bean := &typ.spring.beans[i]
+				bean.Qualifier, bean.TypeName = intern(bean.Qualifier), intern(bean.TypeName)
+				for j, name := range bean.Names {
+					bean.Names[j] = intern(name)
+				}
+			}
+			for i := range typ.spring.injections {
+				point := &typ.spring.injections[i]
+				point.name, point.typeName = intern(point.name), intern(point.typeName)
+			}
+		}
 	}
 }
 
@@ -425,13 +445,25 @@ func parseJavaMembers(typ *javaSourceType, source string, tokens []javaSourceTok
 	var annotations []javaLombokAnnotation
 	var parameters []javaSourceParameter
 	var generated []javaSourceMethod
+	var spring javaSpringAnnotations
+	springStart := -1
 	builder := javaLombokBuilder(typ, typeAnnotations)
 	modifiers := make(map[string]bool)
-	reset := func() { mappings, annotations, parameters = nil, nil, nil; clear(modifiers) }
+	junit := false
+	reset := func() {
+		mappings, annotations, parameters, junit = nil, nil, nil, false
+		spring, springStart = javaSpringAnnotations{}, -1
+		clear(modifiers)
+	}
 	for i := first; i < last; {
 		switch tokens[i].value {
 		case "@":
 			next := javaSkipAnnotation(tokens, pairs, i)
+			junit = junit || javaJUnitAnnotation(typ.file, tokens[i:next])
+			spring.add(typ.file, tokens[i:next])
+			if springStart < 0 {
+				springStart = tokens[i].start
+			}
 			if mapping, ok := javaParseMapping(tokens[i:next]); ok {
 				mappings = append(mappings, mapping)
 			}
@@ -492,14 +524,24 @@ func parseJavaMembers(typ *javaSourceType, source string, tokens []javaSourceTok
 				end = pairs[body]
 			}
 			method := javaSourceMethod{name: tokens[name].value, offset: tokens[name].start, end: tokens[end].end,
-				concrete: tokens[body].value == "{", location: javaSourceSpanAt(source, tokens[name]), mappings: mappings,
+				concrete: tokens[body].value == "{", junit: junit, location: javaSourceSpanAt(source, tokens[name]), mappings: mappings,
 				returnType: typeName, typeParameters: parameters, static: modifiers["static"], private: modifiers["private"]}
 			if name == i {
 				method.returnType = typ.fullName
 			}
+			if spring.bean && method.concrete && name != i {
+				typ.addSpringBean(spring, method.name, method.returnType, method.location)
+			}
+			var parameterSpring javaSpringAnnotations
+			parameterStart := -1
 			for j := name + 2; j < close; {
+				if parameterStart < 0 {
+					parameterStart = tokens[j].start
+				}
 				if tokens[j].value == "@" {
-					j = javaSkipAnnotation(tokens, pairs, j)
+					next := javaSkipAnnotation(tokens, pairs, j)
+					parameterSpring.add(typ.file, tokens[j:next])
+					j = next
 					continue
 				}
 				if javaModifier(tokens[j].value) {
@@ -509,6 +551,11 @@ func parseJavaMembers(typ *javaSourceType, source string, tokens []javaSourceTok
 				parameterType, variable := javaSourceTypeName(tokens, j)
 				if parameterType != "" && variable < close && tokens[variable].identifier {
 					method.parameters = append(method.parameters, parameterType)
+					if (spring.injected || spring.bean || name == i) && !modifiers["static"] {
+						typ.addSpringInjection(parameterSpring, tokens[variable].value, parameterType,
+							parameterStart, tokens[variable].end, name == i && !spring.injected)
+					}
+					parameterSpring, parameterStart = javaSpringAnnotations{}, -1
 					if variable >= 3 && tokens[variable-1].value == "." && tokens[variable-2].value == "." {
 						method.varargs = true
 					}
@@ -538,6 +585,9 @@ func parseJavaMembers(typ *javaSourceType, source string, tokens []javaSourceTok
 					if tokens[j].identifier {
 						field := javaSourceVariable{name: tokens[j].value, typeName: typeName, start: typ.start, end: typ.end, offset: -1, location: javaSourceSpanAt(source, tokens[j])}
 						typ.variables = append(typ.variables, field)
+						if spring.injected && !modifiers["static"] {
+							typ.addSpringInjection(spring, field.name, typeName, springStart, tokens[j].end, false)
+						}
 						generated = append(generated, javaLombokAccessors(typ, field, typeAnnotations, annotations, modifiers)...)
 						if builder != nil && !modifiers["static"] && !(modifiers["final"] && j+1 < last && tokens[j+1].value == "=" && !javaHasLombok(annotations, "Builder.Default")) {
 							javaLombokBuilderField(builder, typ, field, annotations)

@@ -60,6 +60,7 @@ func TestTodoXSidebarKeepsBuiltInAndOtherOpensStandalone(t *testing.T) {
 	check(s.ClickLabel("button:设置"))
 	check(s.ClickLabel("button:侧栏"))
 	check(s.ClickLabel("switch:TodoX（内置版）"))
+	check(s.ClickLabel("switch:TodoX（内置版）"))
 	check(s.ClickLabel("button:启用"))
 	check(s.ClickLabel("button:关闭设置页"))
 	button, err := s.Locate("button:TodoX")

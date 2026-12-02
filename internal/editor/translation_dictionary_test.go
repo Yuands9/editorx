@@ -149,8 +149,8 @@ func TestDownloadedDictionaryThroughUI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if m.translationEnabled || m.translation != nil {
-		t.Fatal("the translation sidebar button should start hidden")
+	if !m.translationEnabled || m.translation != nil {
+		t.Fatal("translation should start with a visible button and a closed panel")
 	}
 	m.openTranslation(false)
 	check(session.Frame())

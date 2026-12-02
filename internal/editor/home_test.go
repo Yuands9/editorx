@@ -69,9 +69,21 @@ func TestTablessHomeThroughUI(t *testing.T) {
 	check(err)
 	recentButton, err := s.Locate("button:最近打开文件")
 	check(err)
-	if projectButton.Bounds.X >= fileButton.Bounds.X || fileButton.Bounds.X >= recentButton.Bounds.X {
-		t.Fatal("home actions must be ordered project, file, recent files")
+	more, err := s.Locate("button:更多")
+	check(err)
+	if projectButton.Bounds.X >= fileButton.Bounds.X || fileButton.Bounds.X >= recentButton.Bounds.X || recentButton.Bounds.X >= more.Bounds.X {
+		t.Fatal("home actions must be ordered project, file, recent files, more")
 	}
+	if _, err := s.Locate("menuitem:打开链接文件…"); err == nil {
+		t.Fatal("link action visible before opening More")
+	}
+	check(s.ClickLabel("button:更多"))
+	check(s.ClickLabel("menuitem:打开链接文件…"))
+	if !m.linkedFile.open {
+		t.Fatal("More did not open the linked file dialog")
+	}
+	check(s.ClickLabel("button:取消"))
+	expectHome()
 	sidebarProject, err := s.Locate("button:添加项目")
 	check(err)
 	for _, button := range []gfx.Rect{sidebarProject.Bounds, projectButton.Bounds} {
@@ -107,7 +119,7 @@ func TestTablessHomeThroughUI(t *testing.T) {
 	if _, found := s.AccessByRole(gfx.RoleTextField, "代码编辑区"); !found {
 		t.Fatal("blank welcome page has no editor")
 	}
-	for _, label := range []string{"打开文件", "最近打开文件", "打开项目"} {
+	for _, label := range []string{"打开文件", "最近打开文件", "打开项目", "更多"} {
 		_, err := s.Locate("button:" + label)
 		check(err)
 	}
@@ -126,7 +138,7 @@ func TestTablessHomeThroughUI(t *testing.T) {
 	setUILanguage(menuEnglish)
 	m.menuLanguage = menuEnglish
 	check(s.Frame())
-	for _, label := range []string{"打开文件", "最近打开文件", "打开项目"} {
+	for _, label := range []string{"打开文件", "最近打开文件", "打开项目", "更多"} {
 		_, err := s.Locate("button:" + uiText(label))
 		check(err)
 	}

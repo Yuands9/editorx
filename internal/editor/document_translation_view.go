@@ -64,7 +64,8 @@ func (m *editorApp) documentTranslationView(c ui.C, t *editorTab, blocked bool) 
 				ui.Wrap(c, uiText("原文或语言方向已变化，可重新翻译。")).FillWidth().Muted().FontSize(12)
 			}
 			if state.preview != nil {
-				uimarkdown.View(c.Part("preview"), "Markdown 译文预览", state.preview).FillWidth().Grow(1).MinHeight(0).
+				m.selectableMarkdown(c.Part("preview"), "Markdown 译文预览", state.preview, &state.previewSelection, blocked).
+					FillWidth().Grow(1).MinHeight(0).
 					DrawOver(func(d *ui.DrawContext) { state.previewHeight = d.Rect.Height })
 				return
 			}

@@ -24,6 +24,7 @@ type ideJavaSettings struct {
 	MavenRepo         string                       `json:"mavenRepository,omitempty"`
 	MavenSkippedGoals map[string][]string          `json:"mavenSkippedGoals,omitempty"`
 	SpringRuns        map[string][]springRunConfig `json:"springRuns,omitempty"`
+	SpringGroups      map[string][]springRunGroup  `json:"springGroups,omitempty"`
 }
 
 func readIDEJavaSettings(directory string) (ideJavaSettings, error) {

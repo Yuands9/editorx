@@ -12,6 +12,38 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
+func TestBackgroundPreviewReclaimsOldestCache(t *testing.T) {
+	m := newEditorApp()
+	now := time.Now()
+	directory := t.TempDir()
+	for index := 0; index <= backgroundPreviewKeep; index++ {
+		file, err := createEditorPreviewCache(directory, editorPreviewCachePattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { removeEditorPreviewCache(file.Name()) })
+		tab := &editorTab{html: htmlPreview{file: file.Name(), ready: true}}
+		m.backgroundPreviews = append(m.backgroundPreviews, backgroundPreview{tab, now.Add(backgroundPreviewIdle + time.Duration(index)*time.Second)})
+	}
+	oldest := m.backgroundPreviews[0].tab
+	oldPath := oldest.html.file
+	m.reclaimBackgroundPreviews(now)
+	if len(m.backgroundPreviews) != backgroundPreviewKeep || oldest.html.file != "" || oldest.html.ready {
+		t.Fatal("preview cap did not clear the oldest entry")
+	}
+	if _, err := os.Stat(oldPath); !os.IsNotExist(err) {
+		t.Fatalf("the evicted cache was not deleted: %v", err)
+	}
+	for _, item := range m.backgroundPreviews {
+		if _, err := os.Stat(item.tab.html.file); err != nil {
+			t.Fatal("a recently used preview was evicted")
+		}
+	}
+}
+
 // 直接用 Viva 离屏渲染，不创建桌面窗口。
 func TestRenderPreview(t *testing.T) {
 	directory := os.Getenv("VIVA_PREVIEW_DIR")

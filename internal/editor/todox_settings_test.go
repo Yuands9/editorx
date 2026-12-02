@@ -35,13 +35,19 @@ func TestTodoXSidebarEnablePrompt(t *testing.T) {
 				check(session.ClickLabel(label))
 			}
 			check(session.Resize(1120, 760))
+			click("button:TodoX")
+			if m.todoXEnablePrompt == nil || !m.todoXEnablePrompt.openPanel || m.todoXEnabled || m.todoWorkbench().pending != nil {
+				t.Fatal("the default TodoX entry should offer to enable it")
+			}
+			click("button:取消")
 			m.showSettings(settingsSidebar)
 			check(session.Frame())
 			if _, err := session.Locate("button:内置 TodoX 设置"); err == nil {
 				t.Fatal("obsolete sidebar settings button is still present")
 			}
 			click("switch:TodoX（内置版）")
-			if m.todoXEnablePrompt == nil || !m.todoXEnablePrompt.enabled || m.todoXEnabled ||
+			click("switch:TodoX（内置版）")
+			if m.todoXEnablePrompt == nil || m.todoXEnablePrompt.openPanel || m.todoXEnabled ||
 				m.appSettings.draft.Sidebar.ShowTodoX || m.todoWorkbench().pending != nil {
 				t.Fatal("prompt changed settings before confirmation")
 			}
@@ -226,8 +232,8 @@ func TestTodoXDownloadEntry(t *testing.T) {
 			if m.appSettings.section != settingsOther || !session.HasText("TodoX（独立版）") || session.HasText("同系列应用") {
 				t.Fatal("TodoX is not visible from Other or settings search")
 			}
-			if _, err := session.Locate("button:TodoX"); err == nil {
-				t.Fatal("TodoX sidebar button should be off by default")
+			if _, err := session.Locate("button:TodoX"); err != nil || m.todoXEnabled {
+				t.Fatalf("TodoX should show its sidebar entry while staying disabled: %v", err)
 			}
 			if _, err := session.Locate("button:打开独立版"); err != nil {
 				t.Fatal("TodoX is missing its Open button", err)

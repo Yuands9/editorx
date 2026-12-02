@@ -24,9 +24,15 @@ type ideWindowState struct {
 	dock              ideToolWindows
 	structureSplit    ui.SplitterState
 	build             ideBuildState
+	tests             ideTestExplorer
+	coverage          ideCoverageState
+	testFailure       *ideTestFailureDialog
+	testSource        *ui.EffectState[ideBuildDiagnostic, int]
 	maven             mavenToolState
 	mavenConfig       *ideMavenConfig
 	springRun         *springRunDialog
+	springGroup       *springGroupDialog
+	activeSpringGroup *springGroupRun
 	mavenProfiles     map[string]map[string]bool
 	java              ideJavaState
 	python            idePythonLanguage
@@ -207,6 +213,8 @@ func (m *editorApp) updateIDE(c ui.C) {
 		m.updateGitBlame(c.Part("git-blame"))
 		m.updateIDEProjectType(c.Part("project-type"))
 		m.updateIDEBuild(c.Part("build"))
+		m.updateIDETestSource(c.Part("test-source"))
+		m.updateIDECoverage(c.Part("coverage"))
 		m.updateMavenTools(c.Part("maven"))
 		m.updateIDEJava(c.Part("java"))
 		m.updateJavaInspections(c.Part("java-inspection"))
@@ -243,6 +251,8 @@ func (m *editorApp) updateIDE(c ui.C) {
 			m.syncActiveFileTabScope()
 			ide.projectRightSplit.Ratio = restored.ide.projectRightSplit.Ratio
 			ide.java.debug.breakpoints = restored.ide.java.debug.breakpoints
+			ide.java.debug.breakpointConditions = restored.ide.java.debug.breakpointConditions
+			ide.java.debug.watches = restored.ide.java.debug.watches
 			ide.python.debug.state.breakpoints = restored.ide.python.debug.state.breakpoints
 			ide.browser.state.breakpoints = restored.ide.browser.state.breakpoints
 			ide.dock.edges = restored.ide.dock.edges

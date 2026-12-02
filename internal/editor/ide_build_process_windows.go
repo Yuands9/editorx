@@ -27,6 +27,14 @@ func runIDEBuildCommand(command *exec.Cmd) error {
 	}
 	job := syscall.Handle(handle)
 	defer syscall.CloseHandle(job)
+	if cancel := command.Cancel; cancel != nil {
+		terminate := kernel.NewProc("TerminateJobObject")
+		command.Cancel = func() error {
+			// Descendants may still hold stdout/stderr while Wait drains them.
+			_, _, _ = terminate.Call(handle, 1)
+			return cancel()
+		}
+	}
 	type basicLimits struct {
 		processTime, jobTime           int64
 		flags                          uint32

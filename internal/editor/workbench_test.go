@@ -8,6 +8,7 @@ import (
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
+	uimarkdown "github.com/vivaui/viva/ui/markdown"
 )
 
 func TestFindDialogResultsAndNavigation(t *testing.T) {
@@ -376,6 +377,90 @@ func TestMarkdownPreviewWikiHeadingLinks(t *testing.T) {
 				t.Fatalf("heading jump failed: caret=%d, want=%d, preview=%f, heading=%f", actual, want, tab.markdown.Offset, y)
 			}
 		})
+	}
+}
+
+func TestMarkdownPreviewSelectsAndCopiesRenderedText(t *testing.T) {
+	const source = "# 示例\n\n正文 **粗体文字**\n\n下一段\n"
+	for _, mode := range []string{"预览", "分屏"} {
+		t.Run(mode, func(t *testing.T) {
+			m := newEditorApp()
+			m.showOutline = false
+			tab := m.addTab(document{saved: source, eol: "LF"}, "select.md")
+			tab.markdownMode = mode
+			s := openTestSession(t, m)
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			text := tab.markdown.View.SelectedText(uimarkdown.Selection{Focus: tab.markdown.TextLen()})
+			start := strings.Index(text, "正文")
+			end := strings.Index(text, "下一段") + len("下一段")
+			if start < 0 || end < start {
+				t.Fatal("could not find rendered text")
+			}
+			a, found := tab.markdown.CaretAt(start)
+			b, endFound := tab.markdown.CaretAt(end)
+			if !found || !endFound {
+				t.Fatal("could not locate the drawn selection")
+			}
+			check(s.Press(a.X, a.Y+a.Height/2))
+			check(s.Move(b.X, b.Y+b.Height/2))
+			check(s.Release(b.X, b.Y+b.Height/2))
+			if got := tab.markdown.SelectedText(); got != text[start:end] {
+				t.Fatalf("mouse selected %q, expected %q", got, text[start:end])
+			}
+			handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'c')
+			check(err)
+			if !handled || s.Driver().Clipboard() != text[start:end] || tab.modified() {
+				t.Fatalf("unexpected clipboard or document edit: %q", s.Driver().Clipboard())
+			}
+			check(s.RightClick(a.X+2, a.Y+a.Height/2))
+			s.Driver().SetClipboard("")
+			check(s.ClickLabel("menuitem:复制"))
+			if s.Driver().Clipboard() != text[start:end] {
+				t.Fatalf("context menu copied %q", s.Driver().Clipboard())
+			}
+			word, found := tab.markdown.CaretAt(strings.Index(text, "粗体文字") + len("粗体"))
+			if !found {
+				t.Fatal("could not locate formatted word")
+			}
+			check(s.DoubleClick(word.X, word.Y+word.Height/2))
+			if tab.markdown.SelectedText() != "粗体文字" {
+				t.Fatalf("double-click selected %q", tab.markdown.SelectedText())
+			}
+			handled, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'c')
+			check(err)
+			if !handled || s.Driver().Clipboard() != "粗体文字" || tab.modified() {
+				t.Fatal("could not copy double-click selection")
+			}
+		})
+	}
+}
+
+func TestWordTextPreviewCopyMenu(t *testing.T) {
+	m := newEditorApp()
+	tab := m.addTab(document{path: "preview.docx"}, "preview.docx")
+	tab.preview = &documentPreview{kind: "Word", word: wordPreviewContent{Text: "Word 中文正文"}}
+	s := openTestSession(t, m)
+	pane := tab.preview.wordPane
+	if pane == nil {
+		t.Fatal("Word text preview was not created")
+	}
+	pane.text.SetSelection(text.Range{Start: 5, End: 9})
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RightClickLabel("textfield:Word 正文"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClickLabel("menuitem:复制"); err != nil {
+		t.Fatal(err)
+	}
+	if s.Driver().Clipboard() != "中文正文" || tab.modified() {
+		t.Fatalf("wrong Word preview copy or unexpected edit: %q", s.Driver().Clipboard())
 	}
 }
 

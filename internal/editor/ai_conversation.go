@@ -13,7 +13,7 @@ var aiFontSizes = []int{12, 14, 16, 18, 20}
 
 type aiTurn struct {
 	prompt, provider, model, reply, notice string
-	failed                                 bool
+	failed, stopped                        bool
 	stream                                 *aiReplyStream
 	partial                                string
 	request                                *ui.EffectState[aiResult, int]
@@ -123,14 +123,14 @@ func (a *aiAssistant) stopRequest() {
 			turn.reply = turn.stream.text()
 		}
 		turn.stream, turn.partial = nil, ""
-		turn.request, turn.notice = nil, uiText("请求已停止")
+		turn.request, turn.notice, turn.stopped = nil, uiText("请求已停止"), true
 	}
 }
 
 func (a *aiAssistant) conversationMessages() []aiMessage {
 	messages := make([]aiMessage, 0, len(a.turns)*2+1)
 	for _, turn := range a.turns {
-		if turn.reply == "" || turn.failed || turn.notice == "请求已停止" {
+		if turn.reply == "" || turn.failed || turn.stopped {
 			continue
 		}
 		messages = append(messages,
@@ -138,6 +138,34 @@ func (a *aiAssistant) conversationMessages() []aiMessage {
 			aiMessage{Role: "assistant", Content: turn.reply})
 	}
 	return messages
+}
+
+// Budget only complete pairs from chat history. The current request stays intact.
+func aiHistoryWithinWindow(messages []aiMessage, window int, system, current string) []aiMessage {
+	budget := window - min(window/8, 4096) - estimateAITextTokens(system) - estimateAITextTokens(current)
+	first := len(messages)
+	for first >= 2 {
+		cost := estimateAITextTokens(messages[first-2].Content) + estimateAITextTokens(messages[first-1].Content)
+		if cost > budget {
+			break
+		}
+		budget -= cost
+		first -= 2
+	}
+	return messages[first:]
+}
+
+// A rough estimate for models with different tokenizers.
+func estimateAITextTokens(value string) int {
+	var ascii, other int
+	for _, char := range value {
+		if char < 128 {
+			ascii++
+		} else {
+			other++
+		}
+	}
+	return 4 + (ascii+3)/4 + other
 }
 
 func (h aiConversation) title() string {

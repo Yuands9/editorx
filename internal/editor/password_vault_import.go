@@ -3,7 +3,6 @@ package editor
 import (
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -14,7 +13,7 @@ const passwordImportRows = 120
 
 var (
 	passwordNumberedLine = regexp.MustCompile("^[0-9]{1,3}\\s*(?:[、)）]\\s*|\\.(?:\\s+|$))")
-	passwordLabel        = regexp.MustCompile("(?i)(^|[\\s　,，;；])(?:\\*\\*)?(账号|帐号|账户|用户名|用户|username|account|user|密码|口令|password|pwd|pass)(?:\\*\\*)?\\s*[:：]\\s*")
+	passwordLabel        = regexp.MustCompile("(?i)(^|[\\s　,，;；])(?:\\*\\*)?(登录账号|登录帐号|登录账户|登录用户名|数据库账号|账号|帐号|账户|用户名|用户|username|account|user|登录密码|密码|口令|password|pwd|pass)(?:\\*\\*)?\\s*[:：](?:\\*\\*)?\\s*")
 	passwordURLLabel     = regexp.MustCompile("(?i)^(?:网站|网址|链接|地址|登录地址|url)\\s*[:：]\\s*")
 	passwordMarkdownLink = regexp.MustCompile("(?i)^\\[[^\\]]*\\]\\((https?://[^[:space:]]+)\\)$")
 	passwordTableDivider = regexp.MustCompile("^:?-{3,}:?$")
@@ -44,25 +43,99 @@ func normalizePasswordSite(value string) string {
 }
 
 func passwordImportField(value string) string {
-	switch strings.ToLower(strings.Trim(strings.TrimSpace(value), "*_` ")) {
-	case "名称", "应用", "服务", "系统", "标题", "name", "title":
+	value = strings.ReplaceAll(strings.Join(strings.Fields(value), ""), "／", "/")
+	value = strings.ToLower(strings.Trim(value, "*_`"))
+	switch value {
+	case "名称", "应用", "服务", "系统", "标题", "项目", "项目名称", "地区", "地区/项目", "项目/地区", "数据库", "平台", "name", "title":
 		return "name"
-	case "网址", "网站", "登录地址", "地址", "链接", "url", "site":
+	case "网址", "网站", "登录地址", "地址", "链接", "入口", "url", "site":
 		return "site"
-	case "账号", "帐号", "账户", "用户名", "用户", "username", "account", "user":
+	case "账号", "帐号", "账户", "用户名", "用户", "数据库账号", "数据库用户名", "username", "account", "user":
 		return "account"
-	case "密码", "口令", "password", "pwd", "pass":
+	case "登录账号", "登录帐号", "登录账户", "登录用户名", "loginaccount", "loginusername":
+		return "loginAccount"
+	case "商户号", "商户编号", "商户账号", "商户号/账号", "商户号/帐号", "商户号/账户", "merchantid":
+		return "accountNote"
+	case "密码", "登录密码", "口令", "password", "pwd", "pass":
 		return "secret"
+	case "密码/登录方式", "登录方式/密码":
+		return "secret"
+	case "备注", "说明", "备注信息", "用途", "note", "notes":
+		return "note"
+	}
+	if strings.HasSuffix(value, "备注") {
+		return "note"
 	}
 	return ""
 }
 
-func passwordImportCell(value string) string {
+type passwordImportColumn struct {
+	field, label string
+}
+
+func passwordTableHeader(cells []string) []passwordImportColumn {
+	columns := make([]passwordImportColumn, len(cells))
+	hasIdentity, hasExplicitLogin, hasSecret := false, false, false
+	for index, cell := range cells {
+		field := passwordImportField(cell)
+		columns[index] = passwordImportColumn{field: field, label: strings.Trim(cell, "*_` ")}
+		switch field {
+		case "account", "accountNote":
+			hasIdentity = true
+		case "loginAccount":
+			hasIdentity, hasExplicitLogin = true, true
+		case "secret":
+			hasSecret = true
+		}
+	}
+	if !hasSecret || !hasIdentity {
+		return nil
+	}
+	// Keep a separate account column in notes when the login column is explicit.
+	if hasExplicitLogin {
+		for index := range columns {
+			if columns[index].field == "account" {
+				columns[index].field = "accountNote"
+			}
+		}
+	}
+	return columns
+}
+
+func passwordImportCell(value string) (string, bool) {
 	value = strings.TrimSpace(value)
 	if leading := len(value) - len(strings.TrimLeft(value, "`")); leading > 0 && len(value) > leading*2 && strings.HasSuffix(value, strings.Repeat("`", leading)) {
-		return value[leading : len(value)-leading]
+		return value[leading : len(value)-leading], true
 	}
-	return value
+	return value, false
+}
+
+func passwordImportPlaceholder(value string) bool {
+	switch strings.ToLower(value) {
+	case "", "-", "—", "–", "－", "/", "暂无", "未提供", "待补充", "不适用", "n/a":
+		return true
+	}
+	return false
+}
+
+func passwordImportReference(value string) bool {
+	switch strings.ToLower(value) {
+	case "同上", "同前", "见上文", "见备注", "ldap 账号", "ldap 密码", "扫码登录", "单点登录", "短信验证码", "邮箱验证码", "免密", "无密码":
+		return true
+	}
+	return false
+}
+
+func passwordTableSeparator(cells []string, width int) bool {
+	if width < 2 || len(cells) != width {
+		return false
+	}
+	for _, cell := range cells {
+		if !passwordTableDivider.MatchString(cell) {
+			return false
+		}
+	}
+	return true
 }
 
 func passwordTableCells(line string) []string {
@@ -78,13 +151,13 @@ func passwordTableCells(line string) []string {
 			cell.WriteByte('|')
 			index++
 		case line[index] == '|':
-			cells = append(cells, passwordImportCell(cell.String()))
+			cells = append(cells, strings.TrimSpace(cell.String()))
 			cell.Reset()
 		default:
 			cell.WriteByte(line[index])
 		}
 	}
-	return append(cells, passwordImportCell(cell.String()))
+	return append(cells, strings.TrimSpace(cell.String()))
 }
 
 type passwordImportCandidate struct {
@@ -92,14 +165,16 @@ type passwordImportCandidate struct {
 	source string
 }
 
-// Parses only explicitly supplied text. Rows with missing fields remain drafts.
+// Rows with missing fields remain drafts for review.
 func detectPasswordEntries(input string) []passwordImportCandidate {
 	if len(input) > passwordImportLimit || !utf8.ValidString(input) || strings.ContainsRune(input, 0) {
 		return nil
 	}
 	var results []passwordImportCandidate
 	var plain passwordEntry
-	var header []string
+	var columns []passwordImportColumn
+	var section string
+	inTable := false
 	add := func(entry passwordEntry, source string) {
 		if (entry.Account == "" && entry.Secret == "") || len(results) > passwordImportRows {
 			return
@@ -107,55 +182,94 @@ func detectPasswordEntries(input string) []passwordImportCandidate {
 		entry.Kind = vaultLogin
 		entry.Site = normalizePasswordSite(entry.Site)
 		if entry.Name == "" {
-			entry.Name = "未命名条目"
-			if site, err := url.Parse(entry.Site); err == nil && site.Hostname() != "" {
-				entry.Name = site.Hostname()
+			entry.Name = section
+			if entry.Name == "" {
+				if site, err := url.Parse(entry.Site); err == nil {
+					entry.Name = site.Hostname()
+				}
+			}
+			if entry.Name == "" {
+				entry.Name = "未命名条目"
 			}
 		}
 		results = append(results, passwordImportCandidate{entry, source})
 	}
 	flush := func() { add(plain, "纯文本"); plain = passwordEntry{} }
-	for _, original := range strings.Split(input, "\n") {
-		line := strings.TrimSpace(original)
+	lines := strings.Split(strings.TrimPrefix(input, "\ufeff"), "\n")
+	for index := 0; index < len(lines) && len(results) <= passwordImportRows; index++ {
+		line := strings.TrimSpace(lines[index])
+		if title := strings.TrimLeft(line, "#"); title != line && strings.HasPrefix(title, " ") {
+			flush()
+			inTable = false
+			section = strings.TrimSpace(strings.TrimRight(title, "#"))
+			if utf8.RuneCountInString(section) > 80 {
+				section = ""
+			}
+			continue
+		}
 		if number := passwordNumberedLine.FindStringIndex(line); number != nil {
 			flush()
-			header = nil
+			inTable = false
 			line = line[number[1]:]
-		}
-		if line == "" || strings.HasPrefix(line, "```") {
-			continue
 		}
 		cells := passwordTableCells(line)
 		if len(cells) >= 2 {
-			divider := true
-			mapped := make([]string, len(cells))
-			for index, cell := range cells {
-				divider = divider && passwordTableDivider.MatchString(cell)
-				mapped[index] = passwordImportField(cell)
-			}
-			if divider {
-				continue
-			}
-			if slices.Contains(mapped, "account") && slices.Contains(mapped, "secret") {
+			if index+1 < len(lines) && passwordTableSeparator(passwordTableCells(strings.TrimSpace(lines[index+1])), len(cells)) {
 				flush()
-				header = mapped
-				continue
-			}
-			if len(header) == len(cells) {
-				entry := passwordEntry{}
-				for index, field := range header {
-					setPasswordImportValue(&entry, field, cells[index])
+				columns = passwordTableHeader(cells)
+				inTable = true
+				index++
+				if columns != nil || len(cells) != 4 {
+					continue
 				}
-				add(entry, "Markdown 表格")
+				// Older imports also accepted a standalone four-column row followed by a divider.
+				firstSite, _ := passwordImportCell(cells[1])
+				if normalizePasswordSite(firstSite) == "" {
+					continue
+				}
+				inTable = false
+			}
+			if inTable {
+				if len(columns) == len(cells) {
+					entry := passwordEntry{}
+					for columnIndex, column := range columns {
+						setPasswordImportValue(&entry, column, cells[columnIndex])
+					}
+					add(entry, "Markdown 表格")
+				}
 				continue
 			}
-			if len(cells) == 4 && normalizePasswordSite(cells[1]) != "" {
-				flush()
-				add(passwordEntry{Name: cells[0], Site: cells[1], Account: cells[2], Secret: cells[3]}, "Markdown 表格")
+			if len(cells) == 4 {
+				rowSite, _ := passwordImportCell(cells[1])
+				if normalizePasswordSite(rowSite) != "" {
+					flush()
+					entry := passwordEntry{Site: rowSite}
+					for columnIndex, field := range []string{"name", "", "account", "secret"} {
+						setPasswordImportValue(&entry, passwordImportColumn{field: field}, cells[columnIndex])
+					}
+					add(entry, "Markdown 表格")
+					continue
+				}
+			}
+			if strings.HasPrefix(line, "|") {
 				continue
 			}
 		}
-		header = nil
+		inTable = false
+		if line == "" {
+			if plain.Account != "" || plain.Secret != "" {
+				flush()
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, ">") || line == "---" {
+			flush()
+			continue
+		}
+		line = strings.TrimPrefix(strings.TrimPrefix(line, "- "), "* ")
+		if strings.HasPrefix(line, "[[") {
+			continue
+		}
 		if site := normalizePasswordSite(line); site != "" {
 			if plain.Site != "" {
 				flush()
@@ -164,16 +278,17 @@ func detectPasswordEntries(input string) []passwordImportCandidate {
 			continue
 		}
 		if labels := passwordLabel.FindAllStringSubmatchIndex(line, -1); len(labels) > 0 {
-			for index, label := range labels {
-				field := passwordImportField(line[label[4]:label[5]])
-				if field == "account" && plain.Account != "" || field == "secret" && plain.Secret != "" {
+			for labelIndex, label := range labels {
+				name := line[label[4]:label[5]]
+				field := passwordImportField(name)
+				if (field == "account" || field == "loginAccount") && plain.Account != "" || field == "secret" && plain.Secret != "" {
 					flush()
 				}
 				end := len(line)
-				if index+1 < len(labels) {
-					end = labels[index+1][0]
+				if labelIndex+1 < len(labels) {
+					end = labels[labelIndex+1][0]
 				}
-				setPasswordImportValue(&plain, field, passwordImportCell(line[label[1]:end]))
+				setPasswordImportValue(&plain, passwordImportColumn{field: field, label: name}, line[label[1]:end])
 			}
 			continue
 		}
@@ -182,7 +297,7 @@ func detectPasswordEntries(input string) []passwordImportCandidate {
 				flush()
 			}
 			if plain.Name == "" {
-				plain.Name = strings.TrimLeft(line, "#*- ")
+				plain.Name = strings.TrimLeft(line, "*- ")
 			}
 		}
 	}
@@ -190,15 +305,29 @@ func detectPasswordEntries(input string) []passwordImportCandidate {
 	return results
 }
 
-func setPasswordImportValue(entry *passwordEntry, field, value string) {
+func setPasswordImportValue(entry *passwordEntry, column passwordImportColumn, raw string) {
+	value, quoted := passwordImportCell(raw)
+	if !quoted && passwordImportPlaceholder(value) {
+		return
+	}
+	field := column.field
+	if !quoted && (field == "account" || field == "loginAccount" || field == "secret") && passwordImportReference(value) {
+		field = "note"
+	}
 	switch field {
 	case "name":
 		entry.Name = value
 	case "site":
 		entry.Site = value
-	case "account":
+	case "account", "loginAccount":
 		entry.Account = value
 	case "secret":
 		entry.Secret = value
+	case "accountNote", "note":
+		if entry.Note != "" {
+			entry.Note += "\n"
+		}
+		value = strings.NewReplacer("<br>", "\n", "<br/>", "\n", "<br />", "\n").Replace(value)
+		entry.Note += column.label + "：" + value
 	}
 }

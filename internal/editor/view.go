@@ -50,6 +50,9 @@ func (m *editorApp) page(c ui.C) {
 	m.updateProjectDirectories(c.Part("project-directories"))
 	m.updateProjectExpansion(c.Part("project-expansion"))
 	m.updateIDE(c.Part("ide"))
+	if m.ide != nil {
+		m.updateIDEHTTPRequests(c)
+	}
 	if m.ide != nil || m.tools.gitOpen {
 		m.updateProjectRepositories(c.Part("project-repositories"))
 	}
@@ -181,7 +184,9 @@ func (m *editorApp) page(c ui.C) {
 		m.idePythonConfigDialog(c.Part("python-settings"))
 		m.ideRuntimeEnvironmentDialog(c.Part("runtime-environment"))
 		m.springRunConfigDialog(c.Part("spring-run"))
+		m.springGroupConfigDialog(c.Part("spring-group"))
 		m.mavenGoalDialog(c.Part("maven-goal"))
+		m.testFailureDialog(c.Part("test-failure"))
 		m.mavenBatchWindow(c.Part("maven-batch"))
 		m.ideOpenProjectDialog(c.Part("ide-open-project"))
 		m.ideRecentProjectsDialog(c.Part("ide-recent-projects"))
@@ -975,6 +980,9 @@ func (m *editorApp) documentView(c ui.C, t *editorTab, blocked bool) {
 	}
 	if t.largeText == nil {
 		m.updateBookmarkMarkers(t)
+		if m.ide != nil {
+			m.markIDECoverage(t)
+		}
 		if m.ide != nil && (m.javaTab(t) || m.pythonTab(t) || m.frontendTab(t)) {
 			m.addIDEBreakpointMarkers(t)
 		}
@@ -997,6 +1005,9 @@ func (m *editorApp) documentView(c ui.C, t *editorTab, blocked bool) {
 		}
 	}
 	ui.Column(c.KeyInt(t.id)).FillWidth().Grow(1).MinHeight(0).Children(func() {
+		if m.ide != nil && format == "Java" {
+			m.addMavenTestMarkers(c, t, blocked)
+		}
 		if t.showingDocumentTranslation() {
 			m.documentTranslationView(c.Part("translation"), t, blocked)
 			return
@@ -1034,10 +1045,14 @@ func (m *editorApp) documentView(c ui.C, t *editorTab, blocked bool) {
 					workspaceSplitter(ui.Splitter(c, &t.split).Mins(180, 180).SplitterThickness(1), m.theme.Background)
 				}
 				if t.markdownMode != "编辑" {
-					m.markdownPreview(c, t)
+					m.markdownPreview(c, t, blocked)
 				}
 			})
 		default:
+			if m.ide != nil && httpDocumentTab(t) {
+				m.ideHTTPDocumentView(c, t, blocked)
+				return
+			}
 			t.source.placeholder = ""
 			if t.doc.path != "" {
 				t.source.placeholder = "文件为空，输入开始编辑"

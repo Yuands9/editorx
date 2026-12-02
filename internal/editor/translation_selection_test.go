@@ -31,6 +31,7 @@ func TestLargeSelectionGoToTranslation(t *testing.T) {
 			page, err := readLargeTextPage(path, 0, -1, "", "")
 			check(err)
 			m := newEditorApp()
+			m.translationEnabled = false
 			m.dataDirectory = directory
 			tab := m.addTab(document{path: path}, "text.out")
 			tab.startLargeText(page)

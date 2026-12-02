@@ -35,8 +35,10 @@ func (m *editorApp) openIDESearchEverywhere() {
 	if root := m.javaSymbolRoot(); root != "" {
 		state.java = &javaSymbolSearch{root: root}
 	}
+	state.items = state.items[:state.baseItems]
 	m.addNavigationCommands(state)
 	state.baseItems = len(state.items)
+	state.rebuildProjectItems()
 }
 
 func (m *editorApp) ideDevelopmentKey(event gfx.KeyEvent) bool {
@@ -63,6 +65,10 @@ func (m *editorApp) ideDevelopmentKey(event gfx.KeyEvent) bool {
 		return false
 	}
 	switch chord {
+	case keymap.Chord{Key: gfx.KeyF5}:
+		m.continueOrShowDebug()
+	case keymap.Chord{Key: gfx.KeyF9}:
+		m.toggleJavaBreakpoint()
 	case keymap.Chord{Modifiers: gfx.ModifierAlt, Key: gfx.KeyEnter}:
 		m.requestJava("quick-fix")
 	case keymap.Chord{Modifiers: gfx.ModifierControl, Char: 'p'}:

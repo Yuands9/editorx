@@ -148,7 +148,16 @@ func (tab *mavenRunTab) refreshOutput() {
 
 func (tab *mavenRunTab) title() string {
 	if tab.options.spring.Name != "" {
+		if tab.options.springDebug {
+			return uiText("调试 Spring Boot") + " · " + tab.options.spring.Name
+		}
 		return tab.options.spring.Name
+	}
+	if tab.options.testExplorer {
+		return uiText("测试运行")
+	}
+	if len(tab.options.testBatch) > 0 {
+		return uiText("重跑失败测试")
 	}
 	if failure := tab.options.test; failure.class != "" {
 		return filepath.Base(failure.module) + " · " + failure.name
@@ -170,26 +179,53 @@ func (m *editorApp) runMavenTasks(tasks []mavenTask) {
 	m.runMavenInvocations(tasks, ideBuildOptions{})
 }
 
-func (m *editorApp) runMavenInvocations(tasks []mavenTask, options ideBuildOptions) {
+func (m *editorApp) runMavenInvocations(tasks []mavenTask, options ideBuildOptions) *mavenRunTab {
 	commands := m.runnableMavenTasks(tasks)
-	if options.specialMavenRun() && len(tasks) == 1 && m.projectRoot(tasks[0].target.directory) != "" {
+	if options.specialMavenRun() {
+		if slices.ContainsFunc(tasks, func(task mavenTask) bool { return m.projectRoot(task.target.directory) == "" }) {
+			return nil
+		}
 		commands = slices.Clone(tasks)
 	}
 	if len(commands) == 0 {
-		return
+		return nil
 	}
 	build := &m.ide.build
 	var tab *mavenRunTab
 	for _, prior := range build.mavenTabs {
-		if prior.options == options && slices.Equal(prior.tasks, tasks) {
+		if prior.options.testExplorer == options.testExplorer && prior.options.springDebug == options.springDebug && prior.options.spring == options.spring && prior.options.test == options.test && slices.Equal(prior.options.testBatch, options.testBatch) && slices.Equal(prior.tasks, tasks) {
 			tab = prior
 			if prior.run != nil {
 				m.showMavenRun(prior)
-				return
+				return prior
 			}
 			break
 		}
 	}
+	if window, prior, directory := m.activeMavenConflict(commands); prior != nil {
+		if window == m {
+			m.showMavenRun(prior)
+		}
+		m.status = fmt.Sprintf(uiText("%s 的 Maven 构建仍在运行"), filepath.Base(directory))
+		return nil
+	}
+	if tab == nil {
+		build.nextMavenTab++
+		tab = &mavenRunTab{id: build.nextMavenTab, tasks: slices.Clone(tasks), options: options}
+		build.mavenTabs = append(build.mavenTabs, tab)
+	}
+	tab.commands = commands
+	if len(tasks) == 1 && tasks[0].target.tool == "Maven" && gitPathWithin(m.ide.maven.project, tasks[0].target.directory) {
+		m.selectMavenModule(tasks[0].target)
+		m.ide.maven.goal = tasks[0]
+	}
+	tab.scroll = nil
+	m.startIDEBuild(&tab.ideBuildOutput, commands, options)
+	m.showMavenRun(tab)
+	return tab
+}
+
+func (m *editorApp) activeMavenConflict(commands []mavenTask) (*editorApp, *mavenRunTab, string) {
 	windows := []*editorApp{m}
 	if m.desktop != nil {
 		windows = m.desktop.store.windows
@@ -206,29 +242,13 @@ func (m *editorApp) runMavenInvocations(tasks []mavenTask, options ideBuildOptio
 				for _, command := range commands {
 					a, b := active.target.directory, command.target.directory
 					if gitPathWithin(a, b) || gitPathWithin(b, a) {
-						if window == m {
-							m.showMavenRun(prior)
-						}
-						m.status = fmt.Sprintf(uiText("%s 的 Maven 构建仍在运行"), filepath.Base(a))
-						return
+						return window, prior, a
 					}
 				}
 			}
 		}
 	}
-	if tab == nil {
-		build.nextMavenTab++
-		tab = &mavenRunTab{id: build.nextMavenTab, tasks: slices.Clone(tasks), options: options}
-		build.mavenTabs = append(build.mavenTabs, tab)
-	}
-	tab.commands = commands
-	if len(tasks) == 1 && gitPathWithin(m.ide.maven.project, tasks[0].target.directory) {
-		m.selectMavenModule(tasks[0].target)
-		m.ide.maven.goal = tasks[0]
-	}
-	tab.scroll = nil
-	m.startIDEBuild(&tab.ideBuildOutput, commands, options)
-	m.showMavenRun(tab)
+	return nil, nil, ""
 }
 
 func (m *editorApp) showMavenRun(tab *mavenRunTab) {
@@ -246,6 +266,9 @@ func (m *editorApp) closeMavenRun(tab *mavenRunTab) {
 	if index < 0 || tab.run != nil {
 		return
 	}
+	if m.ide.tests.run == tab {
+		m.ide.tests.run = nil
+	}
 	build.mavenTabs = slices.Delete(build.mavenTabs, index, index+1)
 	if build.mavenActive != tab {
 		return
@@ -259,7 +282,15 @@ func (m *editorApp) closeMavenRun(tab *mavenRunTab) {
 
 func (m *editorApp) closeCompletedMavenRuns() {
 	build := &m.ide.build
-	build.mavenTabs = slices.DeleteFunc(build.mavenTabs, func(tab *mavenRunTab) bool { return tab.run == nil })
+	build.mavenTabs = slices.DeleteFunc(build.mavenTabs, func(tab *mavenRunTab) bool {
+		if tab.run != nil {
+			return false
+		}
+		if m.ide.tests.run == tab {
+			m.ide.tests.run = nil
+		}
+		return true
+	})
 	if build.mavenActive == nil || build.mavenActive.run != nil {
 		return
 	}
@@ -270,6 +301,35 @@ func (m *editorApp) closeCompletedMavenRuns() {
 	}
 	build.mavenActive = build.mavenTabs[len(build.mavenTabs)-1]
 	build.revealMavenTab = true
+}
+
+const completedMavenRunLimit = 12
+
+func (m *editorApp) pruneCompletedMavenRuns() {
+	build := &m.ide.build
+	if len(build.mavenTabs) <= completedMavenRunLimit {
+		return
+	}
+	completed := 0
+	for _, tab := range build.mavenTabs {
+		if tab.run == nil {
+			completed++
+		}
+	}
+	remove := completed - completedMavenRunLimit
+	if remove <= 0 {
+		return
+	}
+	build.mavenTabs = slices.DeleteFunc(build.mavenTabs, func(tab *mavenRunTab) bool {
+		if remove == 0 || tab.run != nil || tab == build.mavenActive {
+			return false
+		}
+		remove--
+		if m.ide.tests.run == tab {
+			m.ide.tests.run = nil
+		}
+		return true
+	})
 }
 
 func (m *editorApp) mavenRunTabs(c ui.C, blocked bool) {
@@ -359,12 +419,23 @@ func (m *editorApp) mavenConsolePanel(c ui.C, blocked bool) {
 			}
 			if ui.Button(c.Part("rerun"), label).Icon(refreshIcon).IconOnly().Ghost().Size(27, 27).
 				Disabled(blocked || running || !tab.options.specialMavenRun() && len(m.runnableMavenTasks(tab.tasks)) == 0).Clicked() {
-				c.After(func() { m.runMavenInvocations(tab.tasks, tab.options) })
+				c.After(func() {
+					if tab.options.springDebug {
+						m.debugSpringBoot(m.projectRoot(tab.commands[0].target.directory), tab.options.spring)
+						return
+					}
+					m.runMavenInvocations(tab.tasks, tab.options)
+				})
 			}
 			label = uiText("停止构建")
 			if ui.Button(c.Part("stop"), label).Icon(stopExpandingIcon).IconOnly().Ghost().Size(27, 27).
 				Disabled(blocked || !running).Clicked() {
 				c.After(build.cancelTask)
+			}
+			if group := m.ide.activeSpringGroup; group != nil && group.tabs[tab] != nil {
+				if ui.Button(c.Part("stop-group"), uiText("停止运行组合")).Ghost().Height(27).Disabled(blocked).Clicked() {
+					c.After(m.stopSpringGroup)
+				}
 			}
 			ui.Slot(c).Grow(1)
 			if build.output != nil && !build.output.python {

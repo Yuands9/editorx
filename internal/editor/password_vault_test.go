@@ -125,6 +125,58 @@ func TestPasswordVaultImportFormats(t *testing.T) {
 	}
 }
 
+func TestPasswordVaultImportMerchantTable(t *testing.T) {
+	const site = "https://payments.example.com/portal/#/dashboard"
+	rows := detectPasswordEntries("## 示例渠道\n\n| 地区 / 项目 | 地址 | 商户号 / 账号 | 登录账号 | 密码 |\n" +
+		"| --- | --- | --- | --- | --- |\n" +
+		"| 示例项目 | [登录](" + site + ") | `001234567890` | `demo_operator` | `demo#!pass` |")
+	if len(rows) != 1 {
+		t.Fatalf("merchant table yielded %d drafts, want 1", len(rows))
+	}
+	entry := rows[0].entry
+	if entry.Name != "示例项目" || entry.Site != site || entry.Account != "demo_operator" ||
+		entry.Secret != "demo#!pass" || entry.Note != "商户号 / 账号：001234567890" || validatePasswordEntry(entry) != nil {
+		t.Fatal("merchant table fields did not survive recognition")
+	}
+
+	rows = detectPasswordEntries("| **项目 ／ 地区** | 登录用户名 | 账号 | 登录密码 |\n" +
+		"| --- | --- | --- | --- |\n" +
+		"| 演示服务 | reviewer | billing-id | demo-pass |\n" +
+		"| 待补齐 | | missing-login-id | demo-other |")
+	if len(rows) != 2 || rows[0].entry.Name != "演示服务" || rows[0].entry.Account != "reviewer" ||
+		rows[0].entry.Note != "账号：billing-id" || rows[1].entry.Account != "" || validatePasswordEntry(rows[1].entry) == nil {
+		t.Fatal("an additional account column overrode the explicit login or filled a missing login")
+	}
+}
+
+func TestPasswordVaultImportDocument(t *testing.T) {
+	input := "# 凭据\n\n> [!warning] 仅供测试\n\n- [[#数据库]]\n\n" +
+		"## 基础账号\n| 系统 | 登录地址 | 账号 | 密码 / 登录方式 | 备注 |\n" +
+		"| --- | --- | --- | --- | --- |\n" +
+		"| 演示服务 | [登录](https://example.test/#/console) | `demo-read` | `-demo\\|pass!` | 仅用于测试 |\n" +
+		"| 引用账号 | — | LDAP 账号 | LDAP 密码 | — |\n" +
+		"| 待补齐 | — | `demo-missing` | 扫码登录 | — |\n\n" +
+		"| 环境 | 地址 | 端口 | 备注 |\n| --- | --- | --- | --- |\n" +
+		"| 测试 | https://example.test/ | 443 | 示例 |\n\n" +
+		"## 数据库\n| 数据库账号 | 实例 | 密码 |\n| --- | --- | --- |\n" +
+		"| `db-reader` | `db-test` | `--` |\n\n" +
+		"## 辅助工具\n- **登录账号**：`ops-reader`\n- **登录密码：** `demo-secret`\n"
+	rows := detectPasswordEntries(input)
+	if len(rows) != 4 {
+		t.Fatalf("recognized %d entries, want 4", len(rows))
+	}
+	portal, partial, database, tool := rows[0].entry, rows[1].entry, rows[2].entry, rows[3].entry
+	if portal.Site != "https://example.test/#/console" || portal.Secret != "-demo|pass!" || portal.Note != "备注：仅用于测试" {
+		t.Fatal("combined login header, URL or note was not imported correctly")
+	}
+	if partial.Account != "demo-missing" || partial.Secret != "" || partial.Note != "密码 / 登录方式：扫码登录" || validatePasswordEntry(partial) == nil {
+		t.Fatal("login method was interpreted as a password")
+	}
+	if database.Name != "数据库" || database.Account != "db-reader" || database.Secret != "--" || tool.Name != "辅助工具" || tool.Account != "ops-reader" || tool.Secret != "demo-secret" {
+		t.Fatal("section context or labeled values were not preserved")
+	}
+}
+
 func paintedTextInBounds(texts []gfx.Text, value string, bounds gfx.Rect) bool {
 	for _, item := range texts {
 		x, y := item.Bounds.X, item.Bounds.Y+item.Bounds.Height/2
@@ -317,10 +369,18 @@ func TestPasswordVaultThroughUI(t *testing.T) {
 	}
 	click("button:从文本识别")
 	d := v.dialog
-	d.source.SetText("| 运维 | https://deploy.example.com/test | sample-ops | sample-one |\n| --- | --- | --- | --- |\n| 只读 | [登录](https://deploy.example.com/test) | sample-readonly | sample-two |")
+	const merchantNote = "商户号 / 账号：00002345"
+	d.source.SetText("## 示例渠道\n\n| 地区 / 项目 | 地址 | 商户号 / 账号 | 登录账号 | 密码 |\n" +
+		"| --- | --- | --- | --- | --- |\n" +
+		"| 运维 | https://deploy.example.com/test | `00002345` | sample-ops | sample-one |\n" +
+		"| 只读 | [登录](https://deploy.example.com/test) | | sample-readonly | sample-two |")
 	check(s.Frame())
 	if len(d.importRows) != 2 || d.group != testGroup || len(v.store.data.Entries) != 0 {
 		t.Fatal("import did not stage two rows in the active group")
+	}
+	if !s.HasText("识别到 2 条") || d.importRows[0].account.Text() != "sample-ops" ||
+		d.importRows[0].note == nil || d.importRows[0].note.Text() != merchantNote {
+		t.Fatal("merchant data was not available for review")
 	}
 	if textBounds("运维").X != textBounds("只读").X {
 		t.Fatal("import candidates are not left aligned")
@@ -342,6 +402,9 @@ func TestPasswordVaultThroughUI(t *testing.T) {
 		check(s.Screenshot(filepath.Join(output, "password-vault-import.png")))
 	}
 	click("button:保存 2 条")
+	if entries := v.store.data.Entries; len(entries) != 2 || entries[0].Note != merchantNote || entries[1].Note != "" {
+		t.Fatal("saving recognized rows did not keep the merchant note on the correct entry")
+	}
 	siteLabel := "deploy.example.com · 2 个账号"
 	if textBounds("运维").X != textBounds("只读").X || textBounds("sample-ops").X != textBounds("运维").X ||
 		textBounds("运维").X <= textBounds(siteLabel).X {

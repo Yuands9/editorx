@@ -237,7 +237,7 @@ func TestIDEJavaDebuggerHitsBreakpoint(t *testing.T) {
 	if err := server.syncDocuments([]lspDocument{{lspFileURI(source), string(sourceBytes), 1}}); err != nil {
 		t.Fatal(err)
 	}
-	session, err := attachJavaDebugger(ctx, server, port, map[string][]int{source: {4}}, nil)
+	session, err := attachJavaDebugger(ctx, server, port, "", map[string][]int{source: {4}}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

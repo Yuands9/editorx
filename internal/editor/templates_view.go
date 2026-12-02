@@ -51,6 +51,7 @@ type templateDialogState struct {
 	eol                                   string
 	bom                                   bool
 	preview                               uimarkdown.State
+	previewSelection                      markdownPreviewInput
 	previewInput                          templatePreviewInput
 	previewContent, previewIssue          string
 	previewReady                          bool
@@ -760,7 +761,8 @@ func (m *editorApp) templatePreview(c ui.C, state *templateDialogState, blocked 
 				if documentFormat(template.Filename) == "Markdown" {
 					state.preview.Source = preview
 					state.preview.Style = uimarkdown.Style{Size: 13, LineHeight: 22}
-					uimarkdown.View(c, "模板内容预览", &state.preview).FillWidth().Height(max(180, state.preview.Height()))
+					m.selectableMarkdown(c, "模板内容预览", &state.preview, &state.previewSelection, blocked).
+						FillWidth().Height(max(180, state.preview.Height()))
 				} else {
 					ui.Wrap(c, preview).FillWidth().FontSize(13)
 				}

@@ -165,6 +165,7 @@ func TestSelectionTranslationAIThroughUI(t *testing.T) {
 	const translated = "已保存 {count} 个文件。"
 	const original = "Only for the local editor.\n" + source + "\nAnother private line."
 	m := newEditorApp()
+	m.translationEnabled = false
 	m.dataDirectory = t.TempDir()
 	tab := m.addTab(document{saved: original, eol: "LF"}, "messages.txt")
 	editor := tab.source.text
@@ -352,17 +353,8 @@ func TestLocalTranslationThroughUI(t *testing.T) {
 		}
 	}
 	click := func(label string) { t.Helper(); check(s.ClickLabel(label)) }
-	if _, shown := s.AccessByRole(gfx.RoleButton, "翻译"); shown || m.translation != nil || m.translationEnabled {
-		t.Fatal("the translation sidebar button should be hidden by default")
-	}
-	click("button:设置")
-	click("侧栏")
-	click("switch:翻译")
-	click("关闭设置页")
-	prefs, err := readApplicationPreferences(m.dataDirectory)
-	check(err)
-	if !prefs.TranslationEnabled || !m.translationEnabled || m.translation != nil {
-		t.Fatal("enabling the feature should persist without opening its panel")
+	if _, shown := s.AccessByRole(gfx.RoleButton, "翻译"); !shown || m.translation != nil || !m.translationEnabled {
+		t.Fatal("the translation button should be visible without opening its panel")
 	}
 	click("button:翻译")
 	if m.translation == nil || m.translation.problem != "" || len(m.translation.suggestions) != 0 {
@@ -370,7 +362,7 @@ func TestLocalTranslationThroughUI(t *testing.T) {
 	}
 	check(os.Remove(personalPath))
 	projectPath := filepath.Join(project, ".editorx", translationLibraryFile)
-	_, _, err = mergeTranslationLibrary(personalPath, []translationEntry{
+	_, _, err := mergeTranslationLibrary(personalPath, []translationEntry{
 		{"en", "zh-CN", translationSentence, source, "保存了 {count} 份文件。", ""},
 	})
 	check(err)

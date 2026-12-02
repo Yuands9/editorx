@@ -374,6 +374,9 @@ func (m *editorApp) aiProfileForm(c ui.C, disabled bool, submitted *bool) {
 
 func (m *editorApp) aiAdvancedSettings(c ui.C, disabled bool, submitted *bool) {
 	e := &m.ai.settings
+	if m.aiSettingTextField(c.Part("context-window"), "上下文窗口（tokens）", uiText("留空则不限制历史，例如 262144"), &e.contextWindow, disabled, submitted) {
+		e.clearProbe(false)
+	}
 	m.aiSettingsRow(c.Part("protocol"), "API 协议", func() {
 		if ui.Select(c, &e.protocol, aiProtocols, aiProtocolLabel).Label(uiText("API 协议")).Width(240).Height(34).Disabled(disabled).Changed() {
 			e.clearProbe(true)

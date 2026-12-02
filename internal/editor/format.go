@@ -10,7 +10,7 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-var syntaxLanguages = [...]string{"纯文本", "JSON", "YAML", "INI", "TOML", "XML", "HTML", "Vue", "Properties", "ENV", "Markdown"}
+var syntaxLanguages = [...]string{"纯文本", "JSON", "YAML", "INI", "TOML", "XML", "HTML", "HTTP", "Vue", "Properties", "ENV", "Markdown"}
 var dataSyntaxLanguages = [...]string{"JSON Lines", "CSV", "TSV", "日志"}
 
 func supportedSyntaxLanguage(name string) bool {
@@ -60,6 +60,9 @@ func suggestOpenedFormat(name, source string) string {
 		return ""
 	}
 	format := documentFormat(name)
+	if format == "HTTP" {
+		return ""
+	}
 	if (value[0] == '{' || value[0] == '[') && json.Valid([]byte(value)) {
 		if format != "JSON" {
 			return "JSON"

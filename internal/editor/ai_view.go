@@ -142,6 +142,15 @@ func (m *editorApp) aiTurnView(c ui.C, turn *aiTurn, blocked bool) {
 			if answer != "" {
 				m.aiMessageText(c, &turn.answerBody, "回复正文", answer, fontSize, turn.request == nil, blocked)
 			}
+			a := &m.ai
+			if (turn.failed || turn.stopped) && !a.responding() && a.prompt.Text() == "" && len(a.clipboardImage) == 0 {
+				if ui.Button(c.Part("edit-question"), uiText("重新编辑问题")).Ghost().Height(26).FontSize(12).Disabled(blocked).Clicked() {
+					c.After(func() {
+						a.prompt.SetText(turn.prompt)
+						a.focusPrompt = true
+					})
+				}
+			}
 			for i, change := range turn.changes {
 				label := "查看差异 · " + change.target.file.Name
 				if change.target.file.ID == 0 {

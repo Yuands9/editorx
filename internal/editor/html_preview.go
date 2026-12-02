@@ -149,7 +149,7 @@ func (t *editorTab) needsHTMLPreview() bool {
 }
 
 func (m *editorApp) refreshHTML(t *editorTab) {
-	if !m.webReady || t.format() != "HTML" {
+	if !m.webReady || t.format() != "HTML" || m.active != t && t.html.view == nil {
 		return
 	}
 	if _, composing := t.source.text.Composition(); composing {

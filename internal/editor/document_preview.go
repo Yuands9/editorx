@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
@@ -27,7 +30,82 @@ type documentPreview struct {
 	server      *http.Server
 	pdf         *os.File
 	pdfBytes    []byte
+	position    documentPreviewPosition
 	ready       bool
+}
+
+type documentPreviewPosition struct {
+	Kind    string
+	PDFHash string
+	X, Y    float32
+	Zoom    int
+	Sheet   string
+}
+
+const (
+	backgroundPreviewKeep = 2
+	backgroundPreviewIdle = time.Minute
+)
+
+type backgroundPreview struct {
+	tab     *editorTab
+	expires time.Time
+}
+
+func (m *editorApp) trackBackgroundPreview(previous *editorTab) {
+	m.backgroundPreviews = slices.DeleteFunc(m.backgroundPreviews, func(item backgroundPreview) bool {
+		return item.tab == m.active
+	})
+	now := time.Now()
+	if previous != nil && (previous.html.view != nil || previous.preview != nil && previous.preview.view != nil) {
+		m.backgroundPreviews = append(m.backgroundPreviews, backgroundPreview{previous, now.Add(backgroundPreviewIdle)})
+	}
+	m.reclaimBackgroundPreviews(now)
+}
+
+func (m *editorApp) untrackBackgroundPreview(tab *editorTab) {
+	count := len(m.backgroundPreviews)
+	m.backgroundPreviews = slices.DeleteFunc(m.backgroundPreviews, func(item backgroundPreview) bool {
+		return item.tab == tab
+	})
+	if len(m.backgroundPreviews) != count {
+		m.reclaimBackgroundPreviews(time.Now())
+	}
+}
+
+func (m *editorApp) stopPreviewReclaim() {
+	if m.previewReclaim != nil {
+		m.previewReclaim.Stop()
+		m.previewReclaim = nil
+	}
+	m.previewReclaimID++
+}
+
+func (m *editorApp) reclaimBackgroundPreviews(now time.Time) {
+	m.stopPreviewReclaim()
+	count := 0
+	for _, item := range m.backgroundPreviews {
+		if len(m.backgroundPreviews)-count <= backgroundPreviewKeep && item.expires.After(now) {
+			break
+		}
+		count++
+		if item.tab != m.active {
+			item.tab.html.close()
+			item.tab.preview.close()
+		}
+	}
+	m.backgroundPreviews = slices.Delete(m.backgroundPreviews, 0, count)
+	if len(m.backgroundPreviews) == 0 || m.post == nil || m.windowClosed {
+		return
+	}
+	generation, post := m.previewReclaimID, m.post
+	m.previewReclaim = time.AfterFunc(time.Until(m.backgroundPreviews[0].expires), func() {
+		post(func() {
+			if !m.windowClosed && generation == m.previewReclaimID {
+				m.reclaimBackgroundPreviews(time.Now())
+			}
+		})
+	})
 }
 
 type mindMapSheet struct {
@@ -254,7 +332,7 @@ func (preview *documentPreview) close() {
 
 func (m *editorApp) openDocumentPreview(t *editorTab) {
 	preview := t.preview
-	if !m.webReady || preview == nil || preview.view != nil || preview.issue != "" || preview.wordText {
+	if m.active != t || !m.webReady || preview == nil || preview.view != nil || preview.issue != "" || preview.wordText {
 		return
 	}
 	if preview.kind == "PDF" {
@@ -288,6 +366,12 @@ func (m *editorApp) openDocumentPreview(t *editorTab) {
 			address, _, _ := strings.Cut(nav.URL, "#")
 			return strings.EqualFold(address, location)
 		},
+		OnMessage: func(raw string) {
+			var position documentPreviewPosition
+			if preview.view != nil && json.Unmarshal([]byte(raw), &position) == nil && position.Kind == "preview-position" {
+				preview.position = position
+			}
+		},
 		OnLoad: func(load app.WebLoad) {
 			if load.Phase != app.WebLoadFinished || preview.view == nil {
 				return
@@ -295,6 +379,7 @@ func (m *editorApp) openDocumentPreview(t *editorTab) {
 			preview.ready = true
 			preview.view.Eval(previewThemeJS(m.light))
 			preview.view.Eval(previewLanguageJS(m.displayLanguage()))
+			preview.restorePosition()
 			m.invalidator.Invalidate()
 		},
 	})
@@ -305,6 +390,39 @@ func (m *editorApp) openDocumentPreview(t *editorTab) {
 	}
 	preview.view = view
 	m.invalidator.Invalidate()
+}
+
+func (preview *documentPreview) restorePosition() {
+	position, _ := json.Marshal(preview.position)
+	preview.view.Eval(fmt.Sprintf(`(()=> {
+		const saved = %s;
+		const content = document.querySelector("main");
+		if (!content) return;
+		const picker = document.getElementById("sheet");
+		if (picker) {
+			if (saved.Sheet && [...picker.options].some(option => option.value === saved.Sheet)) {
+				picker.value = saved.Sheet;
+				picker.dispatchEvent(new Event("change"));
+			}
+			if (saved.Zoom > 0) { scale = saved.Zoom; applyZoom(); }
+		} else if (saved.Zoom > 0) {
+			setZoom(saved.Zoom);
+		}
+		content.scrollTo(saved.X, saved.Y);
+		let pending = false;
+		function report() {
+			if (pending) return;
+			pending = true;
+			requestAnimationFrame(() => {
+				pending = false;
+				window.viva.postMessage(JSON.stringify({Kind:"preview-position", X:content.scrollLeft,
+					Y:content.scrollTop, Zoom:picker ? scale : zoom, Sheet:picker?.value || ""}));
+			});
+		}
+		content.addEventListener("scroll", report, {passive:true});
+		document.querySelector("header")?.addEventListener("click", report);
+		picker?.addEventListener("change", report);
+	})()`, position))
 }
 
 func previewThemeJS(light bool) string {
@@ -356,7 +474,11 @@ func (m *editorApp) documentPreviewView(c ui.C, t *editorTab, blocked bool) {
 			preview.wordPane.applyEditorPreferences(m.editorPrefs)
 		}
 		ui.Text(c, uiText("Word · 正文预览")).Muted().PadX(14).PadY(6)
-		preview.wordPane.declare(c.Part("word-body"), "Word 正文", false).FillWidth().Grow(1).MinHeight(0)
+		pane := preview.wordPane
+		body := pane.declare(c.Part("word-body"), "Word 正文", !blocked).FillWidth().Grow(1).MinHeight(0)
+		if !blocked {
+			m.editorContextMenu(c, body, t, pane)
+		}
 		return
 	}
 	ui.Wrap(c, message).FillWidth().Pad(20).Muted()

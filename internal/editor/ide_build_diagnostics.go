@@ -66,6 +66,14 @@ func (task *ideBuildRun) recordDiagnostics(data []byte) {
 			break
 		}
 		task.pending = rest
+		if task.debugPort != nil {
+			if port := springDebugPort(line); port != 0 {
+				select {
+				case task.debugPort <- port:
+				default:
+				}
+			}
+		}
 		if task.maven != nil {
 			task.maven.record(line)
 		}

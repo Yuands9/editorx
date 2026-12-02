@@ -1,0 +1,132 @@
+diff --git a/vendor/github.com/vivaui/viva/base/tree.go b/vendor/github.com/vivaui/viva/base/tree.go
+index 42840cc..7b2f16c 100644
+--- a/vendor/github.com/vivaui/viva/base/tree.go
++++ b/vendor/github.com/vivaui/viva/base/tree.go
+@@ -49,6 +49,8 @@ type TreeState struct {
+ 	// into itself or what is inside it, a row not before a sibling of another kind.
+ 	// It is asked as the pointer moves; nil makes the rows not draggable.
+ 	CanDrop func(from, to int, where TreeDrop) bool
++	// CanDrag optionally excludes rows such as a project root from starting a drag.
++	CanDrag func(row int) bool
+ 
+ 	toggled, chosen int
+ 	dropped         TreeMove
+@@ -100,7 +102,7 @@ type TreeMove struct {
+ // a drag: where it is and where it would drop.
+ type treeDrag struct {
+ 	pressed, active bool
+-	from            int // the row's key, which survives rows opening above it
++	from, to        int // row keys, which survive changes to the visible rows
+ 	start           gfx.Point
+ 	at              gfx.Point
+ 	target, Next    TreeMove // the drop the last paint found, and the one this paint finds
+@@ -138,6 +140,12 @@ func (s *TreeState) DragSource() (row int, at gfx.Point, ok bool) {
+ 	return row, s.drag.at, true
+ }
+ 
++// DragTarget reports the permitted target found by the current paint of the
++// tree rows. Read it from a DrawOver callback on the tree.
++func (s *TreeState) DragTarget() (TreeMove, bool) {
++	return s.drag.Next, s.drag.active && s.drag.nextOK
++}
++
+ // Toggled reports which row's chevron this paint delivers a press on, or Left or
+ // Right on a branch: the application opens or closes it.
+ func (s *TreeState) Toggled() (int, bool) { return s.toggled, s.toggled >= 0 }
+@@ -307,10 +315,17 @@ func (s *TreeState) dragPointer(Surface *gfx.Canvas) {
+ 	switch event.Kind {
+ 	case gfx.PointerDown:
+ 		*drag = treeDrag{}
+-		if event.Button <= gfx.PointerButtonPrimary {
+-			// Not consumed: a press that does not move is still the row's click.
+-			drag.pressed, drag.from, drag.start, drag.at = true, at, point, point
++		if event.Button > gfx.PointerButtonPrimary {
++			return
++		}
++		if s.CanDrag != nil {
++			row := s.indexOf(at)
++			if row < 0 || !s.CanDrag(row) {
++				return
++			}
+ 		}
++		// A press that does not move is still the row's click.
++		drag.pressed, drag.from, drag.start, drag.at = true, at, point, point
+ 	case gfx.PointerMove:
+ 		if !drag.pressed {
+ 			return
+@@ -323,6 +338,9 @@ func (s *TreeState) dragPointer(Surface *gfx.Canvas) {
+ 		Surface.Consume()
+ 	case gfx.PointerUp:
+ 		active, move, valid := drag.active, drag.target, drag.valid
++		valid = valid && pointInRect(point.X, point.Y, drag.View) && pointInRect(point.X, point.Y, drag.Rect) &&
++			move.From < s.n && move.To < s.n && s.key(move.From) == drag.from && s.key(move.To) == drag.to &&
++			s.CanDrop(move.From, move.To, move.Where)
+ 		*drag = treeDrag{}
+ 		if !active {
+ 			return // a click
+@@ -342,36 +360,39 @@ func (s *TreeState) dragPointer(Surface *gfx.Canvas) {
+ func (s *TreeState) DragOver(row *TreeRow, d *DrawContext) {
+ 	drag := &s.drag
+ 	r := d.Rect
++	theme := d.Theme
++	radius := theme.Metrics.RadiusControl
++	if drag.from == row.key {
++		d.Canvas.Rounded(r, radius, theme.Ring.WithAlpha(0.24))
++		return
++	}
+ 	// The tree's visible area, from a row painted in it: the rows start where the
+ 	// list does, less how far it is scrolled.
+ 	drag.View = Rect{X: r.X, Y: r.Y - (s.top(row.index) - s.scrollOffset()), Width: r.Width}
+ 	if s.Scroll != nil {
+ 		drag.View.Height = s.Scroll.Viewport
+ 	}
++	if !pointInRect(drag.at.X, drag.at.Y, drag.View) || !pointInRect(drag.at.X, drag.at.Y, r) {
++		return
++	}
+ 	from := s.indexOf(drag.from)
+-	if from >= 0 && drag.at.Y >= r.Y && drag.at.Y < r.Y+r.Height && from != row.index {
+-		if where, ok := s.dropAt(from, row.index, (drag.at.Y-r.Y)/r.Height); ok {
+-			drag.Next, drag.nextOK, drag.Rect = TreeMove{From: from, To: row.index, Where: where}, true, r
+-		}
++	if from < 0 {
++		return
+ 	}
+-	if !drag.valid || drag.target.To != row.index {
++	where, ok := s.dropAt(from, row.index, (drag.at.Y-r.Y)/r.Height)
++	if !ok {
+ 		return
+ 	}
+-	theme := d.Theme
+-	switch drag.target.Where {
++	drag.Next, drag.nextOK, drag.Rect = TreeMove{From: from, To: row.index, Where: where}, true, r
++	drag.to = row.key
++
++	switch where {
+ 	case TreeDropInside:
+-		// A faint wash and a half-strength edge mark the destination, as DBX
+-		// marks the folder it is dropped into; the dragged row's focus ring is
+-		// gone, so this is the only strong outline.
+-		tint := theme.Primary
+-		tint.Alpha *= 0.05
+-		edge := theme.Primary
+-		edge.Alpha *= 0.5
+-		d.Canvas.Rounded(r, theme.Metrics.RadiusItem(), tint)
+-		d.Canvas.RoundedBorder(r, theme.Metrics.RadiusItem(), 2, edge, gfx.Color{})
++		d.Canvas.Rounded(r, radius, theme.Ring.WithAlpha(0.10))
++		d.Canvas.RoundedOutline(r, radius, 1, theme.Ring)
+ 	case TreeDropBefore, TreeDropAfter:
+ 		y := r.Y - 1
+-		if drag.target.Where == TreeDropAfter {
++		if where == TreeDropAfter {
+ 			y = r.Y + r.Height - 1
+ 		}
+ 		d.Canvas.Fill(Rect{X: r.X + 8, Y: y, Width: max(r.Width-16, 0), Height: 2}, theme.Primary)
+@@ -402,7 +423,7 @@ func (s *TreeState) dropAt(from, to int, y float32) (TreeDrop, bool) {
+ // edgeScroll scrolls a tree whose drag rests near its top or bottom edge.
+ func (s *TreeState) edgeScroll(Surface *gfx.Canvas) {
+ 	drag := &s.drag
+-	if drag.View.Height <= 0 {
++	if drag.View.Height <= 0 || drag.at.X < drag.View.X || drag.at.X >= drag.View.X+drag.View.Width {
+ 		return
+ 	}
+ 	band := min(s.rowHeight(&s.c.f.Palette), drag.View.Height/4)

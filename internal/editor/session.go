@@ -89,21 +89,23 @@ type windowSession struct {
 	Active                        int
 	Light, ShowFiles, ShowOutline bool
 	FilesWidth                    float32
-	OutlineRatio                  float32              // 保存编辑区所占比例，兼容右侧大纲的旧版会话。
-	AIEditorRatio                 float32              `json:",omitempty"`
-	AIPromptRatio                 float32              `json:",omitempty"`
-	AI                            *aiWindowSession     `json:",omitempty"`
-	Projects                      []projectSession     `json:",omitempty"`
-	Workspace                     string               `json:",omitempty"` // 旧版单文件夹会话
-	ExpandedFolders               []string             `json:",omitempty"`
-	IDEToolEdges                  [ideToolCount]string `json:",omitzero"`
-	IDEStructureSplitRatio        float32              `json:",omitempty"`
-	IDEProjectRightRatio          float32              `json:",omitempty"`
-	IDEActiveProject              string               `json:",omitempty"`
-	IDEProjectFilesOnly           bool                 `json:",omitempty"`
-	BrowserBreakpoints            map[string][]int     `json:",omitempty"`
-	PythonBreakpoints             map[string][]int     `json:",omitempty"`
-	JavaBreakpoints               map[string][]int     `json:",omitempty"`
+	OutlineRatio                  float32                   // 保存编辑区所占比例，兼容右侧大纲的旧版会话。
+	AIEditorRatio                 float32                   `json:",omitempty"`
+	AIPromptRatio                 float32                   `json:",omitempty"`
+	AI                            *aiWindowSession          `json:",omitempty"`
+	Projects                      []projectSession          `json:",omitempty"`
+	Workspace                     string                    `json:",omitempty"` // 旧版单文件夹会话
+	ExpandedFolders               []string                  `json:",omitempty"`
+	IDEToolEdges                  [ideToolCount]string      `json:",omitzero"`
+	IDEStructureSplitRatio        float32                   `json:",omitempty"`
+	IDEProjectRightRatio          float32                   `json:",omitempty"`
+	IDEActiveProject              string                    `json:",omitempty"`
+	IDEProjectFilesOnly           bool                      `json:",omitempty"`
+	BrowserBreakpoints            map[string][]int          `json:",omitempty"`
+	PythonBreakpoints             map[string][]int          `json:",omitempty"`
+	JavaBreakpoints               map[string][]int          `json:",omitempty"`
+	JavaBreakpointConditions      map[string]map[int]string `json:",omitempty"`
+	JavaDebugWatches              []string                  `json:",omitempty"`
 	Frame                         gfx.Rect
 	Maximized                     bool
 }
@@ -323,6 +325,7 @@ func (m *editorApp) snapshotSession() windowSession {
 	}
 	state.AI = m.snapshotAI(tabs)
 	if m.ide != nil {
+		state.JavaDebugWatches = slices.Clone(m.ide.java.debug.watches)
 		state.PythonBreakpoints = cloneIDEBreakpoints(m.ide.python.debug.state.breakpoints)
 		state.BrowserBreakpoints = cloneIDEBreakpoints(m.ide.browser.state.breakpoints)
 		state.IDEToolEdges = m.ide.dock.edges
@@ -332,6 +335,8 @@ func (m *editorApp) snapshotSession() windowSession {
 		state.IDEProjectFilesOnly = m.workspaceToolbar.fileTabsScoped
 	}
 	if m.ide != nil && len(m.ide.java.debug.breakpoints) > 0 {
+		m.syncOpenDebugBreakpoints(&m.ide.java.debug)
+		state.JavaBreakpointConditions = cloneIDEBreakpointConditions(m.ide.java.debug.breakpointConditions)
 		state.JavaBreakpoints = make(map[string][]int, len(m.ide.java.debug.breakpoints))
 		for path, lines := range m.ide.java.debug.breakpoints {
 			if len(lines) > 0 {
@@ -429,8 +434,16 @@ func (m *editorApp) restoreSession(state windowSession) {
 }
 
 func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state windowSession, restoredTab func()) error {
+	m.stopPreviewReclaim()
+	for _, item := range m.backgroundPreviews {
+		item.tab.html.close()
+		item.tab.preview.close()
+	}
+	m.backgroundPreviews = nil
 	m.tabs, m.active = nil, nil
 	if m.ide != nil {
+		m.ide.java.debug.breakpointConditions = cloneIDEBreakpointConditions(state.JavaBreakpointConditions)
+		m.ide.java.debug.watches = slices.Clone(state.JavaDebugWatches[:min(20, len(state.JavaDebugWatches))])
 		m.ide.python.debug.state.breakpoints = cloneIDEBreakpoints(state.PythonBreakpoints)
 		m.ide.browser.state.breakpoints = cloneIDEBreakpoints(state.BrowserBreakpoints)
 		m.ide.dock.edges = state.IDEToolEdges

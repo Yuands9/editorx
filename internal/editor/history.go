@@ -65,6 +65,9 @@ func (m *editorApp) openingPage(c ui.C, blocked bool) {
 	if m.ide != nil && m.currentToolbarProject() != "" {
 		return
 	}
+	if blocked {
+		m.openingMore = false
+	}
 	title := uiText("开始编辑")
 	if m.ide != nil {
 		title = applicationIDEName
@@ -92,6 +95,16 @@ func (m *editorApp) openingPage(c ui.C, blocked bool) {
 					Height(40).PadX(16).Radius(10).Disabled(blocked || m.store == nil).Clicked() {
 					m.showHistory = true
 				}
+				more := ui.Button(c.Part("more"), uiText("更多")).Icon(chevronDownIcon).Ghost().
+					Height(40).PadX(12).Radius(10).Disabled(blocked)
+				if more.Clicked() {
+					m.openingMore = !m.openingMore
+				}
+				ui.Menu(c, more, &m.openingMore, func(menu *ui.MenuItems) {
+					if m.shortcutMenu(menu.Item(uiText("打开链接文件…")).Icon(linkIcon), shortcutOpenLink).Clicked() {
+						c.After(m.openLinkedFileDialog)
+					}
+				})
 			})
 			if m.ide == nil {
 				m.quickRecentFiles(c.Part("recent"), blocked)

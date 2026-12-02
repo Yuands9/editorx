@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -17,6 +18,7 @@ import (
 type aiSettingsEditor struct {
 	original                                        aiSettings
 	name, baseURL, model, key, headers, cliPath     ui.Field
+	contextWindow                                   ui.Field
 	provider                                        string
 	protocol                                        aiProtocol
 	auth                                            aiAuth
@@ -39,17 +41,25 @@ func (e *aiSettingsEditor) load(profile aiSettings) {
 	*e = aiSettingsEditor{
 		original: profile, provider: profile.Provider, protocol: profile.Protocol, auth: profile.Auth, direct: profile.Direct,
 		key: ui.Field{Secure: true}, headers: ui.Field{Secure: true},
-		advanced: len(profile.Headers) != 0 || profile.Direct || profile.Auth != aiAuthAuto, scrollTop: true,
+		advanced: len(profile.Headers) != 0 || profile.Direct || profile.Auth != aiAuthAuto || profile.ContextWindow > 0, scrollTop: true,
 	}
 	e.name.SetText(profile.Name)
 	e.suggestedName = profile.Name
 	e.baseURL.SetText(profile.BaseURL)
 	e.model.SetText(profile.Model)
 	e.cliPath.SetText(profile.CLIPath)
+	if profile.ContextWindow > 0 {
+		e.contextWindow.SetText(strconv.Itoa(profile.ContextWindow))
+	}
 }
 
 func (e *aiSettingsEditor) dirty() bool {
-	return strings.TrimSpace(e.name.Text()) != e.original.Name || strings.TrimSpace(e.baseURL.Text()) != e.original.BaseURL ||
+	window := ""
+	if e.original.ContextWindow > 0 {
+		window = strconv.Itoa(e.original.ContextWindow)
+	}
+	return strings.TrimSpace(e.contextWindow.Text()) != window ||
+		strings.TrimSpace(e.name.Text()) != e.original.Name || strings.TrimSpace(e.baseURL.Text()) != e.original.BaseURL ||
 		strings.TrimSpace(e.model.Text()) != e.original.Model || strings.TrimSpace(e.cliPath.Text()) != e.original.CLIPath ||
 		e.provider != e.original.Provider || e.protocol != e.original.Protocol ||
 		e.auth != e.original.Auth || e.direct != e.original.Direct || e.enteredKey() != "" || e.headers.Text() != "" || e.clearKey || e.clearHeaders
@@ -84,6 +94,7 @@ func (e *aiSettingsEditor) applyPreset(profiles aiProfiles) {
 	e.baseURL.SetText(preset.baseURL)
 	e.model.SetText("")
 	e.cliPath.SetText("")
+	e.contextWindow.SetText("")
 	e.suggestName(profiles)
 	e.protocol, e.auth, e.direct = preset.protocol, aiAuthAuto, false
 	// Switching a preset never copies typed credentials into another provider.
@@ -131,7 +142,7 @@ func (e *aiSettingsEditor) clearProbe(models bool) {
 }
 
 func (e *aiSettingsEditor) profile(requireModel bool) (aiSettings, error) {
-	for _, field := range []*ui.Field{&e.name, &e.baseURL, &e.model, &e.key, &e.headers, &e.cliPath} {
+	for _, field := range []*ui.Field{&e.name, &e.baseURL, &e.model, &e.key, &e.headers, &e.cliPath, &e.contextWindow} {
 		if editor := field.GetEditor(); editor != nil {
 			if _, composing := editor.Composition(); composing {
 				return aiSettings{}, errors.New(uiText("请先完成中文选词"))
@@ -141,6 +152,7 @@ func (e *aiSettingsEditor) profile(requireModel bool) (aiSettings, error) {
 	profile := e.original
 	profile.Name, profile.BaseURL, profile.Model = strings.TrimSpace(e.name.Text()), strings.TrimSpace(e.baseURL.Text()), strings.TrimSpace(e.model.Text())
 	profile.Provider, profile.Protocol, profile.Auth, profile.Direct = e.provider, e.protocol, e.auth, e.direct
+	profile.ContextWindow = 0
 	if profile.usesCLI() {
 		profile.CLIPath = strings.TrimSpace(e.cliPath.Text())
 		profile.BaseURL, profile.Auth, profile.Direct = "", aiAuthNone, false
@@ -156,6 +168,14 @@ func (e *aiSettingsEditor) profile(requireModel bool) (aiSettings, error) {
 		return profile, nil
 	}
 	profile.CLIPath = ""
+	if value := strings.TrimSpace(e.contextWindow.Text()); value != "" {
+		value = strings.NewReplacer(",", "", "，", "").Replace(value)
+		window, err := strconv.ParseUint(value, 10, 31)
+		if err != nil || window == 0 {
+			return aiSettings{}, errors.New(uiText("上下文窗口必须是正整数"))
+		}
+		profile.ContextWindow = int(window)
+	}
 	if requireModel && !validAIModelID(profile.Model) {
 		return aiSettings{}, errors.New(uiText("请输入有效的模型 ID"))
 	}

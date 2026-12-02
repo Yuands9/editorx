@@ -22,6 +22,8 @@ type ideJavaState struct {
 	refactorUndo        []javaRefactorUndoFile
 	index               *javaSourceIndex
 	indexIdleAt         time.Time
+	recentIndex         *javaSourceIndex
+	recentIndexUntil    time.Time
 	inspection          ideJavaInspection
 	warmRoot            string
 	warm                *ui.EffectState[ideJavaWarmResult, int]
@@ -55,6 +57,7 @@ type ideJavaState struct {
 	routeScroll         float32
 	routes              []javaSourceRoute
 	debug               ideDebugState
+	debugTools          *javaDebugToolsDialog
 }
 
 type javaDependency struct {
@@ -87,7 +90,7 @@ func (state *ideJavaState) stop() {
 		}
 	}
 	state.server, state.cancel, state.request, state.dependency = nil, nil, nil, nil
-	state.root, state.tab, state.index = "", nil, nil
+	state.root, state.tab, state.index, state.recentIndex = "", nil, nil, nil
 	state.indexIdleAt = time.Time{}
 	state.structure = javaStructureState{}
 	state.inspection = ideJavaInspection{}
@@ -143,10 +146,18 @@ func (m *editorApp) updateIDEJava(c ui.C) {
 			}
 		}
 	}
+	requestedRoot := m.javaSymbolRoot()
 	if s.root != "" && len(m.projectDirectories()) > 0 && m.workspaceToolbar.project != "" &&
-		m.projectRoot(s.root) != "" && !strings.EqualFold(s.root, m.javaSymbolRoot()) && s.debug.session == nil {
+		m.projectRoot(s.root) != "" && !strings.EqualFold(s.root, requestedRoot) && s.debug.session == nil && s.debug.starting == nil {
+		old, recent, expires := s.index, s.recentIndex, s.recentIndexUntil
 		s.stop()
 		s.status = ""
+		if recent != nil && strings.EqualFold(recent.root, requestedRoot) && time.Now().Before(expires) {
+			s.root, s.index = recent.root, recent
+		}
+		if old != nil && m.projectRoot(old.root) != "" && !strings.EqualFold(old.root, requestedRoot) {
+			s.rememberJavaIndex(old)
+		}
 	}
 	m.updateJavaIndexWarm(c.Part("warm"))
 	defer m.updateJavaIndexCache(c.Part("cache"))
@@ -219,6 +230,8 @@ func (m *editorApp) updateIDEJava(c ui.C) {
 	if len(reply.locations) == 0 {
 		if reply.action == "mapper-definition" {
 			s.status = uiText("没有找到 Mapper 语句对应的 Java 方法")
+		} else if reply.action == "spring-injection" {
+			s.status = uiText("没有找到 Spring 注入候选")
 		} else {
 			s.status = uiText("没有找到 Java 位置")
 		}
@@ -474,7 +487,7 @@ func (m *editorApp) javaCodeMenu(c ui.C, menu *ui.MenuItems) {
 	s := &m.ide.java
 	enabled := m.javaTab(m.active) && s.request == nil
 	for _, action := range []struct{ label, kind string }{
-		{"Java 补全", "completion"}, {"跳转到 Java 定义", "definition"}, {"查找 Java 引用", "references"}, {"跳转到 Java 实现 · Ctrl+T", "implementation"},
+		{"Java 补全", "completion"}, {"跳转到 Java 定义", "definition"}, {"查找 Java 引用", "references"}, {"跳转到 Java 实现 · Ctrl+T", "implementation"}, {"跳到 Spring 注入实现", "spring-injection"},
 		{"快速修复", "quick-fix"}, {"方法参数", "parameters"}, {"快速文档", "documentation"}, {"跳到父方法", "super"}, {"调用层次", "hierarchy"},
 	} {
 		if menu.Item(uiText(action.label)).Disabled(!enabled).Clicked() {
@@ -497,6 +510,11 @@ func (m *editorApp) javaCodeMenu(c ui.C, menu *ui.MenuItems) {
 			c.After(m.undoJavaRefactor)
 		}
 	}).Disabled(!enabled)
+	if test, ok := m.mavenReactorTestAtCaret(); ok {
+		if menu.Item(uiText("运行当前测试及其模块依赖")).Icon(runTaskIcon).Disabled(!enabled).Clicked() {
+			c.After(func() { m.runJavaTest(test) })
+		}
+	}
 	menu.Separator()
 	if m.shortcutMenu(menu.Item(uiText("搜索 Java 类和方法")).Disabled(m.javaSymbolRoot() == ""), shortcutJavaSymbols).Clicked() {
 		c.After(m.openJavaSymbols)

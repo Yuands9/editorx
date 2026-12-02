@@ -287,6 +287,56 @@ func TestAIProfileManagementAndConnectionProbe(t *testing.T) {
 	}
 }
 
+func TestAIPrivateCompatibleProfileAndHistory(t *testing.T) {
+	editor := aiSettingsEditor{}
+	editor.load(aiSettings{ID: 1, Name: "LAN", Provider: "custom", BaseURL: "http://172.20.1.2:8003/v1/chat/completions", Model: "qwen-test", Protocol: aiChat})
+	editor.contextWindow.SetText("262,144")
+	profile, err := editor.profile(true)
+	if err != nil || profile.ContextWindow != 262144 {
+		t.Fatalf("context window: %d, %v", profile.ContextWindow, err)
+	}
+	base, err := profile.apiBase()
+	if err != nil || base != "http://172.20.1.2:8003/v1" {
+		t.Fatalf("private API base: %s, %v", base, err)
+	}
+	for _, address := range []string{"http://203.0.113.5/v1", "http://intranet.example.test/v1"} {
+		public := profile
+		public.BaseURL = address
+		if _, err := public.apiBase(); err == nil {
+			t.Fatal("unencrypted public or unresolved hostname was accepted")
+		}
+	}
+	directory := t.TempDir()
+	if err := (aiProfiles{Profiles: []aiSettings{profile}}).save(directory); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := readAIProfiles(directory)
+	if err != nil || len(saved.Profiles) != 1 || saved.Profiles[0].ContextWindow != 262144 {
+		t.Fatal("context window was not restored")
+	}
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model    string
+			Messages []aiMessage
+		}
+		if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "" ||
+			json.NewDecoder(r.Body).Decode(&body) != nil || body.Model != "qwen-test" || len(body.Messages) != 4 ||
+			body.Messages[1].Content != "recent question" || body.Messages[2].Content != "recent reply" || !strings.Contains(body.Messages[3].Content, "current question") {
+			http.Error(w, "incorrect request", http.StatusBadRequest)
+			return
+		}
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}`)
+	}))
+	defer service.Close()
+	profile.BaseURL, profile.ContextWindow = service.URL+"/v1/chat/completions", 512
+	history := []aiMessage{{Role: "user", Content: strings.Repeat("早期内容", 512)}, {Role: "assistant", Content: "old reply"},
+		{Role: "user", Content: "recent question"}, {Role: "assistant", Content: "recent reply"}}
+	result, err := generateAI(context.Background(), profile, aiAsk, "current question", nil, nil, history, "", nil)
+	if err != nil || result.answer != "OK" || !result.historyTrimmed {
+		t.Fatalf("private-compatible response: %v, %v", result, err)
+	}
+}
+
 func TestAIProtocolRequestsAndEncryptedHeaders(t *testing.T) {
 	type sample struct {
 		protocol                                      aiProtocol

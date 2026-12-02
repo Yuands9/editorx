@@ -18,8 +18,25 @@ import (
 
 const javaIndexDirectory = "java-indexes"
 const javaWorkspaceCacheDirectory = "java-workspaces"
-const javaIndexVersion = 1 // Bump when the cache format or declaration parser changes.
+const javaIndexVersion = 2 // Bump when the cache format or declaration parser changes.
 const maxJavaIndexDiskBytes = 256 << 20
+const maxJavaIndexFiles = 20000
+
+type javaIndexLimitedWriter struct {
+	output    io.Writer
+	remaining int
+}
+
+var errJavaIndexTooLarge = errors.New("Java index exceeds the disk cache limit")
+
+func (writer *javaIndexLimitedWriter) Write(data []byte) (int, error) {
+	if len(data) > writer.remaining {
+		return 0, errJavaIndexTooLarge
+	}
+	written, err := writer.output.Write(data)
+	writer.remaining -= written
+	return written, err
+}
 
 type javaDiskHeader struct {
 	Root    string
@@ -39,6 +56,7 @@ type javaDiskMethod struct {
 	Offset, End                                   int
 	Span                                          javaDiskSpan
 	Generated, Static, Private, Varargs, Concrete bool
+	JUnit                                         bool
 }
 
 type javaDiskVariable struct {
@@ -58,6 +76,7 @@ type javaDiskType struct {
 	Builder, BuilderOwner  int // One-based references within the same file.
 	Methods                []javaDiskMethod
 	Variables              []javaDiskVariable
+	Spring                 []javaSpringBean
 }
 
 type javaDiskFile struct {
@@ -131,11 +150,14 @@ func (file *javaSourceFile) disk(root string) javaDiskFile {
 			Start: typ.start, End: typ.end, Span: typ.location.disk(), Abstract: typ.abstract,
 			SuperBuilder: typ.superBuilder, Builder: references[typ.builder], BuilderOwner: references[typ.builderOwner],
 			Methods: make([]javaDiskMethod, len(typ.methods)), Variables: make([]javaDiskVariable, len(typ.variables))}
+		if typ.spring != nil {
+			saved.Spring = typ.spring.beans
+		}
 		for j, method := range typ.methods {
 			saved.Methods[j] = javaDiskMethod{Name: method.name, ReturnType: method.returnType, Parameters: method.parameters,
 				TypeParameters: javaToDiskParameters(method.typeParameters), Mappings: javaToDiskMappings(method.mappings),
 				Offset: method.offset, End: method.end, Span: method.location.disk(), Generated: method.generated,
-				Static: method.static, Private: method.private, Varargs: method.varargs, Concrete: method.concrete}
+				Static: method.static, Private: method.private, Varargs: method.varargs, Concrete: method.concrete, JUnit: method.junit}
 		}
 		for j, variable := range typ.variables {
 			saved.Variables[j] = javaDiskVariable{variable.name, variable.typeName, variable.start, variable.end, variable.offset, variable.location.disk()}
@@ -157,11 +179,14 @@ func (record javaDiskFile) source(root string) (*javaSourceFile, error) {
 			start: saved.Start, end: saved.End, location: saved.Span.source(), abstract: saved.Abstract, superBuilder: saved.SuperBuilder,
 			file: file, methods: make([]javaSourceMethod, len(saved.Methods)), variables: make([]javaSourceVariable, len(saved.Variables))}
 		typ := file.types[i]
+		if len(saved.Spring) != 0 {
+			typ.spring = &javaSpringMetadata{beans: saved.Spring}
+		}
 		for j, method := range saved.Methods {
 			typ.methods[j] = javaSourceMethod{name: method.Name, returnType: method.ReturnType, parameters: method.Parameters,
 				typeParameters: javaFromDiskParameters(method.TypeParameters), mappings: javaFromDiskMappings(method.Mappings),
 				offset: method.Offset, end: method.End, location: method.Span.source(), generated: method.Generated,
-				static: method.Static, private: method.Private, varargs: method.Varargs, concrete: method.Concrete}
+				static: method.Static, private: method.Private, varargs: method.Varargs, concrete: method.Concrete, junit: method.JUnit}
 		}
 		for j, variable := range saved.Variables {
 			typ.variables[j] = javaSourceVariable{location: variable.Span.source(), name: variable.Name, typeName: variable.TypeName,
@@ -244,7 +269,7 @@ func removeJavaDiskIndex(path string) error {
 func decodeJavaIndexHeader(decoder *gob.Decoder) (javaDiskHeader, error) {
 	var header javaDiskHeader
 	err := decoder.Decode(&header)
-	if err == nil && (!filepath.IsAbs(header.Root) || header.Files < 0 || header.Files > 20000) {
+	if err == nil && (!filepath.IsAbs(header.Root) || header.Files < 0 || header.Files > maxJavaIndexFiles) {
 		err = errors.New("invalid Java index header")
 	}
 	return header, err
@@ -317,6 +342,9 @@ func loadJavaDiskIndex(ctx context.Context, path, root string) (*javaSourceIndex
 
 func (pending *javaIndexCacheWrite) save(ctx context.Context) error {
 	path, index := pending.path, pending.index
+	if len(index.files) > maxJavaIndexFiles {
+		return errJavaIndexTooLarge
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
@@ -329,11 +357,11 @@ func (pending *javaIndexCacheWrite) save(ctx context.Context) error {
 		return ctx.Err()
 	}
 	err := writeFileAtomically(path, func(output io.Writer) error {
-		compressed, err := gzip.NewWriterLevel(output, gzip.BestSpeed)
+		compressed, err := gzip.NewWriterLevel(&javaIndexLimitedWriter{output: output, remaining: maxJavaIndexDiskBytes}, gzip.BestSpeed)
 		if err != nil {
 			return err
 		}
-		encoder := gob.NewEncoder(compressed)
+		encoder := gob.NewEncoder(&javaIndexLimitedWriter{output: compressed, remaining: maxJavaIndexDiskBytes})
 		if err := encoder.Encode(javaDiskHeader{index.root, javaIndexVersion, len(index.files)}); err != nil {
 			return err
 		}

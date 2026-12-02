@@ -147,7 +147,7 @@ func TestIDEMavenFailedTestActions(t *testing.T) {
 		}
 	}
 	report := `<testsuite><testcase classname="example.ServiceTest" name="bad(java.lang.String)[1]"><failure message="expected 2">java.lang.AssertionError:
-  at example.ServiceTest.bad(ServiceTest.java:4)</failure></testcase></testsuite>`
+  at example.ServiceTest.bad(ServiceTest.java:4)</failure></testcase><testcase classname="example.ServiceTest" name="good"/><testcase classname="example.ServiceTest" name="skipped"><skipped/></testcase></testsuite>`
 	for path, value := range map[string]string{
 		filepath.Join(root, "pom.xml"):           `<project/>`,
 		filepath.Join(root, "new-report.xml"):    report,
@@ -172,8 +172,21 @@ func TestIDEMavenFailedTestActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := m.ide.build.mavenActive
-	if !first.failed || !first.showTests || len(first.testFailures) != 1 || first.testFailures[0].method != "bad" {
-		t.Fatalf("unexpected current-run failures: %#v (%s)", first.testFailures, first.status)
+	if !first.failed || !first.showTests || first.tests.counts != [3]int{1, 1, 1} || first.tests.cases[0].method != "bad" {
+		t.Fatalf("unexpected current-run failures: %#v (%s)", first.tests.cases, first.status)
+	}
+	if err := s.ClickLabel("button:失败详情"); err != nil {
+		t.Fatal(err)
+	}
+	dialog := m.ide.testFailure
+	if dialog == nil || !strings.Contains(dialog.output.Text(), "at example.ServiceTest.bad(ServiceTest.java:4)") {
+		t.Fatalf("failure stack missing: %+v", dialog)
+	}
+	if err := s.ClickLabel("button:关闭"); err != nil {
+		t.Fatal(err)
+	}
+	if m.ide.testFailure != nil {
+		t.Fatal("failure details remained open")
 	}
 	if err := s.ClickLabel("button:ServiceTest.bad(java.lang.String)[1]"); err != nil {
 		t.Fatal(err)
@@ -195,8 +208,8 @@ func TestIDEMavenFailedTestActions(t *testing.T) {
 	}
 	second := m.ide.build.mavenActive
 	output, _, _ := second.output.snapshot(0, ideBuildDisplayLimit)
-	if second.failed || len(second.testFailures) != 0 || !strings.Contains(output, "-Dtest=example.ServiceTest#bad") {
-		t.Fatalf("single-test rerun was incorrect: %q, %#v", output, second.testFailures)
+	if second.failed || len(second.tests.cases) != 0 || !strings.Contains(output, "-Dtest=example.ServiceTest#bad") {
+		t.Fatalf("single-test rerun was incorrect: %q, %#v", output, second.tests.cases)
 	}
 }
 

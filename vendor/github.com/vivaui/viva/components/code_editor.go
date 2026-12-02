@@ -39,7 +39,7 @@ type codeExtraCaret struct {
 	row, column int
 }
 
-// CodeEditorGutterMarker decorates one zero-based logical line with a dot in the
+// CodeEditorGutterMarker decorates one zero-based logical line with a dot or icon in the
 // gutter. A nonzero ID exposes that line's marker lane as a button; the caller
 // owns the ID and handles clicks through the canvas. Markers are sorted by Line
 // and unique; a wrapped line paints and exposes its marker only once. They follow
@@ -48,6 +48,7 @@ type codeExtraCaret struct {
 type CodeEditorGutterMarker struct {
 	Line  int
 	ID    gfx.ID
+	Icon  gfx.Icon
 	Color gfx.Color
 	Label string
 }
@@ -166,6 +167,9 @@ type CodeEditorSnapshot struct {
 	MarkerGutter bool
 	// GutterMarkers paint in a lane before the line numbers, or on their own.
 	GutterMarkers []CodeEditorGutterMarker
+	// LineNumberAccents contains optional per-line color indexes; zero is unmarked.
+	LineNumberAccents      []byte
+	LineNumberAccentColors [4]gfx.Color
 	// FoldGutter reserves a separate lane before the marker and line-number lanes.
 	FoldGutter bool
 	// FoldedLines change visible rows without changing the caller's text.
@@ -566,16 +570,28 @@ func (editor *CodeEditor) Paint(canvas *gfx.Canvas, theme gfx.Theme, bounds gfx.
 				markerIndex++
 			}
 			if markerIndex < len(snapshot.GutterMarkers) && snapshot.GutterMarkers[markerIndex].Line == int(row.line) {
-				dot := lineHeight * 0.4
-				color := snapshot.GutterMarkers[markerIndex].Color
+				marker := snapshot.GutterMarkers[markerIndex]
+				color := marker.Color
 				if snapshot.Disabled {
 					color.Alpha *= 0.5
 				}
-				canvas.Rounded(gfx.Rect{X: markerX + (markerLane-dot)/2, Y: y + (lineHeight-dot)/2, Width: dot, Height: dot}, dot/2, color)
+				if len(marker.Icon.Commands) == 0 {
+					dot := lineHeight * 0.4
+					canvas.Rounded(gfx.Rect{X: markerX + (markerLane-dot)/2, Y: y + (lineHeight-dot)/2, Width: dot, Height: dot}, dot/2, color)
+				} else {
+					size := min(markerLane, lineHeight) - 2
+					canvas.DrawIcon(marker.Icon, gfx.Rect{X: markerX + (markerLane-size)/2, Y: y + (lineHeight-size)/2, Width: size, Height: size}, color)
+				}
 				markerIndex++
 			}
 		}
 		if snapshot.LineNumbers && editor.firstOfLine(index) {
+			if int(row.line) < len(snapshot.LineNumberAccents) {
+				accent := snapshot.LineNumberAccents[row.line]
+				if accent > 0 && int(accent) < len(snapshot.LineNumberAccentColors) {
+					canvas.Rounded(gfx.Rect{X: numberX, Y: y + 2, Width: 2, Height: lineHeight - 4}, 1, snapshot.LineNumberAccentColors[accent])
+				}
+			}
 			paint.lineNumber(row, y, numberX, numberLane, int(row.line) == int(editor.rows[caretRow].line))
 		}
 	}

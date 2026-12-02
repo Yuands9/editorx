@@ -95,8 +95,8 @@ func (m *editorApp) showTodoXBallSettings() {
 }
 
 type todoXEnablePrompt struct {
-	enabled, floatingBall, openPanel bool
-	problem                          string
+	floatingBall, openPanel bool
+	problem                 string
 }
 
 func (m *editorApp) todoXSidebarSwitch(c ui.C) {
@@ -119,7 +119,7 @@ func (m *editorApp) promptTodoXEnable(openPanel bool) {
 		m.fail(err)
 		return
 	}
-	m.todoXEnablePrompt = &todoXEnablePrompt{enabled: true, floatingBall: preferences.TodoXFloatingBall, openPanel: openPanel}
+	m.todoXEnablePrompt = &todoXEnablePrompt{floatingBall: preferences.TodoXFloatingBall, openPanel: openPanel}
 	m.invalidator.Invalidate()
 }
 
@@ -131,7 +131,6 @@ func (m *editorApp) todoXEnableDialog(c ui.C) {
 	open := true
 	ui.ModalWith(c, &open, uiText("启用内置 TodoX？"), ui.ModalSpec{Width: 400}, func() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			settingsSwitchRow(c.Part("enabled"), "启用内置 TodoX", &prompt.enabled)
 			settingsSwitchRow(c.Part("floating"), "桌面浮球", &prompt.floatingBall)
 			if prompt.problem != "" {
 				ui.Wrap(c, prompt.problem).FillWidth().FontSize(12).Color(m.theme.Danger)
@@ -141,7 +140,7 @@ func (m *editorApp) todoXEnableDialog(c ui.C) {
 		if ui.Button(c.Part("cancel"), uiText("取消")).Ghost().Clicked() {
 			open = false
 		}
-		if ui.Button(c.Part("enable"), uiText("启用")).Disabled(!prompt.enabled).Clicked() {
+		if ui.Button(c.Part("enable"), uiText("启用")).Clicked() {
 			c.After(func() {
 				preferences, err := m.applicationPreferences()
 				if err != nil {

@@ -16,17 +16,71 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-type mavenTestFailure struct {
+type mavenTestCase struct {
 	module, class, name, method, message, source string
+	tool, goal, reactor, selector                string
+	offset, end                                  int
+	failureDetail                                string
 	line                                         int
-	integration                                  bool
+	integration, failureTruncated                bool
+	outcome                                      mavenTestOutcome
+}
+
+type mavenTestOutcome uint8
+
+const (
+	mavenTestPassed mavenTestOutcome = iota
+	mavenTestFailed
+	mavenTestSkipped
+)
+
+const mavenTestDisplayLimit = 1000
+
+type mavenTestResults struct {
+	counts             [3]int
+	cases              []mavenTestCase
+	failures           []mavenTestCase
+	displayReplacement int
+	detailBytes        int
+}
+
+func (results *mavenTestResults) add(test mavenTestCase) {
+	results.counts[test.outcome]++
+	if test.outcome == mavenTestFailed {
+		results.failures = append(results.failures, mavenTestCase{module: test.module, class: test.class,
+			method: test.method, tool: test.tool, goal: test.goal, reactor: test.reactor, integration: test.integration,
+			source: test.source, selector: test.selector, name: test.name, line: test.line, outcome: mavenTestFailed})
+	}
+	if len(results.cases) < mavenTestDisplayLimit {
+		results.keepFailureDetail(&test)
+		results.cases = append(results.cases, test)
+		results.displayReplacement = len(results.cases)
+		return
+	}
+	if test.outcome == mavenTestFailed {
+		for results.displayReplacement > 0 {
+			results.displayReplacement--
+			if results.cases[results.displayReplacement].outcome != mavenTestFailed {
+				results.keepFailureDetail(&test)
+				results.cases[results.displayReplacement] = test
+				break
+			}
+		}
+	}
+}
+
+type mavenTestInvocation struct {
+	task     mavenTask
+	argument string
+	reactor  string
+	test     mavenTestCase
 }
 
 type mavenTestReport struct {
-	module      string
-	modified    time.Time
-	size        int64
-	integration bool
+	module, tool, goal string
+	modified           time.Time
+	size               int64
+	integration        bool
 }
 
 func mavenMayRunTests(action string) bool {
@@ -47,20 +101,20 @@ func snapshotMavenReports(ctx context.Context, modules []ideBuildTarget) map[str
 	reports := make(map[string]mavenTestReport)
 	for _, module := range modules {
 		for _, kind := range []string{"surefire-reports", "failsafe-reports"} {
-			if ctx.Err() != nil || len(reports) >= 2000 {
+			if ctx.Err() != nil {
 				return reports
 			}
 			directory := filepath.Join(module.directory, "target", kind)
 			entries, _ := os.ReadDir(directory)
 			for _, entry := range entries {
-				if len(reports) >= 2000 || ctx.Err() != nil {
+				if ctx.Err() != nil {
 					return reports
 				}
 				if !entry.Type().IsRegular() || !strings.HasPrefix(entry.Name(), "TEST-") || !strings.HasSuffix(entry.Name(), ".xml") {
 					continue
 				}
 				if info, err := entry.Info(); err == nil && info.Size() <= 8<<20 {
-					reports[filepath.Join(directory, entry.Name())] = mavenTestReport{module.directory, info.ModTime(), info.Size(), kind == "failsafe-reports"}
+					reports[filepath.Join(directory, entry.Name())] = mavenTestReport{module: module.directory, modified: info.ModTime(), size: info.Size(), integration: kind == "failsafe-reports"}
 				}
 			}
 		}
@@ -71,15 +125,10 @@ func snapshotMavenReports(ctx context.Context, modules []ideBuildTarget) map[str
 var mavenTestClassName = regexp.MustCompile(`^[\pL_$][\pL\pN_$]*(?:\.[\pL_$][\pL\pN_$]*)*$`)
 var mavenTestMethodName = regexp.MustCompile(`^[\pL_$][\pL\pN_$]*$`)
 
-func readMavenTestFailures(ctx context.Context, modules []ideBuildTarget, previous map[string]mavenTestReport) []mavenTestFailure {
-	type errorDetails struct {
-		Message string `xml:"message,attr"`
-		Stack   string `xml:",chardata"`
-	}
-	var failures []mavenTestFailure
-	reports := snapshotMavenReports(ctx, modules)
+func readMavenTestResults(ctx context.Context, modules []ideBuildTarget, previous map[string]mavenTestReport, reactor string, results *mavenTestResults) {
+	reports := snapshotJavaTestReports(ctx, modules)
 	for _, path := range slices.Sorted(maps.Keys(reports)) {
-		if ctx.Err() != nil || len(failures) >= 200 {
+		if ctx.Err() != nil {
 			break
 		}
 		report := reports[path]
@@ -92,21 +141,21 @@ func readMavenTestFailures(ctx context.Context, modules []ideBuildTarget, previo
 		}
 		var suite struct {
 			Cases []struct {
-				Class   string        `xml:"classname,attr"`
-				Name    string        `xml:"name,attr"`
-				Failure *errorDetails `xml:"failure"`
-				Error   *errorDetails `xml:"error"`
+				Class   string             `xml:"classname,attr"`
+				Name    string             `xml:"name,attr"`
+				Failure *testReportFailure `xml:"failure"`
+				Error   *testReportFailure `xml:"error"`
+				Skipped *struct{}          `xml:"skipped"`
 			} `xml:"testcase"`
 		}
 		if xml.Unmarshal([]byte(value), &suite) != nil {
 			continue
 		}
 		for _, test := range suite.Cases {
-			details := test.Failure
-			if details == nil {
-				details = test.Error
+			if ctx.Err() != nil {
+				return
 			}
-			if details == nil || len(test.Class) > 1024 || len(test.Name) > 1024 || !mavenTestClassName.MatchString(test.Class) {
+			if test.Name == "" || len(test.Class) > 1024 || len(test.Name) > 1024 || !mavenTestClassName.MatchString(test.Class) {
 				continue
 			}
 			method := test.Name
@@ -116,92 +165,217 @@ func readMavenTestFailures(ctx context.Context, modules []ideBuildTarget, previo
 			if !mavenTestMethodName.MatchString(method) {
 				method = ""
 			}
-			message := details.Message
-			if message == "" {
-				message, _, _ = strings.Cut(strings.TrimSpace(details.Stack), "\n")
+			entry := mavenTestCase{module: report.module, class: test.Class, name: test.Name, method: method, integration: report.integration,
+				tool: report.tool, goal: report.goal, reactor: reactor}
+			details := test.Failure
+			if details == nil {
+				details = test.Error
 			}
-			message = strings.Join(strings.Fields(strings.ToValidUTF8(message[:min(1200, len(message))], "")), " ")
-			failure := mavenTestFailure{module: report.module, class: test.Class, name: test.Name, method: method,
-				message: strings.Clone(message), integration: report.integration}
-			failure.findSource(details.Stack)
-			failures = append(failures, failure)
-			if len(failures) >= 200 {
-				break
+			switch {
+			case details != nil:
+				entry.recordReportFailure(details)
+				entry.setStackSource(details.Stack)
+			case test.Skipped != nil:
+				entry.outcome = mavenTestSkipped
 			}
+			results.add(entry)
 		}
 	}
-	return failures
 }
 
-func (failure *mavenTestFailure) findSource(stack string) {
-	outer, _, _ := strings.Cut(failure.class, "$")
-	path := filepath.Join(failure.module, "src", "test", "java", filepath.FromSlash(strings.ReplaceAll(outer, ".", "/")+".java"))
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
+func (test *mavenTestCase) setStackSource(stack string) {
+	path := test.javaSourcePath()
+	if path == "" || stack == "" {
 		return
 	}
-	failure.source, failure.line = path, 1
+	file := filepath.Base(path)
 	for frame := range strings.SplitSeq(stack, "\n") {
 		frame = strings.TrimSpace(frame)
-		if !strings.Contains(frame, "at "+failure.class+".") || !strings.HasSuffix(frame, ")") {
+		if !strings.HasPrefix(frame, "at ") || !strings.HasSuffix(frame, ")") {
 			continue
 		}
-		_, line, ok := strings.Cut(frame, "("+filepath.Base(path)+":")
-		if number, err := strconv.Atoi(strings.TrimSuffix(line, ")")); ok && err == nil && number > 0 {
-			failure.line = number
-			return
+		method, line, found := strings.Cut(frame[3:], "("+file+":")
+		if !found || !strings.HasPrefix(method[strings.LastIndexByte(method, '/')+1:], test.class+".") {
+			continue
 		}
-	}
-	if failure.method != "" && info.Size() <= 4<<20 {
-		if doc, err := readDocument(path); err == nil {
-			for _, typ := range parseJavaSource(path, doc.saved).types {
-				for _, method := range typ.methods {
-					if method.name == failure.method {
-						failure.line = int(method.location.line) + 1
-						return
-					}
-				}
-			}
+		number, err := strconv.Atoi(strings.TrimSuffix(line, ")"))
+		if err != nil || number < 1 {
+			continue
 		}
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			test.source, test.line = path, number
+		}
+		return
 	}
 }
 
-func (failure mavenTestFailure) invocation() (mavenTask, string) {
-	selector := failure.class
-	if failure.method != "" {
-		selector += "#" + failure.method
+func (test mavenTestCase) invocation() (mavenTask, string) {
+	if test.external() {
+		return mavenTask{ideBuildTarget{test.module, test.tool}, "test"}, test.selector
 	}
-	target := ideBuildTarget{failure.module, "Maven"}
-	if failure.integration {
+	selector := test.class
+	if test.tool == "Gradle" {
+		goal := test.goal
+		if goal == "" {
+			goal = "test"
+		}
+		if test.method != "" {
+			selector += "." + test.method
+		}
+		return mavenTask{ideBuildTarget{test.module, "Gradle"}, goal}, selector
+	}
+	if test.method != "" {
+		selector += "#" + test.method
+	}
+	target := ideBuildTarget{test.module, "Maven"}
+	if test.integration {
 		return mavenTask{target, "test-compile failsafe:integration-test failsafe:verify"}, "-Dit.test=" + selector
 	}
 	return mavenTask{target, "test"}, "-Dtest=" + selector
 }
 
-func (m *editorApp) mavenTestFailuresPanel(c ui.C, build *ideBuildOutput, blocked bool) {
-	ui.List(c, &build.testList, len(build.testFailures), func(row ui.ListRow) {
-		failure := build.testFailures[row.Index]
-		class := failure.class[strings.LastIndexByte(failure.class, '.')+1:]
-		row.Element.Height(43).PadX(6).Items(ui.Center).Gap(4).Children(func() {
-			label := class + "." + failure.name
-			ui.Column(row.C.Part("test")).Grow(1).MinWidth(0).Children(func() {
-				if ui.Button(row.C.Part("source"), label).Ghost().FillWidth().Height(22).FontSize(12).Tooltip(failure.class + " · " + failure.message).
-					Disabled(blocked || failure.source == "").Clicked() {
-					row.C.After(func() { m.openBuildDiagnostic(ideBuildDiagnostic{path: failure.source, line: failure.line, column: 1}) })
-				}
-				ui.Text(row.C, failure.message).FontSize(11).Muted().Ellipsis()
-			})
-			label = uiText("重跑失败用例")
-			if failure.method == "" {
-				label = uiText("重跑测试类")
+func failedMavenTestInvocations(tests []mavenTestCase) []mavenTestInvocation {
+	return testInvocations(tests, true)
+}
+
+func testInvocations(tests []mavenTestCase, failedOnly bool) []mavenTestInvocation {
+	type group struct {
+		task    mavenTask
+		reactor string
+	}
+	var order []group
+	selectors := make(map[group][]string)
+	seen := make(map[mavenTestInvocation]bool)
+	var runs []mavenTestInvocation
+	for _, test := range tests {
+		if failedOnly && test.outcome != mavenTestFailed {
+			continue
+		}
+		task, argument := test.invocation()
+		run := mavenTestInvocation{task: task, argument: argument, reactor: test.reactor}
+		if test.external() {
+			if test.selector != "" && test.source == "" {
+				continue
 			}
-			if ui.Button(row.C.Part("rerun"), label).Icon(runTaskIcon).IconOnly().Ghost().Size(25, 25).
-				Disabled(blocked || build.run != nil).Tooltip(fmt.Sprintf("%s · %s", label, filepath.Base(failure.module))).Clicked() {
-				row.C.After(func() {
-					task, _ := failure.invocation()
-					m.runMavenInvocations([]mavenTask{task}, ideBuildOptions{test: failure})
+			run.test = test.withoutFailureDetail()
+		}
+		if seen[run] {
+			continue
+		}
+		seen[run] = true
+		if test.external() {
+			runs = append(runs, run)
+			continue
+		}
+		key := group{task, test.reactor}
+		if len(selectors[key]) == 0 {
+			order = append(order, key)
+		}
+		selectors[key] = append(selectors[key], argument)
+	}
+	for _, key := range order {
+		arguments := selectors[key]
+		batch := arguments[0]
+		for _, argument := range arguments[1:] {
+			selector, separator := argument, "\n"
+			if key.task.target.tool == "Maven" {
+				_, selector, _ = strings.Cut(argument, "=")
+				separator = ","
+			}
+			if len(batch)+len(selector)+1 > 3000 {
+				runs = append(runs, mavenTestInvocation{task: key.task, argument: batch, reactor: key.reactor})
+				batch = argument
+				continue
+			}
+			batch += separator + selector
+		}
+		runs = append(runs, mavenTestInvocation{task: key.task, argument: batch, reactor: key.reactor})
+	}
+	return runs
+}
+
+func (m *editorApp) mavenTestResultsPanel(c ui.C, build *ideBuildOutput, blocked bool) {
+	passed, failed, skipped := build.tests.counts[mavenTestPassed], build.tests.counts[mavenTestFailed], build.tests.counts[mavenTestSkipped]
+	ui.Column(c).Fill().MinHeight(0).Gap(3).Children(func() {
+		ui.Row(c.Part("test-summary")).PadX(6).FillWidth().Gap(4).Items(ui.Center).Children(func() {
+			ui.Wrap(c, fmt.Sprintf(uiText("通过 %d · 失败 %d · 跳过 %d"), passed, failed, skipped)).Grow(1).MinWidth(0).FontSize(11).Muted()
+			if failed > 0 && ui.Button(c.Part("rerun-all"), uiText("重跑失败测试")).Icon(runTaskIcon).IconOnly().Ghost().
+				Tooltip(uiText("重跑失败测试")).Size(25, 25).Disabled(blocked || build.run != nil).Clicked() {
+				c.After(func() {
+					runs := failedMavenTestInvocations(build.tests.failures)
+					tasks := make([]mavenTask, 0, len(runs))
+					for _, run := range runs {
+						tasks = append(tasks, run.task)
+					}
+					m.runMavenInvocations(tasks, ideBuildOptions{testBatch: runs})
 				})
 			}
 		})
-	}).Fill().MinHeight(0)
+		ui.List(c.Part("test-list"), &build.testList, len(build.testRows), func(row ui.ListRow) {
+			test := build.testRows[row.Index]
+			if test.name == "" {
+				row.Element.Height(24).PadX(7).Items(ui.Center).Children(func() {
+					ui.Text(row.C, filepath.Base(test.module)+" · "+test.class).FontSize(11).Muted().FillWidth().Ellipsis()
+				})
+				return
+			}
+			class := test.class[strings.LastIndexByte(test.class, '.')+1:]
+			label := class + "." + test.name
+			status, ink := "通过", m.theme.Success
+			if test.outcome == mavenTestFailed {
+				status, ink = "失败", m.theme.Danger
+			}
+			if test.outcome == mavenTestSkipped {
+				status, ink = "跳过", m.theme.MutedForeground
+			}
+			row.Element.Height(39).PadX(7).Items(ui.Center).Gap(4).Children(func() {
+				ui.Text(row.C, uiText(status)).FontSize(11).Color(ink).Shrink(0)
+				ui.Column(row.C.Part("test")).Grow(1).MinWidth(0).Children(func() {
+					if ui.Button(row.C.Part("source"), label).Ghost().FillWidth().Height(20).FontSize(12).Tooltip(test.class).
+						Disabled(blocked).Clicked() {
+						row.C.After(func() { m.openIDETestSource(test) })
+					}
+					if test.message != "" {
+						ui.Text(row.C, test.message).FontSize(11).Muted().Ellipsis()
+					}
+				})
+				if test.outcome == mavenTestFailed {
+					m.testFailureButton(row.C.Part("details"), test, blocked)
+				}
+				rerun := uiText("重跑测试")
+				if test.method == "" {
+					rerun = uiText("重跑测试类")
+				} else if test.outcome == mavenTestFailed {
+					rerun = uiText("重跑失败用例")
+				}
+				if ui.Button(row.C.Part("rerun"), rerun).Icon(runTaskIcon).IconOnly().Ghost().Size(25, 25).
+					Disabled(blocked || build.run != nil || test.external() && test.source == "").Tooltip(rerun).Clicked() {
+					row.C.After(func() {
+						task, _ := test.invocation()
+						m.runMavenInvocations([]mavenTask{task}, ideBuildOptions{test: test.withoutFailureDetail()})
+					})
+				}
+			})
+		}).Fill().MinHeight(0).Scrollbars()
+	})
+}
+
+func mavenGroupedTests(tests []mavenTestCase) []mavenTestCase {
+	tests = slices.Clone(tests)
+	slices.SortStableFunc(tests, func(a, b mavenTestCase) int {
+		if a.module != b.module {
+			return strings.Compare(a.module, b.module)
+		}
+		return strings.Compare(a.class, b.class)
+	})
+	var rows []mavenTestCase
+	var module, class string
+	for _, test := range tests {
+		if module != test.module || class != test.class {
+			module, class = test.module, test.class
+			rows = append(rows, mavenTestCase{module: module, class: class})
+		}
+		rows = append(rows, test)
+	}
+	return rows
 }

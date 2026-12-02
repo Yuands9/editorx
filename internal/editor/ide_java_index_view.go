@@ -120,8 +120,27 @@ func (m *editorApp) updateJavaIndexCache(c ui.C) {
 	}
 }
 
+func (s *ideJavaState) rememberJavaIndex(index *javaSourceIndex) {
+	const retainedSourceLimit = 16 << 20
+	var size int64
+	for _, file := range index.files {
+		size += file.size
+		if size > retainedSourceLimit {
+			return
+		}
+	}
+	s.recentIndex, s.recentIndexUntil = index, time.Now().Add(javaIndexIdleTimeout)
+}
+
 func (m *editorApp) releaseIdleJavaIndex(c ui.C) {
 	s := &m.ide.java
+	if s.recentIndex != nil {
+		if left := time.Until(s.recentIndexUntil); left <= 0 || m.projectRoot(s.recentIndex.root) == "" {
+			s.recentIndex = nil
+		} else if canvas := c.Canvas(); canvas != nil {
+			canvas.RequestFrameIn(left)
+		}
+	}
 	if s.index == nil || s.warm != nil || s.request != nil {
 		return
 	}

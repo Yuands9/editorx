@@ -29,15 +29,13 @@ func TestSidebarPreferencesAndTemplatePanel(t *testing.T) {
 	}
 	click := func(label string) { t.Helper(); check(s.ClickLabel(label)) }
 	check(s.Resize(900, 560))
-	for _, label := range []string{"模板库", "翻译"} {
-		if _, shown := s.AccessByRole(gfx.RoleButton, label); shown {
-			t.Fatal("optional sidebar button visible by default", label)
+	for _, label := range []string{"模板库", "翻译", "密码本", "TodoX"} {
+		if _, shown := s.AccessByRole(gfx.RoleButton, label); !shown {
+			t.Fatal("missing default sidebar button", label)
 		}
 	}
 	click("button:设置")
 	click("button:侧栏")
-	click("switch:模板库")
-	click("switch:翻译")
 	click("switch:Git")
 	click("button:左侧")
 	click("button:关闭设置页")
@@ -155,14 +153,6 @@ func TestSidebarButtonsWithoutDocumentAndAlignment(t *testing.T) {
 			previousX = x
 		}
 	}
-	if err := s.ClickLabel("switch:翻译"); err != nil {
-		t.Fatal(err)
-	}
-	for _, label := range []string{"密码本", "模板库"} {
-		if err := s.ClickLabel("switch:" + label); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for index, labels := range [][]string{
 		{"项目工具窗口", "Commit", "在文件中查找", "版本控制"},
 		{"结构", "AI 助手", "翻译", "密码本", "模板库", "切换颜色主题", "关闭设置"},
@@ -209,7 +199,7 @@ func TestSidebarCollapsesWithoutVisibleButtons(t *testing.T) {
 	withRail := editorBounds()
 	click("button:设置")
 	click("button:侧栏")
-	for _, label := range []string{"保存文件", "查找内容", "自动折行", "AI 助手", "终端", "颜色主题"} {
+	for _, label := range []string{"保存文件", "查找内容", "自动折行", "AI 助手", "Git", "终端", "翻译", "密码本", "模板库", todoXBuiltInLabel, "颜色主题"} {
 		click("switch:" + label)
 	}
 	if _, err := s.Locate("button:关闭设置"); err != nil {

@@ -3,6 +3,7 @@ package editor
 import (
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -149,4 +150,51 @@ func (query javaRouteQuery) matches(route javaSourceRoute) bool {
 		}
 	}
 	return true
+}
+
+var javaHTTPPathParameter = regexp.MustCompile(`\{([[:alpha:]_][[:alnum:]_.-]*)(?::[^{}]*)?\}`)
+
+func javaRouteRequest(route javaSourceRoute) string {
+	if route.path == "" || route.path[0] != '/' || strings.ContainsAny(route.path, "\r\n\x00") {
+		return ""
+	}
+	method := route.verb
+	switch method {
+	case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE":
+	case "ANY":
+		method = "GET"
+	default:
+		return ""
+	}
+	var request strings.Builder
+	request.WriteString("@baseUrl = http://localhost:8080\n")
+	seen := make(map[string]bool)
+	path := javaHTTPPathParameter.ReplaceAllStringFunc(route.path, func(parameter string) string {
+		name := javaHTTPPathParameter.FindStringSubmatch(parameter)[1]
+		if name == "baseUrl" {
+			name = "path_baseUrl"
+		}
+		if !seen[name] {
+			request.WriteString("@" + name + " = 1\n")
+			seen[name] = true
+		}
+		return "{{" + name + "}}"
+	})
+	request.WriteString("\n###\n" + method + " {{baseUrl}}" + path + "\n")
+	request.WriteString("Accept: application/json\n")
+	return request.String()
+}
+
+func (m *editorApp) openJavaRouteRequest(route javaSourceRoute) {
+	request := javaRouteRequest(route)
+	if request == "" {
+		m.status = uiText("该接口不能生成 HTTP 请求")
+		m.invalidator.Invalidate()
+		return
+	}
+	tab := m.addTab(document{eol: "LF"}, "request.http")
+	tab.httpRequest.project = m.currentToolbarProject()
+	tab.source.replace(request)
+	tab.source.text.MoveTo(0, false)
+	tab.source.focus = true
 }

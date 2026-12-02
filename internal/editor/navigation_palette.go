@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vivaui/viva/gfx"
@@ -17,13 +19,15 @@ const paletteFileLimit = 20000
 const paletteResultLimit = 100
 
 type navigationItem struct {
-	workflow                    string
-	label, detail, path, search string
-	tabID                       int
-	action                      editorShortcut
-	disabled                    bool
-	javaLocation                lspLocation
-	javaMethod                  bool
+	workflow                             string
+	label, detail, path, search, project string
+	lowerLabel                           string
+	javaRank                             int
+	tabID                                int
+	action                               editorShortcut
+	disabled                             bool
+	javaLocation                         lspLocation
+	javaMethod                           bool
 }
 
 type paletteFiles struct {
@@ -32,9 +36,15 @@ type paletteFiles struct {
 }
 
 type paletteProjectSource struct {
-	root    string
-	catalog *projectFileCatalog
-	version uint64
+	root, repositories string
+	catalog            *projectFileCatalog
+	version            uint64
+}
+
+type paletteProjectResult struct {
+	source  paletteProjectSource
+	items   []navigationItem
+	partial bool
 }
 
 type navigationPalette struct {
@@ -42,14 +52,22 @@ type navigationPalette struct {
 	query                      ui.Field
 	items, matches             []navigationItem
 	lastQuery                  string
+	matchJob                   *ui.EffectState[[]navigationItem, int]
+	matchSelected              navigationItem
 	dirty                      bool
 	list                       ui.ListState
-	scan                       *ui.EffectState[paletteFiles, int]
+	scan                       *ui.EffectState[struct{}, int]
+	updates                    chan paletteProjectResult
+	projectFiles               map[string]paletteProjectResult
+	currentProject             string
+	currentOnly                bool
 	partial                    bool
 	baseItems                  int
 	projects                   []paletteProjectSource
 	java                       *javaSymbolSearch
 	symbols                    []navigationItem
+	javaProjects               map[string]*javaSymbolSearch
+	javaPending                bool
 }
 
 func (m *editorApp) addNavigationCommands(state *navigationPalette) {
@@ -78,7 +96,7 @@ func (m *editorApp) openNavigationPalette(commands bool) {
 	}
 	for _, tab := range m.tabs {
 		state.items = append(state.items, navigationItem{label: tab.tabTitle(), detail: "已打开 · " + tab.doc.path,
-			path: tab.doc.path, tabID: tab.id, search: strings.ToLower(tab.tabTitle() + " " + tab.doc.path)})
+			path: tab.doc.path, project: m.projectRoot(tab.doc.path), tabID: tab.id, search: strings.ToLower(tab.tabTitle() + " " + tab.doc.path)})
 	}
 	if m.store != nil {
 		for _, recent := range m.store.history {
@@ -87,60 +105,164 @@ func (m *editorApp) openNavigationPalette(commands bool) {
 			}
 		}
 	}
+	for index := range state.items {
+		if item := &state.items[index]; item.project == "" {
+			item.project = m.projectRoot(item.path)
+		}
+	}
 	state.baseItems = len(state.items)
 	m.updatePaletteProjectSources(state)
 }
 
 func (m *editorApp) updatePaletteProjectSources(state *navigationPalette) {
 	roots := m.projectDirectories()
+	current := m.currentToolbarProject()
 	projects := make([]paletteProjectSource, 0, len(roots))
 	for _, root := range roots {
-		project := paletteProjectSource{root: root, catalog: m.watchedProjectCatalog(root)}
+		repositories := m.tools.repositories.byProject[root]
+		project := paletteProjectSource{root: root, repositories: strings.Join(repositories, "\x00"), catalog: m.watchedProjectCatalog(root)}
 		if project.catalog != nil {
 			project.version = project.catalog.version.Load()
 		}
-		projects = append(projects, project)
+		if strings.EqualFold(root, current) {
+			projects = append([]paletteProjectSource{project}, projects...)
+		} else {
+			projects = append(projects, project)
+		}
 	}
-	if slices.Equal(projects, state.projects) {
+	if slices.Equal(projects, state.projects) && state.currentProject == current {
 		return
 	}
-	state.projects = projects
-	if len(projects) == 0 {
-		clear(state.items[state.baseItems:])
-		state.items = state.items[:state.baseItems]
-		state.scan, state.partial, state.dirty = nil, false, true
+	var changed []paletteProjectSource
+	for _, project := range projects {
+		if state.projectFiles[project.root].source == project {
+			continue
+		}
+		cached := m.paletteProjects[project.root]
+		if project.catalog != nil && cached.source == project {
+			if state.projectFiles == nil {
+				state.projectFiles = make(map[string]paletteProjectResult)
+			}
+			state.projectFiles[project.root] = cached
+			continue
+		}
+		changed = append(changed, project)
+	}
+	state.projects, state.currentProject = projects, current
+	if len(projects) < 2 {
+		state.currentOnly = false
+	}
+	for root := range state.projectFiles {
+		if !slices.ContainsFunc(projects, func(project paletteProjectSource) bool { return project.root == root }) {
+			delete(state.projectFiles, root)
+		}
+	}
+	state.rebuildProjectItems()
+	state.scan, state.updates = nil, nil
+	if len(changed) == 0 {
 		return
 	}
-	state.scan = ui.NewEffect[paletteFiles, int](func(ctx context.Context) (paletteFiles, error) {
-		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
-		return collectPaletteProjectFiles(ctx, projects), nil
+	updates := make(chan paletteProjectResult, len(changed))
+	state.updates = updates
+	state.scan = ui.NewEffect[struct{}, int](func(ctx context.Context) (struct{}, error) {
+		var workers sync.WaitGroup
+		jobs := make(chan paletteProjectSource, len(changed))
+		for _, project := range changed {
+			jobs <- project
+		}
+		close(jobs)
+		for range min(4, len(changed)) {
+			workers.Go(func() {
+				for project := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
+					files := readPaletteProject(ctx, project)
+					updates <- paletteProjectResult{source: project, items: preparePaletteItems(ctx, project.root, files.paths), partial: files.partial}
+					m.invalidator.Invalidate()
+				}
+			})
+		}
+		workers.Wait()
+		return struct{}{}, ctx.Err()
 	})
 }
 
-func collectPaletteProjectFiles(ctx context.Context, projects []paletteProjectSource) paletteFiles {
-	result := paletteFiles{}
-	for _, project := range projects {
-		var items paletteFiles
-		if project.catalog != nil {
-			snapshot, err := project.catalog.current(ctx)
-			if err == nil {
-				items = paletteFiles{paths: snapshot.paths, partial: snapshot.partial}
-			} else if ctx.Err() == nil {
-				items = scanPaletteFiles(ctx, []string{project.root})
-			}
-		} else {
-			items = scanPaletteFiles(ctx, []string{project.root})
-		}
-		remaining := paletteFileLimit - len(result.paths)
-		result.paths = append(result.paths, items.paths[:min(remaining, len(items.paths))]...)
-		result.partial = result.partial || items.partial || len(items.paths) > remaining || ctx.Err() != nil
-		if len(result.paths) == paletteFileLimit || ctx.Err() != nil {
-			result.partial = true
-			break
+func readPaletteProject(ctx context.Context, project paletteProjectSource) paletteFiles {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var files paletteFiles
+	if project.catalog != nil {
+		if snapshot, err := project.catalog.current(ctx); err == nil {
+			files = paletteFiles{paths: snapshot.paths, partial: snapshot.partial}
 		}
 	}
-	return result
+	if files.paths == nil && !files.partial {
+		files = scanPaletteFiles(ctx, []string{project.root})
+	}
+
+	repos := strings.Split(project.repositories, "\x00")
+	if project.repositories == "" {
+		if root := nearestGitWorktree(project.root); root != "" {
+			repos = []string{root}
+		} else {
+			return files
+		}
+	}
+	git, err := exec.LookPath("git.exe")
+	if err != nil || len(files.paths) == 0 {
+		return files
+	}
+	ignoreContext, stop := context.WithTimeout(ctx, 900*time.Millisecond)
+	defer stop()
+	ignored := make(map[string]bool)
+	for _, repo := range repos {
+		excluded, err := runGitCommand(ignoreContext, git, repo, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
+		if err != nil {
+			continue
+		}
+		for path := range strings.SplitSeq(excluded, "\x00") {
+			if path != "" {
+				ignored[strings.ToLower(filepath.Join(repo, filepath.FromSlash(path)))] = true
+			}
+		}
+	}
+	if len(ignored) != 0 {
+		files.paths = slices.DeleteFunc(slices.Clone(files.paths), func(path string) bool {
+			return ignored[strings.ToLower(path)]
+		})
+	}
+	return files
+}
+
+func preparePaletteItems(ctx context.Context, root string, paths []string) []navigationItem {
+	name := filepath.Base(root)
+	items := make([]navigationItem, 0, len(paths))
+	for index, path := range paths {
+		if index%256 == 0 && ctx.Err() != nil {
+			return nil
+		}
+		file := filepath.Base(path)
+		detail := path
+		if relative, err := filepath.Rel(root, path); err == nil {
+			detail = name + " · " + relative
+		}
+		items = append(items, navigationItem{label: file, detail: detail, path: path,
+			project: root, lowerLabel: strings.ToLower(file), search: strings.ToLower(file + " " + path)})
+	}
+	return items
+}
+
+func (state *navigationPalette) rebuildProjectItems() {
+	previousLength := len(state.items)
+	state.items = state.items[:state.baseItems]
+	state.dirty = true
+	for _, project := range state.projects {
+		state.items = append(state.items, state.projectFiles[project.root].items...)
+	}
+	if len(state.items) < previousLength {
+		clear(state.items[len(state.items):previousLength])
+	}
 }
 
 func (m *editorApp) navigationCommandEnabled(action editorShortcut) bool {
@@ -242,7 +364,10 @@ func paletteMatch(item navigationItem, query string) int {
 	if query == "" {
 		return 0
 	}
-	label := strings.ToLower(item.label)
+	label := item.lowerLabel
+	if label == "" {
+		label = strings.ToLower(item.label)
+	}
 	if label == query {
 		return 0
 	}
@@ -266,34 +391,147 @@ func paletteMatch(item navigationItem, query string) int {
 	return 4
 }
 
-func (state *navigationPalette) filter() {
+func (state *navigationPalette) beginFilter() (string, navigationItem, bool) {
 	query := strings.ToLower(strings.TrimSpace(state.query.Text()))
 	if !state.dirty && query == state.lastQuery {
-		return
+		return query, navigationItem{}, false
 	}
-	state.lastQuery, state.dirty = query, false
-	state.matches = nil
-	// Five stable buckets avoid sorting the entire project for each keystroke.
-	buckets := [5][]navigationItem{}
-	for _, items := range [][]navigationItem{state.items, state.symbols} {
-		for _, item := range items {
-			rank := paletteMatch(item, query)
-			if rank >= 0 && len(buckets[rank]) < paletteResultLimit {
-				buckets[rank] = append(buckets[rank], item)
+	var selected navigationItem
+	if index := state.list.Selected(); query == state.lastQuery && index >= 0 && index < len(state.matches) {
+		selected = state.matches[index]
+	}
+	state.lastQuery, state.dirty, state.partial = query, false, false
+	for _, project := range state.projects {
+		if !state.currentOnly || strings.EqualFold(project.root, state.currentProject) {
+			state.partial = state.partial || state.projectFiles[project.root].partial
+		}
+	}
+	return query, selected, true
+}
+
+func (state *navigationPalette) setMatches(matches []navigationItem, selected navigationItem) {
+	state.matches = matches
+	index := max(0, slices.Index(matches, selected))
+	state.list.Select(index)
+	state.list.ScrollIntoView(index)
+}
+
+func rankPaletteItems(ctx context.Context, destination []navigationItem, files [][]navigationItem, symbols []navigationItem, query, project string) []navigationItem {
+	// Use the best rank for each path. An open tab can have a display name
+	// different from the project file with the same path.
+	type match struct {
+		item navigationItem
+		key  string
+	}
+	var buckets [5][]match
+	seen := make(map[string]int)
+	add := func(item navigationItem, rank int) {
+		if rank < 0 || len(buckets[rank]) == paletteResultLimit {
+			return
+		}
+		key := ""
+		if item.path != "" {
+			key = strings.ToLower(item.path)
+			if current, found := seen[key]; found && current <= rank {
+				return
+			}
+			seen[key] = rank
+		}
+		buckets[rank] = append(buckets[rank], match{item, key})
+	}
+filesLoop:
+	for _, items := range files {
+		for index, item := range items {
+			if query == "" && len(buckets[0]) == paletteResultLimit {
+				break filesLoop
+			}
+			if index%256 == 0 && ctx.Err() != nil {
+				return nil
+			}
+			if project != "" && (item.path != "" && !strings.EqualFold(item.project, project) || item.path == "" && item.tabID != 0) {
+				continue
+			}
+			add(item, paletteMatch(item, query))
+		}
+	}
+	for _, item := range symbols {
+		if project == "" || strings.EqualFold(item.project, project) {
+			add(item, item.javaRank)
+		}
+	}
+	for rank, bucket := range buckets {
+		for _, candidate := range bucket {
+			if candidate.key == "" || seen[candidate.key] == rank {
+				destination = append(destination, candidate.item)
+				if len(destination) == paletteResultLimit {
+					return destination
+				}
 			}
 		}
 	}
-	for _, bucket := range buckets {
-		count := min(len(bucket), paletteResultLimit-len(state.matches))
-		state.matches = append(state.matches, bucket[:count]...)
+	return destination
+}
+
+func (state *navigationPalette) filter() {
+	query, selected, changed := state.beginFilter()
+	if !changed {
+		return
 	}
-	state.list.Select(0)
-	state.list.ScrollIntoView(0)
+	project := ""
+	if state.currentOnly {
+		project = state.currentProject
+	}
+	state.setMatches(rankPaletteItems(context.Background(), state.matches[:0], [][]navigationItem{state.items}, state.symbols, query, project), selected)
+}
+
+func (state *navigationPalette) updateFilter(c ui.C) {
+	// Opening the palette and short lists stay immediate. The costly typed
+	// searches use the immutable project slices with the latest input only.
+	const backgroundFilterLimit = 50000
+	if len(state.items) < backgroundFilterLimit || strings.TrimSpace(state.query.Text()) == "" {
+		if state.matchJob != nil {
+			state.matchJob, state.dirty = nil, true
+		}
+		state.filter()
+		return
+	}
+	if query, selected, changed := state.beginFilter(); changed {
+		groups := make([][]navigationItem, 0, len(state.projects)+1)
+		groups = append(groups, slices.Clone(state.items[:state.baseItems]))
+		project := ""
+		if state.currentOnly {
+			project = state.currentProject
+		}
+		for _, source := range state.projects {
+			if project == "" || strings.EqualFold(source.root, project) {
+				groups = append(groups, state.projectFiles[source.root].items)
+			}
+		}
+		symbols := slices.Clone(state.symbols)
+		state.matchSelected = selected
+		state.matchJob = ui.NewEffect[[]navigationItem, int](func(ctx context.Context) ([]navigationItem, error) {
+			return rankPaletteItems(ctx, nil, groups, symbols, query, project), ctx.Err()
+		})
+	}
+	if state.matchJob == nil {
+		return
+	}
+	ui.Effect(c, state.matchJob, 0)
+	if matches, err, ready := state.matchJob.Take(); ready {
+		state.matchJob = nil
+		if err == nil {
+			state.setMatches(matches, state.matchSelected)
+		}
+	}
 }
 
 func (m *editorApp) chooseNavigationItem(index int) {
 	state := m.palette
 	if state == nil || index < 0 || index >= len(state.matches) {
+		return
+	}
+	if (state.java == nil || state.all) && (state.dirty || state.matchJob != nil ||
+		strings.ToLower(strings.TrimSpace(state.query.Text())) != state.lastQuery) {
 		return
 	}
 	item := state.matches[index]
@@ -327,35 +565,43 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 	if state == nil {
 		return
 	}
-	if state.java != nil {
-		m.updateJavaSymbols(c.Part("java-symbols"), state)
-	}
 	if state.all || state.java == nil && !state.commands {
 		m.updatePaletteProjectSources(state)
 	}
+	if state.all {
+		m.updateGlobalJavaSymbols(c, state)
+	} else if state.java != nil && m.updateJavaSymbolSearch(c.Part("java-symbols"), state.java, strings.TrimSpace(state.query.Text()), true) {
+		state.matches = state.java.matches
+		state.list.Select(0)
+		state.list.ScrollIntoView(0)
+	}
 	if state.scan != nil {
 		ui.Effect(c.Part("project-scan"), state.scan, 0)
-		if result, _, done := state.scan.Take(); done {
-			// Replace the prior project results and keep open tabs and recent files.
-			clear(state.items[state.baseItems:])
-			state.items = state.items[:state.baseItems]
-			seen := make(map[string]bool, len(state.items)+len(result.paths))
-			for _, item := range state.items {
-				seen[strings.ToLower(item.path)] = true
+		_, _, done := state.scan.Take()
+		changed := false
+		for len(state.updates) != 0 {
+			result := <-state.updates
+			if state.projectFiles == nil {
+				state.projectFiles = make(map[string]paletteProjectResult)
 			}
-			for _, path := range result.paths {
-				key := strings.ToLower(path)
-				if !seen[key] {
-					seen[key] = true
-					state.items = append(state.items, navigationItem{label: filepath.Base(path), detail: path, path: path,
-						search: strings.ToLower(filepath.Base(path) + " " + path)})
+			state.projectFiles[result.source.root] = result
+			if result.source.catalog != nil && !result.partial {
+				if m.paletteProjects == nil {
+					m.paletteProjects = make(map[string]paletteProjectResult)
 				}
+				m.paletteProjects[result.source.root] = result
 			}
-			state.scan, state.partial, state.dirty = nil, result.partial, true
+			changed = true
+		}
+		if changed {
+			state.rebuildProjectItems()
+		}
+		if done {
+			state.scan, state.updates = nil, nil
 		}
 	}
 	if state.java == nil || state.all {
-		state.filter()
+		state.updateFilter(c)
 	}
 	title, placeholder := uiText("快速打开文件"), uiText("输入文件名或路径片段")
 	if state.all {
@@ -395,6 +641,16 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 		if input.Submitted() {
 			c.After(func() { m.chooseNavigationItem(state.list.Selected()) })
 		}
+		if len(state.projects) > 1 {
+			label := uiText("全部项目")
+			if state.currentOnly {
+				label = uiText("当前项目") + " · " + filepath.Base(state.currentProject)
+			}
+			if ui.Button(c.Part("scope"), label).Ghost().Height(25).Clicked() {
+				state.currentOnly = !state.currentOnly
+				state.focus, state.dirty = true, true
+			}
+		}
 		state.list.Label = func(index int) string { return state.matches[index].label }
 		ui.List(c.Part("results"), &state.list, len(state.matches), func(row ui.ListRow) {
 			item := state.matches[row.Index]
@@ -432,13 +688,17 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 			c.After(func() { m.chooseNavigationItem(index) })
 		}
 		hint := fmt.Sprintf(uiText("%d 项 · ↑↓ 选择 · Enter 打开 · Esc 返回"), len(state.matches))
-		if len(state.matches) == 0 {
+		if state.matchJob != nil {
+			hint = uiText("正在匹配搜索结果…")
+		} else if len(state.matches) == 0 {
 			hint = uiText("没有匹配项")
 		}
 		if state.scan != nil {
 			hint += uiText(" · 正在扫描项目…")
 		}
-		if state.java != nil {
+		if state.javaPending {
+			hint += uiText(" · 正在搜索 Java 符号…")
+		} else if !state.all && state.java != nil {
 			if state.java.job != nil || state.java.waiting {
 				hint = uiText("正在搜索 Java 符号…")
 			} else if state.java.problem != "" {

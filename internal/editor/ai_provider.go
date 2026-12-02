@@ -68,9 +68,8 @@ func (settings aiSettings) apiBase() (string, error) {
 	if err != nil || address.Hostname() == "" || address.User != nil || address.RawQuery != "" || address.ForceQuery || address.Fragment != "" {
 		return "", errors.New(uiText("接口地址无效，需要填写完整 URL"))
 	}
-	local := aiLocalHost(address.Hostname())
-	if address.Scheme != "https" && !(address.Scheme == "http" && local) {
-		return "", errors.New(uiText("接口需使用 HTTPS，本机回环地址可使用 HTTP"))
+	if address.Scheme != "https" && !(address.Scheme == "http" && aiPrivateHTTPHost(address.Hostname())) {
+		return "", errors.New(uiText("公网接口需使用 HTTPS，内网 IP 和本机地址可使用 HTTP"))
 	}
 	path := strings.TrimRight(address.EscapedPath(), "/")
 	for _, suffix := range []string{"/chat/completions", "/responses", "/messages", "/models"} {
@@ -87,6 +86,10 @@ func (settings aiSettings) apiBase() (string, error) {
 
 func aiLocalHost(host string) bool {
 	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
+}
+
+func aiPrivateHTTPHost(host string) bool {
+	return aiLocalHost(host) || net.ParseIP(host).IsPrivate()
 }
 
 type aiMessage struct {
@@ -189,7 +192,7 @@ func (settings aiSettings) openResponse(ctx context.Context, method, operation s
 		}
 	}
 	client := aiHTTPClient
-	if settings.Direct || aiLocalHost(request.URL.Hostname()) {
+	if settings.Direct || request.URL.Scheme == "http" || aiLocalHost(request.URL.Hostname()) {
 		client = aiDirectHTTPClient
 	}
 	response, err := client.Do(request)

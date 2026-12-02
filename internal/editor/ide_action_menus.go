@@ -48,16 +48,18 @@ func (m *editorApp) ideRunButton(c ui.C, blocked bool) {
 	python := kind&ideProjectPython != 0 || m.ide.python.debug.state.session != nil
 	frontend := kind&ideProjectFrontend != 0 || m.frontendTab(m.active)
 	state := &m.workspaceToolbar
-	if java || python || frontend {
+	if java || python || frontend || m.ide.activeSpringGroup != nil {
 		var configured []springRunConfig
+		var groups []springRunGroup
 		if java {
-			configurations := m.ide.java.settings.SpringRuns
+			settings := m.ide.java.settings
 			if m.desktop != nil {
 				if tools := m.desktop.preferences.ideTools(); tools != nil && tools.Java != nil {
-					configurations = tools.Java.SpringRuns
+					settings = *tools.Java
 				}
 			}
-			configured = configurations[springRunProjectKey(root)]
+			key := springRunProjectKey(root)
+			configured, groups = settings.SpringRuns[key], settings.SpringGroups[key]
 		}
 		icon := runTaskIcon
 		if len(configured) != 0 {
@@ -78,14 +80,40 @@ func (m *editorApp) ideRunButton(c ui.C, blocked bool) {
 			state.runMenu = !state.runMenu
 		}
 		ui.Menu(c, run, &state.runMenu, func(menu *ui.MenuItems) {
+			if group := m.ide.activeSpringGroup; group != nil {
+				if menu.Item(uiText("停止运行组合") + " · " + group.name).Icon(stopExpandingIcon).Clicked() {
+					c.After(m.stopSpringGroup)
+				}
+				menu.Separator()
+			}
 			if java {
 				for _, config := range configured {
 					if menu.Item(config.Name).Icon(runTaskIcon).Clicked() {
 						c.After(func() { m.runSpringBoot(root, config) })
 					}
 				}
+				if len(configured) > 0 {
+					selected := state.springRuns[springRunProjectKey(root)]
+					index := slices.IndexFunc(configured, func(config springRunConfig) bool { return config.Name == selected })
+					config := configured[max(0, index)]
+					if menu.Item(uiText("调试 Spring Boot") + " · " + config.Name).Icon(ideDebugIcon).Clicked() {
+						c.After(func() { m.debugSpringBoot(root, config) })
+					}
+				}
+				if menu.Item(uiText("Java 调试…")).Icon(ideDebugIcon).Clicked() {
+					c.After(m.showJavaDebug)
+				}
 				if menu.Item(uiText("Spring Boot 运行配置…")).Icon(settingsIcon).Clicked() {
 					c.After(m.openSpringRuns)
+				}
+				for _, group := range groups {
+					if menu.Item(uiText("运行组合") + " · " + group.Name).Icon(runTaskIcon).
+						Disabled(m.ide.activeSpringGroup != nil).Clicked() {
+						c.After(func() { m.runSpringGroup(root, group) })
+					}
+				}
+				if menu.Item(uiText("组合运行配置…")).Icon(settingsIcon).Clicked() {
+					c.After(m.openSpringGroups)
 				}
 				if python || frontend {
 					menu.Separator()
