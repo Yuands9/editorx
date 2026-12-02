@@ -77,9 +77,11 @@ func (state *windowState) offerShortcut(first, second uintptr, mods input.Modifi
 		}
 		// Placed editors can bind these chords to scoped editing or navigation actions.
 		// An unhandled chord keeps its native text command.
+		action := platform.TextClipboardAction(event)
+		copyCutShortcut := state.textInput.CopyCutShortcut && !state.textInput.Secure && (action == 'c' || action == 'x')
 		placedShortcut := state.textInput.Placed && (mods == input.ModifierControl && event.Text == "y" ||
 			key == input.KeyBackspace && mods == input.ModifierControl|input.ModifierShift)
-		if _, editing := platform.TextEditingCommand(event); editing && !placedShortcut || platform.TextClipboardAction(event) != 0 {
+		if _, editing := platform.TextEditingCommand(event); editing && !placedShortcut || action != 0 && !copyCutShortcut {
 			return false
 		}
 	}

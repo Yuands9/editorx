@@ -16,6 +16,9 @@ func (m *editorApp) windowShortcut(event gfx.KeyEvent) gfx.EventResult {
 	if result := m.passwordClipboardShortcut(event); result.Handled {
 		return result
 	}
+	if m.editorLineClipboardShortcut(event) {
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
 	if m.todoXPasteShortcut(event) {
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
@@ -147,7 +150,12 @@ func (s *documentSearch) replaceCurrent() {
 	}
 	match := s.matches[current]
 	source := editor.String()
-	value := s.compiled.Replacement(source, match, s.replacementText())
+	bounds, valid := s.searchRange(editor, len(source))
+	if !valid {
+		return
+	}
+	local := text.Span{Start: match.Start - bounds.Start, End: match.End - bounds.Start}
+	value := s.compiled.Replacement(source[bounds.Start:bounds.End], local, s.replacementText())
 	if source[match.Start:match.End] == value {
 		s.step(1)
 		return
@@ -167,6 +175,10 @@ func (s *documentSearch) replaceCurrent() {
 }
 
 func (m *editorApp) replaceAll(t *editorTab, allOpen bool) {
+	s := &t.search
+	if allOpen && s.selectionOnly {
+		return
+	}
 	if t.protection != nil && (allOpen || t.protection.pane == nil) {
 		return
 	}
@@ -177,7 +189,6 @@ func (m *editorApp) replaceAll(t *editorTab, allOpen bool) {
 	if m.startLargeDocumentSearch(t, allOpen, true) {
 		return
 	}
-	s := &t.search
 	if s.composing() {
 		return
 	}
@@ -202,6 +213,9 @@ func (m *editorApp) replaceAll(t *editorTab, allOpen bool) {
 			continue
 		}
 		pane := tab.localSearchPane()
+		if !allOpen {
+			pane = s.target
+		}
 		if pane == nil || pane.readOnly {
 			continue
 		}
@@ -211,7 +225,15 @@ func (m *editorApp) replaceAll(t *editorTab, allOpen bool) {
 			return
 		}
 		source := editor.String()
-		matches = s.compiled.Replacements(matches[:0], source, template)
+		bounds, valid := s.searchRange(editor, len(source))
+		if !valid {
+			return
+		}
+		matches = s.compiled.Replacements(matches[:0], source[bounds.Start:bounds.End], template)
+		for i := range matches {
+			matches[i].Start += bounds.Start
+			matches[i].End += bounds.Start
+		}
 		if len(matches) == 0 {
 			continue
 		}
@@ -228,9 +250,14 @@ func (m *editorApp) replaceAll(t *editorTab, allOpen bool) {
 	}
 	for _, file := range files {
 		// Each editor stays on the UI thread between validation and application.
+		length := len(file.editor.CommittedString())
 		if err := file.editor.ReplaceRanges(file.edits); err != nil {
 			m.fail(err)
 			return
+		}
+		if s.selectionOnly {
+			s.scope.span.End += len(file.editor.CommittedString()) - length
+			s.scope.revision = file.editor.TrackEdits()
 		}
 	}
 	if count == 0 {

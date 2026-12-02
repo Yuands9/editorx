@@ -98,7 +98,7 @@ $editorxGo = Initialize-VivaDevEnvironment $PWD
 
 ## 自动化回归
 
-在项目根目录执行。两套测试分别覆盖公开版的 DOCX 只读预览和本地构建的 Word 编辑路径。
+在项目根目录执行。两套测试覆盖公开版和本地构建的编辑器及打包资源。
 
 ```powershell
 .\dev.ps1 -Action test -PublicRelease
@@ -141,7 +141,7 @@ $editorxGo = Initialize-VivaDevEnvironment $PWD
 .\tools\native-smoke.ps1 -TestName TestNativeSearchDrag -Scale 2
 ```
 
-`TestNativeOpenTiming` 检查 Excel、Word、PDF、PowerShell 和 Git 是否进入可用状态，也检查临时链接 PDF 的渲染及字节范围请求。验证本地 Word 编辑时，执行 Office 和大纲检查的本地构建版本。涉及托盘或重复启动时，将 `VIVA_EDITOR_TEST_EXE` 指向打包后的 `EditorX.exe`，再运行 `TestNativeEditorBackground`。
+`TestNativeOpenTiming` 检查 Excel、PDF、PowerShell 和 Git 是否进入可用状态，也检查临时链接 PDF 的渲染及字节范围请求。涉及托盘或重复启动时，将 `VIVA_EDITOR_TEST_EXE` 指向打包后的 `EditorX.exe`，再运行 `TestNativeEditorBackground`。
 
 ## 手工验收
 

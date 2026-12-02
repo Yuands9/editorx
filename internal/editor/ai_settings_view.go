@@ -151,7 +151,9 @@ func (m *editorApp) aiChatPreferences(c ui.C) {
 		ui.Row(c).FillWidth().Gap(12).Children(func() {
 			ui.Column(c).Width(172).MinWidth(0).Gap(4).Children(func() {
 				ui.Text(c, uiText("新对话的默认模式")).Muted().FontSize(12)
-				if ui.Select(c, &mode, aiModes, aiModeLabel).Label(uiText("新对话的默认模式")).FillWidth().Height(34).Changed() {
+				if ui.Select(c, &mode, aiModes, func(mode int) string {
+					return aiModeGroupLabel(mode) + " · " + uiText(aiModeLabel(mode))
+				}).Label(uiText("新对话的默认模式")).FillWidth().Height(34).Changed() {
 					c.After(func() { m.saveAIChatPreferences(mode, size) })
 				}
 			})

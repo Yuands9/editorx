@@ -894,6 +894,8 @@ type TextInput struct {
 	MonoFace gfx.MonoFace
 	// CopyOverride makes Copy/Cut use CopyText instead of the native selection.
 	CopyOverride bool
+	// CopyCutShortcut offers copy and cut letter chords to OnShortcut on Windows.
+	CopyCutShortcut bool
 	// CopyRectangular requests column-selection clipboard metadata on Windows.
 	CopyRectangular bool
 	// CopyText is evaluated only for a non-secure Copy/Cut action. A nil callback

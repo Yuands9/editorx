@@ -8,13 +8,16 @@ import (
 )
 
 type editorLocation struct {
-	tabID  int
-	path   string
-	caret  int
-	method editorMethodJump
+	tabID    int
+	path     string
+	offset   int // UTF-8 byte offset, as used by the edit journal.
+	revision uint64
+	split    bool
+	right    bool
+	symbol   navigationSymbol
 }
 
-type editorMethodJump struct {
+type navigationSymbol struct {
 	name     string
 	span     text.Span
 	revision uint64
@@ -34,7 +37,15 @@ func (m *editorApp) currentLocation() editorLocation {
 	if !historyEditableTab(tab) && !(m.ide != nil && aiTextTab(tab) && tab.linked) {
 		return editorLocation{}
 	}
-	return editorLocation{tabID: tab.id, path: tab.doc.path, caret: tab.source.text.Caret()}
+	editor := tab.source.text
+	point := editorLocation{tabID: tab.id, path: tab.doc.path, offset: editor.ByteOffset(editor.Caret())}
+	if m.ide != nil {
+		point.revision = editor.TrackEdits()
+	}
+	if split := m.editorSplit; split != nil {
+		point.split, point.right = true, split.rightFocused
+	}
+	return point
 }
 
 func (m *editorApp) observeNavigation() {
@@ -46,12 +57,12 @@ func (m *editorApp) observeNavigation() {
 	}
 	if tab := m.active; m.ide != nil && historyEditableTab(tab) {
 		editor := tab.source.text
-		revision := editor.TrackEdits()
+		revision := next.revision
 		if n.editTab == tab.id && n.editEditor == editor && revision != n.editRevision {
 			if edits, _, ok := editor.EditsSince(n.editRevision, nil); ok && len(edits) > 0 {
 				edit := edits[len(edits)-1]
 				n.lastEdit = next
-				n.lastEdit.caret = editor.RuneIndex(min(edit.Start+edit.Inserted, len(editor.CommittedString())))
+				n.lastEdit.offset = min(edit.Start+edit.Inserted, len(editor.CommittedString()))
 			}
 		}
 		n.editTab, n.editEditor, n.editRevision = tab.id, editor, revision
@@ -63,14 +74,14 @@ func (m *editorApp) observeNavigation() {
 		return
 	}
 	jump := next.tabID != n.last.tabID
-	if !jump && n.points[n.index].tabID == next.tabID && n.points[n.index].method.name != "" {
+	if !jump && n.points[n.index].tabID == next.tabID && n.points[n.index].symbol.name != "" {
 		return
 	}
-	if !jump && next.caret != n.last.caret {
-		editor := m.active.source.text
-		from, to := min(next.caret, n.last.caret), min(max(next.caret, n.last.caret), editor.RuneCount())
+	if !jump && next.offset != n.last.offset {
+		value := m.active.source.text.CommittedString()
+		from, to := min(next.offset, n.last.offset), min(max(next.offset, n.last.offset), len(value))
 		if from <= to {
-			jump = strings.Count(editor.String()[editor.ByteOffset(from):editor.ByteOffset(to)], "\n") >= 8
+			jump = strings.Count(value[from:to], "\n") >= 8
 		}
 	}
 	if !jump {
@@ -84,7 +95,7 @@ func (n *editorNavigation) addJump(from, next editorLocation) {
 		n.points, n.index = []editorLocation{from}, 0
 	}
 	if n.points[n.index].tabID == from.tabID {
-		from.method = n.points[n.index].method
+		from.symbol = n.points[n.index].symbol
 	}
 	n.points = slices.Clone(n.points[:n.index+1])
 	n.points[n.index] = from
@@ -103,12 +114,7 @@ func (m *editorApp) goToLastEdit() bool {
 	}
 	origin := m.currentLocation()
 	m.visitEditorLocation(point, func(tab *editorTab) {
-		m.activate(tab)
-		caret := min(point.caret, tab.source.text.RuneCount())
-		tab.source.text.MoveTo(caret, false)
-		clear(tab.source.collapsed)
-		tab.source.view.Code.Reveal(tab.source.text.ByteOffset(caret))
-		tab.source.focus = true
+		m.restoreNavigationCaret(tab, point)
 		next := m.currentLocation()
 		if origin.tabID != 0 && next != origin {
 			m.navigation.addJump(origin, next)
@@ -128,31 +134,62 @@ func (m *editorApp) navigateLocation(delta int) {
 	current := m.currentLocation()
 	if current.tabID != 0 {
 		if n.points[n.index].tabID == current.tabID {
-			current.method = n.points[n.index].method
+			current.symbol = n.points[n.index].symbol
 		}
 		n.points[n.index] = current
 	}
 	point := n.points[index]
 	apply := func(tab *editorTab) {
-		if !aiTextTab(tab) {
+		if !aiTextTab(tab) || index >= len(n.points) || n.points[index] != point {
 			return
 		}
 		n.index = index
-		if point.tabID != tab.id {
-			point.tabID = tab.id
-			if point.method.name != "" {
-				point.method.revision = tab.source.text.TrackEdits()
-			}
-		}
-		n.points[index] = point
-		m.activate(tab)
-		tab.source.text.MoveTo(min(point.caret, tab.source.text.RuneCount()), false)
-		clear(tab.source.collapsed)
-		tab.source.view.Code.Reveal(tab.source.text.ByteOffset(tab.source.text.Caret()))
-		tab.source.focus = true
+		m.restoreNavigationCaret(tab, point)
 		n.last = m.currentLocation()
+		if point.tabID != tab.id && point.symbol.name != "" {
+			point.symbol.revision = tab.source.text.TrackEdits()
+		}
+		n.points[index] = n.last
+		n.points[index].symbol = point.symbol
 	}
 	m.visitEditorLocation(point, apply)
+}
+
+func (m *editorApp) restoreNavigationCaret(tab *editorTab, point editorLocation) {
+	if split := m.editorSplit; split != nil && point.split {
+		split.rightFocused = point.right
+		if point.right {
+			split.right = tab
+		} else {
+			split.left = tab
+		}
+	}
+	m.activate(tab)
+	editor := tab.source.text
+	offset := point.offset
+	if m.ide != nil && point.tabID == tab.id {
+		edits, _, _ := editor.EditsSince(point.revision, nil)
+		for _, edit := range edits {
+			if edit.Start <= offset {
+				offset = max(edit.Start, offset-edit.Removed) + edit.Inserted
+			}
+		}
+	}
+	offset = min(offset, len(editor.CommittedString()))
+	editor.MoveTo(editor.RuneIndex(offset), false)
+	pane := m.focusNavigationSource(tab)
+	clear(pane.collapsed)
+	pane.view.Code.Reveal(offset)
+}
+
+func (m *editorApp) focusNavigationSource(tab *editorTab) *editorPane {
+	pane := tab.source
+	if split := m.editorSplit; split != nil && split.rightFocused && split.right == tab {
+		pane.focus = false
+		pane = split.rightPane()
+	}
+	pane.focus = true
+	return pane
 }
 
 func (m *editorApp) visitEditorLocation(point editorLocation, apply func(*editorTab)) {

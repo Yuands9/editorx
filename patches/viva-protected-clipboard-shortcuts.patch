@@ -1,0 +1,139 @@
+diff --git a/vendor/github.com/vivaui/viva/app/driver.go b/vendor/github.com/vivaui/viva/app/driver.go
+index 1cca90e..c5c931f 100644
+--- a/vendor/github.com/vivaui/viva/app/driver.go
++++ b/vendor/github.com/vivaui/viva/app/driver.go
+@@ -887,6 +887,13 @@ func (driver *Driver) ShortcutChord(modifiers gfx.Modifiers, character rune) (bo
+ 			return true, driver.textEvent(platform.TextEvent{Kind: platform.TextCommandEvent, Command: command})
+ 		}
+ 		if action := platform.TextClipboardAction(event); action != 0 {
++			native := driver.painter.nativeText
++			if native.CopyCutShortcut && !native.Secure && !native.State.Composing && (action == 'c' || action == 'x') {
++				_, handled, err := driver.painter.shortcut(event)
++				if handled || err != nil {
++					return handled, err
++				}
++			}
+ 			return true, driver.clipboardEdit(action)
+ 		}
+ 	}
+diff --git a/vendor/github.com/vivaui/viva/app/painter.go b/vendor/github.com/vivaui/viva/app/painter.go
+index baa0bbf..be4d9b7 100644
+--- a/vendor/github.com/vivaui/viva/app/painter.go
++++ b/vendor/github.com/vivaui/viva/app/painter.go
+@@ -1271,6 +1271,7 @@ func (painter *painter) syncTextInput() platform.TextInputUpdate {
+ 		AltSendsEscape: input.AltSendsEscape, KeyReleases: context.Terminal && input.KeyReleases, DisableIME: input.DisableIME, MonoFace: input.MonoFace, CellWidth: cellWidth, Baseline: baseline,
+ 		NavigationKeys:     input.NavigationKeys || context.NavigationKeys,
+ 		CopyOverride:       input.CopyOverride,
++		CopyCutShortcut:    input.CopyCutShortcut,
+ 		CopyRectangular:    input.CopyRectangular,
+ 		CopyText:           painter.clipboardText,
+ 		HideNativeOverlays: input.HideNativeOverlays || context.HideNativeOverlays,
+@@ -1426,7 +1427,7 @@ func samePlatformTextInput(left, right platform.TextInput) bool {
+ 		left.Alignment == right.Alignment && left.Layer == right.Layer && left.Multiline == right.Multiline && left.Secure == right.Secure && left.Terminal == right.Terminal && left.MonoFace == right.MonoFace && left.CellWidth == right.CellWidth && left.Baseline == right.Baseline &&
+ 		left.AltSendsEscape == right.AltSendsEscape && left.KeyReleases == right.KeyReleases && left.DisableIME == right.DisableIME &&
+ 		left.NavigationKeys == right.NavigationKeys &&
+-		left.CopyOverride == right.CopyOverride && left.CopyRectangular == right.CopyRectangular &&
++		left.CopyOverride == right.CopyOverride && left.CopyRectangular == right.CopyRectangular && left.CopyCutShortcut == right.CopyCutShortcut &&
+ 		left.HideNativeOverlays == right.HideNativeOverlays &&
+ 		left.Placed == right.Placed && left.CaretX == right.CaretX && left.CaretY == right.CaretY &&
+ 		left.CaretWidth == right.CaretWidth && left.CaretHeight == right.CaretHeight &&
+diff --git a/vendor/github.com/vivaui/viva/base/field.go b/vendor/github.com/vivaui/viva/base/field.go
+index 0db894d..cbb941e 100644
+--- a/vendor/github.com/vivaui/viva/base/field.go
++++ b/vendor/github.com/vivaui/viva/base/field.go
+@@ -116,6 +116,13 @@ func (field *Field) BlockClipboardCopy() {
+ 	field.input.CopyOverride = true
+ }
+ 
++// UseClipboardShortcuts routes Ctrl+C and Ctrl+X to the window's shortcut
++// handler while keeping the default clipboard writer blocked.
++func (field *Field) UseClipboardShortcuts() {
++	field.BlockClipboardCopy()
++	field.input.CopyCutShortcut = true
++}
++
+ // Select selects the runes [start, end) of the field, placing the caret at end,
+ // as a drag or Shift-click does. A field painted read-only shows the selection
+ // without offering an editor. Like SetText, it must run on the window thread.
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/contract.go b/vendor/github.com/vivaui/viva/internal/platform/contract.go
+index 7642f46..09cea08 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/contract.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/contract.go
+@@ -894,6 +894,8 @@ type TextInput struct {
+ 	MonoFace gfx.MonoFace
+ 	// CopyOverride makes Copy/Cut use CopyText instead of the native selection.
+ 	CopyOverride bool
++	// CopyCutShortcut offers copy and cut letter chords to OnShortcut on Windows.
++	CopyCutShortcut bool
+ 	// CopyRectangular requests column-selection clipboard metadata on Windows.
+ 	CopyRectangular bool
+ 	// CopyText is evaluated only for a non-secure Copy/Cut action. A nil callback
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/shortcut_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/shortcut_windows.go
+index 6175275..4ec84f3 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/shortcut_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/shortcut_windows.go
+@@ -77,9 +77,11 @@ func (state *windowState) offerShortcut(first, second uintptr, mods input.Modifi
+ 		}
+ 		// Placed editors can bind these chords to scoped editing or navigation actions.
+ 		// An unhandled chord keeps its native text command.
++		action := platform.TextClipboardAction(event)
++		copyCutShortcut := state.textInput.CopyCutShortcut && !state.textInput.Secure && (action == 'c' || action == 'x')
+ 		placedShortcut := state.textInput.Placed && (mods == input.ModifierControl && event.Text == "y" ||
+ 			key == input.KeyBackspace && mods == input.ModifierControl|input.ModifierShift)
+-		if _, editing := platform.TextEditingCommand(event); editing && !placedShortcut || platform.TextClipboardAction(event) != 0 {
++		if _, editing := platform.TextEditingCommand(event); editing && !placedShortcut || action != 0 && !copyCutShortcut {
+ 			return false
+ 		}
+ 	}
+diff --git a/vendor/github.com/vivaui/viva/window/text_input.go b/vendor/github.com/vivaui/viva/window/text_input.go
+index 431c93f..991f1ea 100644
+--- a/vendor/github.com/vivaui/viva/window/text_input.go
++++ b/vendor/github.com/vivaui/viva/window/text_input.go
+@@ -181,6 +181,9 @@ type TextInput struct {
+ 	// on Cut. It never falls back to the native selection while CopyOverride is set.
+ 	// Editing still uses State or Editor.
+ 	CopyOverride bool
++	// CopyCutShortcut offers Ctrl+C and Ctrl+X to the window handler for this
++	// field on Windows. Masked fields never offer these chords.
++	CopyCutShortcut bool
+ 	// CopyRectangular requests column-selection clipboard metadata on Windows.
+ 	// It does not alter the editor's selection or evaluate CopyText during paint.
+ 	CopyRectangular bool
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/shortcut_windows_test.go b/vendor/github.com/vivaui/viva/internal/platform/windows/shortcut_windows_test.go
+new file mode 100644
+index 0000000..49cc96c
+--- /dev/null
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/shortcut_windows_test.go
+@@ -0,0 +1,32 @@
++package windows
++
++import (
++	"testing"
++
++	"github.com/vivaui/viva/internal/input"
++	"github.com/vivaui/viva/internal/platform"
++)
++
++func TestTextFieldClipboardShortcuts(t *testing.T) {
++	for _, field := range []platform.TextInput{
++		{},
++		{CopyOverride: true, CopyCutShortcut: true},
++		{CopyOverride: true, CopyCutShortcut: true, Secure: true},
++	} {
++		state := windowState{textEnabled: true, textInput: field}
++		var offered string
++		state.config.OnShortcut = func(event platform.KeyEvent) (platform.Frame, bool, error) {
++			offered = event.Text
++			return platform.Frame{}, true, nil
++		}
++		for _, key := range []byte{'A', 'C', 'V', 'X'} {
++			offered = ""
++			handled := state.offerShortcut(uintptr(key), 0, input.ModifierControl)
++			want := field.CopyCutShortcut && !field.Secure && (key == 'C' || key == 'X')
++			if handled != want || want && offered != string(key+'a'-'A') || !want && offered != "" {
++				t.Errorf("Ctrl+%c with scoped=%t, masked=%t: handled=%t, offered=%q",
++					key, field.CopyCutShortcut, field.Secure, handled, offered)
++			}
++		}
++	}
++}

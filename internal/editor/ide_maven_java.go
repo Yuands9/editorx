@@ -149,7 +149,6 @@ func mavenJavaLibrarySource(library mavenLocalLibrary, names []string, method st
 						for _, member := range typ.methods {
 							if method != "" && member.name == method && (arity < 0 || arity == len(member.parameters)) {
 								result.location = member.location.in(parsed)
-								result.method = member.name
 								break
 							}
 						}

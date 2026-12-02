@@ -7,7 +7,50 @@ import (
 	"testing"
 
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/text"
 )
+
+func TestSearchReplaceWithinSelection(t *testing.T) {
+	for _, mode := range []string{"EditorX", "IDE"} {
+		t.Run(mode, func(t *testing.T) {
+			m := newEditorApp()
+			if mode == "IDE" {
+				m = newIDEEditorApp()
+			}
+			const original = "old0\n甲 old1 old2\nold3"
+			tab := m.addTab(document{saved: original, eol: "LF"}, "scope.txt")
+			editor := tab.source.text
+			session := openTestSession(t, m)
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			editor.SetSelection(text.Range{Start: 5, End: 16})
+			check(session.Frame())
+			handled, err := session.Driver().ShortcutChord(gfx.ModifierAlt, 'l')
+			check(err)
+			if !handled || !tab.search.open || !tab.search.selectionOnly {
+				t.Fatal("Alt+L did not capture the original selection")
+			}
+			tab.openReplace()
+			tab.search.options.mode = searchRegexp
+			tab.search.field.SetText("old([0-9])")
+			tab.search.replaceField.SetText("new-$1")
+			check(session.Frame())
+			check(session.ClickLabel("button:下一个匹配"))
+			check(session.ClickLabel("button:替换当前匹配"))
+			check(session.ClickLabel("button:替换当前文件全部"))
+			if got := editor.String(); got != "old0\n甲 new-1 new-2\nold3" {
+				t.Fatalf("replacing within the scope produced %q", got)
+			}
+			if !editor.Undo() || !editor.Undo() || editor.String() != original {
+				t.Fatal("single and bulk replacements should each undo in one step")
+			}
+		})
+	}
+}
 
 func TestSearchReplaceCurrentFileWithMultilineInput(t *testing.T) {
 	m := newTestEditorWithDocument()

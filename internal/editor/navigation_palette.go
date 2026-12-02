@@ -295,15 +295,18 @@ func (m *editorApp) navigationCommandEnabled(action editorShortcut) bool {
 		return false
 	}
 	switch action {
+	case shortcutFindSelection:
+		return tab.largeText == nil && tab.canFind()
 	case shortcutFind, shortcutFindNext, shortcutFindPrevious, shortcutGotoLine:
 		return tab.canFind()
 	case shortcutReplace:
 		return tab.canReplace()
 	case shortcutSave, shortcutSaveAs:
 		return !tab.readOnlyPreview()
-	case shortcutSelectNext, shortcutSelectAllMatches, shortcutSplitSelection, shortcutCaretAbove, shortcutCaretBelow:
+	case shortcutSelectNext, shortcutSelectAllMatches, shortcutSplitSelection, shortcutCaretAbove, shortcutCaretBelow,
+		shortcutColumnUp, shortcutColumnDown, shortcutColumnLeft, shortcutColumnRight:
 		return (editableTextSource(tab) || tab.protection != nil && tab.protection.pane != nil) && tab.largeText == nil
-	case shortcutDuplicateLine, shortcutDuplicateLineAbove, shortcutDeleteLine:
+	case shortcutDuplicateLine, shortcutDuplicateLineAbove, shortcutDeleteLine, shortcutMoveLineUp, shortcutMoveLineDown:
 		return m.editorSplit != nil || editableTextSource(tab) || tab.protection != nil && tab.protection.pane != nil || tab.largeText != nil && tab.largeText.editing != nil
 	case shortcutComplete:
 		return m.editorSplit != nil || editableTextSource(tab)

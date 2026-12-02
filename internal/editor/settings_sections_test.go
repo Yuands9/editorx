@@ -96,9 +96,6 @@ func TestSettingsSectionsSearchAndUpdateDialog(t *testing.T) {
 		t.Fatal("the update dialog did not show the offered version")
 	}
 	action := "下载更新"
-	if hasWordEditor {
-		action = "下载公开版"
-	}
 	if runtime.GOOS == "darwin" {
 		action = "打开发布页"
 	}

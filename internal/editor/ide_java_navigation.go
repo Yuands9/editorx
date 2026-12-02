@@ -318,6 +318,19 @@ func (index *javaSourceIndex) variableDefinitions(file *javaSourceFile, tokens [
 	return []lspLocation{variable.location.in(declaration)}
 }
 
+func (index *javaSourceIndex) controlClickAction(path string, caret int) string {
+	if file := index.files[strings.ToLower(path)]; file != nil {
+		if owner := index.sourceTypeAt(file, caret); owner != nil {
+			for _, method := range owner.methods {
+				if !method.generated && method.offset <= caret && caret < method.offset+len(method.name) {
+					return "callers"
+				}
+			}
+		}
+	}
+	return "definition"
+}
+
 func (index *javaSourceIndex) navigate(ctx context.Context, path, source string, caret int, action string, buffers map[string]string) ([]lspLocation, error) {
 	file := index.files[index.paths.key(path)]
 	if file == nil {
@@ -334,7 +347,7 @@ func (index *javaSourceIndex) navigate(ctx context.Context, path, source string,
 	if action == "implementation" {
 		return javaUniqueLocations(index.implementations(targets)), nil
 	}
-	if action != "references" {
+	if action != "references" && action != "callers" {
 		var destinations []javaSourceTarget
 		for _, target := range targets {
 			if target.method != nil && !target.method.concrete {
@@ -381,6 +394,9 @@ func (index *javaSourceIndex) navigate(ctx context.Context, path, source string,
 		}
 		otherTokens := javaSourceTokens(value)
 		for j, token := range otherTokens {
+			if j%256 == 0 && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			if !token.identifier || !names[token.value] {
 				continue
 			}

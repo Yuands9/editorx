@@ -239,6 +239,9 @@ func parseTodoXShortcut(binding string) (app.GlobalShortcut, error) {
 			return app.GlobalShortcut{}, errors.New("TodoX 快捷键格式无效")
 		}
 	}
+	if parsed, ok := keymap.Parse(chord.Modifiers, chord.Key); ok && reservedTodoXShortcut(parsed) {
+		return app.GlobalShortcut{}, errors.New("此组合键保留给文本编辑")
+	}
 	return chord, nil
 }
 

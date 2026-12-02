@@ -176,11 +176,7 @@ func (d *editorDesktop) close(window *editorApp, allow func()) {
 	}
 	d.lastActive = window
 	if len(d.store.windows) == 1 {
-		if window.ide != nil {
-			d.quit()
-		} else {
-			d.closeLastWindow(window)
-		}
+		d.closeLastWindow(window)
 		return
 	}
 	if window.appSettings.open {
@@ -218,7 +214,7 @@ func (d *editorDesktop) lockPasswordVaults() {
 
 func (d *editorDesktop) closeLastWindow(window *editorApp) {
 	d.lastActive = window
-	if d.preferences.ExitOnClose {
+	if window.ide != nil || d.preferences.ExitOnClose {
 		d.quit()
 		return
 	}
@@ -281,7 +277,7 @@ func (d *editorDesktop) closeWindowAfterDrafts(window *editorApp, remaining []*e
 }
 
 func (d *editorDesktop) restartForUpdate(path string) {
-	if d.exiting || hasWordEditor {
+	if d.exiting {
 		return
 	}
 	d.updateFile = path

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
-	"io"
 	"path"
 	"reflect"
 	"strconv"
@@ -509,31 +508,4 @@ func writeWorkbook(original []byte, baseline, current *officeWorkbook) ([]byte, 
 		return nil, err
 	}
 	return buffer.Bytes(), nil
-}
-
-func validateDocx(data []byte) error {
-	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return fmt.Errorf(uiText("无效的 DOCX 文件：%w"), err)
-	}
-	for _, entry := range reader.File {
-		if entry.Name == "word/document.xml" {
-			stream, e := entry.Open()
-			if e != nil {
-				return e
-			}
-			defer stream.Close()
-			decoder := xml.NewDecoder(io.LimitReader(stream, 64<<20))
-			for {
-				_, e = decoder.Token()
-				if e == io.EOF {
-					return nil
-				}
-				if e != nil {
-					return e
-				}
-			}
-		}
-	}
-	return fmt.Errorf("%s", uiText("文件缺少 Word 正文 word/document.xml"))
 }

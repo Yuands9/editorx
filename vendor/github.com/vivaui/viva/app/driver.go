@@ -890,9 +890,8 @@ func (driver *Driver) ShortcutChord(modifiers gfx.Modifiers, character rune) (bo
 			return true, driver.textEvent(platform.TextEvent{Kind: platform.TextCommandEvent, Command: command})
 		}
 		if action := platform.TextClipboardAction(event); action != 0 {
-			// A protected field can own copying and cutting, including its
-			// transient clipboard marker and expiration timer.
-			if action == 'c' || action == 'x' {
+			native := driver.painter.nativeText
+			if native.CopyCutShortcut && !native.Secure && !native.State.Composing && (action == 'c' || action == 'x') {
 				_, handled, err := driver.painter.shortcut(event)
 				if handled || err != nil {
 					return handled, err

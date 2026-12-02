@@ -1,28 +1,32 @@
 """Prepare the same embedded Office and shared assets used by the Windows build."""
+import argparse
 import gzip
 import hashlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
 assets = root / "internal/editor/assets"
 frontend = root / "office-ui"
-public = "--public-release" in sys.argv
+parser = argparse.ArgumentParser()
+parser.add_argument("--public-release", action="store_true")
+parser.add_argument("--target", choices=["darwin", "windows"], default="darwin")
+options = parser.parse_args()
+public = options.public_release
 office = assets / ("office-public" if public else "office")
 compressed = assets / "compressed"
 compressed.mkdir(exist_ok=True)
 for name in ("terminal/xterm.js", "terminal/xterm.css", "terminal/terminal.js", "terminal/addon-fit.js",
-             "locales/en.json", "word-preview.html", "xmind-preview.html"):
+             "locales/en.json", "xmind-preview.html"):
     source = assets / name
     target = compressed / (source.name + ".gz")
     if not target.exists() or source.stat().st_mtime_ns > target.stat().st_mtime_ns:
         target.write_bytes(gzip.compress(source.read_bytes(), compresslevel=9, mtime=0))
 
-digest = hashlib.sha256()
+digest = hashlib.sha256(options.target.encode())
 for source in sorted([*frontend.joinpath("src").rglob("*"), frontend / "build.mjs",
                        frontend / "package.json", frontend / "package-lock.json", Path(__file__)]):
     if source.is_file():
@@ -42,7 +46,7 @@ office.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(dir=office) as staging:
     raw = Path(staging) / "web"
     packed = Path(staging) / "packed"
-    subprocess.run(["node", "build.mjs", str(raw), *(["--public-release"] if public else [])],
+    subprocess.run(["node", "build.mjs", str(raw), "--target=" + options.target, *(["--public-release"] if public else [])],
                    cwd=frontend, check=True)
     for source in raw.rglob("*"):
         relative = source.relative_to(raw)

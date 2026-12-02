@@ -158,6 +158,16 @@ func TestIdeaShortcutPreset(t *testing.T) {
 	if left.source.text.String() != "longerName" {
 		t.Fatal("Ctrl+Shift+Z did not redo the line deletion")
 	}
+	left.source.replace("first\nsecond")
+	left.source.text.MoveTo(7, false)
+	check(s.Frame())
+	check(s.Driver().Key(gfx.KeyUp, gfx.ModifierAlt|gfx.ModifierShift))
+	if left.source.text.String() != "second\nfirst" || left.source.text.SelectionCount() != 1 {
+		t.Fatal("IDEA's Alt+Shift+Up did not move the line")
+	}
+	chord(testPrimary, 'z')
+	left.source.replace("longerName")
+	check(s.Frame())
 	chord(testPrimary, 'f')
 	check(s.Type("query"))
 	chord(testPrimary, 'z')

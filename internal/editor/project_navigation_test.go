@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -53,6 +54,40 @@ func TestProjectPreviewPreservesEditsAndReveal(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("revealed file is not visible")
+	}
+}
+
+func TestRemoveProjectKeepsNestedProjectResources(t *testing.T) {
+	root := t.TempDir()
+	nested := filepath.Join(root, "nested")
+	if err := os.Mkdir(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := newIDEEditorApp()
+	m.addProjects(root, nested)
+	m.projectWatches = map[string]*projectWatchState{root: {}, nested: {}}
+	active := &javaSourceIndex{root: root}
+	recent := &javaSourceIndex{root: nested}
+	java := &m.ide.java
+	java.root, java.index, java.recentIndex = root, active, recent
+	java.cacheNext = &javaIndexCacheWrite{index: recent}
+	frontend, stopFrontend := context.WithCancel(context.Background())
+	python, stopPython := context.WithCancel(context.Background())
+	defer stopFrontend()
+	defer stopPython()
+	m.ide.frontend.root, m.ide.frontend.cancel = root, stopFrontend
+	m.ide.python.root, m.ide.python.cancel = nested, stopPython
+	m.removeProject(m.workspace.project(root))
+	if java.index != nil || m.projectWatches[root] != nil || frontend.Err() == nil {
+		t.Fatal("the removed project retained its index, watch or language process")
+	}
+	if java.recentIndex != recent || java.cacheNext == nil || m.projectWatches[nested] == nil || python.Err() != nil ||
+		len(m.workspace.loads) != 1 || m.workspace.loads[0].node.path != nested {
+		t.Fatal("removing a parent dropped resources of its separately opened child project")
+	}
+	m.removeProject(m.workspace.project(nested))
+	if java.recentIndex != nil || java.cacheNext != nil || len(m.projectWatches) != 0 || python.Err() == nil {
+		t.Fatal("closing the child retained cached indexes, watches or language processes")
 	}
 }
 

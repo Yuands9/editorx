@@ -243,7 +243,21 @@ func (t *editorTab) markLargeTextMatches() {
 		s := &t.search
 		// A viewport alone cannot establish document-wide regexp boundaries.
 		if s.compiled != nil && s.options.mode != searchRegexp {
-			snapshot.Marks, _ = s.compiled.Matches(snapshot.Marks, value, find.DefaultLimit)
+			bounds := text.Span{End: len(value)}
+			if s.selectionOnly {
+				edit := t.largeText.editing
+				if !s.validLargeScope(edit.revision) {
+					return
+				}
+				w := edit.viewport
+				start := max(w.start, int64(s.largeSpan.Start))
+				end := min(w.end, int64(s.largeSpan.End))
+				if start >= end {
+					return
+				}
+				bounds = text.Span{Start: w.local(start), End: w.local(end)}
+			}
+			snapshot.Marks, _ = searchMatchesIn(s.compiled, snapshot.Marks, value, bounds, find.DefaultLimit)
 		}
 		return
 	}

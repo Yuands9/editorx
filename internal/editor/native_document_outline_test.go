@@ -1,8 +1,6 @@
 package editor
 
 import (
-	"archive/zip"
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,9 +25,6 @@ func TestNativeDocumentOutline(t *testing.T) {
 		{"书签.pdf", outlinePDFFixture(false), checkPDFOutlineJS},
 		{"标记标题.pdf", outlinePDFFixture(true), checkPDFOutlineJS},
 		{"无大纲.pdf", previewFixturePDF(), `await waitFor(() => status.textContent === "这份 PDF 没有书签或已标记的标题。");`},
-	}
-	if hasWordEditor {
-		samples = append(samples, outlineSample{"标题.docx", outlineWordFixture(t), checkWordOutlineJS})
 	}
 	for _, sample := range samples {
 		if err := os.WriteFile(filepath.Join(directory, sample.name), sample.data, 0600); err != nil {
@@ -86,8 +81,8 @@ func TestNativeDocumentOutline(t *testing.T) {
 						var view *app.WebView
 						var ready *bool
 						var problem string
-						if word := m.active.office; word != nil {
-							view, ready, problem = word.view, &word.ready, word.errorText
+						if office := m.active.office; office != nil {
+							view, ready, problem = office.view, &office.ready, office.errorText
 						} else if pdf := m.active.preview; pdf != nil {
 							view, ready, problem = pdf.view, &pdf.ready, pdf.issue
 						}
@@ -180,26 +175,6 @@ const outlineProbeEnd = `
 	}
 })()`
 
-const checkWordOutlineJS = `
-		await waitFor(() => titles().length === 3);
-		const [first, child, last] = titles();
-		if (first.textContent !== "第一章" || child.textContent !== "章节细节" || last.textContent !== "最后一章") {
-			throw new Error("Word headings were incomplete or out of order");
-		}
-		if (!first.closest("li").contains(child) || first.closest("li").contains(last)) {
-			throw new Error("Word heading levels were not preserved");
-		}
-		last.click();
-		await waitFor(() => last.getAttribute("aria-current") === "location");
-		const change = await window.office.editor.activeEditor.doc.create.heading({
-			at: {kind: "documentEnd"}, level: 2, text: "新加的标题"
-		});
-		if (!change.success) throw new Error("could not add a heading for the refresh check");
-		await waitFor(() => titles().some(button => button.textContent === "新加的标题"));
-		toggle.click();
-		if (!panel.hidden) throw new Error("Word outline did not close");
-`
-
 const checkPDFOutlineJS = `
 		await waitFor(() => titles().length === 2);
 		const [first, second] = titles();
@@ -230,38 +205,6 @@ const checkPDFOutlineJS = `
 		toggle.click();
 		if (!panel.hidden) throw new Error("PDF outline did not close");
 `
-
-func outlineWordFixture(t *testing.T) []byte {
-	t.Helper()
-	var data bytes.Buffer
-	archive := zip.NewWriter(&data)
-	parts := map[string]string{
-		"[Content_Types].xml":          `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`,
-		"_rels/.rels":                  `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
-		"word/_rels/document.xml.rels": `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
-		"word/styles.xml":              `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:pPr><w:outlineLvl w:val="1"/></w:pPr></w:style></w:styles>`,
-		"word/document.xml": `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
-<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第一章</w:t></w:r></w:p>
-<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>章节细节</w:t></w:r></w:p>
-<w:p><w:r><w:t>这是正文，不应出现在标题列表。</w:t><w:br w:type="page"/></w:r></w:p>
-<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>最后一章</w:t></w:r></w:p>
-<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>
-</w:body></w:document>`,
-	}
-	for name, content := range parts {
-		entry, err := archive.Create(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := entry.Write([]byte(content)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := archive.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return data.Bytes()
-}
 
 func outlinePDFFixture(tagged bool) []byte {
 	catalog := "<< /Type /Catalog /Pages 2 0 R /Outlines 8 0 R /Dests << /Details [4 0 R /Fit] >> >>"

@@ -125,6 +125,7 @@ func (t *editorTab) enterLargeEdit(loaded largeEditLoad, saved *largeEditRevisio
 	}
 	pane.input.Editor = nil
 	pane.input.CopyOverride = true
+	pane.input.CopyCutShortcut = true
 	pane.input.CopyText = func() string {
 		start, end := edit.position.rangeOffsets()
 		selected, err := edit.revision.read(start, end)
@@ -270,6 +271,10 @@ func (t *editorTab) useLargeEditRevision(next *largeEditRevision, position large
 	edit := state.editing
 	t.updateLargeEditBookmarks(edit.revision, next)
 	edit.revision, edit.position = next, position
+	t.search.largeScope = nil
+	if t.search.selectionOnly {
+		t.search.ready = false
+	}
 	state.found, state.selectedResult, state.search, state.allMatches, state.problem = -1, -1, nil, nil, ""
 	edit.searchJob, edit.searchSelected = nil, false
 	t.search.message = ""
@@ -598,7 +603,10 @@ func (t *editorTab) largeEditKey(event gfx.KeyEvent) gfx.EventResult {
 	if _, composing := pane.text.Composition(); composing {
 		return gfx.EventResult{Handled: true}
 	}
-	if command, ok := components.CodeEditorCommandForKey(event); ok {
+	if pane.codeShortcut != nil && pane.codeShortcut(event) {
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
+	if command, ok := components.CodeEditorCommandForKey(event); ok && !presetLineCommand(command) {
 		t.largeEditCodeCommand(command)
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}

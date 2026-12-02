@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$Executable,
     [switch]$Unregister
 )
@@ -18,7 +18,7 @@ $extensions = @(
     '.yaml', '.yml', '.properties', '.ini', '.toml', '.env', '.cfg', '.conf', '.csv', '.tsv',
     '.go', '.js', '.ts', '.jsx', '.tsx', '.css', '.scss', '.svg', '.java', '.py', '.sql', '.ps1',
     '.c', '.cpp', '.h', '.hpp', '.cs', '.rs', '.sh', '.bat', '.cmd',
-    '.docx', '.xlsx', '.pdf', '.xmind', '.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.tif', '.tiff'
+    '.xlsx', '.pdf', '.xmind', '.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.tif', '.tiff'
 )
 
 if (!$Unregister) {

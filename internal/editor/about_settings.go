@@ -15,9 +15,6 @@ import (
 
 func (m *editorApp) aboutSettings(c ui.C) {
 	buildType := uiText("便携版")
-	if hasWordEditor {
-		buildType = uiText("本机构建")
-	}
 	arch := runtime.GOARCH
 	switch arch {
 	case "amd64":
@@ -254,18 +251,6 @@ func (m *editorApp) updateDialog(c ui.C) {
 					}
 					if err := app.OpenURL(page); err != nil {
 						state.problem = uiText("无法打开发布页：") + err.Error()
-					}
-				})
-			}
-		case hasWordEditor:
-			if ui.Button(c, uiText("下载公开版")).FontSize(12).Clicked() {
-				c.After(func() {
-					address := release.Download
-					if release.CNB {
-						address = cnbReleaseAsset(officialCNBRepository, release)
-					}
-					if err := app.OpenURL(address); err != nil {
-						state.problem = uiText("无法打开下载链接：") + err.Error()
 					}
 				})
 			}

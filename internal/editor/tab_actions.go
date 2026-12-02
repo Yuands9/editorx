@@ -91,6 +91,50 @@ func (m *editorApp) tabContextMenu(c ui.C, target ui.Box, index int, tab *editor
 	})
 }
 
+// Apply after file opens and restores have installed their drafts, groups and active tab.
+func (m *editorApp) enforceOpenTabLimit() {
+	limit := m.editorPrefs.OpenTabLimit
+	if limit <= 0 || len(m.tabs) <= limit || m.interactionBlocked() || m.tabDrag.Dragging() {
+		return
+	}
+	for i := 0; i < len(m.tabs) && len(m.tabs) > limit; {
+		tab := m.tabs[i]
+		if !m.canAutoCloseTab(tab) {
+			i++
+			continue
+		}
+		if office := tab.office; office != nil && office.view != nil {
+			if office.reclaimFailed {
+				i++
+				continue
+			}
+			// A live workbook may still have edits queued in the renderer.
+			m.reclaimOfficeView(tab)
+			if office.view != nil {
+				return
+			}
+		}
+		m.removeTab(tab)
+	}
+}
+
+func (m *editorApp) canAutoCloseTab(tab *editorTab) bool {
+	if tab == m.active || tab.isPinned() || tab.savingText != nil || tab.largeText != nil && tab.largeText.busyEditing() {
+		return false
+	}
+	if s := m.editorSplit; s != nil && (tab == s.left || tab == s.right) {
+		return false
+	}
+	if disk := tab.diskChange; disk != nil && (disk.changed || disk.missing || disk.ignoredMissing) {
+		return false
+	}
+	if tab.doc.path == "" && !tab.linked && (tab.source.text.RuneCount() > 0 || tab.office != nil || tab.readOnlyPreview()) {
+		return false
+	}
+	return !tab.modified() && !tab.hasResultDraft() && tab.jsonRestore == nil && !tab.jsonComposing() &&
+		tab.comparison.text.RuneCount() == 0 && !tab.comparison.text.CompositionActive()
+}
+
 func hasUnpinnedTab(tabs []*editorTab) bool {
 	return slices.ContainsFunc(tabs, func(tab *editorTab) bool { return !tab.isPinned() })
 }
@@ -215,8 +259,9 @@ func (m *editorApp) dropTab(source, target gfx.ID) {
 
 func (m *editorApp) registerTabDrop(d *ui.DrawContext, id gfx.ID, slot, strip gfx.Rect, accept func(gfx.ID, gfx.ID) bool, commit func(gfx.ID, gfx.ID)) {
 	left, right := max(slot.X, strip.X), min(slot.X+slot.Width, strip.X+strip.Width)
-	if !id.IsZero() && right > left {
-		d.DropTarget(&m.tabDrag, id, gfx.Rect{X: left, Y: slot.Y, Width: right - left, Height: slot.Height}, accept, commit)
+	top, bottom := max(slot.Y, strip.Y), min(slot.Y+slot.Height, strip.Y+strip.Height)
+	if !id.IsZero() && right > left && bottom > top {
+		d.DropTarget(&m.tabDrag, id, gfx.Rect{X: left, Y: top, Width: right - left, Height: bottom - top}, accept, commit)
 	}
 }
 
@@ -235,19 +280,25 @@ func (m *editorApp) scrollTabDrag(d *ui.DrawContext, state *ui.ScrollState) {
 	if at.X < strip.X || at.X >= strip.X+strip.Width || at.Y < strip.Y || at.Y >= strip.Y+strip.Height {
 		return
 	}
+	position, start, size := at.X, strip.X, strip.Width
+	offset, maximum, scrollTo := state.OffsetX, state.MaxX(), state.ScrollToX
+	if m.editorPrefs.WrapFileTabs {
+		position, start, size = at.Y, strip.Y, strip.Height
+		offset, maximum, scrollTo = state.Offset, state.Max(), state.ScrollTo
+	}
 	var step float32
-	if at.X < strip.X+28 {
+	if position < start+28 {
 		step = -24
-	} else if at.X > strip.X+strip.Width-28 {
+	} else if position > start+size-28 {
 		step = 24
 	}
-	next := max(0, min(state.OffsetX+step, state.MaxX()))
-	if next == state.OffsetX {
+	next := max(0, min(offset+step, maximum))
+	if next == offset {
 		return
 	}
 	now := d.Canvas.Now()
 	if now >= m.tabScrollAt {
-		state.ScrollToX(next)
+		scrollTo(next)
 		m.tabScrollAt = now + 32*time.Millisecond
 	}
 	d.Canvas.RequestFrameIn(m.tabScrollAt - now)

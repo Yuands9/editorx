@@ -11,7 +11,7 @@ $devDirectory = Join-Path $project '.dev'
 $sharedAssets = Join-Path $assetRoot 'compressed'
 [IO.Directory]::CreateDirectory($sharedAssets) | Out-Null
 foreach ($relative in @('terminal/xterm.js', 'terminal/xterm.css', 'terminal/terminal.js', 'terminal/addon-fit.js',
-    'locales/en.json', 'word-preview.html', 'xmind-preview.html')) {
+    'locales/en.json', 'xmind-preview.html')) {
     $inputFile = Get-Item -LiteralPath (Join-Path $assetRoot $relative)
     $outputFile = Join-Path $sharedAssets ($inputFile.Name + '.gz')
     if ((Test-Path -LiteralPath $outputFile -PathType Leaf) -and
@@ -65,15 +65,14 @@ function Install-CompressedOfficeAssets([string]$source) {
 }
 
 $expected = @('main.js', 'xlsx.html', 'pdf.html', 'pdf-resources\pdf.worker.min.mjs', 'THIRD-PARTY-NOTICES.txt')
-$buildOptions = @()
+$buildOptions = @('--target=windows')
 if ($PublicRelease) {
     $buildOptions += '--public-release'
-    $Force = $Force -or (Test-Path -LiteralPath (Join-Path $assets 'docx.html'))
-} else {
-    $expected += 'docx.html'
 }
 $missing = @($expected | Where-Object { !(Test-Path -LiteralPath (Join-Path $assets $_) -PathType Leaf) })
-if (!$Force -and $missing.Count -eq 0) {
+$targetFile = Join-Path $assets '.web-target'
+if (!$Force -and $missing.Count -eq 0 -and (Test-Path -LiteralPath $targetFile -PathType Leaf) -and
+    (Get-Content -LiteralPath $targetFile -Raw) -eq 'windows' -and !(Test-Path -LiteralPath (Join-Path $assets 'docx.html'))) {
     $builtAt = (Get-Item -LiteralPath (Join-Path $assets 'THIRD-PARTY-NOTICES.txt')).LastWriteTimeUtc
     $newerInputs = Get-ChildItem -LiteralPath (Join-Path $frontend 'src') -Recurse -File |
         Where-Object LastWriteTimeUtc -gt $builtAt | Select-Object -First 1
@@ -95,7 +94,9 @@ $backup = Join-Path $devDirectory ('office-web-backup-' + $suffix)
 
 Push-Location -LiteralPath $frontend
 try {
-    if ($Force -or !(Test-Path -LiteralPath 'node_modules\esbuild\package.json' -PathType Leaf)) {
+    $installedLock = Get-Item -LiteralPath 'node_modules\.package-lock.json' -ErrorAction SilentlyContinue
+    if ($Force -or !$installedLock -or (Get-Item -LiteralPath 'package-lock.json').LastWriteTimeUtc -gt $installedLock.LastWriteTimeUtc -or
+        !(Test-Path -LiteralPath 'node_modules\esbuild\package.json' -PathType Leaf)) {
         $npm = (Get-Command npm.cmd).Source
         & $npm ci --prefer-offline --no-audit --no-fund
         if ($LASTEXITCODE -ne 0) { throw 'Installing locked web dependencies failed.' }

@@ -77,11 +77,19 @@ func (m *editorApp) searchDialog(c ui.C, t *editorTab) {
 					} else if s.target == t.comparison {
 						scope += " · JSON 对比输入"
 					}
+					if s.selectionOnly {
+						scope += " · " + uiText("仅在选区内查找")
+					}
 					ui.Text(c, scope).FontSize(12).Muted().FillWidth().Ellipsis()
 					ui.Row(c).FillWidth().Gap(13).Children(func() {
 						ui.Checkbox(c, &s.options.WholeWord, uiText("全词匹配")).FontSize(12)
 						ui.Checkbox(c, &s.options.CaseSensitive, uiText("区分大小写")).FontSize(12)
 						ui.Checkbox(c, &s.wrap, uiText("循环查找")).FontSize(12)
+						selected := s.selectionOnly
+						if ui.Checkbox(c.Part("selection"), &selected, uiText("仅在选区内查找")).FontSize(12).
+							Tooltip(m.shortcutHint("仅在选区内查找", shortcutFindSelection)).Changed() {
+							c.After(func() { m.toggleSearchSelection(t) })
+						}
 					})
 					ui.Row(c).FillWidth().Gap(12).Pad(8).Radius(10).Background(m.theme.Background).Children(func() {
 						ui.Radio(c, &s.options.mode, searchText, "普通文本").FontSize(12)
@@ -110,7 +118,7 @@ func (m *editorApp) searchDialog(c ui.C, t *editorTab) {
 						if ui.Button(c, uiText("替换当前文件全部")).Outline().FillWidth().Height(32).FontSize(12).Disabled(disabled || s.target.readOnly).Clicked() {
 							c.After(func() { m.replaceAll(t, false) })
 						}
-						if t.protection == nil && ui.Button(c, uiText("替换全部已打开文档")).Outline().FillWidth().Height(32).FontSize(12).Disabled(disabled).Clicked() {
+						if t.protection == nil && ui.Button(c, uiText("替换全部已打开文档")).Outline().FillWidth().Height(32).FontSize(12).Disabled(disabled || s.selectionOnly).Clicked() {
 							c.After(func() { m.replaceAll(t, true) })
 						}
 					} else {
@@ -127,7 +135,7 @@ func (m *editorApp) searchDialog(c ui.C, t *editorTab) {
 						if t.protection == nil && ui.Button(c, uiText("查找当前文档全部")).Outline().FillWidth().Height(32).FontSize(12).Disabled(disabled).Clicked() {
 							c.After(func() { m.findAll(t, false) })
 						}
-						if t.protection == nil && ui.Button(c, uiText("查找全部已打开文档")).Outline().FillWidth().Height(32).FontSize(12).Disabled(disabled).Clicked() {
+						if t.protection == nil && ui.Button(c, uiText("查找全部已打开文档")).Outline().FillWidth().Height(32).FontSize(12).Disabled(disabled || s.selectionOnly).Clicked() {
 							c.After(func() { m.findAll(t, true) })
 						}
 					}

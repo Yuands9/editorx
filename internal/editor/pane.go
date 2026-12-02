@@ -23,7 +23,7 @@ type editorPane struct {
 	columnSource        string
 	columnPrimary       int
 	onFocused           func()
-	onControlClick      func(int) bool
+	onControlClick      func(offset int, pastLine bool) bool
 	id                  gfx.ID
 	text                *text.Editor
 	view                *codeeditor.Editor
@@ -33,6 +33,7 @@ type editorPane struct {
 	focused             bool
 	placeholder         string
 	searchKey           func(gfx.KeyEvent) gfx.EventResult
+	codeShortcut        func(gfx.KeyEvent) bool
 	foldSource          string
 	foldLanguage        string
 	completion          *editorCompletion
@@ -56,6 +57,7 @@ func newEditorPane(value string, readOnly bool) *editorPane {
 	p.text.MoveTo(0, false)
 	p.input.Editor = p.text
 	p.input.CopyText = p.copySelections
+	p.input.CopyCutShortcut = !readOnly
 	p.view = codeeditor.New(p.text)
 	p.applyEditorPreferences(defaultEditorPreferences())
 	p.view.Snapshot.CaretWidth = 1
@@ -94,9 +96,6 @@ func (p *editorPane) key(event gfx.KeyEvent) gfx.EventResult {
 	if result := p.completionKey(event); result.Handled {
 		return result
 	}
-	if result := p.columnKey(event); result.Handled {
-		return result
-	}
 	if p.searchKey != nil {
 		if result := p.searchKey(event); result.Handled {
 			return result
@@ -104,7 +103,10 @@ func (p *editorPane) key(event gfx.KeyEvent) gfx.EventResult {
 	}
 	if !p.readOnly {
 		p.configureCodeLanguage()
-		if command, ok := components.CodeEditorCommandForKey(event); ok && command.Apply(p.text) {
+		if p.codeShortcut != nil && p.codeShortcut(event) {
+			return gfx.EventResult{Handled: true, Repaint: true}
+		}
+		if command, ok := components.CodeEditorCommandForKey(event); ok && !presetLineCommand(command) && command.Apply(p.text) {
 			if p.recording != nil {
 				p.recording.append(macroStep{Code: command})
 			}
@@ -141,6 +143,10 @@ func (p *editorPane) key(event gfx.KeyEvent) gfx.EventResult {
 	return gfx.EventResult{Handled: true, Repaint: true}
 }
 
+func presetLineCommand(command components.CodeEditorCommand) bool {
+	return command >= components.CodeEditorMoveLinesUp && command <= components.CodeEditorDeleteLines
+}
+
 func (p *editorPane) pointer(event gfx.PointerEvent) gfx.EventResult {
 	if result := p.multiPointer(event); result.Handled {
 		return result
@@ -164,7 +170,7 @@ func (p *editorPane) pointer(event gfx.PointerEvent) gfx.EventResult {
 	snapshot.AnnotationLine = line
 	if p.onControlClick != nil && event.Modifiers == keymap.Primary && !p.text.CompositionActive() {
 		offset, virtual, ok := p.view.Code.OffsetWithVirtualAt(gfx.Point{X: event.X, Y: event.Y})
-		if ok && virtual == 0 && p.onControlClick(offset) {
+		if ok && p.onControlClick(offset, virtual > 0) {
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
 	}

@@ -201,6 +201,7 @@ func TestIDEControlClickJavaVariablesAndMethods(t *testing.T) {
 		}
 	}
 	m := newIDEEditorApp()
+	m.editorPrefs.OpenTabLimit = 1
 	m.load(path)
 	s := openTestSession(t, m)
 	for _, probe := range []struct {
@@ -221,5 +222,51 @@ func TestIDEControlClickJavaVariablesAndMethods(t *testing.T) {
 		}, 3*time.Second); err != nil {
 			t.Fatalf("Ctrl+click at %d wanted %s:%d, got %s:%d (%s): %v", probe.useOffset, filepath.Base(probe.declaration), probe.wantOffset, filepath.Base(m.active.doc.path), m.active.source.text.Caret(), m.ide.java.status, err)
 		}
+		check(s.Frame())
+		if len(m.tabs) != 1 {
+			t.Fatal("opening a definition did not respect the tab limit")
+		}
+		ctrlClickSourceText(t, s, m.active, probe.wantOffset+1)
+		if m.active.doc.path != path || m.active.source.text.ByteOffset(m.active.source.text.Caret()) != probe.useOffset+1 {
+			t.Fatalf("Ctrl+click on the declaration did not return to its use at %d, got %s:%d", probe.useOffset+1, m.active.doc.path, m.active.source.text.Caret())
+		}
+	}
+
+	// Jump out of a mirrored right pane and return to the same pane after its view was replaced.
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	origin := m.active
+	m.openEditorSplit(origin)
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClickLabel("右侧编辑区"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	mirror := m.editorSplit.mirror
+	if mirror == nil || m.editorSplit.left != origin || m.editorSplit.right != origin {
+		t.Fatalf("expected mirrored split, got left=%s, right=%s", m.editorSplit.left.name, m.editorSplit.right.name)
+	}
+	call := strings.Index(source, "compute()") + 1
+	if mirror.onControlClick == nil || !mirror.onControlClick(call, false) {
+		t.Fatal("right pane did not accept the call")
+	}
+	if err := s.WaitFor(func(app.Snapshot) bool { return m.active.doc.path == filepath.Join(root, "Base.java") }, 3*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if m.editorSplit.left != origin || m.editorSplit.right != m.active {
+		t.Fatalf("definition opened on the wrong side: left=%s, right=%s", m.editorSplit.left.name, m.editorSplit.right.name)
+	}
+	if !m.controlClickSource(m.active, strings.Index(definition, "compute()")+1, false) {
+		t.Fatal("right pane did not accept the return")
+	}
+	pane := m.splitEditingPane()
+	if m.active != origin || pane != m.editorSplit.mirror || pane == nil || !pane.focus ||
+		pane.text != origin.source.text || pane.text.Caret() != call {
+		t.Fatal("return did not focus the original right pane at the call")
 	}
 }

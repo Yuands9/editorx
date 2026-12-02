@@ -63,12 +63,12 @@ func (m *editorApp) aiConversationPicker(c ui.C, blocked bool) {
 func (m *editorApp) aiConversationRow(c ui.C, index int, record aiConversation) {
 	current := index == currentAIConversation
 	name := record.title()
-	detail := aiModeLabel(record.mode)
+	detail := aiModeGroupLabel(record.mode) + " · " + uiText(aiModeLabel(record.mode))
 	if current {
-		detail += " · 当前"
+		detail += " · " + uiText("当前")
 	}
 	if aiPendingTurn(record.turns) != nil {
-		detail += " · 正在生成"
+		detail += " · " + uiText("正在生成…")
 	}
 	row := ui.Row(c).FillWidth().Height(44).Items(ui.Center).Gap(3).PadRight(4).Radius(9)
 	if current {

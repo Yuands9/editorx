@@ -119,7 +119,7 @@ func (m *editorApp) encryptOpenFile(tab *editorTab, key *protectedKey) error {
 	m.installProtectedTab(tab, document{path: path, diskHash: sha256.Sum256(data)})
 	m.noteSavedProjectFile(path)
 	m.status = uiText("文件已加密并锁定")
-	releaseClosedTextMemory()
+	releaseUnusedEditorMemory()
 	return nil
 }
 
@@ -261,7 +261,7 @@ func (m *editorApp) lockProtectedFile(tab *editorTab) error {
 	tab.initSearch(m)
 	s.dropPlaintext()
 	if largeBuffer {
-		releaseClosedTextMemory()
+		releaseUnusedEditorMemory()
 	}
 	if err != nil && len(s.pending) > 0 {
 		if draftErr := m.lockProtectedFile(tab); draftErr == nil {

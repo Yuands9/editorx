@@ -9,6 +9,33 @@ import (
 	"github.com/vivaui/viva/text"
 )
 
+func TestEditorLineClipboardShortcuts(t *testing.T) {
+	m := newIDEEditorApp()
+	const original = "甲 first\n乙 last"
+	tab := m.addTab(document{saved: original, eol: "CRLF"}, "clipboard.txt")
+	s := openTestSession(t, m)
+	tab.source.text.MoveTo(tab.source.text.RuneCount(), false)
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []rune{'c', 'x'} {
+		handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, key)
+		if err != nil || !handled || s.Driver().Clipboard() != "乙 last\r\n" {
+			t.Fatalf("Ctrl+%c did not copy the final line with CRLF: %t, %v", key, handled, err)
+		}
+		want := original
+		if key == 'x' {
+			want = "甲 first"
+		}
+		if got := tab.source.text.String(); got != want {
+			t.Fatalf("Ctrl+%c resulted in %q, want %q", key, got, want)
+		}
+	}
+	if !tab.source.text.Undo() || tab.source.text.String() != original {
+		t.Fatal("the whole-line cut did not undo")
+	}
+}
+
 func TestEditorContextMenuEditing(t *testing.T) {
 	const source = "alpha\n测试\n"
 	m := newEditorApp()
@@ -37,11 +64,23 @@ func TestEditorContextMenuEditing(t *testing.T) {
 	check(session.Resize(900, 560))
 	check(session.ClickLabel("textfield:代码编辑区"))
 	check(session.Keys("shift+f10"))
-	for _, label := range []string{"剪切", "复制", "删除选区", "撤销", "重做"} {
+	for _, label := range []string{"删除选区", "撤销", "重做"} {
 		if item, found := session.AccessByRole(gfx.RoleMenuItem, label); !found || !item.Disabled {
 			t.Fatalf("%q should be visible and disabled", label)
 		}
 	}
+	editor.MoveTo(0, false)
+	click("复制")
+	if session.Driver().Clipboard() != "alpha\n" || editor.String() != source {
+		t.Fatal("copy with an empty selection did not copy the current line")
+	}
+	openMenu()
+	editor.MoveTo(0, false)
+	click("剪切")
+	if session.Driver().Clipboard() != "alpha\n" || editor.String() != "测试\n" || !editor.Undo() {
+		t.Fatal("cut with an empty selection did not remove the copied line")
+	}
+	openMenu()
 	click("全选")
 	openMenu()
 	for _, label := range []string{"去翻译", "整篇翻译", "识别到密码本…"} {

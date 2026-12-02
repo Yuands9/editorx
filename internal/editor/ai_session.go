@@ -2,11 +2,13 @@ package editor
 
 import (
 	"crypto/sha256"
+	"slices"
 
 	"github.com/vivaui/viva/text"
 )
 
 type aiWindowSession struct {
+	Version   int `json:",omitempty"`
 	Open      bool
 	ProfileID int    `json:",omitempty"`
 	Model     string `json:",omitempty"`
@@ -17,6 +19,7 @@ type aiWindowSession struct {
 type aiConversationSession struct {
 	Name        string `json:",omitempty"`
 	Mode        int
+	Approval    aiApprovalMode        `json:",omitempty"`
 	Effort      aiReasoning           `json:",omitempty"`
 	Draft       string                `json:",omitempty"`
 	Turns       []aiTurnSession       `json:",omitempty"`
@@ -61,7 +64,7 @@ func (m *editorApp) snapshotAI(tabs []*editorTab) *aiWindowSession {
 		tabPositions[tab.id] = index + 1
 	}
 	profile := a.profiles.active(a.profileID)
-	state := &aiWindowSession{Open: a.open, ProfileID: a.profileID, Current: current.snapshot(tabPositions)}
+	state := &aiWindowSession{Version: 1, Open: a.open, ProfileID: a.profileID, Current: current.snapshot(tabPositions)}
 	if model := a.selectedModel(profile); model != profile.Model {
 		state.Model = model
 	}
@@ -72,7 +75,7 @@ func (m *editorApp) snapshotAI(tabs []*editorTab) *aiWindowSession {
 }
 
 func (h aiConversation) snapshot(tabs map[int]int) aiConversationSession {
-	record := aiConversationSession{Name: h.name, Mode: h.mode, Effort: h.effort, Draft: h.draft}
+	record := aiConversationSession{Name: h.name, Mode: h.mode, Approval: h.approval, Effort: h.effort, Draft: h.draft}
 	for _, item := range h.attachments {
 		position := tabs[item.tabID]
 		if item.tabID != 0 && position == 0 {
@@ -131,6 +134,10 @@ func (m *editorApp) restoreAI(state *aiWindowSession) {
 		a.modelPicker = aiModelPickerState{profile: profile, model: state.Model}
 	}
 	a.aiConversation = state.Current.restore(m.tabs)
+	if state.Version == 0 && a.mode == aiAsk && !a.aiConversation.hasContent() {
+		// Old versions saved an empty default conversation as Ask even when no mode was chosen.
+		a.mode = a.profiles.DefaultMode
+	}
 	a.prompt.Bind(text.NewEditor(a.draft))
 	for _, record := range state.History {
 		a.history = append(a.history, record.restore(m.tabs))
@@ -139,6 +146,13 @@ func (m *editorApp) restoreAI(state *aiWindowSession) {
 
 func (saved aiConversationSession) restore(tabs []*editorTab) aiConversation {
 	record := aiConversation{name: saved.Name, mode: saved.Mode, effort: saved.Effort, draft: saved.Draft}
+	if !slices.Contains(aiModes, record.mode) {
+		record.mode = aiAsk
+	}
+	if saved.Approval != aiApprovalAssist {
+		// Unknown modes from newer versions require review.
+		record.approval = aiApprovalReview
+	}
 	for _, item := range saved.Attachments {
 		var tabID int
 		if item.Tab != 0 {

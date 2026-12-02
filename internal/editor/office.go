@@ -24,7 +24,7 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-var errLegacyOfficeFormat = errors.New("请先用 Office 将旧格式另存为 .xlsx 或 .docx 后打开")
+var errLegacyOfficeFormat = errors.New("请先用 Excel 将旧格式另存为 .xlsx 后打开")
 
 type officeSession struct {
 	Kind        string
@@ -41,6 +41,7 @@ type officeDocument struct {
 	server           *http.Server
 	url              string
 	ready            bool
+	reclaimFailed    bool
 	errorText        string
 	pending          func(error)
 	flushTimer       *time.Timer
@@ -59,8 +60,6 @@ func officeKind(path string) string {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".xlsx":
 		return "xlsx"
-	case ".docx":
-		return "docx"
 	}
 	return ""
 }
@@ -84,24 +83,22 @@ func decodeOffice(name, kind string, data []byte) (document, *officeDocument, er
 	return document{diskHash: sha256.Sum256(data)}, office, nil
 }
 func restoreOffice(state officeSession, name string) (*officeDocument, error) {
-	// Older sessions stored the original DOCX plus a full exported ZIP. The latest ZIP is
-	// self-contained; disk conflict detection uses document.diskHash, not the old bytes.
-	if state.Kind == "docx" && len(state.Snapshot) > 0 {
-		state.Original, state.Snapshot = state.Snapshot, nil
-	}
 	office := &officeDocument{state: state}
-	if state.Kind == "xlsx" {
-		if _, err := zip.NewReader(bytes.NewReader(state.Original), int64(len(state.Original))); err != nil {
-			return nil, fmt.Errorf(uiText("无法读取 XLSX 工作簿：%w"), err)
-		}
-		office.workbook = sync.OnceValues(func() (*officeWorkbook, error) {
-			return readWorkbook(state.Original, name)
-		})
-		if state.NativeTable {
-			office.startWorkbookGrid()
-		}
-	} else if err := validateDocx(state.Original); err != nil {
-		return nil, err
+	// Retain opaque bytes from already saved Word drafts for export.
+	if state.Kind == "docx" && state.Dirty {
+		return office, nil
+	}
+	if state.Kind != "xlsx" {
+		return nil, errUnsupportedWord
+	}
+	if _, err := zip.NewReader(bytes.NewReader(state.Original), int64(len(state.Original))); err != nil {
+		return nil, fmt.Errorf(uiText("无法读取 XLSX 工作簿：%w"), err)
+	}
+	office.workbook = sync.OnceValues(func() (*officeWorkbook, error) {
+		return readWorkbook(state.Original, name)
+	})
+	if state.NativeTable {
+		office.startWorkbookGrid()
 	}
 	return office, nil
 }
@@ -113,9 +110,6 @@ func (office *officeDocument) output() ([]byte, error) {
 		return office.state.Original, nil
 	}
 	if office.state.Kind == "docx" {
-		if err := validateDocx(office.state.Snapshot); err != nil {
-			return nil, err
-		}
 		return office.state.Snapshot, nil
 	}
 	var current officeWorkbook
@@ -129,20 +123,14 @@ func (office *officeDocument) output() ([]byte, error) {
 	return writeWorkbook(office.state.Original, baseline, &current)
 }
 func (office *officeDocument) serve(name string) error {
-	kind := office.state.Kind
-	content := office.state.Snapshot
-	if len(content) == 0 && kind == "docx" {
-		content = office.state.Original
-	}
 	office.mu.Lock()
-	office.serverContent, office.serverClosed = content, false
+	office.serverContent, office.serverClosed = office.state.Snapshot, false
 	office.mu.Unlock()
 	info := struct {
 		Name     string `json:"name"`
-		Kind     string `json:"kind"`
 		Dirty    bool   `json:"dirty"`
 		Revision int    `json:"revision"`
-	}{Name: name, Kind: office.state.Kind, Dirty: office.state.Dirty}
+	}{Name: name, Dirty: office.state.Dirty}
 	assets, _ := fs.Sub(officeAssets, officeAssetDirectory)
 	server, address, err := serveLocalDocument(assets, func(w http.ResponseWriter, r *http.Request, route string) bool {
 		// All Office code and document resources stay on this loopback origin.
@@ -167,14 +155,10 @@ func (office *officeDocument) serve(name string) error {
 				http.Error(w, e.Error(), 400)
 				return true
 			}
-			if office.state.Kind == "docx" {
-				e = validateDocx(body)
-			} else {
-				var book officeWorkbook
-				e = json.Unmarshal(body, &book)
-				if e == nil && (len(book.Sheets) == 0 || len(book.Order) == 0) {
-					e = errors.New(uiText("工作簿内容为空"))
-				}
+			var book officeWorkbook
+			e = json.Unmarshal(body, &book)
+			if e == nil && (len(book.Sheets) == 0 || len(book.Order) == 0) {
+				e = errors.New(uiText("工作簿内容为空"))
 			}
 			if e != nil {
 				http.Error(w, e.Error(), 400)
@@ -199,7 +183,7 @@ func (office *officeDocument) serve(name string) error {
 			return true
 		}
 		if route == "" || route == "index.html" {
-			serveEditorPage(w, r, assets, kind+".html")
+			serveEditorPage(w, r, assets, "xlsx.html")
 			return true
 		}
 		if route == "info" {
@@ -215,19 +199,15 @@ func (office *officeDocument) serve(name string) error {
 			office.mu.Lock()
 			current := office.serverContent
 			office.mu.Unlock()
-			if kind == "xlsx" {
-				w.Header().Set("Content-Type", "application/json")
-				if len(current) == 0 {
-					book, err := office.workbook()
-					if err != nil {
-						http.Error(w, err.Error(), http.StatusUnprocessableEntity)
-						return true
-					}
-					_ = json.NewEncoder(w).Encode(book)
+			w.Header().Set("Content-Type", "application/json")
+			if len(current) == 0 {
+				book, err := office.workbook()
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 					return true
 				}
-			} else {
-				w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+				_ = json.NewEncoder(w).Encode(book)
+				return true
 			}
 			_, _ = w.Write(current)
 			return true
@@ -251,7 +231,7 @@ func (m *editorApp) openOffice(t *editorTab) {
 	if !m.webReady || office == nil || office.view != nil || office.grid != nil {
 		return
 	}
-	if !hasWordEditor && office.state.Kind == "docx" {
+	if office.state.Kind != "xlsx" {
 		return
 	}
 	if office.server == nil {
@@ -266,10 +246,15 @@ func (m *editorApp) openOffice(t *editorTab) {
 		options.Set("theme", "light")
 	}
 	address := office.url + "?" + options.Encode()
-	view, err := m.webHost.Open(app.WebViewConfig{URL: address, Ephemeral: true, TopCornerRadius: 12, BridgeMainFrameOnly: true,
+	var view *app.WebView
+	var err error
+	view, err = m.webHost.Open(app.WebViewConfig{URL: address, Ephemeral: true, TopCornerRadius: 12, BridgeMainFrameOnly: true,
 		LetterShortcut: m.openLinkWebShortcut,
 		Navigate:       func(n app.WebNavigation) bool { return strings.HasPrefix(n.URL, office.url) },
 		OnMessage: func(raw string) {
+			if view == nil || office.view != view {
+				return
+			}
 			defer m.invalidator.Invalidate()
 			var message struct {
 				Kind              string
@@ -330,11 +315,12 @@ func (m *editorApp) openOffice(t *editorTab) {
 		}
 		return
 	}
+	office.reclaimFailed = false
 	office.view = view
 }
 
 // Snapshot buffers are immutable after publication. Replacing slice headers lets session
-// writes and the loopback server share the same bytes without retaining earlier DOCX exports.
+// writes and the loopback server share the same bytes.
 func (office *officeDocument) acceptSnapshot() {
 	office.mu.Lock()
 	received := office.received
@@ -342,11 +328,7 @@ func (office *officeDocument) acceptSnapshot() {
 	if len(received) == 0 {
 		return
 	}
-	if office.state.Kind == "docx" {
-		office.state.Original, office.state.Snapshot = received, nil
-	} else {
-		office.state.Snapshot = received
-	}
+	office.state.Snapshot = received
 }
 func (office *officeDocument) finishFlush(request int, err error) {
 	if request != office.request || office.pending == nil {
@@ -412,9 +394,10 @@ func (m *editorApp) saveOfficeTabWithVersion(t *editorTab, saveAs bool, overwrit
 			return
 		}
 		path := t.doc.path
-		if saveAs || officeKind(path) != office.state.Kind {
+		extension := "." + office.state.Kind
+		if saveAs || !strings.EqualFold(filepath.Ext(path), extension) {
 			suggested := t.title()
-			if officeKind(suggested) != office.state.Kind {
+			if !strings.EqualFold(filepath.Ext(suggested), extension) {
 				suggested = strings.TrimSuffix(suggested, filepath.Ext(suggested)) + "." + office.state.Kind
 			}
 			path, err = app.SaveFile(app.SaveFileOptions{Title: uiText("保存 ") + t.title(), SuggestedName: suggested, Filters: []app.FileFilter{{Name: strings.ToUpper(office.state.Kind) + uiText(" 文档"), Pattern: "*." + office.state.Kind}}})
@@ -429,7 +412,7 @@ func (m *editorApp) saveOfficeTabWithVersion(t *editorTab, saveAs bool, overwrit
 				path += "." + office.state.Kind
 			}
 		}
-		if officeKind(path) != office.state.Kind {
+		if !strings.EqualFold(filepath.Ext(path), extension) {
 			m.fail(fmt.Errorf(uiText("请保存为 .%s 文件"), office.state.Kind))
 			return
 		}
@@ -481,6 +464,33 @@ func saveOfficeFile(doc *document, office *officeDocument, path string, history 
 	}
 	return nil
 }
+func (m *editorApp) reclaimOfficeView(tab *editorTab) bool {
+	office := tab.office
+	if office == nil || office.view == nil {
+		return true
+	}
+	if office.pending != nil || office.state.Dirty && !office.ready {
+		return false
+	}
+	if !office.ready {
+		office.close()
+		return true
+	}
+	// The renderer can have a committed edit whose dirty message is still queued.
+	view := office.view
+	office.flush(func(err error) {
+		if m.windowClosed || m.active == tab || tab.office != office || office.view != view {
+			return
+		}
+		office.reclaimFailed = err != nil
+		if err == nil {
+			office.close()
+		}
+		m.invalidator.Invalidate()
+	})
+	return true
+}
+
 func (office *officeDocument) close() {
 	if office == nil {
 		return
@@ -535,14 +545,10 @@ func (m *editorApp) officeView(c ui.C, t *editorTab, blocked bool) {
 			}
 		})
 	}
-	if !hasWordEditor && office.state.Kind == "docx" {
-		ui.Text(c, uiText("Word 文档请用系统关联的办公软件打开。")).FillWidth().Pad(24).Muted()
-		if ui.Button(c, uiText("在系统中打开")).MarginX(24).Disabled(blocked || t.doc.path == "").Clicked() {
-			c.After(func() {
-				if err := app.OpenPath(t.doc.path); err != nil {
-					m.fail(err)
-				}
-			})
+	if office.state.Kind != "xlsx" {
+		ui.Wrap(c, errUnsupportedWord.Error()).FillWidth().Pad(24).Muted()
+		if office.state.Dirty && ui.Button(c, uiText("另存草稿…")).MarginX(24).Disabled(blocked).Clicked() {
+			c.After(func() { m.saveOfficeTab(t, true, nil) })
 		}
 		return
 	}
@@ -590,8 +596,5 @@ func (office *officeDocument) snapshotSession() *officeSession {
 	state.NativeTable = office.grid != nil
 	// A session owns slice headers, not a mutable backing buffer. Updates replace the
 	// entire validated export, so background serialization can safely share these bytes.
-	if state.Kind == "docx" && len(state.Snapshot) > 0 {
-		state.Original, state.Snapshot = state.Snapshot, nil
-	}
 	return &state
 }

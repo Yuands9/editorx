@@ -3,7 +3,6 @@ package editor
 import (
 	"fmt"
 	"slices"
-
 	"strings"
 
 	"github.com/vivaui/viva/app"
@@ -11,6 +10,8 @@ import (
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/codeeditor"
 )
+
+const aiTranscriptRatio = 0.92
 
 var aiSendIcon = gfx.Icon{ViewBox: 24, Stroke: 1.8, Cap: gfx.CapRound, Join: gfx.JoinRound, Commands: []gfx.PathCommand{
 	gfx.MoveTo(12, 19), gfx.LineTo(12, 5), gfx.MoveTo(6, 11), gfx.LineTo(12, 5), gfx.LineTo(18, 11),
@@ -26,11 +27,15 @@ var aiStopIcon = gfx.Icon{ViewBox: 24, Stroke: 1.7, Join: gfx.JoinRound, Command
 
 func (m *editorApp) aiPanel(c ui.C, blocked bool) {
 	a := &m.ai
-	m.workspacePanel(c).Grow(1).MarginRight(workspaceInset).Pad(10).Gap(8).Children(func() {
-		ui.Row(c).FillWidth().Height(37).Items(ui.Center).Gap(5).Children(func() {
-			m.aiAssistantMark(c, 29)
-			ui.Text(c, uiText("AI 助手")).Bold().FontSize(15).Grow(1).MinWidth(0).Ellipsis()
-			if ui.Button(c, uiText("模型设置")).Ghost().Height(28).FontSize(12).Disabled(blocked || a.responding()).Clicked() {
+	m.workspacePanel(c).Grow(1).MarginRight(workspaceInset).Children(func() {
+		ui.Row(c).FillWidth().Height(38).PadLeft(13).PadRight(6).Items(ui.Center).Gap(3).Children(func() {
+			title := uiText("新对话")
+			if a.name != "" || len(a.turns) > 0 {
+				title = a.title()
+			}
+			ui.Icon(c, aiAskIcon).Size(15, 15).Color(m.theme.MutedForeground).Shrink(0)
+			ui.Text(c, title).Bold().FontSize(13).Grow(1).MinWidth(0).MarginLeft(3).Ellipsis()
+			if ui.Button(c, uiText("模型设置")).Icon(settingsIcon).IconOnly().Ghost().Size(28, 28).Tooltip(uiText("模型设置")).Disabled(blocked || a.responding()).Clicked() {
 				c.After(m.openAISettings)
 			}
 			if ui.Button(c, uiText("新对话")).Icon(plusIcon).IconOnly().Ghost().Size(28, 28).Tooltip(uiText("新对话")).Disabled(blocked).Clicked() {
@@ -41,21 +46,27 @@ func (m *editorApp) aiPanel(c ui.C, blocked bool) {
 				c.After(m.toggleAIPanel)
 			}
 		})
-		composerMin := float32(110)
+		ui.Row(c).FillWidth().Height(1).Shrink(0).Background(m.theme.Border)
+		composerMin := float32(98)
 		if len(a.attachments) > 0 {
 			composerMin += 35
 		}
 		if a.message != "" {
 			composerMin += 23
 		}
-		ui.Column(c.Part("conversation-split")).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
+		if len(a.clipboardImage) > 0 {
+			composerMin += 30
+		}
+		ui.Column(c.Part("conversation-split")).FillWidth().Grow(1).Basis(0).MinHeight(0).PadX(8).PadBottom(8).Children(func() {
 			ui.Column(c).FillWidth().Height(m.aiPromptSplit.Pos).Shrink(0).Clip().Children(func() {
 				m.aiTranscript(c.Part("transcript"), blocked)
 			})
-			ui.Splitter(c, &m.aiPromptSplit).Mins(124, composerMin).SplitterThickness(12).
+			ui.Splitter(c, &m.aiPromptSplit).Mins(90, composerMin).SplitterThickness(8).
 				Label(uiText("调整 AI 输入框高度")).DrawOver(func(d *ui.DrawContext) {
 				paintSplitterGap(d, m.theme.Background)
-				m.drawAIResizeGrip(d, &m.aiPromptSplit, false)
+				if m.aiPromptSplit.Dragging() || d.Canvas.Hovered() == m.aiPromptSplit.ID || d.Canvas.FocusVisible() == m.aiPromptSplit.ID {
+					d.Canvas.Rounded(gfx.Rect{X: d.Rect.X + d.Rect.Width/2 - 13, Y: d.Rect.Y + d.Rect.Height/2 - 1, Width: 26, Height: 2}, 1, d.Fade(m.theme.MutedForeground))
+				}
 			})
 			m.aiComposer(c.Part("composer"), blocked)
 		})
@@ -82,11 +93,7 @@ func (m *editorApp) drawAIResizeGrip(d *ui.DrawContext, split *ui.SplitterState,
 func (m *editorApp) aiTranscript(c ui.C, blocked bool) {
 	a := &m.ai
 	if len(a.turns) == 0 {
-		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Center().Gap(10).Children(func() {
-			m.aiAssistantMark(c, 58)
-			ui.Text(c, uiText("问一问，或开始写作")).FontSize(15).Bold()
-
-		})
+		m.aiWelcome(c)
 		return
 	}
 	scroll := ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Scrollbars()
@@ -95,9 +102,9 @@ func (m *editorApp) aiTranscript(c ui.C, blocked bool) {
 	}
 	a.scrollEnd, a.scrollStream = false, false
 	scroll.Children(func() {
-		ui.Column(c).FillWidth().PadRight(5).Gap(16).Children(func() {
+		ui.Column(c).FillWidth().PadX(3).PadTop(14).PadBottom(7).Gap(24).Children(func() {
 			for i, turn := range a.turns {
-				ui.Column(c.KeyInt(i)).FillWidth().Gap(8).Children(func() {
+				ui.Column(c.KeyInt(i)).FillWidth().Gap(10).Children(func() {
 					m.aiTurnView(c, turn, blocked)
 				})
 			}
@@ -107,26 +114,29 @@ func (m *editorApp) aiTranscript(c ui.C, blocked bool) {
 
 func (m *editorApp) aiTurnView(c ui.C, turn *aiTurn, blocked bool) {
 	fontSize := float32(m.ai.profiles.chatFontSize())
-	tint := m.theme.Ring
-	tint.Alpha = .24
+	tint := m.projectFileTint(0xeaf0f8, 0x262c38)
 	ui.Row(c).FillWidth().PadLeft(24).Justify(ui.End).Children(func() {
-		ui.Row(c).MinWidth(0).Shrink(1).Items(ui.Start).PadLeft(12).PadRight(8).PadY(8).Gap(6).
-			Radius(14).Background(tint.Over(m.theme.Background)).Children(func() {
+		ui.Row(c).MinWidth(0).Shrink(1).Items(ui.Start).PadLeft(11).PadRight(5).PadY(6).Gap(3).
+			Radius(8).Background(tint).Children(func() {
 			m.aiMessageText(c, &turn.questionBody, "问题正文", turn.prompt, fontSize, false, blocked)
 			m.aiCopyButton(c, "复制问题", turn.prompt, blocked)
 		})
 	})
-	ui.Row(c).FillWidth().PadRight(16).Children(func() {
-		ui.Column(c).MinWidth(0).Shrink(1).Gap(6).Pad(12).Radius(14).Background(m.theme.Card).Children(func() {
+	ui.Row(c).FillWidth().PadRight(12).PadLeft(3).Children(func() {
+		ui.Column(c).MinWidth(0).Shrink(1).Gap(7).Children(func() {
 			ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
-				m.aiProviderMark(c, turn.provider, 16)
+				m.aiProviderMark(c, turn.provider, 15)
 				ui.Text(c, turn.model).Muted().FontSize(12).Grow(1).MinWidth(0).Ellipsis()
 				if turn.reply != "" {
 					m.aiCopyButton(c, "复制回复", turn.reply, blocked)
 				}
 			})
 			if turn.request != nil && turn.partial == "" {
-				ui.Text(c, uiText("正在生成…")).Muted().FontSize(12)
+				label := uiText("正在生成…")
+				if progress := turn.progress.Load(); progress != nil {
+					label = *progress
+				}
+				ui.Text(c, label).Muted().FontSize(12)
 			}
 			if turn.notice != "" {
 				color := m.theme.MutedForeground
@@ -156,7 +166,7 @@ func (m *editorApp) aiTurnView(c ui.C, turn *aiTurn, blocked bool) {
 				if change.target.file.ID == 0 {
 					label = "预览草稿"
 				}
-				if ui.Button(c.KeyInt(i), label).Outline().Height(32).FillWidth().FontSize(12).Disabled(blocked).Clicked() {
+				if ui.Button(c.KeyInt(i), label).Icon(historyCompareIcon).Outline().Height(30).FillWidth().FontSize(12).Disabled(blocked).Clicked() {
 					c.After(func() { m.ai.showReview(turn, i) })
 				}
 			}
@@ -185,7 +195,7 @@ func (m *editorApp) copyAIText(label, value string) {
 func (m *editorApp) aiComposer(c ui.C, blocked bool) {
 	a := &m.ai
 	busy := a.responding()
-	ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Pad(9).Gap(5).Radius(14).Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
+	ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Pad(7).Gap(4).Radius(10).Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
 		m.aiAttachmentChips(c.Part("attachments"), blocked)
 		m.aiClipboardImageChip(c.Part("clipboard-image"), blocked)
 		if a.message != "" {
@@ -195,33 +205,41 @@ func (m *editorApp) aiComposer(c ui.C, blocked bool) {
 		}
 		hint := uiText("输入你想问的问题")
 		switch a.mode {
+		case aiAgentAuto:
+			hint = uiText("描述任务，或输入问题…")
 		case aiEdit:
 			hint = uiText("说明要怎么修改选区或附件")
 		case aiDraft:
 			hint = uiText("描述你想起草的内容")
+		case aiExplain:
+			hint = uiText("输入需要解释的内容…")
+		case aiSummarize:
+			hint = uiText("输入需要提炼要点的内容…")
+		case aiInspect:
+			hint = uiText("描述需要审阅的内容…")
 		}
-		a.prompt.Hint = "Enter 发送，Shift+Enter 换行"
+		a.prompt.Hint = uiText("Enter 发送，Shift+Enter 换行")
 		input := ui.TextArea(c, &a.prompt, uiText("AI 指令"), hint).
 			FillWidth().Grow(1).Basis(0).MinHeight(48).FontSize(float32(a.profiles.chatFontSize())).
-			Background(m.theme.Background).Focus(ui.Look{}.Background(m.theme.Muted)).Disabled(blocked)
+			Background(m.theme.Card).Focus(ui.Look{}.Background(m.theme.Card)).Disabled(blocked)
 		if a.focusPrompt && !blocked {
 			input.AutoFocus()
 			a.focusPrompt = false
 		}
-		ui.Row(c).FillWidth().Items(ui.Center).Justify(ui.Between).Gap(5).Children(func() {
-			ui.Row(c.Part("left-controls")).Items(ui.Center).Gap(5).Shrink(0).Children(func() {
+		ui.Row(c).FillWidth().Items(ui.Center).Justify(ui.Between).Gap(6).Children(func() {
+			ui.Row(c.Part("left-controls")).Items(ui.Center).Gap(3).Shrink(0).Children(func() {
 				m.aiContextPicker(c.Part("context"), blocked || busy)
 				m.aiModePicker(c.Part("mode"), blocked || busy)
 			})
-			ui.Row(c.Part("right-controls")).Items(ui.Center).Gap(5).MinWidth(0).Children(func() {
+			ui.Row(c.Part("right-controls")).Items(ui.Center).Gap(4).MinWidth(0).Children(func() {
 				m.aiProfilePicker(c.Part("profile"), blocked || busy)
 				if busy {
-					if ui.Button(c, uiText("停止请求")).Icon(aiStopIcon).IconOnly().Outline().Size(36, 36).Shrink(0).Radius(18).Tooltip(uiText("停止请求")).Disabled(blocked).Clicked() {
+					if ui.Button(c, uiText("停止请求")).Icon(aiStopIcon).IconOnly().Outline().Size(28, 28).Shrink(0).Radius(7).Tooltip(uiText("停止请求")).Disabled(blocked).Clicked() {
 						c.After(a.stopRequest)
 					}
-				} else if ui.Button(c, uiText("发送给模型")).Icon(aiSendIcon).IconOnly().Size(36, 36).Shrink(0).Radius(18).Tooltip(uiText("Enter 发送 · Shift+Enter 换行")).
+				} else if ui.Button(c, uiText("发送给模型")).Icon(aiSendIcon).IconOnly().Size(28, 28).Shrink(0).Radius(7).Tooltip(uiText("Enter 发送 · Shift+Enter 换行")).
 					ButtonRecipe(m.aiSendRecipe).
-					Disabled(blocked || strings.TrimSpace(a.prompt.Text()) == "" && (len(a.clipboardImage) == 0 || a.mode != aiAsk)).Clicked() {
+					Disabled(blocked || strings.TrimSpace(a.prompt.Text()) == "" && (len(a.clipboardImage) == 0 || !aiAcceptsImagePrompt(a.mode))).Clicked() {
 					c.After(m.startAI)
 				}
 			})

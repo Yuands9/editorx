@@ -31,14 +31,20 @@ func (m *editorApp) rememberClosedTab(tab *editorTab) {
 		displayName: tab.displayName, language: tab.languageOverride, jsonPane: tab.jsonPane}
 	if tab.protection == nil && tab.largeText == nil && tab.office == nil && !tab.readOnlyPreview() {
 		content := tab.source.text.CommittedString()
-		if len(content)+len(tab.doc.saved) <= closedTabTextLimit {
+		fromDisk := tab.doc.path != "" && !tab.doc.formatDirty && content == tab.doc.saved
+		if fromDisk || len(content)+len(tab.doc.saved) <= closedTabTextLimit {
 			source := snapshotPane(tab.source)
 			item.wrap = tab.source.view.Snapshot.Wrap
-			// Clone so a short view cannot retain a much larger backing string.
-			source.Content = strings.Clone(content)
-			item.doc = tab.doc
-			item.doc.saved = strings.Clone(tab.doc.saved)
-			item.source, item.bytes = &source, len(content)+len(tab.doc.saved)
+			item.source = &source
+			if fromDisk {
+				source.Content = ""
+			} else {
+				// A draft needs both versions. Clone so a short view cannot retain a larger backing string.
+				source.Content = strings.Clone(content)
+				item.doc = tab.doc
+				item.doc.saved = strings.Clone(tab.doc.saved)
+				item.bytes = len(content) + len(tab.doc.saved)
+			}
 		}
 	}
 	if item.doc.path == "" && item.source == nil {

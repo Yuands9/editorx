@@ -76,6 +76,10 @@ func (renderer *renderer) releaseGraphicsDevice() {
 		release(&renderer.device)
 		return
 	}
+	if shared.users > 1 {
+		// This window has released its resources but a sibling keeps the shared device alive.
+		renderer.trim()
+	}
 	renderer.device, renderer.context, renderer.sharedDevice = 0, 0, nil
 	shared.users--
 	if shared.users == 0 {

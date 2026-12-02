@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -97,6 +98,7 @@ type passwordImportDraft struct {
 	fields                      []passwordCustomField
 	source                      string
 	included                    bool
+	issue                       error
 	conflict                    passwordImportIdentity
 	duplicate                   bool
 	existingID                  int
@@ -563,7 +565,7 @@ func (m *editorApp) passwordClipboardShortcut(event gfx.KeyEvent) gfx.EventResul
 	case "entry":
 	case "import":
 		field, label = &d.source, "原文"
-		if event.Target != field.ID && len(d.importRows) > 0 {
+		if event.Target != field.ID && d.id >= 0 && d.id < len(d.importRows) {
 			field, label = &d.importRows[d.id].secret, "密码"
 		}
 	default:
@@ -580,7 +582,7 @@ func (m *editorApp) passwordClipboardShortcut(event gfx.KeyEvent) gfx.EventResul
 	}
 	value := editor.String()[editor.ByteOffset(selection.Start):editor.ByteOffset(selection.End)]
 	if m.copyPasswordField(value, label) && chord.Char == 'x' {
-		editor.DeleteBackward()
+		editor.Paste("")
 	}
 	return result
 }
@@ -686,6 +688,18 @@ func (m *editorApp) savePasswordEntry() {
 		name, value := strings.TrimSpace(field.name.Text()), field.value.Text()
 		if name != "" || value != "" {
 			entry.Fields = append(entry.Fields, passwordCustomField{name, value})
+		}
+	}
+	if entry.ID == 0 && entry.Name == "" {
+		for _, name := range []string{passwordConnectionName(entry.Site), entry.Account} {
+			if name = strings.TrimSpace(name); name != "" && utf8.ValidString(name) &&
+				utf8.RuneCountInString(name) <= 80 && !strings.ContainsAny(name, "\x00\r\n") {
+				entry.Name = name
+				break
+			}
+		}
+		if entry.Name == "" {
+			entry.Name = fmt.Sprintf("%s %d", m.menuText(passwordKindLabel(entry.Kind)), v.store.data.Next+1)
 		}
 	}
 	if err := validatePasswordEntry(entry); err != nil {
@@ -927,35 +941,21 @@ func (m *editorApp) savePasswordImport() {
 		if passwordComposing(&row.name, &row.site, &row.account, &row.secret) || row.note != nil && passwordComposing(row.note) {
 			return
 		}
-		entry := row.entry(d.group)
-		if err := validatePasswordEntry(entry); err != nil {
+		if row.issue != nil {
 			d.id = i
-			d.problem = err.Error()
+			d.problem = fmt.Sprintf(uiText("第 %d 条：%s"), i+1, row.issue.Error())
 			return
 		}
+		entry := row.entry(d.group)
 		if row.duplicate && row.decision == "更新已有" {
 			for index, existing := range data.Entries {
 				if existing.ID != row.existingID {
 					continue
 				}
-				next := existing
-				next.Secret = entry.Secret
-				if next.Note == "" {
-					next.Note = entry.Note
-				}
-				next.Fields = slices.Clone(next.Fields)
-				for _, field := range entry.Fields {
-					index := slices.IndexFunc(next.Fields, func(prior passwordCustomField) bool { return strings.EqualFold(prior.Name, field.Name) })
-					if index >= 0 {
-						next.Fields[index] = field
-					} else {
-						next.Fields = append(next.Fields, field)
-					}
-				}
+				next := mergePasswordImport(existing, entry)
 				data.rememberPassword(existing, next)
-				existing = next
-				data.Entries[index] = existing
-				entry = existing
+				data.Entries[index] = next
+				entry = next
 				break
 			}
 		} else {

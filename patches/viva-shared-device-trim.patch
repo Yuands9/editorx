@@ -1,0 +1,15 @@
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/device_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/device_windows.go
+index 2f9cec8..7fbd8b2 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/device_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/device_windows.go
+@@ -76,6 +76,10 @@ func (renderer *renderer) releaseGraphicsDevice() {
+ 		release(&renderer.device)
+ 		return
+ 	}
++	if shared.users > 1 {
++		// This window has released its resources but a sibling keeps the shared device alive.
++		renderer.trim()
++	}
+ 	renderer.device, renderer.context, renderer.sharedDevice = 0, 0, nil
+ 	shared.users--
+ 	if shared.users == 0 {

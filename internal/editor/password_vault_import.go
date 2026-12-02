@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -207,19 +208,51 @@ func (d *passwordVaultDialog) reviewPasswordImport(data passwordVaultData) {
 			matches[key] = entry.ID
 		}
 	}
+	updated := make(map[int]passwordEntry)
 	for index := range d.importRows {
 		row := &d.importRows[index]
 		entry := row.entry(d.group)
+		row.issue = validatePasswordEntry(entry)
 		key := passwordIdentity(entry)
 		existing, duplicate := matches[key]
 		if row.conflict != key || row.existingID != existing || !duplicate {
 			row.decision = "跳过"
 		}
 		row.conflict, row.existingID, row.duplicate = key, existing, duplicate
-		if row.willImport() && !duplicate && key.account != "" && validatePasswordEntry(entry) == nil {
+		if !row.willImport() || row.issue != nil {
+			continue
+		}
+		if duplicate && row.decision == "更新已有" {
+			prior, ok := updated[existing]
+			if !ok {
+				prior, _ = data.entry(existing)
+			}
+			next := mergePasswordImport(prior, entry)
+			row.issue = validatePasswordEntry(next)
+			if row.issue == nil {
+				updated[existing] = next
+			}
+		} else if !duplicate && key.account != "" {
 			matches[key] = 0
 		}
 	}
+}
+
+func mergePasswordImport(existing, entry passwordEntry) passwordEntry {
+	existing.Secret = entry.Secret
+	if existing.Note == "" {
+		existing.Note = entry.Note
+	}
+	existing.Fields = slices.Clone(existing.Fields)
+	for _, field := range entry.Fields {
+		index := slices.IndexFunc(existing.Fields, func(prior passwordCustomField) bool { return strings.EqualFold(prior.Name, field.Name) })
+		if index >= 0 {
+			existing.Fields[index] = field
+		} else {
+			existing.Fields = append(existing.Fields, field)
+		}
+	}
+	return existing
 }
 
 func (row *passwordImportDraft) willImport() bool {

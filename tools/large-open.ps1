@@ -1,6 +1,6 @@
 param(
     [ValidateRange(1, 10)][int]$Runs = 3,
-    [ValidateSet('xlsx', 'docx', 'pdf', 'json', 'html')][string[]]$Formats = @('xlsx', 'docx', 'pdf', 'json', 'html'),
+    [ValidateSet('xlsx', 'pdf', 'json', 'html')][string[]]$Formats = @('xlsx', 'pdf', 'json', 'html'),
     [ValidateRange(30, 360)][int]$TimeoutSeconds = 100
 )
 

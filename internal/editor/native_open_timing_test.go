@@ -38,10 +38,9 @@ func TestNativeOpenTiming(t *testing.T) {
 		t.Fatal(err)
 	}
 	sheet := filepath.Join(directory, "中文.xlsx")
-	word := filepath.Join(directory, "中文.docx")
 	pdf := filepath.Join(directory, "页面 & 说明 + 预览.pdf")
 	picture := filepath.Join(directory, "缩略图.png")
-	for path, data := range map[string][]byte{sheet: sampleWorkbook(t), word: sampleDocx(t), pdf: previewFixturePDF()} {
+	for path, data := range map[string][]byte{sheet: sampleWorkbook(t), pdf: previewFixturePDF()} {
 		if err := os.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -79,12 +78,6 @@ func TestNativeOpenTiming(t *testing.T) {
 			return m.active.picture != nil, ""
 		}, nil},
 		{"Excel", sheet, func() { m.load(sheet) }, func() (bool, string) {
-			return m.active.office.ready, m.active.office.errorText
-		}, nil},
-		{"Word", word, func() { m.load(word) }, func() (bool, string) {
-			if preview := m.active.preview; preview != nil {
-				return preview.ready, preview.issue
-			}
 			return m.active.office.ready, m.active.office.errorText
 		}, nil},
 		{"PDF", pdf, func() { m.load(pdf) }, func() (bool, string) {

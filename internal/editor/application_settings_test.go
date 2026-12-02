@@ -144,7 +144,7 @@ func TestApplicationSettingsPersistFromMenu(t *testing.T) {
 	click("combobox:对话字号")
 	click("option:16 px")
 	click("combobox:新对话的默认模式")
-	click("option:新建草稿")
+	click("option:Agent · 新建草稿")
 	profiles, err := readAIProfiles(store.directory)
 	if err != nil || profiles.ChatFont != 16 || profiles.DefaultMode != aiDraft ||
 		another.ai.profiles.ChatFont != 16 || another.ai.profiles.DefaultMode != aiDraft {

@@ -313,26 +313,24 @@ func decodeLinkedFile(name string, data []byte) (openedEditorFile, error) {
 	kind := previewFormat(name)
 	ext := strings.ToLower(filepath.Ext(name))
 	switch {
+	case wordDocument(name):
+		err = errUnsupportedWord
 	case kind == "PDF":
 		file.preview = &documentPreview{kind: kind, pdfBytes: data}
 		err = validatePDFHeader(data)
-	case kind == "Word" || kind == "XMind":
+	case kind == "XMind":
 		var book *zip.Reader
 		book, err = zip.NewReader(bytes.NewReader(data), int64(len(data)))
 		if err != nil {
 			return openedEditorFile{}, err
 		}
 		file.preview = &documentPreview{kind: kind}
-		if kind == "Word" {
-			file.preview.word, err = decodeWordPreview(book)
-		} else {
-			file.preview.mindMap, err = decodeMindMap(book)
-		}
+		file.preview.mindMap, err = decodeMindMap(book)
 	case officeKind(name) != "":
 		file.doc, file.office, err = decodeOffice(name, officeKind(name), data)
 	case delimitedFileName(name) && isWorkbookPackage(bytes.NewReader(data), int64(len(data))):
 		file.doc, file.office, err = decodeOffice(name, "xlsx", data)
-	case ext == ".xls" || ext == ".doc":
+	case ext == ".xls":
 		err = errLegacyOfficeFormat
 	case isImageFile(name):
 		file.picture, err = decodeImage(bytes.NewReader(data), int64(len(data)))

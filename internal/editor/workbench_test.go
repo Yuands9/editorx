@@ -3,6 +3,8 @@ package editor
 import (
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -523,27 +525,24 @@ func TestMarkdownPreviewSelectsAndCopiesRenderedText(t *testing.T) {
 	}
 }
 
-func TestWordTextPreviewCopyMenu(t *testing.T) {
-	m := newEditorApp()
-	tab := m.addTab(document{path: "preview.docx"}, "preview.docx")
-	tab.preview = &documentPreview{kind: "Word", word: wordPreviewContent{Text: "Word 中文正文"}}
-	s := openTestSession(t, m)
-	pane := tab.preview.wordPane
-	if pane == nil {
-		t.Fatal("Word text preview was not created")
-	}
-	pane.text.SetSelection(text.Range{Start: 5, End: 9})
-	if err := s.Frame(); err != nil {
+func TestUnsupportedWordShowsOpenError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "文档.DOCX")
+	if err := os.WriteFile(path, sampleDocx(t), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RightClickLabel("textfield:Word 正文"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.ClickLabel("menuitem:复制"); err != nil {
-		t.Fatal(err)
-	}
-	if s.Driver().Clipboard() != "中文正文" || tab.modified() {
-		t.Fatalf("wrong Word preview copy or unexpected edit: %q", s.Driver().Clipboard())
+	for _, ide := range []bool{false, true} {
+		m := newEditorApp()
+		if ide {
+			m = newIDEEditorApp()
+		}
+		s := openTestSession(t, m)
+		m.load(path)
+		if err := s.Frame(); err != nil {
+			t.Fatal(err)
+		}
+		if !m.showError || !strings.Contains(m.errorText, errUnsupportedWord.Error()) || m.tabAtPath(path) != nil {
+			t.Fatalf("Word should show an error without opening a tab: %t, %q", ide, m.errorText)
+		}
 	}
 }
 

@@ -3,12 +3,12 @@ package editor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -63,6 +63,12 @@ func TestLinkedFileWithHTTPSRedirectAndDifferentFormats(t *testing.T) {
 				t.Fatal(err)
 			}
 			result, err := readLinkedFile(ctx, server.Client(), address)
+			if route == "/word" {
+				if !errors.Is(err, errUnsupportedWord) {
+					t.Fatalf("linked Word file: %v", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -78,14 +84,6 @@ func TestLinkedFileWithHTTPSRedirectAndDifferentFormats(t *testing.T) {
 			case ".pdf":
 				if file.preview == nil || file.preview.kind != "PDF" || !bytes.Equal(file.preview.pdfBytes, item.data) {
 					t.Fatal("PDF preview did not load its file in memory")
-				}
-			case ".docx":
-				if hasWordEditor {
-					if file.office == nil || file.office.state.Kind != "docx" {
-						t.Fatal("local Word editor was not loaded")
-					}
-				} else if file.preview == nil || !strings.Contains(string(file.preview.word.Body), "中文文档测试") {
-					t.Fatal("public Word preview did not load the document")
 				}
 			default:
 				if file.doc.saved != string(item.data) {

@@ -141,6 +141,7 @@ type searchResults struct {
 	pane                     *editorPane
 	query                    string
 	options                  searchOptions
+	scope                    *documentSearchScope
 	groups                   []searchResultGroup
 	rows                     []searchResultRow
 	total                    int
@@ -168,7 +169,7 @@ func (r *searchResults) begin() {
 }
 
 func (m *editorApp) findAll(t *editorTab, allOpen bool) {
-	if t.protection != nil {
+	if t.protection != nil || allOpen && t.search.selectionOnly {
 		return
 	}
 	if m.startLargeDocumentSearch(t, allOpen, false) {
@@ -184,6 +185,11 @@ func (m *editorApp) findAll(t *editorTab, allOpen bool) {
 	}
 	r := &m.results
 	r.allOpen, r.origin, r.pane, r.query, r.options = allOpen, t, s.target, s.query.String(), s.options
+	r.scope = nil
+	if s.selectionOnly {
+		scope := s.scope
+		r.scope = &scope
+	}
 	if m.searchBatch != nil && !m.searchBatch.replacing {
 		m.searchBatch.origin.search.message = ""
 		m.searchBatch = nil
@@ -244,7 +250,16 @@ func (r *searchResults) refresh(m *editorApp) {
 		}
 		g := searchResultGroup{tab: t, pane: p, source: p.text.String()}
 		limit := find.DefaultLimit - r.total
-		matches, truncated := query.Matches(nil, g.source, max(1, limit))
+		bounds, valid := text.Span{End: len(g.source)}, true
+		if r.scope != nil {
+			valid = r.scope.adjust(p.text) && r.scope.span.End <= len(g.source)
+			bounds = r.scope.span
+		}
+		var matches []text.Span
+		var truncated bool
+		if valid {
+			matches, truncated = searchMatchesIn(query, nil, g.source, bounds, max(1, limit))
+		}
 		g.truncated = truncated || limit == 0 && len(matches) > 0
 		if limit > 0 {
 			g.matches = matches
@@ -414,7 +429,7 @@ func (r *searchResults) removeTab(tab *editorTab) {
 		return
 	}
 	if r.origin == tab {
-		r.origin, r.pane = nil, nil
+		r.origin, r.pane, r.scope = nil, nil, nil
 	}
 	previous := len(r.groups)
 	r.groups = slices.DeleteFunc(r.groups, func(group searchResultGroup) bool { return group.tab == tab })

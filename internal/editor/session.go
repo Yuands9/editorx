@@ -1,8 +1,6 @@
 package editor
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -471,7 +469,9 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 			m.aiEditorSplit.Ratio = 1 - m.aiEditorSplit.Ratio
 		}
 	}
-	if state.AIPromptRatio > 0 && state.AIPromptRatio < 1 {
+	// Older sessions saved 0.76 even if the user had never moved the divider.
+	legacyPromptDefault := state.AIPromptRatio == 0.76 && (state.AI == nil || state.AI.Version == 0)
+	if state.AIPromptRatio > 0 && state.AIPromptRatio < 1 && !legacyPromptDefault {
 		m.aiPromptSplit.Ratio = state.AIPromptRatio
 	}
 	m.windowFrame, m.maximized = state.Frame, state.Maximized
@@ -539,6 +539,9 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		}
 		if slices.Contains(fileRefreshIntervals, item.RefreshSeconds) {
 			tab.refreshSeconds = item.RefreshSeconds
+		}
+		if item.Office != nil && item.Office.Kind == "docx" && !item.Office.Dirty {
+			item.Office = nil
 		}
 		if item.Office != nil {
 			var err error
@@ -621,19 +624,6 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		if item.WrapOverride != nil {
 			tab.wrapOverride = true
 			tab.setWrap(*item.WrapOverride)
-		}
-		if previewKind == "Word" && tab.office != nil {
-			preview := &documentPreview{kind: "Word"}
-			data := tab.office.state.Original
-			if book, err := zip.NewReader(bytes.NewReader(data), int64(len(data))); err == nil {
-				preview.word, err = decodeWordPreview(book)
-				if err != nil {
-					preview.issue = err.Error()
-				}
-			} else {
-				preview.issue = err.Error()
-			}
-			tab.preview = preview
 		}
 		if previewKind != "" && item.Office == nil {
 			preview, err := readDocumentPreview(item.Path)

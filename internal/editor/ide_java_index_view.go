@@ -35,7 +35,7 @@ func (m *editorApp) updateJavaIndexWarm(c ui.C) {
 	if s.index != nil && !editorPathsEqual(s.index.root, root) && !editorPathsEqual(s.index.root, activeRoot) {
 		s.index = nil
 	}
-	if root == "" || m.dataDirectory == "" {
+	if root == "" || m.dataDirectory == "" || m.projectRoot(root) == "" {
 		return
 	}
 	detected := m.ide.projectType
@@ -102,7 +102,7 @@ func (m *editorApp) updateJavaIndexCache(c ui.C) {
 			ui.Effect(c, s.cacheJob, 0)
 			return
 		}
-		s.cacheJob = nil
+		s.cacheJob, s.cacheRoot = nil, ""
 		if err != nil && editorPathsEqual(root, s.root) {
 			s.status += " · " + uiText("无法保存项目索引") + " · " + err.Error()
 		}
@@ -111,7 +111,7 @@ func (m *editorApp) updateJavaIndexCache(c ui.C) {
 		}
 	}
 	if pending := s.cacheNext; pending != nil {
-		s.cacheNext = nil
+		s.cacheNext, s.cacheRoot = nil, pending.index.root
 		s.cacheJob = ui.NewEffect[string, int](func(ctx context.Context) (string, error) {
 			return pending.index.root, pending.save(ctx)
 		})

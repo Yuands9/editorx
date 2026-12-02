@@ -203,7 +203,7 @@ func (d *editorDesktop) checkEditorUpdates(now time.Time) {
 
 func (m *editorApp) downloadEditorRelease() {
 	state := m.editorUpdates()
-	if manualPlatformUpdates || state.download != nil || state.staged != "" || state.cache.Release.comparison <= 0 || state.cache.Release.PageOnly || hasWordEditor {
+	if manualPlatformUpdates || state.download != nil || state.staged != "" || state.cache.Release.comparison <= 0 || state.cache.Release.PageOnly {
 		return
 	}
 	executable, err := os.Executable()

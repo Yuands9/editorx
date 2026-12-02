@@ -43,13 +43,42 @@ func TestPasswordVaultProtectedSelectionAndDuplicateReview(t *testing.T) {
 	original := v.store.data.Entries[0]
 	m.openPasswordEntry(original)
 	check(s.Frame())
+	check(s.ClickLabel("密码"))
+	press := func(key rune) {
+		t.Helper()
+		handled, err := s.Driver().ShortcutChord(testPrimary, key)
+		check(err)
+		if !handled {
+			t.Fatalf("Ctrl+%c did not reach the focused input", key)
+		}
+	}
+	press('a')
+	if selection := v.dialog.secret.GetEditor().Selection(); selection.Start != 0 ||
+		selection.End != v.dialog.secret.GetEditor().RuneCount() {
+		t.Fatal("Ctrl+A did not select the masked field")
+	}
+	s.Driver().SetClipboard("unchanged")
+	press('c')
+	press('x')
+	if s.Driver().Clipboard() != "unchanged" || v.dialog.secret.Text() != original.Secret {
+		t.Fatal("masked field exposed or removed its contents")
+	}
+
 	check(s.ClickLabel("button:显示密码"))
 	check(s.ClickLabel("密码"))
 	v.dialog.secret.Select(0, 7)
 	check(s.Frame())
-	check(s.Keys(testPrimaryKeys("ctrl+c")))
+	press('c')
 	if s.Driver().Clipboard() != "example" || v.clipboardCleanup == nil {
 		t.Fatal("revealed field copy did not enter the password clipboard path")
+	}
+	press('x')
+	if v.dialog.secret.Text() != strings.TrimPrefix(original.Secret, "example") || s.Driver().Clipboard() != "example" {
+		t.Fatal("cut did not copy and remove the selected text")
+	}
+	press('v')
+	if v.dialog.secret.Text() != original.Secret {
+		t.Fatal("paste did not restore the cut text")
 	}
 	check(s.ClickLabel("button:取消"))
 	m.openPasswordImport(strings.ReplaceAll(restore, "example-first-pass", "example-second-pass"))
@@ -113,6 +142,139 @@ func TestPasswordVaultProtectedSelectionAndDuplicateReview(t *testing.T) {
 	check(s.ClickLabel("button:复制商户号"))
 	if s.Driver().Clipboard() != "00123" || v.clipboardCleanup == nil {
 		t.Fatal("copying a mapped field did not use the protected clipboard")
+	}
+}
+
+func TestPasswordVaultAutomaticTitle(t *testing.T) {
+	m := newEditorApp()
+	m.menuLanguage, m.dataDirectory = menuChinese, t.TempDir()
+	m.openPasswordVault()
+	v := m.passwordVault
+	v.password.SetText(testVaultMaster)
+	v.confirmation.SetText(testVaultMaster)
+	m.submitPasswordVault()
+	if v.store == nil {
+		t.Fatal(v.problem)
+	}
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		entry passwordEntry
+		title string
+	}{
+		{passwordEntry{Kind: vaultLogin, Name: "  ", Site: "https://portal.example.test/login", Account: "operator", Secret: "example-pass"}, "portal.example.test"},
+		{passwordEntry{Kind: vaultLogin, Account: "demo-user", Secret: "example-pass"}, "demo-user"},
+		{passwordEntry{Kind: vaultLogin, Name: "自定义名称", Site: "https://portal.example.test", Account: "another", Secret: "example-pass"}, "自定义名称"},
+		{passwordEntry{Kind: vaultNote, Note: "example note"}, "安全备注"},
+		{passwordEntry{Kind: vaultKey, Secret: "example key"}, "密钥"},
+	} {
+		test.entry.Group = v.store.data.DefaultGroup
+		nextID := v.store.data.Next + 1
+		m.openPasswordEntry(test.entry)
+		check(s.Frame())
+		check(s.ClickLabel("button:保存条目"))
+		if v.dialog != nil {
+			t.Fatal("could not save entry:", v.dialog.problem)
+		}
+		want := test.title
+		if test.entry.Kind != vaultLogin {
+			want = fmt.Sprintf("%s %d", want, nextID)
+		}
+		entry, ok := v.store.data.entry(nextID)
+		if !ok || entry.Name != want {
+			t.Fatalf("entry title = %q, want %q", entry.Name, want)
+		}
+	}
+	entry := v.store.data.Entries[0]
+	m.openPasswordEntry(entry)
+	v.dialog.name.SetText("")
+	check(s.Frame())
+	check(s.ClickLabel("button:保存条目"))
+	if v.dialog == nil || v.dialog.problem == "" || v.store.data.Entries[0].Name != entry.Name {
+		t.Fatal("an empty title was accepted when editing an existing entry")
+	}
+}
+
+func TestPasswordVaultImportShowsRowValidation(t *testing.T) {
+	m := newEditorApp()
+	m.menuLanguage, m.dataDirectory = menuChinese, t.TempDir()
+	m.openPasswordVault()
+	v := m.passwordVault
+	v.password.SetText(testVaultMaster)
+	v.confirmation.SetText(testVaultMaster)
+	m.submitPasswordVault()
+	if v.store == nil {
+		t.Fatal(v.problem)
+	}
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	expectSave := func(label string, disabled bool) {
+		t.Helper()
+		button, err := s.Locate("button:" + label)
+		check(err)
+		if button.Disabled != disabled {
+			t.Fatalf("%s disabled = %t, want %t", label, button.Disabled, disabled)
+		}
+	}
+	check(s.Resize(900, 560))
+	m.openPasswordImport("| 名称 | 用户名 | 密码 |\n| --- | --- | --- |\n" +
+		"| 待补密码 | demo-one | |\n| 待补用户名 | | demo-two-pass |\n| 完整条目 | demo-three | demo-three-pass |")
+	check(s.Frame())
+	for _, issue := range []string{"2 条无法保存", "第 1 条：请填写密码", "第 2 条：请填写用户名"} {
+		if !s.HasText(issue) {
+			t.Fatalf("import list did not show %q", issue)
+		}
+	}
+	expectSave("保存 1 条", false)
+	check(s.ClickLabel("checkbox:选择第 1 条"))
+	expectSave("保存 2 条", true)
+	check(s.ClickLabel("textfield:密码"))
+	check(s.Type("demo-one-pass"))
+	if s.HasText("第 1 条：请填写密码") || !s.HasText("第 2 条：请填写用户名") {
+		t.Fatal("editing one row did not update the matching validation message")
+	}
+	expectSave("保存 2 条", false)
+	check(s.ClickLabel("button:保存 2 条"))
+	if v.dialog != nil || len(v.store.data.Entries) != 2 || v.store.data.Entries[0].Name != "待补密码" ||
+		v.store.data.Entries[1].Name != "完整条目" {
+		t.Fatal("saving did not keep the repaired row and the valid row")
+	}
+}
+
+func TestPasswordVaultImportValidatesCombinedUpdates(t *testing.T) {
+	data := newPasswordVaultData()
+	data.Entries = []passwordEntry{{ID: 2, Group: 1, Kind: vaultLogin, Name: "demo", Account: "sample", Secret: "old"}}
+	for i := range 11 {
+		data.Entries[0].Fields = append(data.Entries[0].Fields, passwordCustomField{Name: fmt.Sprintf("field-%d", i), Value: "sample"})
+	}
+	d := passwordVaultDialog{group: 1}
+	d.setPasswordImportRows([]passwordImportCandidate{
+		{entry: passwordEntry{Kind: vaultLogin, Name: "demo", Account: "sample", Secret: "new-one", Fields: []passwordCustomField{{"candidate-one", "sample"}}}},
+		{entry: passwordEntry{Kind: vaultLogin, Name: "demo", Account: "sample", Secret: "new-two", Fields: []passwordCustomField{{"candidate-two", "sample"}}}},
+	})
+	d.reviewPasswordImport(data)
+	for i := range d.importRows {
+		d.importRows[i].decision = "更新已有"
+	}
+	d.reviewPasswordImport(data)
+	if first, second := d.importRows[0].issue, d.importRows[1].issue; first != nil || second == nil ||
+		!strings.Contains(second.Error(), "12") {
+		t.Fatalf("combined update validation = %v, %v", first, second)
+	}
+	d.importRows[0].included = false
+	d.reviewPasswordImport(data)
+	if d.importRows[1].issue != nil || len(data.Entries[0].Fields) != 11 {
+		t.Fatal("deselecting the first row did not resolve the second row's validation")
 	}
 }
 

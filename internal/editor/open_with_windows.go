@@ -15,7 +15,7 @@ const editorOpenWithExtensions = ".txt .log .md .markdown .json .jsonl .ndjson .
 	".yaml .yml .properties .ini .toml .env .cfg .conf .csv .tsv " +
 	".go .js .ts .jsx .tsx .vue .css .scss .less .svg .java .py .sql .ps1 " +
 	".c .cpp .h .hpp .cs .rs .sh .bat .cmd " +
-	".docx .xlsx .pdf .xmind .png .jpg .jpeg .gif .bmp .webp .tif .tiff"
+	".xlsx .pdf .xmind .png .jpg .jpeg .gif .bmp .webp .tif .tiff"
 
 var createEditorRegistryKey = syscall.NewLazyDLL("advapi32.dll").NewProc("RegCreateKeyExW")
 var notifyEditorShell = syscall.NewLazyDLL("shell32.dll").NewProc("SHChangeNotify")

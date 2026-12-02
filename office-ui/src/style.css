@@ -91,14 +91,6 @@ body > header > .header-actions:last-child {
 .header-actions[hidden] {
   display: none;
 }
-#word-smaller,
-#word-larger {
-  min-width: 30px;
-  padding-inline: 0;
-}
-#word-fit {
-  min-width: 56px;
-}
 #state {
   flex-shrink: 0;
   color: var(--viva-muted);
@@ -144,26 +136,6 @@ body > header > .header-actions:last-child {
   min-height: 0;
   position: relative;
   overflow: hidden;
-}
-#toolbar {
-  flex-shrink: 0;
-  background: var(--viva-card);
-}
-#editor[data-kind="docx"] {
-  background: var(--viva-card);
-}
-/* The page compositor changes the display only; SuperDoc exports its original styles. */
-@media screen {
-  :root:not(.light) #editor[data-kind="docx"] .superdoc-page {
-    filter: invert(1) hue-rotate(180deg) contrast(.78);
-  }
-
-  :root:not(.light) #editor[data-kind="docx"] .superdoc-page img {
-    filter: invert(1) hue-rotate(180deg);
-  }
-}
-#toolbar:empty {
-  display: none;
 }
 #notice {
   font-size: 12px;

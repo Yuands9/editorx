@@ -73,6 +73,111 @@ type documentSearch struct {
 	ready                 bool
 	source, pattern       string
 	lastOptions           searchOptions
+	selectionOnly         bool
+	scope                 documentSearchScope
+	largeScope            *largeEditRevision
+	largeSpan             text.Span
+}
+
+type documentSearchScope struct {
+	editor   *text.Editor
+	span     text.Span
+	revision uint64
+}
+
+func (scope *documentSearchScope) capture(editor *text.Editor) {
+	selection := editor.Selection()
+	*scope = documentSearchScope{editor: editor,
+		span:     text.Span{Start: editor.ByteOffset(selection.Start), End: editor.ByteOffset(selection.End)},
+		revision: editor.TrackEdits()}
+}
+
+func (scope *documentSearchScope) adjust(editor *text.Editor) bool {
+	if scope.editor != editor || scope.span.End <= scope.span.Start {
+		return false
+	}
+	var buffer [8]text.Edit
+	edits, revision, ok := editor.EditsSince(scope.revision, buffer[:0])
+	if !ok {
+		scope.span = text.Span{}
+		return false
+	}
+	for _, edit := range edits {
+		if edit.Start < scope.span.Start {
+			scope.span.Start = max(edit.Start, scope.span.Start-edit.Removed) + edit.Inserted
+		}
+		if edit.Start <= scope.span.End {
+			scope.span.End = max(edit.Start, scope.span.End-edit.Removed) + edit.Inserted
+		}
+	}
+	scope.revision = revision
+	return scope.span.End > scope.span.Start
+}
+
+func (s *documentSearch) searchRange(editor *text.Editor, length int) (text.Span, bool) {
+	if !s.selectionOnly {
+		return text.Span{End: length}, true
+	}
+	valid := s.scope.adjust(editor) && s.scope.span.End <= length
+	return s.scope.span, valid
+}
+
+func (m *editorApp) toggleSearchSelection(tab *editorTab) bool {
+	if !tab.canFind() || tab.largeText != nil && !tab.hasLargeEdit() {
+		return false
+	}
+	s := &tab.search
+	if !s.open {
+		tab.openSearchIn(m.splitEditingPane())
+	}
+	if !s.open || s.target == nil || s.composing() {
+		return false
+	}
+	large := tab.hasLargeEdit()
+	if s.selectionOnly {
+		s.selectionOnly = false
+	} else {
+		valid := false
+		if large {
+			edit := tab.largeText.editing
+			start, end := edit.position.rangeOffsets()
+			selected := text.Span{Start: int(start), End: int(end)}
+			if !s.validLargeScope(edit.revision) || start < end && (!edit.searchSelected || edit.searchMatch != selected) {
+				s.captureLargeScope(edit)
+			}
+			valid = s.validLargeScope(edit.revision)
+		} else {
+			editor := s.target.text
+			selection := editor.Selection()
+			span := text.Span{Start: editor.ByteOffset(selection.Start), End: editor.ByteOffset(selection.End)}
+			currentMatch := s.current >= 0 && s.current < len(s.matches) && s.matches[s.current] == span
+			if !s.scope.adjust(editor) || span.Start < span.End && !currentMatch {
+				s.scope.capture(editor)
+			}
+			valid = s.scope.adjust(editor)
+		}
+		if !valid {
+			s.message = uiText("请先在编辑区选中查找范围")
+			return true
+		}
+		s.selectionOnly = true
+	}
+	s.message, s.ready = "", false
+	if large {
+		tab.refreshLargeEditSearch()
+	} else {
+		s.refresh()
+	}
+	return true
+}
+
+func searchMatchesIn(query *find.Query, matches []text.Span, source string, bounds text.Span, limit int) ([]text.Span, bool) {
+	matches, truncated := query.Matches(matches, source[bounds.Start:bounds.End], limit)
+	for i := range matches {
+		matches[i].Start += bounds.Start
+		matches[i].End += bounds.Start
+	}
+	return matches, truncated
 }
 
 func (t *editorTab) initSearch(m *editorApp) {
@@ -224,13 +329,14 @@ func (t *editorTab) showSearch(replacing bool, pane *editorPane) {
 	target.text.CancelComposition()
 	s.query.CancelComposition()
 	s.replacement.CancelComposition()
-	if !s.open || target.focused || target == pane {
+	if !s.open || !s.selectionOnly && (target.focused || target == pane) {
 		var selected string
 		if large {
+			s.captureLargeScope(t.largeText.editing)
 			selected = largeEditSearchSelection(t)
 		} else {
-			selection := target.text.Selection()
-			selected = target.text.String()[target.text.ByteOffset(selection.Start):target.text.ByteOffset(selection.End)]
+			s.scope.capture(target.text)
+			selected = target.text.String()[s.scope.span.Start:s.scope.span.End]
 		}
 		if selected != "" {
 			if s.options.mode == searchEscapes {
@@ -327,6 +433,7 @@ func (s *documentSearch) close() {
 	s.query.CancelComposition()
 	s.replacement.CancelComposition()
 	s.open, s.focus, s.dragging = false, false, false
+	s.source, s.matches, s.ready = "", nil, false
 	s.target.view.Snapshot.Marks = nil
 	s.target.view.Snapshot.CurrentMark = text.Span{}
 	s.target.focus = true
@@ -354,9 +461,14 @@ func (s *documentSearch) refresh() {
 	if err != nil {
 		s.errorText = uiText("正则表达式无效：") + err.Error()
 	} else {
-		s.matches, s.truncated = query.Matches(s.matches, source, find.DefaultLimit)
-		selection := s.target.text.Selection()
-		s.current = find.Next(s.matches, s.target.text.ByteOffset(selection.Start))
+		bounds, valid := s.searchRange(s.target.text, len(source))
+		if !valid {
+			s.errorText = uiText("选区范围已失效，请重新选择")
+		} else {
+			s.matches, s.truncated = searchMatchesIn(query, s.matches, source, bounds, find.DefaultLimit)
+			selection := s.target.text.Selection()
+			s.current = find.Next(s.matches, s.target.text.ByteOffset(selection.Start))
+		}
 	}
 	s.target.view.Snapshot.Marks = s.matches
 	s.target.view.Snapshot.CurrentMark = text.Span{}

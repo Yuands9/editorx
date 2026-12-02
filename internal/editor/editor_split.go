@@ -34,9 +34,23 @@ func (m *editorApp) openEditorSplit(tab *editorTab) {
 	}
 }
 
+func (s *editorSplitState) rightPane() *editorPane {
+	if s.right != s.left {
+		return s.right.source
+	}
+	document := s.right.source.text
+	if s.mirror == nil || s.mirror.text != document {
+		s.mirror = newEditorPane("", false)
+		s.mirror.text = document
+		s.mirror.input.Editor = document
+		s.mirror.view.Document = document
+	}
+	return s.mirror
+}
+
 func (m *editorApp) splitEditingPane() *editorPane {
-	if s := m.editorSplit; s != nil && s.rightFocused && s.right == m.active && s.left == s.right && s.mirror != nil {
-		return s.mirror
+	if s := m.editorSplit; s != nil && s.rightFocused && s.right == m.active && m.active != nil {
+		return s.rightPane()
 	}
 	if m.active == nil {
 		return nil
@@ -113,19 +127,23 @@ func (m *editorApp) splitDocumentView(c ui.C, tab *editorTab, blocked bool) {
 					}
 				})
 				pane := target.source
-				if right && s.left == s.right {
-					if s.mirror == nil || s.mirror.text != target.source.text {
-						s.mirror = newEditorPane("", false)
-						s.mirror.text = target.source.text
-						s.mirror.input.Editor = target.source.text
-						s.mirror.view.Document = target.source.text
-					}
-					pane = s.mirror
+				if right {
+					pane = s.rightPane()
 				}
 				pane.applyEditorPreferences(m.editorPrefs)
 				pane.view.Snapshot.Wrap = target.source.view.Snapshot.Wrap
 				pane.view.Snapshot.Language = target.format()
 				pane.light = m.light
+				pane.onControlClick = nil
+				if !blocked && m.ide != nil {
+					pane.onControlClick = func(offset int, pastLine bool) bool {
+						s.rightFocused = right
+						if m.active != target {
+							m.activate(target)
+						}
+						return m.controlClickSource(target, offset, pastLine)
+					}
+				}
 				pane.onFocused = func() {
 					if !blocked && (m.active != target || s.rightFocused != right) {
 						c.After(func() { s.rightFocused = right; m.activate(target); target.source.focus = false; pane.focus = true })

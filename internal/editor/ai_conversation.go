@@ -3,19 +3,26 @@ package editor
 import (
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 )
 
-var aiModes = []int{aiAsk, aiEdit, aiDraft}
+var aiAgentModes = []int{aiAgentAuto, aiEdit, aiDraft}
+var aiAskModes = []int{aiAsk, aiExplain, aiSummarize, aiInspect}
+var aiModes = slices.Concat(aiAgentModes, aiAskModes)
 var aiFontSizes = []int{12, 14, 16, 18, 20}
 
 type aiTurn struct {
 	prompt, provider, model, reply, notice string
 	failed, stopped                        bool
+	approval                               aiApprovalMode
+	originTab                              int
+	originAttached                         bool
 	stream                                 *aiReplyStream
 	partial                                string
+	progress                               atomic.Pointer[string]
 	request                                *ui.EffectState[aiResult, int]
 	changes                                []aiChange
 	questionBody, answerBody               aiMessageBody
@@ -24,6 +31,7 @@ type aiTurn struct {
 type aiConversation struct {
 	name        string
 	mode        int
+	approval    aiApprovalMode
 	effort      aiReasoning
 	turns       []*aiTurn
 	draft       string
@@ -54,12 +62,35 @@ func (a *aiAssistant) hasPendingRequest() bool {
 func aiModeLabel(mode int) string {
 	switch mode {
 	case aiEdit:
-		return "生成修改"
+		return "修改文件"
 	case aiDraft:
 		return "新建草稿"
+	case aiAgentAuto:
+		return "自动"
+	case aiExplain:
+		return "解释内容"
+	case aiSummarize:
+		return "提炼要点"
+	case aiInspect:
+		return "审阅建议"
 	default:
-		return "问答"
+		return "通用问答"
 	}
+}
+
+func aiAgentMode(mode int) bool {
+	return slices.Contains(aiAgentModes, mode)
+}
+
+func aiModeGroupLabel(mode int) string {
+	if aiAgentMode(mode) {
+		return "Agent"
+	}
+	return "Ask"
+}
+
+func aiAcceptsImagePrompt(mode int) bool {
+	return mode == aiAgentAuto || !aiAgentMode(mode)
 }
 
 func (profiles aiProfiles) chatFontSize() int {

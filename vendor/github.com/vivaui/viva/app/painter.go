@@ -1271,6 +1271,7 @@ func (painter *painter) syncTextInput() platform.TextInputUpdate {
 		AltSendsEscape: input.AltSendsEscape, KeyReleases: context.Terminal && input.KeyReleases, DisableIME: input.DisableIME, MonoFace: input.MonoFace, CellWidth: cellWidth, Baseline: baseline,
 		NavigationKeys:     input.NavigationKeys || context.NavigationKeys,
 		CopyOverride:       input.CopyOverride,
+		CopyCutShortcut:    input.CopyCutShortcut,
 		CopyRectangular:    input.CopyRectangular,
 		CopyText:           painter.clipboardText,
 		HideNativeOverlays: input.HideNativeOverlays || context.HideNativeOverlays,
@@ -1426,7 +1427,7 @@ func samePlatformTextInput(left, right platform.TextInput) bool {
 		left.Alignment == right.Alignment && left.Layer == right.Layer && left.Multiline == right.Multiline && left.Secure == right.Secure && left.Terminal == right.Terminal && left.MonoFace == right.MonoFace && left.CellWidth == right.CellWidth && left.Baseline == right.Baseline &&
 		left.AltSendsEscape == right.AltSendsEscape && left.KeyReleases == right.KeyReleases && left.DisableIME == right.DisableIME &&
 		left.NavigationKeys == right.NavigationKeys &&
-		left.CopyOverride == right.CopyOverride && left.CopyRectangular == right.CopyRectangular &&
+		left.CopyOverride == right.CopyOverride && left.CopyRectangular == right.CopyRectangular && left.CopyCutShortcut == right.CopyCutShortcut &&
 		left.HideNativeOverlays == right.HideNativeOverlays &&
 		left.Placed == right.Placed && left.CaretX == right.CaretX && left.CaretY == right.CaretY &&
 		left.CaretWidth == right.CaretWidth && left.CaretHeight == right.CaretHeight &&

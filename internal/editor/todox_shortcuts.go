@@ -2,6 +2,7 @@ package editor
 
 import (
 	"context"
+	"strings"
 
 	"github.com/Yuands9/editorx/internal/todox/todo"
 	"github.com/vivaui/viva/gfx"
@@ -88,8 +89,12 @@ func (m *editorApp) todoXShortcutSettings(c ui.C, query string) bool {
 	return true
 }
 
+func reservedTodoXShortcut(chord keymap.Chord) bool {
+	return (chord.Modifiers == gfx.ModifierControl || chord.Modifiers == keymap.Primary) && strings.ContainsRune("acvx", rune(chord.Char))
+}
+
 func assignableTodoXShortcut(chord keymap.Chord) bool {
-	if !chord.Valid() || chord.Modifiers == 0 || chord.Modifiers&gfx.ModifierMeta != 0 && keymap.Primary != gfx.ModifierMeta {
+	if !chord.Valid() || chord.Modifiers == 0 || chord.Modifiers&gfx.ModifierMeta != 0 && keymap.Primary != gfx.ModifierMeta || reservedTodoXShortcut(chord) {
 		return false
 	}
 	if key := chord.Char; key != 0 {
