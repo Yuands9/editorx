@@ -89,6 +89,9 @@ func locationNavigationChord(key gfx.Key) keymap.Chord {
 
 var controlY = keymap.Chord{Modifiers: keymap.Primary, Char: 'y'}
 
+// Keep Option+Shift+arrows available for native word selection on macOS.
+const columnModifiers = ui.Alt | ui.Shift | (keymap.Primary & gfx.ModifierMeta)
+
 var editorShortcutSpecs = [editorShortcutCount]struct {
 	id, label string
 	chord     keymap.Chord
@@ -136,10 +139,10 @@ var editorShortcutSpecs = [editorShortcutCount]struct {
 	shortcutDeleteLine:         {"deleteLine", "删除选中行", keymap.Chord{Modifiers: keymap.Primary, Char: 'l'}},
 	shortcutMoveLineUp:         {"moveLineUp", "上移选中行", keymap.Chord{Modifiers: ui.Alt, Key: gfx.KeyUp}},
 	shortcutMoveLineDown:       {"moveLineDown", "下移选中行", keymap.Chord{Modifiers: ui.Alt, Key: gfx.KeyDown}},
-	shortcutColumnUp:           {"columnUp", "向上扩展列选择", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Key: gfx.KeyUp}},
-	shortcutColumnDown:         {"columnDown", "向下扩展列选择", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Key: gfx.KeyDown}},
-	shortcutColumnLeft:         {"columnLeft", "向左扩展列选择", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Key: gfx.KeyLeft}},
-	shortcutColumnRight:        {"columnRight", "向右扩展列选择", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Key: gfx.KeyRight}},
+	shortcutColumnUp:           {"columnUp", "向上扩展列选择", keymap.Chord{Modifiers: columnModifiers, Key: gfx.KeyUp}},
+	shortcutColumnDown:         {"columnDown", "向下扩展列选择", keymap.Chord{Modifiers: columnModifiers, Key: gfx.KeyDown}},
+	shortcutColumnLeft:         {"columnLeft", "向左扩展列选择", keymap.Chord{Modifiers: columnModifiers, Key: gfx.KeyLeft}},
+	shortcutColumnRight:        {"columnRight", "向右扩展列选择", keymap.Chord{Modifiers: columnModifiers, Key: gfx.KeyRight}},
 	shortcutFindSelection:      {"findSelection", "仅在选区内查找", keymap.Chord{Modifiers: ui.Alt, Char: 'l'}},
 	shortcutFiles:              {"files", "文件栏", keymap.Chord{Modifiers: keymap.Primary, Char: 'b'}},
 	shortcutRevealProjectFile:  {"revealProjectFile", "在项目中定位当前文件", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 'e'}},

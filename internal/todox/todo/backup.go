@@ -9,12 +9,21 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 )
 
 const maxBackupBytes = 2 << 30
+
+var autoBackupName = regexp.MustCompile(`^todox-auto-\d{8}-\d{6}\.zip$`)
+var recoveryBackupName = regexp.MustCompile(`^todox-before-restore-\d{8}-\d{6}\.\d{9}\.zip$`)
+
+func IsManagedBackupName(name string) bool {
+	name = strings.ToLower(name)
+	return autoBackupName.MatchString(name) || recoveryBackupName.MatchString(name)
+}
 
 func (store *Store) StorageUsage() (database, backups int64, err error) {
 	for _, name := range []string{"todox.db", "todox.db-wal", "todox.db-shm", "todox.db-journal"} {
@@ -85,11 +94,49 @@ type Restore struct {
 
 func (backup *Restore) Close() { _ = os.RemoveAll(backup.folder) }
 
+// SQLite and ZIP operations may process gigabytes while the app is quitting.
+type backupReader struct {
+	ctx context.Context
+	src io.Reader
+}
+
+func (r backupReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.src.Read(p)
+}
+
+// CreateExportFile stages an atomic replacement. The caller must close the
+// file before renaming it and defer cleanup immediately after creation.
+func (store *Store) CreateExportFile(destination, pattern string) (*os.File, func(), error) {
+	dir := filepath.Dir(destination)
+	cleanupDir := func() {}
+	if store.NewExportTempDir != nil {
+		var err error
+		dir, err = store.NewExportTempDir(destination)
+		if err != nil {
+			return nil, nil, err
+		}
+		cleanupDir = func() { _ = os.Remove(dir) }
+	}
+	file, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		cleanupDir()
+		return nil, nil, err
+	}
+	return file, func() {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+		cleanupDir()
+	}, nil
+}
+
 func (store *Store) Backup(ctx context.Context, destination string) error {
 	if !strings.EqualFold(filepath.Ext(destination), ".zip") {
 		return errors.New("请选择 .zip 备份文件")
 	}
-	temporary, err := os.MkdirTemp("", "todox-backup-")
+	temporary, err := os.MkdirTemp(store.SnapshotTempDir, "todox-backup-")
 	if err != nil {
 		return err
 	}
@@ -105,17 +152,16 @@ func (store *Store) Backup(ctx context.Context, destination string) error {
 	if size.Size() > maxBackupBytes {
 		return errors.New("任务库超过 2 GB，无法创建可恢复的 ZIP 备份")
 	}
-	info, err := inspectSnapshot(snapshot)
+	info, err := inspectSnapshot(ctx, snapshot)
 	if err != nil {
 		return err
 	}
 	info.CreatedAt = time.Now()
-	output, err := os.CreateTemp(filepath.Dir(destination), ".todox-backup-*.tmp")
+	output, cleanup, err := store.CreateExportFile(destination, ".todox-backup-*.tmp")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(output.Name())
-	defer output.Close()
+	defer cleanup()
 	archive := zip.NewWriter(output)
 	manifest, err := archive.Create("manifest.json")
 	if err != nil {
@@ -133,7 +179,7 @@ func (store *Store) Backup(ctx context.Context, destination string) error {
 		return err
 	}
 	defer file.Close()
-	if _, err := io.Copy(data, file); err != nil {
+	if _, err := io.Copy(data, backupReader{ctx, file}); err != nil {
 		return err
 	}
 	if err := archive.Close(); err != nil {
@@ -145,10 +191,21 @@ func (store *Store) Backup(ctx context.Context, destination string) error {
 	if err := output.Close(); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return os.Rename(output.Name(), destination)
 }
 
 func PrepareRestore(source string) (*Restore, error) {
+	return prepareRestore(context.Background(), "", source)
+}
+
+func (store *Store) PrepareRestore(ctx context.Context, source string) (*Restore, error) {
+	return prepareRestore(ctx, store.SnapshotTempDir, source)
+}
+
+func prepareRestore(ctx context.Context, tempDir, source string) (*Restore, error) {
 	archive, err := zip.OpenReader(source)
 	if err != nil {
 		return nil, fmt.Errorf("无法读取 TodoX 备份：%w", err)
@@ -171,7 +228,7 @@ func PrepareRestore(source string) (*Restore, error) {
 	if err := json.NewDecoder(io.LimitReader(manifest, 4096)).Decode(&expected); err != nil || expected.Format < 1 || expected.Format > schemaVersion || expected.CreatedAt.IsZero() {
 		return nil, errors.New("无法识别备份清单版本")
 	}
-	temporary, err := os.MkdirTemp("", "todox-restore-")
+	temporary, err := os.MkdirTemp(tempDir, "todox-restore-")
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +243,7 @@ func PrepareRestore(source string) (*Restore, error) {
 	if err != nil {
 		return nil, err
 	}
-	size, copyErr := io.Copy(file, io.LimitReader(data, maxBackupBytes+1))
+	size, copyErr := io.Copy(file, io.LimitReader(backupReader{ctx, data}, maxBackupBytes+1))
 	closeErr := file.Close()
 	if err := errors.Join(copyErr, closeErr); err != nil {
 		return nil, err
@@ -194,7 +251,7 @@ func PrepareRestore(source string) (*Restore, error) {
 	if size > maxBackupBytes {
 		return nil, errors.New("备份解压后超过 2 GB")
 	}
-	actual, err := inspectSnapshot(prepared.path)
+	actual, err := inspectSnapshot(ctx, prepared.path)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +263,7 @@ func PrepareRestore(source string) (*Restore, error) {
 	return prepared, nil
 }
 
-func inspectSnapshot(path string) (BackupInfo, error) {
+func inspectSnapshot(ctx context.Context, path string) (BackupInfo, error) {
 	var info BackupInfo
 	db, err := openDatabase(path, "ro")
 	if err != nil {
@@ -214,10 +271,10 @@ func inspectSnapshot(path string) (BackupInfo, error) {
 	}
 	defer db.Close()
 	var appID, version int
-	if err := db.QueryRow(`PRAGMA application_id`).Scan(&appID); err != nil {
+	if err := db.QueryRowContext(ctx, `PRAGMA application_id`).Scan(&appID); err != nil {
 		return info, err
 	}
-	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return info, err
 	}
 	if appID != applicationID || version < 1 || version > schemaVersion {
@@ -225,18 +282,18 @@ func inspectSnapshot(path string) (BackupInfo, error) {
 	}
 	info.Format = version
 	var tables int
-	err = db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('tasks','task_stages','task_steps','attachments','settings') AND upper(sql) NOT LIKE 'CREATE VIRTUAL TABLE%'`).Scan(&tables)
+	err = db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('tasks','task_stages','task_steps','attachments','settings') AND upper(sql) NOT LIKE 'CREATE VIRTUAL TABLE%'`).Scan(&tables)
 	if err != nil || tables != 5 {
 		return info, errors.New("备份缺少完整的 TodoX 表结构")
 	}
 	if version >= 3 {
-		err := db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='table'
+		err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type='table'
 			AND name IN ('projects','project_phases','project_events') AND upper(sql) NOT LIKE 'CREATE VIRTUAL TABLE%'`).Scan(&tables)
 		if err != nil || tables != 3 {
 			return info, errors.New("备份缺少项目表结构")
 		}
 		var invalidLinks int
-		err = db.QueryRow(`SELECT count(*) FROM tasks LEFT JOIN project_phases ON project_phases.id=tasks.project_phase_id
+		err = db.QueryRowContext(ctx, `SELECT count(*) FROM tasks LEFT JOIN project_phases ON project_phases.id=tasks.project_phase_id
 			WHERE (tasks.project_phase_id IS NOT NULL AND (tasks.project_id IS NULL OR project_phases.project_id<>tasks.project_id))
 			OR (tasks.project_follow_up=1 AND (tasks.project_phase_id IS NULL OR tasks.reminder_at=0 OR tasks.repeat_rule<>0))`).Scan(&invalidLinks)
 		if err != nil || invalidLinks != 0 {
@@ -244,14 +301,14 @@ func inspectSnapshot(path string) (BackupInfo, error) {
 		}
 	}
 	var check string
-	if err := db.QueryRow(`PRAGMA quick_check`).Scan(&check); err != nil || check != "ok" {
+	if err := db.QueryRowContext(ctx, `PRAGMA quick_check`).Scan(&check); err != nil || check != "ok" {
 		return info, errors.New("备份数据库完整性校验失败")
 	}
 	var violations int
-	if err := db.QueryRow(`SELECT count(*) FROM pragma_foreign_key_check`).Scan(&violations); err != nil || violations != 0 {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_foreign_key_check`).Scan(&violations); err != nil || violations != 0 {
 		return info, errors.New("备份中存在无法关联的任务或附件")
 	}
-	err = db.QueryRow(`SELECT (SELECT count(*) FROM tasks), (SELECT count(*) FROM attachments)`).Scan(&info.Tasks, &info.Attachments)
+	err = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM tasks), (SELECT count(*) FROM attachments)`).Scan(&info.Tasks, &info.Attachments)
 	return info, err
 }
 

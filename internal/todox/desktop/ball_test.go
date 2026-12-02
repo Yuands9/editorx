@@ -123,3 +123,30 @@ func TestBallGazeAcrossDisplays(t *testing.T) {
 		t.Fatalf("gaze did not interpolate toward the pointer: %v", eased)
 	}
 }
+
+func TestTaskReactionFrames(t *testing.T) {
+	const size = 48
+	for _, appearance := range testBallAppearances() {
+		for _, light := range []bool{true, false} {
+			render := func(r BallReaction, phase float64) []byte {
+				var face ballFace
+				face.applyReaction(r, phase)
+				return renderBall(size, light, appearance, face)
+			}
+			idle := render(0, 0)
+			poses := [][]byte{idle}
+			for _, r := range []BallReaction{BallStarted, BallStepCompleted, BallCompleted, BallPaused} {
+				middle := render(r, .5)
+				for _, previous := range poses {
+					if bytes.Equal(previous, middle) {
+						t.Fatalf("%+v light=%v: indistinguishable reaction %d", appearance, light, r)
+					}
+				}
+				poses = append(poses, middle)
+				if bytes.Equal(render(r, .18), middle) || !bytes.Equal(render(r, 1), idle) || r.Duration() <= 0 || r.Duration() > time.Second {
+					t.Fatalf("%+v: reaction %d did not animate and settle", appearance, r)
+				}
+			}
+		}
+	}
+}

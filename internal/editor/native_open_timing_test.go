@@ -15,6 +15,8 @@ import (
 	"github.com/vivaui/viva/app"
 )
 
+var runNativeTestApplication = app.RunApplication
+
 func setNativeWebViewProfile(t *testing.T, directory string) {
 	t.Helper()
 	webData := os.Getenv("VIVA_NATIVE_OPEN_PROFILE")
@@ -108,7 +110,7 @@ func TestNativeOpenTiming(t *testing.T) {
 	completed := false
 	stop := make(chan struct{})
 	defer close(stop)
-	err = app.RunApplication(func(application *app.Application) error {
+	err = runNativeTestApplication(func(application *app.Application) error {
 		if err := openEditorWindow(application, m); err != nil {
 			return err
 		}

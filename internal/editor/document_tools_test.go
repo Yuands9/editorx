@@ -222,7 +222,9 @@ func TestIDEControlClickJavaVariablesAndMethods(t *testing.T) {
 		}, 3*time.Second); err != nil {
 			t.Fatalf("Ctrl+click at %d wanted %s:%d, got %s:%d (%s): %v", probe.useOffset, filepath.Base(probe.declaration), probe.wantOffset, filepath.Base(m.active.doc.path), m.active.source.text.Caret(), m.ide.java.status, err)
 		}
-		check(s.Frame())
+		if err := s.Frame(); err != nil {
+			t.Fatal(err)
+		}
 		if len(m.tabs) != 1 {
 			t.Fatal("opening a definition did not respect the tab limit")
 		}

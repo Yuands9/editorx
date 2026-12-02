@@ -120,7 +120,7 @@ func (d *editorDesktop) todoXPreviewMenuView(c ui.C, preview *todoXBallPreview, 
 		}{
 			{"完成", todoXDoneIcon, preview.theme.Foreground, true, func() {
 				d.closeTodoXPreviewMenu(preview)
-				d.submitTodoX(todoXTaskAction{state: todo.Done}.run(task.ID), nil)
+				todoXTaskAction{state: todo.Done}.apply(task, d, d.submitTodoX)
 			}},
 			{urgent, todoXUrgentIcon, urgentColor, true, func() {
 				d.closeTodoXPreviewMenu(preview)
@@ -129,7 +129,7 @@ func (d *editorDesktop) todoXPreviewMenuView(c ui.C, preview *todoXBallPreview, 
 			{"查看步骤", todoXStepsIcon, preview.theme.Foreground, task.StepCount != 0, func() { d.openTodoXPreviewTask(task.ID, todoXTaskStepsTab) }},
 			{"搁置", todoXPauseIcon, preview.theme.Foreground, true, func() {
 				d.closeTodoXPreviewMenu(preview)
-				d.submitTodoX(todoXTaskAction{state: todo.Paused}.run(task.ID), nil)
+				todoXTaskAction{state: todo.Paused}.apply(task, d, d.submitTodoX)
 			}},
 		} {
 			if todoXPreviewMenuRow(c.Key(item.label), preview.theme, item.label, item.icon, item.color, busy || !item.enabled).Clicked() {

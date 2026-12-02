@@ -38,7 +38,7 @@ func TestNativeOfficeEditing(t *testing.T) {
 	var background *editorTab
 	stop := make(chan struct{})
 	defer close(stop)
-	err = app.RunApplication(func(application *app.Application) error {
+	err = runNativeTestApplication(func(application *app.Application) error {
 		if err := openEditorWindow(application, m); err != nil {
 			return err
 		}
@@ -182,5 +182,5 @@ func TestNativeOfficeEditing(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	t.Log("真实 WebView2：XLSX 公式保存、中文输入保护、回收恢复和重复导出保护通过。")
+	t.Log("内嵌网页编辑器：XLSX 公式保存、中文输入保护、回收恢复和重复导出保护通过。")
 }

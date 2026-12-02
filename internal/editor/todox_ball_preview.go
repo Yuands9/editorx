@@ -3,7 +3,6 @@ package editor
 import (
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	tododesktop "github.com/Yuands9/editorx/internal/todox/desktop"
@@ -23,6 +22,7 @@ type todoXBallPreview struct {
 	window        *app.Window
 	anchor        tododesktop.Anchor
 	theme         gfx.Theme
+	light         bool
 	paint         app.Invalidator
 	lastInside    time.Time
 	watch         *time.Timer
@@ -77,6 +77,7 @@ func (d *editorDesktop) refreshTodoXPreview() {
 		return
 	}
 	preview.theme = d.todoXPreviewTheme()
+	preview.light, _ = d.todoXBallAppearance()
 	if data != preview.snapshot {
 		preview.snapshot = data
 		preview.tasks = todoXPreviewTasks(data, time.Now())
@@ -209,11 +210,7 @@ func (d *editorDesktop) todoXPreviewTaskCard(c ui.C, preview *todoXBallPreview, 
 				Ghost().Size(24, 22).Shrink(0).Tooltip(uiText(action.label)).Disabled(blocked).Clicked() {
 				c.After(func() {
 					d.closeTodoXPreviewMenu(preview)
-					d.submitTodoX(action.run(task.ID), func(err error) {
-						if err == nil && d.todoDesktop.ballVisible {
-							d.todoDesktop.ball.React(tododesktop.BallProgress)
-						}
-					})
+					action.apply(task, d, d.submitTodoX)
 				})
 			}
 			more := ui.Button(c.Part("more"), uiText("更多任务操作")).Icon(projectActionsIcon).IconOnly().
@@ -225,22 +222,23 @@ func (d *editorDesktop) todoXPreviewTaskCard(c ui.C, preview *todoXBallPreview, 
 				c.After(func() { d.toggleTodoXPreviewMenu(preview, task.ID) })
 			}
 		})
-		ui.Row(c.Part("metadata")).FillWidth().Height(13).Gap(5).Items(ui.Center).Children(func() {
+		ui.Row(c.Part("metadata")).FillWidth().Height(16).Gap(5).Items(ui.Center).Children(func() {
 			if len(task.Due) == len(todo.DateLayout) {
 				ui.Icon(c, todoXCalendarIcon).Size(10, 10).Shrink(0).Color(preview.theme.MutedForeground)
 				ui.Text(c, task.Due[5:]).Muted().FontSize(11).Shrink(0)
 			}
-			label, dot := uiText("未开始"), preview.theme.MutedForeground
+			todoXTaskBadge(c.Part("badge"), task.State, preview.light)
+			var detail string
 			if task.ProjectFollowUp {
-				label, dot = uiText("待跟进"), preview.theme.Ring
+				detail = uiText("待跟进")
 			} else if task.State == todo.Active {
-				label, dot = uiText("进行中"), preview.theme.Ring
 				if index := slices.IndexFunc(data.stages, func(stage todo.Stage) bool { return stage.ID == task.StageID }); index >= 0 {
-					label = data.stages[index].Name
+					detail = data.stages[index].Name
 				}
 			}
-			ui.Row(c.Part("state-dot")).Size(4, 4).Shrink(0).Radius(2).Background(dot)
-			ui.Text(c.Part("state"), label).Basis(0).Grow(1).MinWidth(0).FontSize(11).Muted().Ellipsis()
+			if detail != "" {
+				ui.Text(c.Part("state"), detail).Basis(0).Grow(1).MinWidth(0).FontSize(11).Muted().Ellipsis()
+			}
 			if first && data.settings.FocusEnd > time.Now().Unix() {
 				ui.Text(c.Part("focus"), todoXFocusLabel(data.settings.FocusEnd, time.Now())).FontSize(10).Color(preview.theme.Ring).Shrink(0)
 			}
@@ -256,10 +254,9 @@ func (d *editorDesktop) openTodoXPreviewTask(id int64, section todoXTaskSection)
 		return
 	}
 	panel := window.todoPanel
-	if panel.detail != nil {
+	if panel.detail != nil || panel.project != nil || panel.preferences != nil {
 		return
 	}
-	panel.project, panel.preferences = nil, nil
 	if section == todoXTaskStepsTab {
 		window.todoXOpenSteps(panel, id)
 		return
@@ -274,24 +271,7 @@ func todoXPreviewTasks(data *todoXSnapshot, now time.Time) []todo.Task {
 			tasks = append(tasks, task)
 		}
 	}
-	slices.SortStableFunc(tasks, func(a, b todo.Task) int {
-		if a.Urgent != b.Urgent {
-			if a.Urgent {
-				return -1
-			}
-			return 1
-		}
-		if data.settings.SortByDue {
-			if (a.Due == "") != (b.Due == "") {
-				if a.Due == "" {
-					return 1
-				}
-				return -1
-			}
-			return strings.Compare(a.Due, b.Due)
-		}
-		return 0
-	})
+	slices.SortFunc(tasks, func(a, b todo.Task) int { return compareTodoXTaskOrder(a, b, data.settings.SortByDue) })
 	return tasks
 }
 

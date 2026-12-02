@@ -24,7 +24,7 @@ func TestAIProjectFilesPublishVerifiedTree(t *testing.T) {
 		t.Fatalf("published %q: %v", dir, err)
 	}
 	for _, file := range files {
-		data, err := os.ReadFile(filepath.Join(dir, file.Path))
+		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(aiProjectRelative(file.Path))))
 		if err != nil || string(data) != file.Content {
 			t.Fatalf("%s = %q, %v", file.Path, data, err)
 		}

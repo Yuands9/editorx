@@ -7,33 +7,36 @@ if [[ -x .dev/go/bin/go ]]; then export PATH="$root/.dev/go/bin:$PATH"; fi
 export GOCACHE="${GOCACHE:-$root/.dev/gocache}" GOTOOLCHAIN=local GOTELEMETRY=off
 export CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=13.0
 export npm_config_cache="${npm_config_cache:-$root/.dev/npm-cache}"
-case "${1:-build}" in
-  build|test|assets) ;;
-  *) echo 'Usage: ./dev-macos.sh [build|test|assets] [--with-word]' >&2; exit 2 ;;
+action=${1:-build}
+case "$action" in
+  build|release|test|assets) ;;
+  *) echo 'Usage: ./dev-macos.sh [build|release|test|assets]' >&2; exit 2 ;;
 esac
-assets=(--public-release)
-tag=editorx_public
-case "${2:-}" in
-  --with-word) assets=(); tag='' ;;
-  '') ;;
-  *) echo 'Unknown option' >&2; exit 2 ;;
-esac
-python3 tools/macos-assets.py ${assets[@]+"${assets[@]}"}
-case "${1:-build}" in
+if [[ $# -gt 1 ]]; then echo 'Unexpected build option' >&2; exit 2; fi
+python3 tools/macos-assets.py --public-release
+case "$action" in
   assets) exit ;;
-  test) exec go test -mod=vendor -tags "$tag" ./... ;;
+  test) exec go test -mod=vendor -tags editorx_public ./... ;;
 esac
 work=$(mktemp -d "$root/dist/.build-XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 app="$work/EditorX.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources"
-go build -mod=vendor -tags "$tag" -trimpath -ldflags '-s -w' -o "$app/MacOS/EditorX" ./cmd/editorx
+build_flags=(-mod=vendor -tags editorx_public -trimpath -ldflags "-s -w -X github.com/Yuands9/editorx/internal/version.BuildDate=$(date -u +%F)")
+if [[ "$action" == release ]]; then
+    for arch in arm64 amd64; do
+        GOARCH=$arch go build "${build_flags[@]}" -o "$work/EditorX-$arch" ./cmd/editorx
+    done
+    lipo -create "$work/EditorX-arm64" "$work/EditorX-amd64" -output "$app/MacOS/EditorX"
+else
+    go build "${build_flags[@]}" -o "$app/MacOS/EditorX" ./cmd/editorx
+fi
 version=$(sed -n 's/^const Number = "\(.*\)"/\1/p' internal/version/version.go)
 python3 - "$app" "$version" <<'PY'
 import plistlib, sys
 from pathlib import Path
 app = Path(sys.argv[1])
-types = "txt log md markdown json jsonl ndjson xml xhtml html htm yaml yml properties ini toml env cfg conf csv tsv go js ts jsx tsx vue css scss less svg java py sql ps1 c cpp h hpp cs rs sh bat cmd docx xlsx pdf xmind png jpg jpeg gif bmp webp tif tiff".split()
+types = "txt log md markdown json jsonl ndjson xml xhtml html htm yaml yml properties ini toml env cfg conf csv tsv go js ts jsx tsx vue css scss less svg java py sql ps1 c cpp h hpp cs rs sh bat cmd xlsx pdf xmind png jpg jpeg gif bmp webp tif tiff".split()
 plist = dict(CFBundleName="EditorX", CFBundleDisplayName="EditorX", CFBundleIdentifier="com.github.yuands9.editorx",
              CFBundleExecutable="EditorX", CFBundlePackageType="APPL", CFBundleIconFile="EditorX.icns",
              CFBundleShortVersionString=sys.argv[2], CFBundleVersion=sys.argv[2], LSMinimumSystemVersion="13.0",
@@ -61,17 +64,20 @@ with tempfile.TemporaryDirectory() as tmp:
 PYICON
 cp LICENSE "$app/Resources/"
 mkdir -p "$app/Resources/Licenses"
+cp internal/todox/todo/pinyin-LICENSE.txt "$app/Resources/Licenses/TodoX-pinyin.txt"
 cp vendor/github.com/mattn/go-sqlite3/LICENSE "$app/Resources/Licenses/go-sqlite3.txt"
 cp internal/editor/assets/ai-providers/LICENSE.txt "$app/Resources/Licenses/AI-PROVIDERS.txt"
 cp internal/editor/assets/ai-providers/DBX-LICENSE.txt "$app/Resources/Licenses/"
 cp internal/editor/assets/terminal/*LICENSE.txt "$app/Resources/Licenses/"
 cp vendor/github.com/vivaui/viva/{LICENSE,NOTICE,THIRD_PARTY_NOTICES.md} "$app/Resources/Licenses/"
-folder=office-public
-if [[ -z "$tag" ]]; then folder=office; fi
-notice="internal/editor/assets/$folder/packed/THIRD-PARTY-NOTICES.txt"
+notice="internal/editor/assets/office-public/packed/THIRD-PARTY-NOTICES.txt"
 if [[ -e "$notice.gz" ]]; then gzip -dc "$notice.gz" > "$app/Resources/THIRD-PARTY-NOTICES.txt"; else cp "$notice" "$app/Resources/"; fi
 codesign --force --sign - "$work/EditorX.app"
 codesign --verify --strict "$work/EditorX.app"
+if [[ "$action" == release ]]; then
+    lipo "$app/MacOS/EditorX" -verify_arch arm64 x86_64
+    ditto -c -k --keepParent "$work/EditorX.app" "$work/EditorX-macOS-universal.zip"
+fi
 # Publish the complete signed bundle in one rename. With an existing bundle
 # the old version moves into the staging directory for the EXIT trap.
 python3 - "$work/EditorX.app" dist/EditorX.app <<'PUBLISH'
@@ -92,4 +98,7 @@ except OSError as error:
         code = ctypes.get_errno()
         raise OSError(code, os.strerror(code), os.fsdecode(destination))
 PUBLISH
+if [[ "$action" == release ]]; then
+    mv -f "$work/EditorX-macOS-universal.zip" dist/EditorX-macOS-universal.zip
+fi
 echo "$root/dist/EditorX.app"

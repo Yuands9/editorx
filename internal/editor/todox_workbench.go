@@ -17,11 +17,14 @@ const embeddedTodoXDirectory = "todox-embedded"
 var errTodoXInUse = errors.New("待办数据正在由其他进程使用。关闭占用数据的应用后重试。")
 
 type todoXSnapshot struct {
-	tasks     []todo.Task
-	projects  []todo.Project
-	stages    []todo.Stage
-	settings  todo.Settings
-	placement tododesktop.Placement
+	tasks        []todo.Task
+	sources      []string
+	phonetics    []string // Built by the UI only when a text query needs it.
+	nextReminder todo.Task
+	projects     []todo.Project
+	stages       []todo.Stage
+	settings     todo.Settings
+	placement    tododesktop.Placement
 }
 
 type todoXWorkResult struct {
@@ -102,6 +105,9 @@ func (d *editorDesktop) submitTodoX(operation func(context.Context, *todo.Store)
 			}
 			previous := service.current
 			service.poll()
+			if service.current != nil && previous != service.current {
+				d.refreshTodoXReminder(service.current)
+			}
 			if service.current != nil && (previous == nil || previous.settings.FocusEnd != service.current.settings.FocusEnd) {
 				d.syncTodoXDesktop()
 			}
@@ -176,6 +182,13 @@ func readTodoXSnapshot(store *todo.Store) (data todoXSnapshot, err error) {
 	if data.tasks, err = store.Tasks(); err != nil {
 		return data, err
 	}
+	if data.sources, err = store.Sources(); err != nil {
+		return data, err
+	}
+	data.sources = append([]string{""}, data.sources...)
+	if data.nextReminder, err = store.NextReminder(0); err != nil {
+		return data, err
+	}
 	if data.projects, err = store.Projects(); err != nil {
 		return data, err
 	}
@@ -203,11 +216,22 @@ func openTodoXWorkbench(ctx context.Context, directory, legacyDirectory string) 
 	if resolved, err := filepath.EvalSymlinks(directory); err == nil {
 		directory = resolved
 	}
-	release, err := lockTodoXDirectory(directory)
+	unlock, err := lockTodoXDirectory(directory)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := migrateSharedTodoX(ctx, directory, legacyDirectory); err != nil {
+	// The data-directory lock protects staged snapshots. The next open reclaims
+	// incomplete migrations, attachment exports and backups after a forced quit.
+	scratch := filepath.Join(directory, ".editorx-todox-work")
+	if err = os.RemoveAll(scratch); err == nil {
+		err = os.Mkdir(scratch, 0700)
+	}
+	if err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	release := func() { _ = os.RemoveAll(scratch); unlock() }
+	if err := migrateSharedTodoX(ctx, directory, legacyDirectory, scratch); err != nil {
 		release()
 		return nil, nil, fmt.Errorf(uiText("无法复制旧待办数据：%w"), err)
 	}
@@ -221,10 +245,12 @@ func openTodoXWorkbench(ctx context.Context, directory, legacyDirectory string) 
 		release()
 		return nil, nil, err
 	}
+	store.SnapshotTempDir = scratch
+	store.NewExportTempDir = func(path string) (string, error) { return todoXExportTempDir(scratch, filepath.Dir(path)) }
 	return store, release, nil
 }
 
-func migrateSharedTodoX(ctx context.Context, directory, legacyDirectory string) error {
+func migrateSharedTodoX(ctx context.Context, directory, legacyDirectory, scratch string) error {
 	if legacyDirectory == "" {
 		return nil
 	}
@@ -245,12 +271,8 @@ func migrateSharedTodoX(ctx context.Context, directory, legacyDirectory string) 
 	}
 	// Publish the snapshot only after validation. An interrupted migration
 	// leaves the destination absent, so the next open can retry.
-	staging, err := os.MkdirTemp(directory, ".migration-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(staging)
-	snapshot := filepath.Join(staging, "todox.db")
+	snapshot := filepath.Join(scratch, "migration.db")
+	defer os.Remove(snapshot)
 	copied, err := todo.SnapshotSharedEditorData(ctx, source, snapshot)
 	if err != nil || !copied {
 		return err

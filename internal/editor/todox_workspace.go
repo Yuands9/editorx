@@ -81,13 +81,13 @@ func (m *editorApp) todoXWorkspace(c ui.C, p *todoXPanel, data *todoXSnapshot, b
 		return
 	}
 
-	m.todoXWorkspaceSearch(c.Part("search"), p, data.tasks, blocked)
+	m.todoXWorkspaceSearch(c.Part("search"), p, data.sources, blocked)
 	now := time.Now()
 	query := strings.ToLower(strings.TrimSpace(p.search.Text()))
 	tasks := make([]todo.Task, 0, len(data.tasks))
-	for _, task := range data.tasks {
-		if (p.source == "" || p.source == task.Source) && (query == "" ||
-			strings.Contains(strings.ToLower(task.Title+"\n"+task.Notes+"\n"+task.Source), query)) {
+	phoneticQuery := strings.Join(strings.Fields(query), "")
+	for i, task := range data.tasks {
+		if (p.source == "" || p.source == task.Source) && data.matchesTodoXQuery(i, query, phoneticQuery) {
 			tasks = append(tasks, task)
 		}
 	}
@@ -106,35 +106,7 @@ func (m *editorApp) todoXWorkspace(c ui.C, p *todoXPanel, data *todoXSnapshot, b
 	case "records":
 		tasks = slices.DeleteFunc(tasks, func(task todo.Task) bool { return task.State != todo.Done })
 	}
-	slices.SortStableFunc(tasks, func(a, b todo.Task) int {
-		if aDone, bDone := a.State == todo.Done, b.State == todo.Done; aDone != bDone {
-			if aDone {
-				return 1
-			}
-			return -1
-		}
-		if a.State == todo.Done {
-			return cmp.Compare(b.CompletedAt, a.CompletedAt)
-		}
-		if a.Urgent != b.Urgent {
-			if a.Urgent {
-				return -1
-			}
-			return 1
-		}
-		if data.settings.SortByDue {
-			if (a.Due == "") != (b.Due == "") {
-				if a.Due == "" {
-					return 1
-				}
-				return -1
-			}
-			if order := strings.Compare(a.Due, b.Due); order != 0 {
-				return order
-			}
-		}
-		return cmp.Compare(b.CreatedAt, a.CreatedAt)
-	})
+	slices.SortFunc(tasks, func(a, b todo.Task) int { return compareTodoXTaskOrder(a, b, data.settings.SortByDue) })
 	content := c.Key(p.page)
 	if p.page == "board" {
 		m.todoXBoard(content, p, data, tasks, blocked)
@@ -143,16 +115,8 @@ func (m *editorApp) todoXWorkspace(c ui.C, p *todoXPanel, data *todoXSnapshot, b
 	m.todoXTaskList(content, p, data, tasks, blocked)
 }
 
-func (m *editorApp) todoXWorkspaceSearch(c ui.C, p *todoXPanel, tasks []todo.Task, blocked bool) {
-	sources := []string{""}
-	seen := map[string]bool{"": true}
-	for _, task := range tasks {
-		if !seen[task.Source] {
-			sources = append(sources, task.Source)
-			seen[task.Source] = true
-		}
-	}
-	if !seen[p.source] {
+func (m *editorApp) todoXWorkspaceSearch(c ui.C, p *todoXPanel, sources []string, blocked bool) {
+	if !slices.Contains(sources, p.source) {
 		p.source = ""
 	}
 	ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
@@ -301,4 +265,64 @@ func (m *editorApp) todoXBoard(c ui.C, p *todoXPanel, data *todoXSnapshot, tasks
 			}
 		})
 	})
+}
+
+func compareTodoXTaskOrder(a, b todo.Task, sortByDue bool) int {
+	aDone, bDone := a.State == todo.Done, b.State == todo.Done
+	if aDone != bDone {
+		if aDone {
+			return 1
+		}
+		return -1
+	}
+	if aDone {
+		if order := cmp.Compare(b.CompletedAt, a.CompletedAt); order != 0 {
+			return order
+		}
+	} else {
+		if a.Urgent != b.Urgent {
+			if a.Urgent {
+				return -1
+			}
+			return 1
+		}
+		if sortByDue {
+			if order := compareTodoXDue(a, b); order != 0 {
+				return order
+			}
+		}
+	}
+	if order := cmp.Compare(b.CreatedAt, a.CreatedAt); order != 0 {
+		return order
+	}
+	return cmp.Compare(b.ID, a.ID)
+}
+
+func compareTodoXDue(a, b todo.Task) int {
+	if a.Due == "" && b.Due != "" {
+		return 1
+	}
+	if b.Due == "" && a.Due != "" {
+		return -1
+	}
+	return cmp.Compare(a.Due, b.Due)
+}
+
+// A snapshot owns its phonetic index. English-only and empty task lists do not
+// need the pinyin table, and replacing the snapshot frees the old index.
+func (data *todoXSnapshot) matchesTodoXQuery(i int, query, phoneticQuery string) bool {
+	if query == "" {
+		return true
+	}
+	task := data.tasks[i]
+	if strings.Contains(strings.ToLower(task.Title+"\n"+task.Notes+"\n"+task.Source), query) {
+		return true
+	}
+	if data.phonetics == nil {
+		data.phonetics = make([]string, len(data.tasks))
+	}
+	if data.phonetics[i] == "" {
+		data.phonetics[i] = todo.TaskPhonetics(task)
+	}
+	return strings.Contains(data.phonetics[i], phoneticQuery)
 }

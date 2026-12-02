@@ -144,6 +144,7 @@ func (m *editorApp) todoXTaskContent(c ui.C, p *todoXPanel, f *todoXTaskForm, da
 	if !editing && f.showSteps {
 		m.todoXTaskSteps(c.Part("steps"), f, blocked)
 	}
+	ui.Checkbox(c.Part("urgent"), &f.task.Urgent, uiText("加急")).Height(28).Disabled(blocked || f.task.Archived)
 	ui.Text(c, uiText("来源")).Muted().FontSize(12)
 	ui.TextField(c.Part("source"), &f.source, uiText("来源"), uiText("客户或项目名称")).FillWidth().Height(32).Disabled(blocked)
 	if f.link.Path != "" {
@@ -268,7 +269,7 @@ func (m *editorApp) todoXTaskSteps(c ui.C, f *todoXTaskForm, blocked bool) {
 	newStep := ui.TextField(c.Part("add"), &f.steps, uiText("添加子任务"), uiText("子任务 · Enter 添加")).FillWidth().Height(30).Disabled(blocked)
 	if newStep.Submitted() && !blocked {
 		if title := strings.TrimSpace(f.steps.Text()); title != "" {
-			f.task.Steps = append(f.task.Steps, todo.Step{Title: title})
+			f.task.Steps = append(f.task.Steps, todo.Step{Position: -1, Title: title})
 			f.steps.SetText("")
 		}
 	}
@@ -307,7 +308,7 @@ func (m *editorApp) todoXSaveTask(p *todoXPanel, f *todoXTaskForm) {
 	}
 	task.Steps = slices.Clone(task.Steps)
 	if step := strings.TrimSpace(f.steps.Text()); step != "" {
-		task.Steps = append(task.Steps, todo.Step{Title: step})
+		task.Steps = append(task.Steps, todo.Step{Position: -1, Title: step})
 	}
 	task.Attachments = slices.Clone(task.Attachments)
 	link, original := f.link, f.original
@@ -326,10 +327,11 @@ func (m *editorApp) todoXSaveTask(p *todoXPanel, f *todoXTaskForm) {
 			_, err := store.SaveEditorTask(task, link, now)
 			return err
 		}
-		_, err := store.Save(task, now)
+		_, err := store.SaveWithPriority(task, now)
 		return err
 	}, func(err error) {
 		if err == nil {
+			m.desktop.reactTodoX(todoXTaskSaveReaction(original, task))
 			p.detail = nil
 		}
 	})
@@ -476,17 +478,9 @@ func (m *editorApp) todoXAddAttachmentPaths(p *todoXPanel, f *todoXTaskForm, pat
 			if remaining == 0 {
 				return errors.New("任务附件累计不能超过 100 MB")
 			}
-			file, err := os.Open(path)
+			bytes, err := readTodoXAttachment(path, remaining)
 			if err != nil {
 				return err
-			}
-			bytes, err := io.ReadAll(io.LimitReader(file, remaining+1))
-			_ = file.Close()
-			if err != nil {
-				return err
-			}
-			if int64(len(bytes)) > remaining {
-				return fmt.Errorf("附件过大：%s（单个最多 25 MB，任务累计最多 100 MB）", filepath.Base(path))
 			}
 			attachment := todo.Attachment{Name: filepath.Base(path), Size: int64(len(bytes)), Data: bytes}
 			existing = append(existing, attachment)
@@ -515,17 +509,69 @@ func (m *editorApp) todoXSaveAttachment(f *todoXTaskForm, attachment todo.Attach
 	}
 	id := f.task.ID
 	f.problem = ""
-	m.submitTodoX(func(_ context.Context, store *todo.Store) error {
+	m.submitTodoX(func(ctx context.Context, store *todo.Store) error {
+		if err := checkTodoXExportDestination(store.Dir, path); err != nil {
+			return err
+		}
 		if attachment.ID != 0 {
 			var err error
-			attachment, err = store.Attachment(id, attachment.ID)
+			attachment, err = store.AttachmentContext(ctx, id, attachment.ID)
 			if err != nil {
 				return err
 			}
 		}
-		return writeFileAtomically(path, func(output io.Writer) error {
-			_, err := output.Write(attachment.Data)
+		file, cleanup, err := store.CreateExportFile(path, ".todox-attachment-*.tmp")
+		if err != nil {
 			return err
-		})
+		}
+		defer cleanup()
+		if _, err = file.Write(attachment.Data); err != nil {
+			return err
+		}
+		if err = file.Sync(); err != nil {
+			return err
+		}
+		if err = file.Close(); err != nil {
+			return err
+		}
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		return replaceSavedFile(file.Name(), path)
 	}, nil)
+}
+
+func readTodoXAttachment(path string, remaining int64) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("请选择普通文件")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err = file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("请选择普通文件")
+	}
+	if info.Size() > remaining {
+		return nil, fmt.Errorf("附件过大：%s（单个最多 25 MB，任务累计最多 100 MB）", filepath.Base(path))
+	}
+	// A single allocation per attachment bounds peak memory even for large batches.
+	data := make([]byte, info.Size())
+	if _, err := io.ReadFull(file, data); err != nil {
+		return nil, err
+	}
+	var tail [1]byte
+	if _, err := file.Read(tail[:]); err != io.EOF {
+		return nil, errors.New("文件读取期间内容发生变化")
+	}
+	return data, nil
 }

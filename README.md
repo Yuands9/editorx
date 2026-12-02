@@ -6,17 +6,17 @@
   <h1>EditorX</h1>
   <p>基于 Go 和 Viva 的文本编辑器与轻量 IDE，支持文本、配置、日志和常用文档格式。</p>
   <p>简体中文 · <a href="README.en.md">English</a></p>
-  <p><a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe"><strong>下载 EditorX.exe</strong></a> · Windows x64</p>
-  <p><a href="https://github.com/Yuands9/editorx">GitHub</a> · <a href="https://cnb.cool/yuands9/editorx">CNB 镜像</a> · <a href="https://github.com/Yuands9/editorx/releases">版本记录</a></p>
+  <p><a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe"><strong>下载 EditorX.exe</strong></a> · Windows x64 · <a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macOS-universal.zip"><strong>下载 Mac 版</strong></a> · Apple Silicon / Intel</p>
+  <p><a href="https://github.com/Yuands9/editorx">GitHub</a> · <a href="https://cnb.cool/yuands9/editorx/-/releases">CNB 镜像下载</a> · <a href="https://github.com/Yuands9/editorx/releases">版本记录</a></p>
 </div>
 
 ![EditorX 同时打开配置和文本文件，正在编辑一份备忘录](docs/images/editorx.png)
 
 ## 开始使用
 
-下载后双击运行，把文件或文件夹拖进窗口即可打开。按 Ctrl+O 打开文件，Ctrl+Shift+O 添加项目，Ctrl+P 搜索文件，Ctrl+Shift+P 打开命令面板。欢迎页「更多」中可打开链接文件。编辑器顶栏的「IDE」入口打开独立的项目开发窗口。
+Windows 双击 `EditorX.exe`。macOS 13 或更新版本解压通用 ZIP，将 `EditorX.app` 拖入「应用程序」。把文件或文件夹拖进窗口即可打开。Windows 用 Ctrl+O 打开文件、Ctrl+Shift+O 添加项目、Ctrl+P 搜索文件、Ctrl+Shift+P 打开命令面板；Mac 对应使用 ⌘。欢迎页「更多」可以打开链接文件，顶栏「IDE」可打开独立的项目开发窗口。
 
-应用界面支持简体中文和英文，可在「设置 → 外观 → 界面语言」即时切换。发现新版时侧栏会提示，也可在「设置 → 更新」手动检查，并选择 GitHub 或 CNB 下载源。HTML、PDF 和完整 Excel 界面使用 Microsoft Edge WebView2 Runtime。
+应用界面支持简体中文和英文，可在「设置 → 外观 → 界面语言」即时切换。发现新版时侧栏会提示，也可在「设置 → 更新」手动检查，并选择 GitHub 或 CNB 下载源。HTML、PDF 和 Excel 在 Windows 使用 Microsoft Edge WebView2，在 Mac 使用系统 WKWebView。Mac 在所选发布页下载新版并替换应用。
 
 ## 编辑与文档
 
@@ -56,13 +56,13 @@ Harness 任务循环根据任务需要列出、搜索和分页读取所附文件
 
 密码本提供本地加密、主密码、闲置锁定、分组、收藏、搜索、文本与 Markdown 表格识别、重复导入处理、密码生成和本地密码体检。支持批量删除、最近删除与恢复、单条彻底删除、密码历史和加密备份。复制的敏感内容按设置自动从剪贴板清理。
 
-在「设置 → 其他」启用「TodoX（内置版）」，可在 EditorX 或 IDE 管理待办。编辑区右键可创建关联待办，从任务详情跳回文件行。内置版还提供桌面浮球、提醒、专注和快捷键设置。
+在「设置 → 其他」启用「TodoX（内置版）」，可在 EditorX 或 IDE 管理待办。编辑区右键可创建关联待办，从任务详情跳回文件行。可以用拼音或首字母搜索待办，右键桌面浮球打开快捷菜单，设置到期提醒和专注计时。在待办设置中可以查看数据占用，也可以压缩数据库。
 
-内置版使用 EditorX 数据目录下的 `todox-embedded`，独立版使用 `%LOCALAPPDATA%\TodoX`。升级后首次打开内置版时会复制原来共用的待办，此后两个版本可独立运行。两边可互相导入导出的 TodoX ZIP 备份，导入会替换当前版本的待办和设置，并自动保留导入前的备份。
+内置版使用 EditorX 数据目录下的 `todox-embedded`，独立版在系统应用数据目录中单独保存。升级后首次打开内置版时会复制原来共用的待办，此后两个版本可独立运行。两边可互相导入导出的 TodoX ZIP 备份，导入会替换当前版本的待办和设置，并自动保留导入前的备份。
 
 ## 从源码构建
 
-当前发行产物为 Windows x64。准备 Go 1.26、PowerShell 7、Node.js 22.13 或更新版本及 npm。使用 GitHub 获取源码，在仓库根目录执行以下命令。
+在 Windows 上构建 x64 版本。准备 Go 1.26、PowerShell 7、Node.js 22.13 或更新版本及 npm。使用 GitHub 获取源码，在仓库根目录执行以下命令。
 
 ```powershell
 git clone https://github.com/Yuands9/editorx.git
@@ -79,17 +79,17 @@ git clone https://cnb.cool/yuands9/editorx.git
 
 构建产物为 `dist/EditorX.exe`。构建脚本使用 `-mod=vendor`，从 `office-ui/package-lock.json` 安装锁定的前端依赖，并生成内嵌资源。首次准备前端依赖需要访问 npm 源。Git、JDK、Maven、Gradle、Python 等工具按所用功能安装。
 
-## macOS 开发准备
+## 在 macOS 上构建
 
-当前桌面实现和发布构建面向 Windows，macOS 版本需要继续移植平台接口。Mac 开发可从 GitHub 或 CNB 拉取同一份源码，包含 AI Harness、新版 AI 页面、前端源文件与依赖锁、vendored Go 源码、Viva 补丁、测试、文档和示例。克隆后可切换到目标发布标签，在仓库根目录准备前端资源。
+安装 Go 1.26、Xcode Command Line Tools、Python 3、Node.js 22.13 或更新版本以及 npm，在仓库根目录执行以下命令。
 
 ```sh
-git checkout v0.51.1
-npm --prefix office-ui ci
-node tools/web-assets.mjs --public-release
+./dev-macos.sh test
+./dev-macos.sh build     # 构建本机架构
+./dev-macos.sh release   # 打包 Apple Silicon 和 Intel 通用版本
 ```
 
-平台依赖、移植入口和验证方法见 [macOS 开发准备](docs/macos-development.md)。
+发布包为 `dist/EditorX-macOS-universal.zip`，应用使用本地 ad-hoc 签名，未经 Apple 公证。详见 [macOS 使用和验证说明](docs/macos.md)。
 
 | 目录 | 内容 |
 | --- | --- |
@@ -106,11 +106,11 @@ node tools/web-assets.mjs --public-release
 | --- | --- | --- |
 | 桌面界面 | Go 1.26、Viva v0.6.6 | 原生窗口、菜单、编辑区、焦点与输入法、Markdown 渲染和差异视图 |
 | 文本与图像 | Go 标准库、golang.org/x/text、golang.org/x/image | 结构化数据、编码转换和图像解码 |
-| 文档预览与编辑 | WebView2、Univer、Excelize、PDF.js | 内嵌 HTML、Excel 编辑与保存、PDF 阅读 |
-| 项目工具 | Git、Windows ConPTY、PowerShell、xterm.js | 版本控制和本地终端 |
-| 可选离线组件 | 嵌入式 Python、Argos 模型、CTranslate2、Tesseract | 按需安装的离线翻译和图片文字识别 |
-| 构建 | PowerShell 7、Node.js、npm、esbuild | 生成前端资源并打包 Windows EXE |
+| 文档预览与编辑 | WebView2 / WKWebView、Univer、Excelize、PDF.js | 内嵌 HTML、Excel 编辑与保存、PDF 阅读 |
+| 项目工具 | Git、Windows ConPTY / macOS PTY、系统 shell、xterm.js | 版本控制和本地终端 |
+| 可选离线组件 | 嵌入式 Python、Argos 模型、CTranslate2、Tesseract / Apple Vision | 按需安装的离线翻译和图片文字识别 |
+| 构建 | PowerShell 7 / Bash、Node.js、npm、esbuild | 生成前端资源，打包 Windows EXE 和 macOS 通用应用 |
 
-EditorX 采用 Apache-2.0 许可证。Viva 是 Go 原生桌面应用框架，仓库固定其版本并保留本地补丁。待办数据层和浮球来自 TodoX v0.2.19，发布目录包含相关依赖许可。[Viva 项目](https://github.com/vivaui/viva) · [Viva 补丁](patches) · [第三方组件与发布说明](docs/design.md#发布范围)
+EditorX 采用 Apache-2.0 许可证。Viva 是 Go 原生桌面应用框架，仓库固定其版本并保留本地补丁。待办数据层和浮球来自 TodoX v0.2.23，发布目录包含相关依赖许可。[Viva 项目](https://github.com/vivaui/viva) · [Viva 补丁](patches) · [第三方组件与发布说明](docs/design.md#发布范围)
 
 [使用指南](docs/usage.md) · [功能清单](docs/features.md) · [测试用例](docs/test-cases.md) · [问题反馈](https://github.com/Yuands9/editorx/issues) · [许可证](LICENSE)

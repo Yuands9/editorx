@@ -28,12 +28,13 @@ for name in ("terminal/xterm.js", "terminal/xterm.css", "terminal/terminal.js", 
 
 digest = hashlib.sha256(options.target.encode())
 for source in sorted([*frontend.joinpath("src").rglob("*"), frontend / "build.mjs",
-                       frontend / "package.json", frontend / "package-lock.json", Path(__file__)]):
+                       frontend / "package.json", frontend / "package-lock.json", Path(__file__),
+                       root / "internal/todox/todo/pinyin-LICENSE.txt"]):
     if source.is_file():
         digest.update(source.read_bytes())
 stamp = office / ".build-hash"
 if stamp.exists() and stamp.read_text() == digest.hexdigest() and (office / "packed/pdf.html").exists():
-    sys.exit(0)
+    raise SystemExit(0)
 
 lock_hash = hashlib.sha256((frontend / "package-lock.json").read_bytes()).hexdigest()
 installed = frontend / "node_modules/.editorx-package-lock"

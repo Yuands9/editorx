@@ -3,6 +3,7 @@ package editor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ type todoXPreferencesForm struct {
 	focus, snooze, backupKeep ui.Field
 	quietStart, quietEnd      todoXClock
 	quietEnabled              bool
+	storage                   *todo.StorageDetails
 	autoBackup                string
 	problem                   string
 }
@@ -80,6 +82,26 @@ func (m *editorApp) todoXPreferences(c ui.C, p *todoXPanel, blocked bool) {
 			}).FillWidth().Height(30).Label(uiText("自动备份")).Disabled(blocked)
 			if ui.Button(c.Part("shortcuts"), uiText("设置快捷键…")).Icon(keyboardIcon).Ghost().Height(30).Disabled(blocked).Clicked() {
 				c.After(m.showTodoXShortcutSettings)
+			}
+			ui.Row(c.Part("storage-actions")).FillWidth().Gap(4).Children(func() {
+				label := "查看存储占用"
+				if form.storage != nil {
+					label = "刷新占用"
+				}
+				if ui.Button(c.Part("usage"), uiText(label)).Ghost().Small().Disabled(blocked).Clicked() {
+					c.After(func() { m.todoXStorageDetails(form, false) })
+				}
+				if ui.Button(c.Part("compact"), uiText("压缩待办数据库")).Ghost().Small().Disabled(blocked || form.storage == nil || form.storage.Reclaimable == 0).Clicked() {
+					c.After(func() { m.todoXStorageDetails(form, true) })
+				}
+			})
+			if usage := form.storage; usage != nil {
+				for _, entry := range []struct {
+					label string
+					size  int64
+				}{{"数据库", usage.Database}, {"附件", usage.Attachments}, {"备份", usage.Backups}, {"可回收空间", usage.Reclaimable}} {
+					ui.Text(c.Key(entry.label), fmt.Sprintf("%s · %s", uiText(entry.label), historySize(entry.size))).Muted().FontSize(12)
+				}
 			}
 		})
 	})
@@ -218,6 +240,23 @@ func (m *editorApp) saveTodoXPreferences(p *todoXPanel, form *todoXPreferencesFo
 			if m.desktop != nil {
 				m.desktop.syncTodoXDesktop()
 			}
+		}
+	})
+}
+
+func (m *editorApp) todoXStorageDetails(form *todoXPreferencesForm, compact bool) {
+	var details todo.StorageDetails
+	m.submitTodoX(func(ctx context.Context, store *todo.Store) (err error) {
+		if compact {
+			if err = store.CompactStorage(ctx); err != nil {
+				return err
+			}
+		}
+		details, err = store.StorageDetails()
+		return err
+	}, func(err error) {
+		if err == nil {
+			form.storage = &details
 		}
 	})
 }

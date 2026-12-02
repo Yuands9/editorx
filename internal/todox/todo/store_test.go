@@ -3,6 +3,7 @@ package todo
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -115,6 +116,51 @@ func TestCompactStorageReclaimsDeletedAttachmentPages(t *testing.T) {
 	if err != nil || !bytes.Equal(attachment.Data, data) {
 		t.Fatalf("remaining attachment does not match original, %v", err)
 	}
+}
+
+func TestBackupAndRestoreScratchLifetime(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	store.SnapshotTempDir = t.TempDir()
+	checkEmpty := func() {
+		t.Helper()
+		files, err := os.ReadDir(store.SnapshotTempDir)
+		if err != nil || len(files) != 0 {
+			t.Fatalf("temporary snapshots remain: %v (%v)", files, err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "saved.zip")
+	if err := store.Backup(context.Background(), path); err != nil {
+		t.Fatal(err)
+	}
+	checkEmpty()
+	prepared, err := store.PrepareRestore(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(prepared.folder) != store.SnapshotTempDir {
+		t.Fatalf("snapshot is outside its owner's directory: %s", prepared.folder)
+	}
+	prepared.Close()
+	checkEmpty()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := store.PrepareRestore(ctx, path); !errors.Is(err, context.Canceled) {
+		t.Fatalf("restore after cancellation: %v", err)
+	}
+	checkEmpty()
+	if err := store.Backup(ctx, path); !errors.Is(err, context.Canceled) {
+		t.Fatalf("backup after cancellation: %v", err)
+	}
+	checkEmpty()
+	before, err := PrepareRestore(path)
+	if err != nil {
+		t.Fatalf("cancelled backup damaged existing archive: %v", err)
+	}
+	before.Close()
 }
 
 func TestUpdateStepWithoutReplacingTask(t *testing.T) {
@@ -292,5 +338,17 @@ func TestStagesKeepReferencesThroughRenameAndReorder(t *testing.T) {
 	task, err := store.Task(id)
 	if err != nil || task.StageID != firstID {
 		t.Fatalf("stage identity changed: %#v %v", task, err)
+	}
+	for _, invalid := range [][]Stage{
+		{{ID: firstID + 1000, Name: "过期阶段"}},
+		{{ID: firstID, Name: "验收一"}, {ID: firstID, Name: "验收二"}},
+	} {
+		if err := store.SaveConfiguration(settings, invalid); err == nil {
+			t.Fatalf("accepted stale or duplicate stage: %v", invalid)
+		}
+		current, err := store.Stages()
+		if err != nil || len(current) != 2 || current[1].ID != firstID {
+			t.Fatalf("invalid update changed original stages: %+v, %v", current, err)
+		}
 	}
 }

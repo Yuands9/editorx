@@ -2,22 +2,27 @@ package editor
 
 import (
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestAIProjectDestinationUsesCurrentInstruction(t *testing.T) {
 	parent := t.TempDir()
 	target := filepath.Join(parent, "demo with spaces")
+	drive := ""
+	if runtime.GOOS == "windows" {
+		drive = `D:\`
+	}
 	tests := []struct {
 		prompt               string
 		route                aiTaskRoute
 		folders              []string
 		wantParent, wantName string
 	}{
-		{"在D盘写个SpringBoot项目", aiTaskRoute{}, nil, `D:\`, ""},
-		{"在 D 盘写个 Spring Boot 项目", aiTaskRoute{Destination: `d:\`, Kind: "parent"}, nil, `D:\`, ""},
+		{"在D盘写个SpringBoot项目", aiTaskRoute{}, nil, drive, ""},
+		{"在 D 盘写个 Spring Boot 项目", aiTaskRoute{Destination: `d:\`, Kind: "parent"}, nil, drive, ""},
 		{"在SSD盘创建", aiTaskRoute{}, nil, "", ""},
-		{"在 d 盘 写个 API 项目", aiTaskRoute{Destination: "d 盘", Kind: "parent"}, nil, `D:\`, ""},
+		{"在 d 盘 写个 API 项目", aiTaskRoute{Destination: "d 盘", Kind: "parent"}, nil, drive, ""},
 		{"在「" + target + "」创建项目", aiTaskRoute{Destination: target, Kind: "target"}, nil, parent, "demo with spaces"},
 		{"创建项目 \"" + target + "\"", aiTaskRoute{}, nil, parent, "demo with spaces"},
 		{"Create project: a web server", aiTaskRoute{}, []string{parent}, parent, ""},

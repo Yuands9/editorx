@@ -44,7 +44,7 @@ list 分页列出附件及其 id，可传 query 在整个目录按相对路径�
 files 中的内容已完整提供。生成修改前应从 0 连续读完要改的文件，问答可引用搜索摘录或分页内容。只读取与任务有关的材料。证据充分后单独返回 {"calls":[{"tool":"finish"}]} 进入最终作答或生成差异。遇到错误时调整参数，勿重复相同调用。`
 
 const aiTaskRouter = `为 EditorX 选择当前用户要执行的任务。根据当前 instruction 决定动作。
-当用户要求实际创建一个项目、应用或脚手架时，返回 JSON 对象 {"action":"project","destination":"用户原文中的保存位置","kind":"parent或target"}。destination 只能逐字复制本次指令中的位置，例如 D盘 或 D:\work，不能从历史、附件或示例中选择。仅指定盘符/父目录时 kind 为 parent，指定项目完整路径时为 target。使用当前目录时 destination 留空。项目名称和代码文件由后续步骤处理。
+当用户要求实际创建一个项目、应用或脚手架时，返回 JSON 对象 {"action":"project","destination":"用户原文中的保存位置","kind":"parent或target"}。destination 只能逐字复制本次指令中的位置，例如 D盘、D:\work 或 /Users/name/Projects，不能从历史、附件或示例中选择。仅指定盘符/父目录时 kind 为 parent，指定项目完整路径时为 target。使用当前目录时 destination 留空。项目名称和代码文件由后续步骤处理。
 例如“在D盘写个SpringBoot项目”返回 {"action":"project","destination":"D盘","kind":"parent"}。“在消息里展示如何创建项目”用 answer。
 其它任务只输出一个英文单词。明确修改现有文件或选区用 edit，创建单篇文档或草稿用 draft。
 提问、解释、总结、审阅、展示代码或 JSON 示例、讨论如何修改、只要求输出文字都用 answer。只看本次指令是否要求动手，先前的操作不代表本次授权。意图不清楚时用 answer。`

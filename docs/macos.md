@@ -4,17 +4,16 @@
 
 ## 构建与运行
 
-本版以 v0.50.0 为基础，在 Apple Silicon、macOS Ventura 13.5 上开发和实测。构建脚本的最低系统版本是 macOS 13。项目使用 Go 1.26、Xcode Command Line Tools、Python 3，以及带 npm 的 Node.js 22.13 或更新版本。本次使用 Go 1.26.11 和 Node.js 24。运行打包好的编辑器不需要安装 Go、Node.js 或 npm。
+Mac 发布包支持 macOS 13 及更新版本，内含 Apple Silicon 和 Intel 两种架构。构建需要 Go 1.26、Xcode Command Line Tools、Python 3、Node.js 22.13 或更新版本及 npm。运行打包好的编辑器无需安装这些开发工具。
 
 ```sh
-./dev-macos.sh build              # 公开组件，含 DOCX 只读预览
-./dev-macos.sh build --with-word  # 本地使用，含 Word 编辑
-./dev-macos.sh test --with-word   # 测试已选配置
+./dev-macos.sh test
+./dev-macos.sh build
+./dev-macos.sh release
 open dist/EditorX.app
-open -a "$PWD/dist/EditorX.app" examples/配置.json
 ```
 
-每次构建生成当前 CPU 架构的应用包。已验证 Intel x86-64 交叉编译，运行验证使用 Apple Silicon。带 Word 编辑的本地构建沿用 Windows 版的 SuperDoc 和 DOCX Engine 组件及许可；公开分发范围见[设计与发布说明](design.md#发布范围)。构建脚本使用本地 ad-hoc 签名。
+`build` 生成本机架构应用。`release` 生成通用应用和 `dist/EditorX-macOS-universal.zip`。应用使用 ad-hoc 签名。
 
 ## 日常使用与平台差异
 
@@ -22,9 +21,9 @@ open -a "$PWD/dist/EditorX.app" examples/配置.json
 | --- | --- |
 | 编辑、搜索与项目 | 沿用多标签、分屏、多光标、目录查找替换、编码转换、大文件分页、日志跟随、宏、模板、本地历史和 JSON 工具。⌘S 保存、⌘P 快速打开、⌘⇧P 命令面板。Option 加左右方向键逐词移动。 |
 | 文件保存 | 普通文件保存时保留 Finder 标签、资源分支、访问控制列表、所有者、属组和读写执行权限。遇到多个硬链接时，请用“另存为”生成独立文件，以便其他链接继续指向原文件。 |
-| HTML、Excel、PDF、Word | 内嵌页面使用 macOS 的 WKWebView。HTML 支持未保存修改和相对资源。Excel 沿用 Univer、Excelize，PDF 沿用 PDF.js。公开构建的 Word 为只读预览，本机构建支持编辑和保存。 |
+| HTML、Excel、PDF | 内嵌页面使用 macOS 的 WKWebView。HTML 支持未保存修改和相对资源。Excel 沿用 Univer、Excelize，PDF 沿用 PDF.js。Word 文档可用系统关联应用打开。 |
 | 终端、Git 与 IDE | 使用原生伪终端、用户的 shell 及本机 Git。Java、Maven/Gradle、Python、前端语言服务及浏览器调试沿用项目配置，启动这些任务需要相应工具。原来写死了 PowerShell 或 Windows 路径的自定义命令，需要改用 Mac 路径或安装对应命令。 |
-| TodoX | 内置工作台、任务与备份使用系统 SQLite，浮球使用 macOS 窗口。可打开单独安装的 TodoX.app。目前上游独立版发布的附件为 Windows 程序。 |
+| TodoX | 内置工作台、任务与备份使用系统 SQLite，浮球使用 macOS 窗口。可打开单独安装的 TodoX.app。独立版可从 TodoX 的发布页获取。 |
 | OCR 与翻译 | 中英文图片文字识别使用本机 Apple Vision。离线整句翻译沿用原来的中英模型，组件按需安装，可在编辑器中移除。Mac 的推理组件需要同架构 CPython 3.9；本次测试使用 Ventura Command Line Tools 自带的 3.9。API 翻译和词库也可单独使用。 |
 | 凭据 | Mac 使用登录钥匙串保护本机封装密钥。Windows DPAPI 绑定原 Windows 用户，迁移时需要在 Mac 重新配置服务商密钥。本机密码本继续支持主密码和闲置锁定。 |
 | 文档加密 | 对有资源分支的文件，先把正文另存为独立文本文件，再加密新文件。原文件的资源分支仍由原应用管理。 |
@@ -33,6 +32,8 @@ open -a "$PWD/dist/EditorX.app" examples/配置.json
 ## 数据位置与资源实测
 
 默认用户数据位于 `~/Library/Application Support/EditorX/data`。其中保存设置、草稿、会话、历史、待办和用户主动下载的组件。可在应用设置中选择迁移位置，或用 `VIVA_EDITOR_DATA_DIR` 指定独立数据目录。Office 和 HTML 使用非持久化 WebKit 数据存储。构建缓存位于源码目录的 `.dev` 和 `office-ui/node_modules`，不随应用包安装。
+
+### v0.50.0 Mac 移植时的历史测量
 
 以下记录来自 macOS 13.5 Apple Silicon，测试使用独立数据目录。RSS 表示主进程驻留内存，physical footprint 表示系统核算给该进程的物理内存，两者不直接相加。网页渲染进程单独计量。
 

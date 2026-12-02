@@ -42,7 +42,7 @@ func SnapshotSharedEditorData(ctx context.Context, source, destination string) (
 	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, destination); err != nil {
 		return false, err
 	}
-	_, err = inspectSnapshot(destination)
+	_, err = inspectSnapshot(ctx, destination)
 	return err == nil, err
 }
 
@@ -56,5 +56,5 @@ func (store *Store) SaveEditorTask(task Task, link EditorLink, now time.Time) (i
 	if !filepath.IsAbs(link.Path) || link.Line < 1 {
 		return 0, errors.New("无效的编辑器文件位置")
 	}
-	return store.save(task, now, &link)
+	return store.save(task, now, true, &link)
 }

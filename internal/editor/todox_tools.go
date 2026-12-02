@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -157,7 +158,12 @@ func (m *editorApp) todoXBackup() {
 		}
 		return
 	}
-	m.submitTodoX(func(ctx context.Context, store *todo.Store) error { return store.Backup(ctx, path) }, func(err error) {
+	m.submitTodoX(func(ctx context.Context, store *todo.Store) error {
+		if err := checkTodoXExportDestination(store.Dir, path); err != nil {
+			return err
+		}
+		return store.Backup(ctx, path)
+	}, func(err error) {
 		if err == nil {
 			m.status = uiText("待办备份已导出")
 		}
@@ -192,7 +198,7 @@ func (m *editorApp) todoXRestoreView(c ui.C, p *todoXPanel, blocked bool) {
 				path := p.restore
 				c.After(func() {
 					m.submitTodoX(func(ctx context.Context, store *todo.Store) error {
-						backup, err := todo.PrepareRestore(path)
+						backup, err := store.PrepareRestore(ctx, path)
 						if err != nil {
 							return err
 						}
@@ -202,20 +208,24 @@ func (m *editorApp) todoXRestoreView(c ui.C, p *todoXPanel, blocked bool) {
 						p.restore = ""
 						if err == nil {
 							m.status = uiText("待办备份已导入")
-							if m.desktop != nil {
-								m.desktop.todoDesktop.reminder = todo.Task{}
-								m.desktop.syncTodoXDesktop()
-								for _, window := range m.desktop.store.windows {
-									if panel := window.todoPanel; panel != nil {
-										panel.detail, panel.project, panel.preferences = nil, nil, nil
-										panel.stepDialog, panel.cardMenu = nil, false
-										panel.list = ui.ListState{}
-									}
+							clearPanel := func(window *editorApp) {
+								if window == nil || window.todoPanel == nil {
+									return
 								}
-							} else {
-								p.detail, p.project, p.preferences = nil, nil, nil
-								p.stepDialog, p.cardMenu = nil, false
-								p.list = ui.ListState{}
+								panel := window.todoPanel
+								panel.clearAI()
+								panel.detail, panel.project, panel.preferences = nil, nil, nil
+								panel.stepDialog, panel.cardMenu = nil, false
+								panel.list = ui.ListState{}
+							}
+							clearPanel(m)
+							if d := m.desktop; d != nil {
+								d.todoDesktop.reminder = todo.Task{}
+								d.syncTodoXDesktop()
+								for _, window := range d.store.windows {
+									clearPanel(window)
+								}
+								clearPanel(d.ide)
 							}
 						}
 					})
@@ -357,7 +367,7 @@ func applyTodoXDraft(form *todoXTaskForm, draft todoXDraft) {
 	if len(form.task.Steps) == 0 && strings.TrimSpace(form.steps.Text()) == "" {
 		for _, step := range draft.Steps {
 			if step = strings.TrimSpace(step); step != "" {
-				form.task.Steps = append(form.task.Steps, todo.Step{Title: step})
+				form.task.Steps = append(form.task.Steps, todo.Step{Position: -1, Title: step})
 			}
 		}
 		form.showSteps = len(form.task.Steps) > 0
@@ -378,4 +388,42 @@ func (m *editorApp) toggleTodoXFocus() {
 func todoXFocusLabel(end int64, now time.Time) string {
 	remaining := time.Unix(end, 0).Sub(now).Round(time.Second)
 	return fmt.Sprintf("%02d:%02d", int(remaining.Minutes()), int(remaining.Seconds())%60)
+}
+
+// Save panels can navigate into the data directory through a Finder alias or
+// symlink. Compare the parent directory itself, including for future SQLite journals.
+func checkTodoXExportDestination(dataDir, path string) error {
+	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	// This private staging tree is reclaimed on close or after a crash.
+	if gitPathWithin(filepath.Join(dataDir, ".editorx-todox-work"), parent) {
+		return errors.New("这个目录用于 TodoX 临时文件，请更换导出位置")
+	}
+	name := strings.ToLower(filepath.Base(path))
+	protectedDir := dataDir
+	switch name {
+	case "todox.db", "todox.db-wal", "todox.db-shm", "todox.db-journal", ".todox.lock":
+	default:
+		if !todo.IsManagedBackupName(name) {
+			return nil
+		}
+		protectedDir = filepath.Join(dataDir, "backups")
+	}
+	protected, err := os.Stat(protectedDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	dir, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	if os.SameFile(dir, protected) {
+		return errors.New("这个文件由 TodoX 管理，请更换导出位置或文件名")
+	}
+	return nil
 }

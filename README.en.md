@@ -6,17 +6,17 @@
   <h1>EditorX</h1>
   <p>A text editor and lightweight IDE built with Go and Viva for text, configuration files, logs, and common document formats.</p>
   <p><a href="README.md">简体中文</a> · English</p>
-  <p><a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe"><strong>Download EditorX.exe</strong></a> · Windows x64</p>
-  <p><a href="https://github.com/Yuands9/editorx">GitHub</a> · <a href="https://cnb.cool/yuands9/editorx">CNB mirror</a> · <a href="https://github.com/Yuands9/editorx/releases">Releases</a></p>
+  <p><a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe"><strong>Download EditorX.exe</strong></a> · Windows x64 · <a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macOS-universal.zip"><strong>Download for macOS</strong></a> · Apple Silicon / Intel</p>
+  <p><a href="https://github.com/Yuands9/editorx">GitHub</a> · <a href="https://cnb.cool/yuands9/editorx/-/releases">CNB downloads</a> · <a href="https://github.com/Yuands9/editorx/releases">Releases</a></p>
 </div>
 
 ![EditorX editing a memo with configuration and text files open](docs/images/editorx.png)
 
 ## Getting started
 
-Download and run the executable, then drag files or folders into the window. Press Ctrl+O to open files, Ctrl+Shift+O to add a project, Ctrl+P to search files, and Ctrl+Shift+P to open the command palette. The welcome page's More menu can open files from URLs. The IDE button in the editor's top bar opens a separate project development window.
+On Windows, run `EditorX.exe`. On macOS 13 or later, unzip the universal archive and drag `EditorX.app` into Applications. Drop files or folders into the window. Use Ctrl+O to open a file, Ctrl+Shift+O to add a project, Ctrl+P to find a file, or Ctrl+Shift+P for the command palette. On Mac, use ⌘ for these shortcuts. The welcome page can open files from URLs, and the IDE button opens a project development window.
 
-The interface supports Simplified Chinese and English, with immediate switching under Settings → Appearance → Interface language. The sidebar shows available updates. Settings → Updates also provides manual checks and a choice of GitHub or CNB downloads. Embedded HTML, PDF, and full Excel views use the Microsoft Edge WebView2 Runtime.
+The interface supports Simplified Chinese and English, with immediate switching under Settings → Appearance → Interface language. The sidebar shows available updates. Settings → Updates also provides manual checks and a choice of GitHub or CNB downloads. Windows uses Microsoft Edge WebView2 for HTML, PDF and Excel. Mac uses the system WKWebView. On Mac, open the selected release page to download and replace the application.
 
 ## Editing and documents
 
@@ -56,13 +56,13 @@ The source includes the task loop, attachment reading, result validation, approv
 
 The password vault provides local encryption, a master password, idle locking, groups, favorites, search, recognition of text and Markdown tables, duplicate-import handling, password generation, and local password-health checks. It supports bulk deletion, recently deleted items and restoration, permanent deletion of individual items, password history, and encrypted backups. Copied sensitive content is cleared from the clipboard according to the configured timeout.
 
-Enable TodoX (built-in) under Settings → Other to manage tasks in EditorX or the IDE. Create linked tasks from the editor's context menu and return to the source file and line from task details. The built-in version also includes a desktop floating widget, reminders, focus sessions, and keyboard settings.
+Enable TodoX (built-in) under Settings → Other to manage tasks in EditorX or the IDE. Create linked tasks from the editor's context menu and return to the source file and line from task details. Search tasks by pinyin or initials, right-click the floating widget for quick actions, and set due reminders and focus timers. TodoX settings show disk usage and let you compact the database.
 
-The built-in version uses `todox-embedded` within the EditorX data directory. Standalone TodoX uses `%LOCALAPPDATA%\TodoX`. On its first launch after upgrading, the built-in version copies previously shared tasks, after which the two versions run independently. Both versions can import and export TodoX ZIP backups. Importing replaces the current version's tasks and settings and automatically keeps a backup of the previous state.
+The built-in version uses `todox-embedded` within the EditorX data directory. Standalone TodoX keeps its own data in the system application data directory. On its first launch after upgrading, the built-in version copies previously shared tasks, after which the two versions run independently. Both versions can import and export TodoX ZIP backups. Importing replaces the current version's tasks and settings and automatically keeps a backup of the previous state.
 
 ## Building from source
 
-Current releases target Windows x64. Install Go 1.26, PowerShell 7, Node.js 22.13 or newer, and npm. Clone from GitHub and run the following commands from the repository root.
+For the Windows x64 build, use a Windows machine. Install Go 1.26, PowerShell 7, Node.js 22.13 or newer, and npm. Clone from GitHub and run the following commands from the repository root.
 
 ```powershell
 git clone https://github.com/Yuands9/editorx.git
@@ -79,17 +79,17 @@ git clone https://cnb.cool/yuands9/editorx.git
 
 The build produces `dist/EditorX.exe`. The script uses `-mod=vendor`, installs locked frontend dependencies from `office-ui/package-lock.json`, and generates embedded assets. Initial frontend setup requires access to the npm registry. Install Git, a JDK, Maven, Gradle, Python, and other tools for the features you use.
 
-## Preparing for macOS development
+## Building on macOS
 
-The current desktop implementation and release build target Windows. A macOS version requires further platform integration work. Clone the same source from GitHub or CNB, including the AI Harness, updated AI page, frontend sources and lockfile, vendored Go sources, Viva patches, tests, documentation, and examples. After cloning, you can check out the desired release tag and prepare frontend assets from the repository root.
+Install Go 1.26, Xcode Command Line Tools, Python 3, Node.js 22.13 or newer, and npm. Run these commands from the repository root.
 
 ```sh
-git checkout v0.51.1
-npm --prefix office-ui ci
-node tools/web-assets.mjs --public-release
+./dev-macos.sh test
+./dev-macos.sh build     # Build for this Mac
+./dev-macos.sh release   # Build and zip both CPU architectures
 ```
 
-See [macOS development preparation](docs/macos-development.md) for platform dependencies, porting entry points, and verification steps.
+The release archive is `dist/EditorX-macOS-universal.zip`. The app has an ad-hoc signature and has not been notarized by Apple. See the [Mac build and verification notes](docs/macos-development.md).
 
 | Directory | Contents |
 | --- | --- |
@@ -106,11 +106,11 @@ See [macOS development preparation](docs/macos-development.md) for platform depe
 | --- | --- | --- |
 | Desktop interface | Go 1.26, Viva v0.6.6 | Native windows, menus, editing, focus and IME, Markdown rendering, and diffs |
 | Text and images | Go standard library, golang.org/x/text, golang.org/x/image | Structured data, encoding conversion, and image decoding |
-| Document preview and editing | WebView2, Univer, Excelize, PDF.js | Embedded HTML, Excel editing and saving, and PDF reading |
-| Project tools | Git, Windows ConPTY, PowerShell, xterm.js | Version control and local terminals |
-| Optional offline components | Embedded Python, Argos models, CTranslate2, Tesseract | On-demand offline translation and image text recognition |
-| Build | PowerShell 7, Node.js, npm, esbuild | Frontend asset generation and Windows EXE packaging |
+| Document preview and editing | WebView2 / WKWebView, Univer, Excelize, PDF.js | Embedded HTML, Excel editing and saving, and PDF reading |
+| Project tools | Git, Windows ConPTY / macOS PTY, system shell, xterm.js | Version control and local terminals |
+| Optional offline components | Embedded Python, Argos models, CTranslate2, Tesseract / Apple Vision | On-demand offline translation and image text recognition |
+| Build | PowerShell 7 / Bash, Node.js, npm, esbuild | Frontend assets, Windows EXE, and universal macOS app packaging |
 
-EditorX is licensed under Apache-2.0. Viva is a native Go desktop framework, pinned in this repository with local patches. The task data layer and floating widget originate from TodoX v0.2.19, and the release directory includes the relevant dependency licenses. [Viva project](https://github.com/vivaui/viva) · [Viva patches](patches) · [Third-party components and release scope](docs/design.md#发布范围)
+EditorX is licensed under Apache-2.0. Viva is a native Go desktop framework, pinned in this repository with local patches. The task data layer and floating widget originate from TodoX v0.2.23, and the release directory includes the relevant dependency licenses. [Viva project](https://github.com/vivaui/viva) · [Viva patches](patches) · [Third-party components and release scope](docs/design.md#发布范围)
 
 [Usage guide](docs/usage.md) · [Feature list](docs/features.md) · [Test cases](docs/test-cases.md) · [Report an issue](https://github.com/Yuands9/editorx/issues) · [License](LICENSE)

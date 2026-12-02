@@ -4,6 +4,31 @@ import { bindDocumentOutline } from "./document-outline.js";
 import { readPDFOutline } from "./pdf-outline.js";
 import { setText, text } from "./i18n.js";
 
+// PDF.js iterates the text stream for search and tagged headings. Older
+// WKWebView versions provide the reader API without its async iterator.
+if (!ReadableStream.prototype[Symbol.asyncIterator]) {
+  Object.defineProperty(ReadableStream.prototype, Symbol.asyncIterator, {
+    configurable: true, writable: true,
+    value: async function* ({ preventCancel = false } = {}) {
+      const reader = this.getReader();
+      let finished = false;
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) { finished = true; return; }
+          yield value;
+        }
+      } finally {
+        try {
+          if (!finished && !preventCancel) await reader.cancel();
+        } finally {
+          reader.releaseLock();
+        }
+      }
+    },
+  });
+}
+
 const element = (name) => document.getElementById(name);
 const send = (kind, text = "") => window.viva?.postMessage(JSON.stringify({kind, text}));
 const name = element("name");

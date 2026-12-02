@@ -90,6 +90,8 @@ var (
 	diamondMark = []facePoint{{-.12, -.94}, {.12, -.94}, {.94, -.12}, {.94, .12}, {.12, .94}, {-.12, .94}, {-.94, .12}, {-.94, -.12}}
 	starMark    = []facePoint{{0, -1}, {.22, -.22}, {1, 0}, {.22, .22}, {0, 1}, {-.22, .22}, {-1, 0}, {-.22, -.22}}
 	pixelMark   = []facePoint{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}
+	flagMark    = []facePoint{{-1, 1}, {-1, -1}, {-.66, -1}, {.98, -.54}, {-.66, .02}, {-.66, 1}}
+	checkMark   = []facePoint{{-1, -.05}, {-.70, -.36}, {-.26, .07}, {.73, -.94}, {1, -.63}, {-.26, .76}}
 	// B has a shorter, softer stroke on the left and a longer sweep on the right.
 	brushHook = brushOutline(facePoint{-.91, -.24},
 		[3]facePoint{{-.77, -.43}, {-.35, -.14}, {-.02, -.10}},
@@ -165,6 +167,18 @@ func newBallArtwork(light, focused bool, appearance BallAppearance, face ballFac
 	if face.pose == eyesHappy {
 		art.addCelebration(appearance.Eyes, x, y, face.sparkle)
 		return art
+	}
+	// Each task gesture has its own silhouette, including for pixel eyes.
+	// Keep the mark inside the face so all materials retain their hit area.
+	switch face.pose {
+	case eyesLaunching:
+		art.mark(flagMark, .45, -.48, .195*face.gesture, .245*face.gesture, -.10)
+	case eyesNodding:
+		art.mark(checkMark, .47, -.44, .225*face.gesture, .215*face.gesture, 0)
+	case eyesResting:
+		for _, cx := range [...]float64{.36, .54} {
+			art.mark(pixelMark, cx, -.45, .047*face.gesture, .17*face.gesture, 0)
+		}
 	}
 
 	tilt := face.lookX*.31 + face.lookY*.13
@@ -388,7 +402,12 @@ func BallMotionPreview(size int, light bool, appearance BallAppearance, x, y flo
 
 func renderBall(size int, light bool, appearance BallAppearance, face ballFace) []byte {
 	pixels := make([]byte, size*size*4)
-	art := newBallArtwork(light, false, appearance, face)
+	drawBall(pixels, size, light, false, appearance, face)
+	return pixels
+}
+
+func drawBall(pixels []byte, size int, light, focused bool, appearance BallAppearance, face ballFace) {
+	art := newBallArtwork(light, focused, appearance, face)
 	for y := range size {
 		for x := range size {
 			pixel := art.pixel(x, y, size)
@@ -399,5 +418,4 @@ func renderBall(size int, light bool, appearance BallAppearance, face ballFace) 
 			pixels[offset+3] = byte(pixel >> 24)
 		}
 	}
-	return pixels
 }

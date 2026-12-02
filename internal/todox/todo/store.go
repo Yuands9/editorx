@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -61,6 +60,12 @@ const taskFields = taskFieldsV2 + ",project_id,project_phase_id,project_follow_u
 type Store struct {
 	db  *sql.DB
 	Dir string
+	// SnapshotTempDir is the parent for temporary SQLite copies during backup
+	// and restore. Set it before first use, or leave it empty for the OS default.
+	SnapshotTempDir string
+	// NewExportTempDir optionally allocates an exclusive temporary directory
+	// on the destination volume. The export removes it after publishing.
+	NewExportTempDir func(destination string) (string, error)
 }
 
 func Open(dir string) (*Store, error) {
@@ -164,6 +169,23 @@ func (store *Store) TaskSummary(id int64) (Task, error) {
 	return readTask(store.db.QueryRow(taskSummaries+` WHERE id=?`, id), true)
 }
 
+func (store *Store) Sources() ([]string, error) {
+	rows, err := store.db.Query("SELECT DISTINCT source FROM tasks WHERE source <> '' ORDER BY source COLLATE NOCASE")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	sources := []string{}
+	for rows.Next() {
+		var source string
+		if err := rows.Scan(&source); err != nil {
+			return nil, err
+		}
+		sources = append(sources, source)
+	}
+	return sources, rows.Err()
+}
+
 func (store *Store) Tasks() ([]Task, error) {
 	rows, err := store.db.Query(taskSummaries + ` ORDER BY created_at DESC, id DESC`)
 	if err != nil {
@@ -256,10 +278,14 @@ func (store *Store) AttachmentContext(ctx context.Context, taskID, id int64) (At
 }
 
 func (store *Store) Save(task Task, now time.Time) (int64, error) {
-	return store.save(task, now, nil)
+	return store.save(task, now, false, nil)
 }
 
-func (store *Store) save(task Task, now time.Time, editorLink *EditorLink) (int64, error) {
+func (store *Store) SaveWithPriority(task Task, now time.Time) (int64, error) {
+	return store.save(task, now, true, nil)
+}
+
+func (store *Store) save(task Task, now time.Time, editPriority bool, editorLink *EditorLink) (int64, error) {
 	if task.ProjectFollowUp {
 		if task.ProjectPhaseID == 0 || task.ReminderAt == 0 || task.Repeat != NoRepeat {
 			return 0, errors.New("项目跟进需要选择阶段和提醒时间")
@@ -298,9 +324,9 @@ func (store *Store) save(task Task, now time.Time, editorLink *EditorLink) (int6
 		}
 	} else {
 		result, err := tx.Exec(`UPDATE tasks SET title=?,notes=?,source=?,due=?,repeat_rule=?,
-			notified=CASE WHEN reminder_at=? THEN notified ELSE 0 END,reminder_at=?,
+			urgent=CASE WHEN ? THEN ? ELSE urgent END, notified=CASE WHEN reminder_at=? THEN notified ELSE 0 END,reminder_at=?,
 			project_id=NULLIF(?,0),project_phase_id=NULLIF(?,0),project_follow_up=? WHERE id=?`,
-			task.Title, task.Notes, task.Source, task.Due, task.Repeat, task.ReminderAt, task.ReminderAt,
+			task.Title, task.Notes, task.Source, task.Due, task.Repeat, editPriority, task.Urgent, task.ReminderAt, task.ReminderAt,
 			task.ProjectID, task.ProjectPhaseID, task.ProjectFollowUp, task.ID)
 		if err != nil {
 			return 0, err
@@ -545,7 +571,11 @@ func (store *Store) SaveConfiguration(settings Settings, stages []Stage) error {
 		if stage.ID == 0 {
 			_, err = tx.Exec(`INSERT INTO task_stages(name,position) VALUES (?,?)`, strings.TrimSpace(stage.Name), position)
 		} else {
-			_, err = tx.Exec(`UPDATE task_stages SET name=?,position=? WHERE id=?`, strings.TrimSpace(stage.Name), position, stage.ID)
+			err = tx.QueryRow(`UPDATE task_stages SET name=?,position=? WHERE id=? AND substr(name,1,1)=char(1) RETURNING id`,
+				strings.TrimSpace(stage.Name), position, stage.ID).Scan(&stage.ID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return errors.New("阶段列表已变更，请重新打开设置")
+			}
 		}
 		if err != nil {
 			return err
@@ -568,16 +598,12 @@ func (store *Store) SaveConfiguration(settings Settings, stages []Stage) error {
 }
 
 func (store *Store) Settings() (Settings, error) {
-	settings := DefaultSettings()
-	var config string
-	err := store.db.QueryRow(`SELECT value FROM settings WHERE key='app'`).Scan(&config)
-	if errors.Is(err, sql.ErrNoRows) {
-		return settings, nil
-	}
-	if err != nil {
-		return settings, err
-	}
-	return settings, json.Unmarshal([]byte(config), &settings)
+	return store.SettingsWithDefaults(DefaultSettings())
+}
+
+func (store *Store) SettingsWithDefaults(settings Settings) (Settings, error) {
+	err := store.GetJSON("app", &settings)
+	return settings, err
 }
 
 func (store *Store) SaveSettings(settings Settings) error {
@@ -614,5 +640,3 @@ func (store *Store) Snapshot(ctx context.Context, path string) error {
 	_, err := store.db.ExecContext(ctx, `VACUUM INTO ?`, path)
 	return err
 }
-
-var autoBackupName = regexp.MustCompile(`^todox-auto-\d{8}-\d{6}\.zip$`)

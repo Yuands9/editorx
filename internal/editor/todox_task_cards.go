@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	tododesktop "github.com/Yuands9/editorx/internal/todox/desktop"
 	"github.com/Yuands9/editorx/internal/todox/todo"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
@@ -23,7 +24,7 @@ func (m *editorApp) todoXTaskCard(c ui.C, p *todoXPanel, task todo.Task, stages 
 					state = todo.Done
 				}
 				action := todoXTaskAction{state: state}
-				c.After(func() { m.submitTodoX(action.run(task.ID), nil) })
+				c.After(func() { action.apply(task, m.desktop, m.submitTodoX) })
 			}
 			title := ui.Row(c.Part("title")).Grow(1).MinWidth(0).Height(27).Items(ui.Center).PadX(3).Radius(6).
 				HitWith(ui.ID(c.Part("open")), task.Title, gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked}).
@@ -41,7 +42,7 @@ func (m *editorApp) todoXTaskCard(c ui.C, p *todoXPanel, task todo.Task, stages 
 			action := nextTodoXTaskAction(task, stages)
 			if action.label != "" && ui.Button(c.Part("advance"), uiText(action.label)).
 				Ghost().PadX(5).Height(25).FontSize(11).Shrink(0).Disabled(blocked).Clicked() {
-				c.After(func() { m.submitTodoX(action.run(task.ID), nil) })
+				c.After(func() { action.apply(task, m.desktop, m.submitTodoX) })
 			}
 			m.todoXTaskCardMenu(c.Part("more"), p, task, stages, blocked)
 		})
@@ -49,9 +50,34 @@ func (m *editorApp) todoXTaskCard(c ui.C, p *todoXPanel, task todo.Task, stages 
 	})
 }
 
+var todoXBadgeColors = [...]struct{ lightText, lightFill, darkText, darkFill uint32 }{
+	todo.Pending: {0x475569, 0xE8EDF2, 0xD0D8E2, 0x323943},
+	todo.Active:  {0x194F88, 0xDCECFB, 0xA9D1FF, 0x19354F},
+	todo.Done:    {0x185C39, 0xDCF2E4, 0x9DE4B6, 0x203D30},
+	todo.Paused:  {0x774607, 0xFBECCF, 0xF2CD89, 0x483921},
+}
+
+func todoXTaskBadge(c ui.C, state todo.State, light bool) {
+	if state < 0 || int(state) >= len(todoXBadgeColors) {
+		state = todo.Pending
+	}
+	colors := todoXBadgeColors[state]
+	text, fill := colors.darkText, colors.darkFill
+	if light {
+		text, fill = colors.lightText, colors.lightFill
+	}
+	ui.Row(c).Shrink(0).Height(16).PadX(5).Center().Radius(8).Background(gfx.RGB24(fill)).Children(func() {
+		ui.Text(c.Part("label"), uiText(todoXTaskStateLabel(todo.Task{State: state}))).FontSize(11).LineHeight(14).Color(gfx.RGB24(text))
+	})
+}
+
 func (m *editorApp) todoXTaskCardMetadata(c ui.C, p *todoXPanel, task todo.Task, stages []todo.Stage, showDate, blocked bool) {
 	ui.Row(c).FillWidth().Gap(4).Items(ui.Center).Children(func() {
-		status := uiText(todoXTaskStateLabel(task))
+		todoXTaskBadge(c.Part("badge"), task.State, m.light)
+		status := ""
+		if task.Archived {
+			status = uiText("已归档")
+		}
 		if !task.Archived && task.State == todo.Active {
 			for _, stage := range stages {
 				if stage.ID == task.StageID {
@@ -60,7 +86,9 @@ func (m *editorApp) todoXTaskCardMetadata(c ui.C, p *todoXPanel, task todo.Task,
 				}
 			}
 		}
-		ui.Text(c.Part("status"), status).MaxWidth(82).MinWidth(0).Ellipsis().Muted().FontSize(11)
+		if status != "" {
+			ui.Text(c.Part("status"), status).MaxWidth(82).MinWidth(0).Ellipsis().Muted().FontSize(11)
+		}
 		if task.Urgent && !task.Archived && task.State != todo.Done {
 			ui.Icon(c.Part("urgent"), todoXUrgentIcon).Size(13, 13).Color(m.theme.Ring)
 		}
@@ -114,7 +142,7 @@ func (m *editorApp) todoXTaskCardMenu(c ui.C, p *todoXPanel, task todo.Task, sta
 		}
 		menu.Separator()
 		if previous := previousTodoXTaskAction(task, stages); previous.label != "" && menu.Item(uiText(previous.label)).Clicked() {
-			c.After(func() { m.submitTodoX(previous.run(task.ID), nil) })
+			c.After(func() { previous.apply(task, m.desktop, m.submitTodoX) })
 		}
 		archive := "归档任务"
 		if task.Archived {
@@ -203,6 +231,11 @@ func (m *editorApp) todoXToggleQuickStep(dialog *todoXStepDialog, step todo.Step
 		dialog.problem = ""
 		if err != nil {
 			dialog.problem = err.Error()
+			return
+		}
+		m.desktop.syncTodoXStep(id, step.Position, done)
+		if done {
+			m.desktop.reactTodoX(tododesktop.BallStepCompleted)
 		}
 	})
 }

@@ -18,6 +18,7 @@ import (
 type todoXDesktop struct {
 	ball                    *tododesktop.Ball
 	ballVisible             bool
+	ballMenuOpen            bool
 	preview                 *todoXBallPreview
 	bindings                [2]string
 	stop                    [2]func()
@@ -251,7 +252,9 @@ func (d *editorDesktop) handleTodoXBall(action tododesktop.Action, anchor todode
 	}
 	switch action {
 	case tododesktop.PreviewBall:
-		d.showTodoXPreview(anchor)
+		if !d.todoDesktop.ballMenuOpen {
+			d.showTodoXPreview(anchor)
+		}
 	case tododesktop.DragBall:
 		d.closeTodoXPreview()
 	case tododesktop.TogglePanel:
@@ -260,7 +263,15 @@ func (d *editorDesktop) handleTodoXBall(action tododesktop.Action, anchor todode
 	case tododesktop.NewTask:
 		d.closeTodoXPreview()
 		d.presentTodoX(true, false)
-	case tododesktop.OpenWorkbench, tododesktop.BallContextMenu:
+	case tododesktop.BallContextMenu:
+		d.showTodoXBallContextMenu(anchor)
+	case tododesktop.NewProject:
+		d.closeTodoXPreview()
+		d.presentTodoX(false, false)
+		if window := d.todoXWindow(false); window != nil && !window.otherInteractionsBlocked() {
+			window.openTodoXBallProject()
+		}
+	case tododesktop.OpenWorkbench:
 		d.closeTodoXPreview()
 		d.presentTodoX(false, false)
 	case tododesktop.ToggleFocus:
@@ -309,27 +320,21 @@ func (d *editorDesktop) tickTodoX(now time.Time) {
 		})
 		return
 	}
-	if !todoXQuietTime(settings, now) {
-		for _, task := range data.tasks {
-			if task.ReminderAt <= 0 || task.ReminderAt > now.Unix() || task.Notified || task.Archived ||
-				task.State == todo.Done || task.State == todo.Paused {
-				continue
+	if task := data.nextReminder; task.ID != 0 && task.ReminderAt <= now.Unix() && !todoXQuietTime(settings, now) {
+		window.submitTodoX(func(_ context.Context, store *todo.Store) error { return store.MarkNotified(task.ID, task.ReminderAt) }, func(err error) {
+			if err != nil {
+				d.todoDesktop.retryTimer = now.Add(time.Minute)
+				return
 			}
-			window.submitTodoX(func(_ context.Context, store *todo.Store) error { return store.MarkNotified(task.ID, task.ReminderAt) }, func(err error) {
-				if err != nil {
-					d.todoDesktop.retryTimer = now.Add(time.Minute)
-					return
-				}
-				d.todoDesktop.reminder = task
-				if d.todoDesktop.ball != nil {
-					d.todoDesktop.ball.React(tododesktop.BallReminder)
-				}
-				if err := app.SendNotification(app.Notification{Title: uiText("TodoX 待办提醒"), Body: task.Title}); err != nil {
-					_ = app.PlaySystemSound(app.SoundInformation)
-				}
-			})
-			return
-		}
+			d.todoDesktop.reminder = task
+			if d.todoDesktop.ball != nil {
+				d.todoDesktop.ball.React(tododesktop.BallReminder)
+			}
+			if err := app.SendNotification(app.Notification{Title: uiText("TodoX 待办提醒"), Body: task.Title}); err != nil {
+				_ = app.PlaySystemSound(app.SoundInformation)
+			}
+		})
+		return
 	}
 	if placement := d.todoBallPlacement; placement != nil {
 		window.submitTodoX(func(_ context.Context, store *todo.Store) error { return store.SetJSON("ball_position", placement) }, nil)
@@ -374,6 +379,20 @@ func todoXAutoBackupDue(settings todo.Settings, now time.Time) bool {
 		return false
 	}
 	return settings.LastBackup == 0 || !now.Before(time.Unix(settings.LastBackup, 0).In(now.Location()).AddDate(0, 0, days))
+}
+
+func (d *editorDesktop) refreshTodoXReminder(data *todoXSnapshot) {
+	displayed := &d.todoDesktop.reminder
+	if displayed.ID == 0 {
+		return
+	}
+	for _, current := range data.tasks {
+		if current.ID == displayed.ID && !current.Archived && (current.State == todo.Pending || current.State == todo.Active) && current.ReminderAt == displayed.ReminderAt {
+			displayed.Title = current.Title
+			return
+		}
+	}
+	*displayed = todo.Task{}
 }
 
 func (m *editorApp) todoXReminderView(c ui.C, p *todoXPanel, blocked bool) {

@@ -12,6 +12,7 @@ import (
 	"github.com/Yuands9/editorx/internal/todox/todo"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/keymap"
 	"github.com/vivaui/viva/ui"
 )
 
@@ -72,7 +73,7 @@ func (m *editorApp) todoXEditTaskTabs(c ui.C, p *todoXPanel, f *todoXTaskForm, d
 
 func (m *editorApp) todoXEditTaskContentActions(c ui.C, p *todoXPanel, f *todoXTaskForm, blocked bool) {
 	ui.Flow(c).FillWidth().Gap(4).LineGap(4).Children(func() {
-		if ui.Button(c.Part("paste"), uiText("粘贴文字或截图")+" · Ctrl+V").Ghost().Small().PadX(6).Disabled(blocked).Clicked() {
+		if ui.Button(c.Part("paste"), uiText("粘贴文字或截图")+" · "+(keymap.Chord{Modifiers: keymap.Primary, Char: 'v'}).Label()).Ghost().Small().PadX(6).Disabled(blocked).Clicked() {
 			c.After(func() {
 				if m.todoXPaste(p, f, false) {
 					if f.problem == "" {
@@ -120,7 +121,7 @@ func (m *editorApp) todoXEditTaskSteps(c ui.C, f *todoXTaskForm, blocked bool) {
 	}
 	if ui.Button(c.Part("add-step"), uiText("添加步骤")).Ghost().Small().PadX(8).Disabled(blocked).Clicked() {
 		c.After(func() {
-			f.task.Steps = append(f.task.Steps, todo.Step{})
+			f.task.Steps = append(f.task.Steps, todo.Step{Position: -1})
 			f.focusNewStep = true
 		})
 	}
@@ -202,12 +203,18 @@ func (m *editorApp) todoXChangeTaskStatus(p *todoXPanel, f *todoXTaskForm, run f
 		}
 		if updated.ReminderAt != original.ReminderAt {
 			if !f.reminderEdited {
-				f.reminder.SetText(time.Unix(updated.ReminderAt, 0).Format(todo.TimestampLayout))
+				value := ""
+				if updated.ReminderAt != 0 {
+					value = time.Unix(updated.ReminderAt, 0).Format(todo.TimestampLayout)
+				}
+				f.reminder.SetText(value)
 			}
 			if m.desktop != nil && m.desktop.todoDesktop.reminder.ID == original.ID {
 				m.desktop.todoDesktop.reminder = todo.Task{}
 			}
 		}
+		m.desktop.reactTodoX(todoXTaskSaveReaction(original, updated))
+		f.task.State, f.task.StageID, f.task.Archived = updated.State, updated.StageID, updated.Archived
 		f.original = updated
 	})
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	tododesktop "github.com/Yuands9/editorx/internal/todox/desktop"
 	"github.com/Yuands9/editorx/internal/todox/todo"
 	"github.com/vivaui/viva/ui"
 )
@@ -162,6 +163,9 @@ func (m *editorApp) todoXProjectDetails(c ui.C, p *todoXPanel, data *todoXSnapsh
 					return err
 				}, func(err error) {
 					if err == nil {
+						if project.ID == 0 {
+							m.desktop.reactTodoX(tododesktop.BallStarted)
+						}
 						f.id = id
 						f.phases.SetText("")
 						m.todoXLoadProjectEvents(f, 0)

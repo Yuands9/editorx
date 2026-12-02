@@ -40,7 +40,7 @@ func TestNativeDocumentOutline(t *testing.T) {
 	reopenStage := 0
 	stop := make(chan struct{})
 	defer close(stop)
-	err := app.RunApplication(func(application *app.Application) error {
+	err := runNativeTestApplication(func(application *app.Application) error {
 		if err := openEditorWindow(application, m); err != nil {
 			return err
 		}

@@ -76,7 +76,7 @@ if (!$Force -and $missing.Count -eq 0 -and (Test-Path -LiteralPath $targetFile -
     $builtAt = (Get-Item -LiteralPath (Join-Path $assets 'THIRD-PARTY-NOTICES.txt')).LastWriteTimeUtc
     $newerInputs = Get-ChildItem -LiteralPath (Join-Path $frontend 'src') -Recurse -File |
         Where-Object LastWriteTimeUtc -gt $builtAt | Select-Object -First 1
-    $newerBuildFiles = @('build.mjs', 'package.json', 'package-lock.json') | ForEach-Object { Get-Item -LiteralPath (Join-Path $frontend $_) } |
+    $newerBuildFiles = @('build.mjs', 'package.json', 'package-lock.json', '../internal/todox/todo/pinyin-LICENSE.txt') | ForEach-Object { Get-Item -LiteralPath (Join-Path $frontend $_) } |
         Where-Object LastWriteTimeUtc -gt $builtAt | Select-Object -First 1
     if (!$newerInputs -and !$newerBuildFiles) {
         Install-CompressedOfficeAssets $assets

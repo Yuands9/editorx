@@ -32,7 +32,14 @@ const (
 	LeaveBall
 	DragBall
 	BallContextMenu
+	NewProject
 )
+
+type BallMenuItem struct {
+	Action   Action
+	Title    string
+	Disabled bool
+}
 
 type DockOptions struct {
 	Opacity          int

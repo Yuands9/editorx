@@ -209,3 +209,82 @@ func TestTodoXWorkbenchSidebarQuickEntryAndFileLink(t *testing.T) {
 		})
 	}
 }
+
+func TestTodoXDisplayedReminderTracksCurrentTask(t *testing.T) {
+	old := todo.Task{ID: 17, Title: "old", ReminderAt: 100}
+	for _, tc := range []struct {
+		name    string
+		now     todo.Task
+		visible bool
+	}{
+		{"renamed", todo.Task{ID: 17, Title: "new", ReminderAt: 100, State: todo.Active}, true},
+		{"snoozed", todo.Task{ID: 17, ReminderAt: 101}, false},
+		{"completed", todo.Task{ID: 17, ReminderAt: 100, State: todo.Done}, false},
+		{"paused", todo.Task{ID: 17, ReminderAt: 100, State: todo.Paused}, false},
+		{"archived", todo.Task{ID: 17, ReminderAt: 100, Archived: true}, false},
+		{"deleted", todo.Task{ID: 2, ReminderAt: 100}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &editorDesktop{todoDesktop: todoXDesktop{reminder: old}}
+			d.refreshTodoXReminder(&todoXSnapshot{tasks: []todo.Task{tc.now}})
+			got := d.todoDesktop.reminder
+			if (got.ID != 0) != tc.visible || tc.visible && got.Title != tc.now.Title {
+				t.Fatalf("reminder after refresh = %+v", got)
+			}
+		})
+	}
+}
+
+func TestTodoXPhoneticSearch(t *testing.T) {
+	s := todoXSnapshot{tasks: []todo.Task{{ID: 1, Title: "发送周报", Source: "测试项目", Notes: "备注"}}}
+	for _, q := range []string{"发送", "备注", "fszb", "fasongzhoubao", "csxm"} {
+		if !s.matchesTodoXQuery(0, q, q) {
+			t.Fatalf("did not match %s", q)
+		}
+	}
+	if s.matchesTodoXQuery(0, "xss", "xss") {
+		t.Fatal("matched unrelated task")
+	}
+}
+
+func TestTodoXInterruptedExportCleanup(t *testing.T) {
+	dir := t.TempDir()
+	exportDir := t.TempDir()
+	work := filepath.Join(dir, ".editorx-todox-work")
+	if err := os.MkdirAll(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "abandoned"), []byte("snapshot"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, release, err := openTodoXWorkbench(context.Background(), dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	defer store.Close()
+	if entries, err := os.ReadDir(work); err != nil || len(entries) != 0 {
+		t.Fatalf("abandoned snapshot: %v %v", entries, err)
+	}
+	f, cleanup, err := store.CreateExportFile(filepath.Join(exportDir, "task.txt"), ".todox-test-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if filepath.Dir(filepath.Dir(f.Name())) != store.SnapshotTempDir {
+		t.Fatalf("unexpected same-volume staging: %s", f.Name())
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "backups"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{".editorx-todox-work/user.txt", "todox.db", "TODOX.DB-WAL", "todox.db-shm", "todox.db-journal", ".todox.lock", "backups/todox-auto-20301209-130000.zip", "backups/todox-before-restore-20301209-130000.000000000.zip"} {
+		if checkTodoXExportDestination(store.Dir, filepath.Join(dir, file)) == nil {
+			t.Fatalf("allowed export over managed path %s", file)
+		}
+	}
+	for _, path := range []string{filepath.Join(exportDir, "todox.db"), filepath.Join(dir, "backups", "user.zip")} {
+		if err := checkTodoXExportDestination(dir, path); err != nil {
+			t.Fatalf("user destination: %v", err)
+		}
+	}
+}

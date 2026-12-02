@@ -26,7 +26,7 @@ func shortcutPreset(name string) shortcutOverrides {
 	if name == vsCodeShortcutPreset || name == ideaShortcutPreset || name == pycharmShortcutPreset {
 		for action := shortcutColumnUp; action <= shortcutColumnRight; action++ {
 			chord := editorShortcutSpecs[action].chord
-			chord.Modifiers |= ui.Ctrl
+			chord.Modifiers |= keymap.Primary
 			bindings[editorShortcutSpecs[action].id] = chord
 		}
 	}
