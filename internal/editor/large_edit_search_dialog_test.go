@@ -164,6 +164,29 @@ func TestLargeEditFloatingFindAndReplace(t *testing.T) {
 	if value, err := edit.revision.read(0, 5); value != "Cat\r\n" || err != nil {
 		t.Fatal("large file replacement did not undo")
 	}
+
+	// Restrict the same expression to the last row, outside the initial viewport.
+	end := edit.revision.size
+	start := end - int64(len("cat-new\r\n"))
+	tab.moveLargeEdit(largeEditPosition{anchor: start, caret: end}, true)
+	check(s.Frame())
+	if handled, err := s.Driver().ShortcutChord(gfx.ModifierAlt, 'l'); err != nil || !handled || !tab.search.selectionOnly {
+		t.Fatalf("Alt+L did not scope large-file search: %t, %v", handled, err)
+	}
+	tab.openReplace()
+	tab.search.field.SetText("^(cat)-new$")
+	tab.search.replaceField.SetText("$1-ok")
+	check(s.Frame())
+	check(s.ClickLabel("button:替换当前文件全部"))
+	wait(func() bool { return tab.search.message == "已替换 1 处" })
+	prefix, err = edit.revision.read(0, 5)
+	check(err)
+	suffix, err = edit.revision.read(start, edit.revision.size)
+	check(err)
+	if prefix != "Cat\r\n" || suffix != "cat-ok\r\n" {
+		t.Fatalf("selected large-file replacement produced %q and %q", prefix, suffix)
+	}
+	tab.undoLargeEdit(false)
 	tab.undoLargeEdit(false)
 	if tab.modified() {
 		t.Fatal("undo did not restore the initial large-file revision")

@@ -16,6 +16,67 @@ import (
 	"github.com/vivaui/viva/gfx"
 )
 
+func TestAIModeDefaultsAndMigration(t *testing.T) {
+	directory := t.TempDir()
+	for _, tc := range []struct {
+		config string
+		want   int
+	}{
+		{"", aiAgentAuto}, {`{"profiles":[]}`, aiAgentAuto}, {`{"default_mode":400}`, aiAgentAuto},
+		{`{"default_mode":0}`, aiAsk}, {`{"default_mode":1}`, aiEdit}, {`{"default_mode":2}`, aiDraft},
+	} {
+		if tc.config != "" {
+			if err := os.WriteFile(filepath.Join(directory, "ai-settings.json"), []byte(tc.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		profiles, err := readAIProfiles(directory)
+		if err != nil || profiles.DefaultMode != tc.want {
+			t.Fatalf("config %q got mode %d, want %d: %v", tc.config, profiles.DefaultMode, tc.want, err)
+		}
+		if err := profiles.save(directory); err != nil {
+			t.Fatal(err)
+		}
+		again, err := readAIProfiles(directory)
+		if err != nil || again.DefaultMode != tc.want {
+			t.Fatalf("saved mode %d became %d: %v", tc.want, again.DefaultMode, err)
+		}
+		a := aiAssistant{profiles: again}
+		a.newConversation()
+		if a.mode != tc.want {
+			t.Fatalf("new conversation started in mode %d, want %d", a.mode, tc.want)
+		}
+	}
+
+	for encoded, want := range map[string]int{`{"Mode":0}`: aiAsk, `{"Mode":1}`: aiEdit, `{"Mode":2}`: aiDraft} {
+		var saved aiConversationSession
+		if err := json.Unmarshal([]byte(encoded), &saved); err != nil || saved.restore(nil).mode != want {
+			t.Fatalf("legacy session %s did not retain mode %d: %v", encoded, want, err)
+		}
+	}
+}
+
+func TestAIEmptyLegacyConversationUsesNewDefault(t *testing.T) {
+	m := newEditorApp()
+	m.dataDirectory = t.TempDir()
+	state := &aiWindowSession{Open: true, History: []aiConversationSession{{Mode: aiAsk, Draft: "旧问题"}}}
+	m.restoreAI(state)
+	if m.ai.mode != aiAgentAuto || len(m.ai.history) != 1 || m.ai.history[0].mode != aiAsk {
+		t.Fatal("migration changed a historic question or kept the old empty default")
+	}
+	state.Current.Draft = "未完成的问题"
+	m.restoreAI(state)
+	if m.ai.mode != aiAsk {
+		t.Fatal("migration changed an unfinished question")
+	}
+	m.ai.prompt.SetText("")
+	saved := m.snapshotAI(nil)
+	m.restoreAI(saved)
+	if m.ai.mode != aiAsk {
+		t.Fatal("an empty Ask conversation saved in this version lost its mode")
+	}
+}
+
 func TestAIProfileManagementAndConnectionProbe(t *testing.T) {
 	m := newTestEditorWithDocument()
 	m.dataDirectory = t.TempDir()
@@ -139,7 +200,7 @@ func TestAIProfileManagementAndConnectionProbe(t *testing.T) {
 	click("combobox:对话字号")
 	click("option:16 px")
 	click("combobox:新对话的默认模式")
-	click("option:新建草稿")
+	click("option:Agent · 新建草稿")
 	click("编辑配置 本机验收模型")
 	if _, err := s.Locate("combobox:对话字号"); err == nil {
 		t.Fatal("global AI preferences appeared inside a provider profile")
@@ -329,7 +390,7 @@ func TestAIPrivateCompatibleProfileAndHistory(t *testing.T) {
 	profile.BaseURL, profile.ContextWindow = service.URL+"/v1/chat/completions", 512
 	history := []aiMessage{{Role: "user", Content: strings.Repeat("早期内容", 512)}, {Role: "assistant", Content: "old reply"},
 		{Role: "user", Content: "recent question"}, {Role: "assistant", Content: "recent reply"}}
-	result, err := generateAI(context.Background(), profile, aiAsk, "current question", nil, nil, history, "", nil)
+	result, err := runAITask(context.Background(), profile, aiAsk, "current question", aiRequestContext{}, history, "", nil, nil, nil)
 	if err != nil || result.answer != "OK" || !result.historyTrimmed {
 		t.Fatalf("private-compatible response: %v, %v", result, err)
 	}

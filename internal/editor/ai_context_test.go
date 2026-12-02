@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -216,9 +215,12 @@ func TestAIWorkspaceEntryAndMultiSelectAttachments(t *testing.T) {
 	}
 	snapshot, err := m.captureAIContext()
 	check(err)
-	targets, err := snapshot.targets(context.Background())
+	files, err := snapshot.taskFiles(t.Context())
 	check(err)
-	if len(targets) != 11 || !slices.ContainsFunc(targets, func(target aiTarget) bool {
+	t.Cleanup(files.close)
+	targets, ready, err := files.smallTargets(t.Context(), 32*1024)
+	check(err)
+	if !ready || len(targets) != 11 || !slices.ContainsFunc(targets, func(target aiTarget) bool {
 		return target.path == config && target.file.Text == "host: unsaved\n" && target.file.Path == "服务配置/应用.yaml"
 	}) {
 		t.Fatal("file and folder contexts duplicated files, lost an open draft, or included nontext/outside content")

@@ -35,7 +35,7 @@ EditorX 是一个 Windows 多格式文本编辑器。Go 和 Viva 负责窗口、
 - 普通文本打开时检测编码，也可按指定编码打开或从状态栏重新读取。支持 UTF-8、UTF-16 LE／BE、GBK、GB18030、Big5、Shift-JIS、Windows-1252 和 ISO-8859-1。保存沿用打开时的编码和 BOM。纯 CRLF 文本在普通编辑缓冲中使用 LF，保存时转回 CRLF，混合行尾保留原有样式。覆盖原路径前核对磁盘基线，再用同目录临时文件替换目标。若文件已被外部修改，进入保存冲突确认，详见[保存冲突与外部变更](#保存冲突与外部变更)。中文输入以输入法提交后的文本参与会话快照。
 - 普通文本与大文件完整编辑共用查找浮窗。Ctrl+F 打开查找，Ctrl+R 打开替换。右下角手动指定格式后，当前标签按所选格式决定编辑布局与高亮。选择「自动识别」可恢复检测。
 - JSON 左侧保留原始内容，不对打开、输入或粘贴自动格式化。右侧在格式化、压缩和键排序模式下跟随左侧生成结果；只有主动编辑右侧或应用结果才写回左侧，预览刷新不修改原文和撤销历史。右侧与对比区的粘贴仍按当前缩进格式化。「转 XML」和「更多」在右栏预览转换结果。再次选择当前的「更多」项会恢复格式化模式。用户可复制、另存或显式应用结果。对比模式维护独立的两份输入，折叠只影响显示。
-- Excel 的编辑页按需加载工作簿。保存先获取最新编辑快照，再将改动应用到原工作簿。本地 Word 编辑通过组件导出 DOCX。公开版从 DOCX 提取正文和标题用于只读预览。PDF 从原始字节读取并渲染，另存原件保留原始字节。
+- Excel 的编辑页按需加载工作簿。保存先获取最新编辑快照，再将改动应用到原工作簿。PDF 从原始字节读取并渲染，另存原件保留原始字节。
 
 ### 保存冲突与外部变更
 
@@ -188,6 +188,8 @@ EditorX 是一个 Windows 多格式文本编辑器。Go 和 Viva 负责窗口、
 
 构建默认输出到 `dist`，可用 `-OutputDirectory` 指定位置。缓存和截图放在 `.dev` 下。开发目录清理时优先检查 `.dev/gocache`、中断的 Go 构建和旧验证副本。确认 Go 进程空闲及缓存指向项目目录后，可用 `go clean -cache` 回收编译缓存。便携 Go、前端依赖、`dist/data` 和发布记录应与可重建缓存分开处理。Go 使用 `-mod=vendor`，Viva 的本地修改见 `patches`，升级 Viva 时一并更新补丁并执行原生用例。回归步骤和大文件复测口径见 [测试用例](test-cases.md) 与 [大文件首次打开实测](large-files.md)。
 
+macOS 开发准备可通过跨平台脚本 tools/web-assets.mjs 从同一前端锁文件生成内嵌资源。仓库保留 Darwin arm64、amd64 所需的锁定依赖源码。运行命令、平台适配入口、当前限制及本机验证步骤见 [macOS 开发准备](macos-development.md)。
+
 ## 本地历史与存储管理
 
 - 普通文本、大文件完整编辑和可保存的 Office 文档共用本地历史保存流程。成功覆盖时，只有旧文件大小在 32 MiB 以内才记录快照，按压缩前的字节数判断。首次新建文件、未落盘的草稿和外部编辑交由现有的保存与会话流程处理。相同字节的重复保存不增加新版本。
@@ -202,7 +204,7 @@ EditorX 的自有源码采用 [Apache-2.0](../LICENSE)。GitHub 仓库提供 Go 
 
 「更新」设置页进入时加载 GitHub Releases 的第一批 5 条记录。用户点击加载更多时才请求下一页。GitHub API 受限时，更新日志回退到 GitHub 公开订阅。版本检查使用 GitHub 公开发布页校验附件，必要时使用官方 CNB 发布页提供的版本与附件信息。GitHub 和 CNB 下载均校验 SHA-256 与 Windows x64 PE 格式，已知大小时也校验长度。优先来源失败时尝试另一来源。两边发布使用同一个 Git 标签和同一份公开版 `EditorX.exe`，分别发布后核对附件下载结果和 SHA-256。 [CNB 镜像仓库](https://cnb.cool/yuands9/editorx)
 
-公开版使用 `-PublicRelease` 构建，使用独立的 Office 前端资源和 `editorx_public` 标签。发布时将版本标签指向对应源码，只上传 `EditorX.exe`。GitHub 为该标签自动生成 ZIP 和 TAR.GZ 源码包。EXE 内嵌汇总的第三方许可文本 `THIRD-PARTY-NOTICES.txt`，构建目录也提供明文副本。发布前执行公开版测试，按改动范围运行原生检查。Office 或渲染变更覆盖 Excel、Word 预览和 PDF，内置待办变更覆盖 Windows 浮球及对应交互。
+公开版使用 `-PublicRelease` 构建，使用独立的 Office 前端资源和 `editorx_public` 标签。发布时将版本标签指向对应源码，只上传 `EditorX.exe`。GitHub 为该标签自动生成 ZIP 和 TAR.GZ 源码包。EXE 内嵌汇总的第三方许可文本 `THIRD-PARTY-NOTICES.txt`，构建目录也提供明文副本。发布前执行公开版测试，按改动范围运行原生检查。Office 或渲染变更覆盖 Excel 和 PDF，内置待办变更覆盖 Windows 浮球及对应交互。
 
 设置「关于」的 Windows「打开方式」入口将应用与常用扩展名登记到当前用户的 `Software/Classes`，写入应用路径、OpenWithProgids 和经典右键动词，并通知资源管理器更新关联缓存。现有默认应用由 Windows 管理。构建目录提供兼容旧版 EXE 的 `register-open-with.ps1`，支持显式路径和撤销脚本登记。
 
@@ -210,17 +212,14 @@ EditorX 的自有源码采用 [Apache-2.0](../LICENSE)。GitHub 仓库提供 Go 
 
 遇到 403／429 时按限流响应头退避，并从仓库公开发布页读取稳定版标签和附件摘要。公开页的校验信息不可用时尝试官方 CNB，缺少可验证附件时提供发布页入口。Windows 命令启动使用当前用户的 `EDITORX_HOME` 和 PATH，变更后广播环境更新，供新启动的终端获取。
 
-检查和下载由 `editorDesktop` 共享，关闭单个窗口不取消任务。仅新版且未跳过时显示侧栏绿色图标，无文档时也可进入；弹窗使用现有 Markdown 渲染器和滚动区域。选择「稍后」或关闭弹窗保留提示，跳过只针对一个版本；后台下载仍可编辑。更新器遵循代理环境变量和 Windows 系统代理，按 `EditorX.exe` 文件名定位附件，校验长度、SHA-256 和 Windows x64 PE 后才允许「安装并重启」。先保存全部会话及草稿，失败则中止安装；替换 EXE 时保留 `.editorx-previous` 作为回退副本，新版成功启动后清理。取消下载及退出时清理暂存文件。含 Word 编辑的本地构建仅提供下载公开版入口。
+检查和下载由 `editorDesktop` 共享，关闭单个窗口不取消任务。仅新版且未跳过时显示侧栏绿色图标，无文档时也可进入；弹窗使用现有 Markdown 渲染器和滚动区域。选择「稍后」或关闭弹窗保留提示，跳过只针对一个版本；后台下载仍可编辑。更新器遵循代理环境变量和 Windows 系统代理，按 `EditorX.exe` 文件名定位附件，校验长度、SHA-256 和 Windows x64 PE 后才允许「安装并重启」。先保存全部会话及草稿，失败则中止安装；替换 EXE 时保留 `.editorx-previous` 作为回退副本，新版成功启动后清理。取消下载及退出时清理暂存文件。
 
 | 依赖或资源 | 许可位置 |
 | --- | --- |
 | Viva | `vendor/github.com/vivaui/viva` 中的 `LICENSE`、`NOTICE` 和 `THIRD_PARTY_NOTICES.md` |
 | 其他 Go 依赖 | `vendor` 各模块的许可证和版权声明 |
 | Univer、PDF.js 及相关资源 | 构建生成的 `THIRD-PARTY-NOTICES.txt` 及 npm 包内声明 |
-| 本地 Word 构建中的 SuperDoc 与 DOCX Engine | npm 包内声明及各自的许可文档 |
 | 终端和助手服务商标识 | `internal/editor/assets/terminal` 与 `internal/editor/assets/ai-providers` 的许可文件 |
-
-Word 编辑使用 AGPL-3.0 的 SuperDoc 和独立授权的 DOCX Engine。合规的本地构建可使用 `./dev.ps1 build` 加载此组件。分发包含 Word 编辑的 EXE 时，需要同时满足两项许可。公开版用自有的 DOCX 只读预览渲染正文、表格、嵌入图片和标题。 [SuperDoc 许可](https://docs.superdoc.dev/resources/license/) · [DOCX Engine 许可](https://docs.superdoc.dev/resources/docx-engine-license/)
 
 ## 第二批核心编辑实现
 
@@ -247,6 +246,18 @@ Word 编辑使用 AGPL-3.0 的 SuperDoc 和独立授权的 DOCX Engine。合规�
 - 宏和工具使用数据目录 workflow-settings.json（每类 30 项，总文件上限 2 MiB），保存时重读现有条目，保留其他窗口的不同条目。配置是应用数据，不属于可清理缓存；不持久化运行结果或无限执行日志。
 - GB18030 与 UTF-16 LE／BE 转换沿用第二批的 text_conversion.go 和 document.fileBytes，无第二套转码器。专项固定字节样例验证中文、补充平面字符、BOM、CRLF 与转换回 UTF-8，见 TestWorkflowEncodingRoundTrips。
 
+## AI 助手的任务循环
+
+DeepSeek Harness 在每个 step 固定模型和工具集，模型请求工具后，调度器执行调用并按请求顺序交回结果，再发起下一次推理。模型结束作答、输出被截断、取消和执行失败有各自的结束条件。其批调度器允许独立调用并发执行，并保留独占操作的顺序。[上游任务循环](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/core/agent-loop/src/agent.ts#L565) · [上游工具调度](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/core/tools/src/batch.ts#L52)
+
+EditorX 的问答、生成修改和新建草稿共用 `runAITask`。每项任务固定发送时的模型、思考水平、附件范围和打开文本的快照。
+
+- 小任务可直接生成。若目录中的额外文件超过 4 个，或额外文本超过 32 KiB，助手按需查阅。每次请求还会估算模型上下文，保留当前指令和工具结果，按完整问答对裁剪旧对话。
+- 查阅阶段用 `list` 按路径筛选附件，`search` 检索正文，`read` 按文件 ID 分页读取。模型每步可发起最多 4 个调用，EditorX 依序执行并配对保存结果，以便连续读取同一文件。模型通过 `finish` 转入最终回答或生成建议。连续两步没有新信息、8 步仍未完成、跨页原文变化或用户停止都会结束查阅。
+- 修改建议只允许引用已完整提供的文件或选区。生成阶段核对 ID、重复修改项及应用后的 JSON/XML。校验失败时向模型反馈具体错误，允许重新生成整份提案一次。
+- 新对话默认使用「Agent · 自动」。调度器按指令和对话上下文选择问答、修改或草稿流程，无法确定时走只读问答。显式指定动作会直接进入对应流程。Ask 中的解释、摘要和审阅均只读。
+- 符合范围和原文校验的当前文件小改及新草稿可以直接进入编辑器。后台对话、多文件修改和较高风险改动进入差异审阅。自动应用和手工应用共用原文检查和撤销机制，历史对话已保存的手工审阅偏好继续生效。
+
 ## Git 审阅与编辑深度
 
 - `git_review.go` 后台读取 HEAD／index／工作区或提交对象，统一解码后复用本地历史行差异组件。原始 `git diff --unified=4` 补丁独立保留，逐块使用 `git apply --cached --recount`，取消暂存加 `--reverse`；执行前比对新旧补丁。新增／删除／重命名不提供逐块按钮。历史列表与单提交文件按需读取，不建立永久 Git 索引。
@@ -264,4 +275,5 @@ Word 编辑使用 AGPL-3.0 的 SuperDoc 和独立授权的 DOCX Engine。合规�
 - `editor_folds.go` 实现词法折叠，1 MiB 以上沿用单个后台折叠任务，超过 32 MiB 跳过。`editor_navigation.go` 仅保留最多 100 个位置描述，不持有文档模型。
 - `patches/viva-editor-alt-navigation.patch` 使 placed 文本编辑器的 Alt 左右键交给应用，修复 Windows 与 headless 层提前消费列选择／位置导航的问题。普通文字编辑键及输入法组合保留原处理方式。
 - `patches/viva-idea-ctrl-y.patch` 允许编辑区优先处理 Ctrl+Y。未命中焦点范围内的绑定时，继续走原生重做。
+- `patches/viva-shared-device-trim.patch` 在 Windows 原生窗口释放自己的图形资源后，通知仍被其他窗口使用的 Direct3D 设备回收空闲显存和驱动缓存。
 - `patches/viva-split-release.patch` 在帧重建前清空分隔条声明的旧引用，避免复用数组在分屏关闭后通过分隔条状态留住文档。弱引用回归覆盖分屏、补全和冲突状态一起关闭的场景。

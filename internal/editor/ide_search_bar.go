@@ -56,6 +56,11 @@ func (m *editorApp) ideSearchControls(c ui.C, tab *editorTab, blocked, disabled 
 					search.options.mode = searchRegexp
 				}
 			}
+			selected := search.selectionOnly
+			if ui.Checkbox(c.Part("selection"), &selected, uiText("选区内")).Disabled(blocked).
+				Tooltip(m.shortcutHint("仅在选区内查找", shortcutFindSelection)).Changed() {
+				c.After(func() { m.toggleSearchSelection(tab) })
+			}
 			if !large && search.pattern != "" && search.errorText == "" {
 				ui.Text(c.Part("matches"), fmt.Sprintf("%d / %d", search.current+1, len(search.matches))).Muted().FontSize(12).Shrink(0)
 			}

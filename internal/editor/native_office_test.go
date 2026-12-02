@@ -13,28 +13,6 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-const checkWordTitleAndZoomJS = `(() => {
-	try {
-		if (document.querySelector("#name").textContent !== "中文.docx" || document.querySelector("#word-zoom").hidden) {
-			throw new Error("Word title or zoom controls were hidden");
-		}
-		const editor = window.office.editor;
-		const initial = editor.getZoom();
-		document.querySelector("#word-larger").click();
-		const enlarged = editor.getZoom();
-		document.querySelector("#word-smaller").click();
-		if (!(enlarged > initial && editor.getZoom() < enlarged)) {
-			throw new Error("Word zoom buttons did not change the scale");
-		}
-		document.querySelector("#word-fit").click();
-		if (editor.getZoomState().mode !== "fit-width") {
-			throw new Error("Word did not fit the page width");
-		}
-	} catch (error) {
-		window.viva.postMessage(JSON.stringify({kind: "error", message: error.message}));
-	}
-})()`
-
 func TestNativeOfficeEditing(t *testing.T) {
 	if os.Getenv("VIVA_NATIVE_SMOKE") != "1" {
 		t.Skip("native Office integration is opt-in")
@@ -45,19 +23,19 @@ func TestNativeOfficeEditing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sheetPath, wordPath := filepath.Join(directory, "中文.xlsx"), filepath.Join(directory, "中文.docx")
-	os.WriteFile(sheetPath, sampleWorkbook(t), 0600)
-	os.WriteFile(wordPath, sampleDocx(t), 0600)
+	sheetPath := filepath.Join(directory, "中文.xlsx")
+	originalSheet := sampleWorkbook(t)
+	if err := os.WriteFile(sheetPath, originalSheet, 0600); err != nil {
+		t.Fatal(err)
+	}
 	m := newEditorApp()
 	store.attach(m)
 	m.load(sheetPath)
 	sheetTab := m.active
-	m.load(wordPath)
-	wordTab := m.active
-	m.activate(sheetTab)
 	var failure error
 	completed := false
 	phase := 0
+	var background *editorTab
 	stop := make(chan struct{})
 	defer close(stop)
 	err = app.RunApplication(func(application *app.Application) error {
@@ -71,8 +49,6 @@ func TestNativeOfficeEditing(t *testing.T) {
 			completed = true
 			failure = err
 			sheetTab.office.close()
-			wordTab.office.close()
-			wordTab.preview.close()
 			application.Quit()
 		}
 		flushUnchanged := func(office *officeDocument, next func()) {
@@ -112,13 +88,7 @@ func TestNativeOfficeEditing(t *testing.T) {
 							return
 						}
 						if time.Now().After(deadline) {
-							wordIssue := ""
-							if wordTab.office != nil {
-								wordIssue = wordTab.office.errorText
-							} else if wordTab.preview != nil {
-								wordIssue = wordTab.preview.issue
-							}
-							finish(fmt.Errorf("Office timeout phase=%d, sheet=%s, word=%s", phase, sheetTab.office.errorText, wordIssue))
+							finish(fmt.Errorf("Office timeout phase=%d, sheet=%s", phase, sheetTab.office.errorText))
 							return
 						}
 						if m.showError && phase != 10 {
@@ -151,6 +121,27 @@ func TestNativeOfficeEditing(t *testing.T) {
 							if !sheetTab.modified() {
 								return
 							}
+							background = m.addTab(document{saved: "next tab"}, "notes.txt")
+							m.activate(background)
+							m.reclaimBackgroundPreviews(time.Now().Add(backgroundPreviewIdle))
+							phase = 14
+						case 14:
+							if sheetTab.office.view != nil {
+								return
+							}
+							disk, err := os.ReadFile(sheetPath)
+							if err != nil || !bytes.Equal(disk, originalSheet) || sheetTab.office.server != nil ||
+								!sheetTab.modified() || len(sheetTab.office.state.Snapshot) == 0 {
+								finish(fmt.Errorf("reclaim must release the renderer and preserve unsaved changes: %v", err))
+								return
+							}
+							m.activate(sheetTab)
+							phase = 15
+						case 15:
+							if !sheetTab.office.ready {
+								return
+							}
+							t.Log("reclaimed the hidden Office renderer and restored its unsaved workbook")
 							phase = 2
 							m.saveOfficeTab(sheetTab, false, func(saved bool) {
 								if !saved {
@@ -173,96 +164,6 @@ func TestNativeOfficeEditing(t *testing.T) {
 									finish(fmt.Errorf("native formula %q: %v", value, e))
 									return
 								}
-								if !hasWordEditor {
-									m.activate(wordTab)
-									if wordTab.office != nil || wordTab.preview == nil || wordTab.preview.kind != "Word" {
-										finish(fmt.Errorf("expected a read-only Word preview in the public release"))
-										return
-									}
-									phase = 13
-									m.invalidator.Invalidate()
-									return
-								}
-								m.setLightMode(true)
-								m.activate(wordTab)
-								phase = 3
-							})
-						case 13:
-							if wordTab.preview.issue != "" {
-								finish(fmt.Errorf("public Word preview: %s", wordTab.preview.issue))
-							} else if wordTab.preview.ready {
-								finish(nil)
-							}
-						case 3:
-							if !wordTab.office.ready {
-								return
-							}
-							phase = 12
-							wordTab.office.view.Eval(`if (!document.documentElement.classList.contains('light') || getComputedStyle(document.querySelector('.superdoc-page')).filter !== 'none') { window.viva.postMessage(JSON.stringify({kind:'error',message:'Word light paper did not follow the theme'})) }`)
-							wordTab.office.view.Eval(checkWordTitleAndZoomJS)
-							m.setLightMode(false)
-							flushUnchanged(wordTab.office, func() {
-								phase = 4
-								wordTab.office.view.Eval(`try { if (getComputedStyle(document.querySelector('.superdoc-page')).filter === 'none') throw new Error('Word dark paper did not follow the theme'); window.office.editor.activeEditor.doc.insert({value:'原生中文保存验证',type:'text'}); }catch(e){window.viva.postMessage(JSON.stringify({kind:'error',message:String(e)}))}`)
-							})
-						case 4:
-							if !wordTab.modified() {
-								return
-							}
-							phase = 5
-							m.saveOfficeTab(wordTab, false, func(saved bool) {
-								if !saved {
-									finish(fmt.Errorf("Word save failed: %s", m.errorText))
-									return
-								}
-								data, e := os.ReadFile(wordPath)
-								if e != nil {
-									finish(e)
-									return
-								}
-								body := string(zipPart(t, data, "word/document.xml"))
-								if !strings.Contains(body, "原生中文保存验证") || !strings.Contains(body, "tbl") || !strings.Contains(body, "drawing") {
-									finish(fmt.Errorf("Word edit/table/image lost"))
-									return
-								}
-								if !strings.Contains(strings.ToLower(body), "235a97") {
-									finish(fmt.Errorf("Word dark display changed the saved text color"))
-									return
-								}
-								if len(zipPart(t, data, "word/media/image1.png")) == 0 {
-									finish(fmt.Errorf("Word image lost"))
-									return
-								}
-								flushUnchanged(wordTab.office, func() {
-									wordTab.office.view.Eval(`window.office.editor.activeEditor.doc.insert({value:'会话恢复草稿',type:'text'})`)
-									phase = 6
-								})
-							})
-						case 6:
-							if !wordTab.modified() {
-								return
-							}
-							phase = 7
-							m.requestClose(func() {
-								restored, e := openSessionStore(store.directory)
-								if e != nil {
-									finish(e)
-									return
-								}
-								tab := restored.windows[0].active
-								if tab.office == nil || !tab.modified() {
-									finish(fmt.Errorf("Office dirty session not restored"))
-									return
-								}
-								output, e := tab.office.output()
-								if e != nil {
-									finish(e)
-									return
-								}
-								if !strings.Contains(string(zipPart(t, output, "word/document.xml")), "会话恢复草稿") {
-									finish(fmt.Errorf("Office last edit missing from session"))
-									return
-								}
 								finish(nil)
 							})
 						}
@@ -281,9 +182,5 @@ func TestNativeOfficeEditing(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	if hasWordEditor {
-		t.Log("真实 WebView2：Word 标题与缩放、XLSX 公式编辑保存、DOCX 中文编辑保存、表格图片保留、退出时最后一次修改与草稿恢复、未编辑/重复保存不重新导出通过。")
-		return
-	}
-	t.Log("真实 WebView2：公开版 XLSX 公式编辑保存、中文输入保护、未编辑时不重新导出和 Word 只读预览通过。")
+	t.Log("真实 WebView2：XLSX 公式保存、中文输入保护、回收恢复和重复导出保护通过。")
 }

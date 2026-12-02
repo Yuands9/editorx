@@ -302,9 +302,6 @@ func TestUpdateHomeIndicatorSkipAndManualCheck(t *testing.T) {
 }
 
 func TestUpdateDownloadContinuesAcrossWindowsAndCleansCancellation(t *testing.T) {
-	if hasWordEditor {
-		t.Skip("local Word build does not replace itself with the public binary")
-	}
 	binary, err := os.ReadFile(os.Args[0])
 	if err != nil {
 		t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,7 +55,8 @@ func TestAISelectionPreviewAndUndo(t *testing.T) {
 	check(s.ClickLabel("保存配置"))
 	check(s.ClickLabel("关闭设置"))
 	check(s.ClickLabel("选择 AI 模式"))
-	check(s.ClickLabel("menuitem:生成修改"))
+	check(s.ClickLabel("menuitem:修改文件"))
+	m.ai.approval = aiApprovalReview
 	check(s.ClickLabel("AI 指令"))
 	check(s.Type("润色选中的文字"))
 	check(s.ClickLabel("发送给模型"))
@@ -198,8 +200,13 @@ func TestAIMultiFileScopeAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	targets, err := snapshot.targets(context.Background())
-	if err != nil || len(targets) != 2 || targets[0].file.Text != config.doc.saved || targets[1].file.Text != page.doc.saved {
+	files, err := snapshot.taskFiles(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(files.close)
+	targets, ready, err := files.smallTargets(t.Context(), 32*1024)
+	if err != nil || !ready || len(targets) != 2 || targets[0].file.Text != config.doc.saved || targets[1].file.Text != page.doc.saved {
 		t.Fatalf("explicit scope: %+v, %v", targets, err)
 	}
 	reply := fmt.Sprintf(`{"changes":[{"id":%d,"text":"不合法"},{"id":%d,"text":"<html><p>新值</p></html>"}]}`, config.id, page.id)
@@ -269,6 +276,61 @@ func TestAIDraftAndEncryptedModelSettings(t *testing.T) {
 	m.saveAISettings()
 	if !m.appSettings.open || m.appSettings.section != settingsAI || m.ai.settings.problem == "" {
 		t.Fatal("old credentials were reused with a different endpoint")
+	}
+}
+
+func TestAIReadOnlyModesNeverApplyReplyJSON(t *testing.T) {
+	const example = `{"changes":[{"id":0,"text":"示例"}]}`
+	for _, mode := range append([]int{aiAgentAuto}, aiAskModes...) {
+		t.Run(aiModeLabel(mode), func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request struct{ Messages []aiMessage }
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) != 2 {
+					http.Error(w, "invalid request", http.StatusBadRequest)
+					return
+				}
+				calls.Add(1)
+				if request.Messages[0].Content == aiTaskRouter {
+					if mode != aiAgentAuto {
+						t.Error("Ask unexpectedly used the router")
+					}
+					// A model may ignore the classifier instruction and return ordinary JSON.
+					writeTestAIResponse(w, example)
+					return
+				}
+				wantMode := mode
+				if mode == aiAgentAuto {
+					wantMode = aiAsk
+				}
+				if request.Messages[0].Content != aiTaskSystem(wantMode, false) {
+					t.Error("missing mode-specific read-only instructions")
+				}
+				writeTestAIResponse(w, example)
+			}))
+			defer server.Close()
+			response, err := runAITask(context.Background(), aiSettings{BaseURL: server.URL, Model: "test"}, mode, "给我一个示例", aiRequestContext{}, nil, "", nil, nil, nil)
+			wantCalls := int32(1)
+			if mode == aiAgentAuto {
+				wantCalls = 2
+			}
+			if err != nil || calls.Load() != wantCalls || response.answer != example || len(response.changes) != 0 {
+				t.Fatalf("mode %d answer %+v calls %d: %v", mode, response, calls.Load(), err)
+			}
+		})
+	}
+}
+
+func TestAIAutoEditRequiresAttachment(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		writeTestAIResponse(w, "edit")
+	}))
+	defer server.Close()
+	response, err := runAITask(context.Background(), aiSettings{BaseURL: server.URL, Model: "test"}, aiAgentAuto, "修改文件", aiRequestContext{}, nil, "", nil, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "文件") || len(response.changes) != 0 || calls.Load() != 1 {
+		t.Fatalf("missing attachment: calls %d, answer %+v, err %v", calls.Load(), response, err)
 	}
 }
 

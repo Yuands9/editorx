@@ -439,15 +439,12 @@ func (m *editorApp) removeProject(root *fileNode) {
 		*git = gitPanelState{}
 	}
 	if m.ide != nil {
-		if strings.EqualFold(m.ide.coverage.report.root, root.path) {
-			m.clearIDECoverage()
-		}
-		state := &m.ide.java
-		if strings.EqualFold(state.root, root.path) || strings.EqualFold(state.warmRoot, root.path) {
-			state.stop()
-			state.status, state.panel = "", ""
-		}
+		m.releaseRemovedIDEProject(root.path)
 	}
+	m.dropProjectWatch(root.path)
+	tree.loads = slices.DeleteFunc(tree.loads, func(job *projectDirectoryJob) bool {
+		return strings.EqualFold(m.projectRoot(job.node.path), root.path)
+	})
 	m.stopProjectExpansion()
 	tree.roots = slices.Delete(tree.roots, index, index+1)
 	m.syncProjectTreeScope()
@@ -456,6 +453,9 @@ func (m *editorApp) removeProject(root *fileNode) {
 		m.workspace = nil
 	}
 	m.status = uiText("已移除项目 ") + root.name
+	if m.nativeWindow != nil {
+		releaseUnusedEditorMemory()
+	}
 }
 
 var projectActionsIcon = gfx.Icon{ViewBox: 24, Stroke: 2.4, Cap: gfx.CapRound, Commands: []gfx.PathCommand{

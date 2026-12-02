@@ -14,8 +14,8 @@ import (
 )
 
 type languageResourceSample struct {
-	Own, Tree uint64
-	Children  map[string]uint64
+	Own, Tree, Working uint64
+	Children           map[string]uint64
 }
 
 func languageProcessResources(t *testing.T) languageResourceSample {
@@ -57,7 +57,7 @@ func languageProcessResources(t *testing.T) languageResourceSample {
 		if ok != 0 {
 			sample.Tree += uint64(data.Private)
 			if entry.ProcessID == root {
-				sample.Own = uint64(data.Private)
+				sample.Own, sample.Working = uint64(data.Private), uint64(data.Working)
 			} else {
 				name := strings.ToLower(syscall.UTF16ToString(entry.ExeFile[:]))
 				if name == "node.exe" {

@@ -1,10 +1,8 @@
 package editor
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -185,83 +183,4 @@ func (m *editorApp) captureAIContext() (aiRequestContext, error) {
 		}
 	}
 	return snapshot, nil
-}
-
-func readAIFile(path string, id int) (aiTarget, error) {
-	if !aiTextPath(path) {
-		return aiTarget{}, errAINonTextFile
-	}
-	doc, err := readDocument(path)
-	if err != nil {
-		return aiTarget{}, err
-	}
-	return aiTarget{
-		file: aiFileContext{ID: id, Name: filepath.Base(path), Format: documentFormat(path), Scope: "整份文件", Text: doc.saved},
-		path: path, base: doc.saved, end: len(doc.saved),
-	}, nil
-}
-
-func (snapshot aiRequestContext) targets(ctx context.Context) ([]aiTarget, error) {
-	targets := make([]aiTarget, 0, len(snapshot.files))
-	seenFiles, seenTabs := make(map[string]bool), make(map[int]bool)
-	for _, target := range snapshot.files {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		key := strings.ToLower(target.path)
-		if key != "" && seenFiles[key] || target.file.ID != 0 && seenTabs[target.file.ID] {
-			continue
-		}
-		if target.file.ID == 0 {
-			path := target.path
-			var err error
-			target, err = readAIFile(path, -len(targets)-1)
-			if err != nil {
-				return nil, fmt.Errorf(uiText("无法读取附件 %s：%w"), aiPathName(path), err)
-			}
-		}
-		for _, folder := range snapshot.folders {
-			if relative, inside := aiRelativeTo(folder, target.path); inside {
-				target.file.Path = filepath.ToSlash(filepath.Join(aiPathName(folder), relative))
-				break
-			}
-		}
-		targets = append(targets, target)
-		seenFiles[key], seenTabs[target.file.ID] = true, true
-	}
-	for _, folder := range snapshot.folders {
-		err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if path == folder && !entry.IsDir() {
-				return errors.New(uiText("所选路径不是文件夹"))
-			}
-			key := strings.ToLower(path)
-			if !entry.Type().IsRegular() || seenFiles[key] {
-				return nil
-			}
-			target, open := snapshot.drafts[key]
-			if !open {
-				target, err = readAIFile(path, -len(targets)-1)
-				if errors.Is(err, errTextEncoding) || errors.Is(err, errTextPE) || errors.Is(err, errTextHasNUL) || errors.Is(err, errAINonTextFile) || errors.Is(err, errFileProtected) {
-					return nil
-				}
-				if err != nil {
-					return err
-				}
-			}
-			relative, _ := filepath.Rel(folder, path)
-			target.file.Path = filepath.ToSlash(filepath.Join(aiPathName(folder), relative))
-			targets, seenFiles[key] = append(targets, target), true
-			return nil
-		})
-		if err != nil {
-			return nil, fmt.Errorf(uiText("无法读取附件文件夹 %s：%w"), aiPathName(folder), err)
-		}
-	}
-	return targets, nil
 }

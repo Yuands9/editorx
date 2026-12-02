@@ -171,8 +171,13 @@ func validatePasswordEntry(entry passwordEntry) error {
 	}
 	switch entry.Kind {
 	case vaultLogin:
-		if strings.TrimSpace(entry.Account) == "" || entry.Secret == "" {
+		switch missingAccount := strings.TrimSpace(entry.Account) == ""; {
+		case missingAccount && entry.Secret == "":
 			return errors.New(uiText("请填写用户名和密码"))
+		case missingAccount:
+			return errors.New(uiText("请填写用户名"))
+		case entry.Secret == "":
+			return errors.New(uiText("请填写密码"))
 		}
 	case vaultKey:
 		if entry.Secret == "" {
@@ -185,21 +190,42 @@ func validatePasswordEntry(entry passwordEntry) error {
 	default:
 		return errors.New(uiText("条目类型无效"))
 	}
-	if len(entry.Site) > 2048 || len(entry.Account) > 512 || len(entry.Secret) > 4096 || len(entry.Note) > 16<<10 || len(entry.Tags) > 20 {
-		return errors.New(uiText("条目字段超出长度限制，最多可添加 20 个标签"))
+	secretLabel := "密码"
+	if entry.Kind == vaultKey {
+		secretLabel = "密钥"
 	}
-	for _, value := range []string{entry.Name, entry.Site, entry.Account, entry.Secret, entry.Note} {
-		if !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
-			return errors.New(uiText("条目含有无效字符"))
+	for _, field := range []struct {
+		label, value string
+		maxBytes     int
+	}{
+		{"条目名称", entry.Name, 0},
+		{"网站", entry.Site, 2048},
+		{"用户名", entry.Account, 512},
+		{secretLabel, entry.Secret, 4096},
+		{"备注", entry.Note, 16 << 10},
+	} {
+		if field.maxBytes > 0 && len(field.value) > field.maxBytes {
+			return fmt.Errorf(uiText("%s不能超过 %d 字节"), uiText(field.label), field.maxBytes)
 		}
+		if !utf8.ValidString(field.value) || strings.ContainsRune(field.value, 0) {
+			return fmt.Errorf(uiText("%s含有无效字符"), uiText(field.label))
+		}
+	}
+	if len(entry.Tags) > 20 {
+		return errors.New(uiText("最多可添加 20 个标签"))
 	}
 	if len(entry.Fields) > 12 {
 		return errors.New(uiText("最多可添加 12 个自定义字段"))
 	}
-	for _, field := range entry.Fields {
-		if strings.TrimSpace(field.Name) == "" || utf8.RuneCountInString(field.Name) > 40 || len(field.Value) > 2048 ||
-			!utf8.ValidString(field.Name) || !utf8.ValidString(field.Value) || strings.ContainsRune(field.Name, 0) || strings.ContainsRune(field.Value, 0) {
-			return errors.New(uiText("自定义字段名称或内容无效"))
+	for index, field := range entry.Fields {
+		if strings.TrimSpace(field.Name) == "" || utf8.RuneCountInString(field.Name) > 40 {
+			return fmt.Errorf(uiText("第 %d 个自定义字段的名称须为 1 至 40 个字符"), index+1)
+		}
+		if len(field.Value) > 2048 {
+			return fmt.Errorf(uiText("第 %d 个自定义字段的内容不能超过 2048 字节"), index+1)
+		}
+		if !utf8.ValidString(field.Name) || !utf8.ValidString(field.Value) || strings.ContainsRune(field.Name, 0) || strings.ContainsRune(field.Value, 0) {
+			return fmt.Errorf(uiText("第 %d 个自定义字段含有无效字符"), index+1)
 		}
 	}
 	for _, tag := range entry.Tags {

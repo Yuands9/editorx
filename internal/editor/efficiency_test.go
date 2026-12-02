@@ -117,13 +117,18 @@ func TestEfficiencyReopenBoundedAndFreshDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.load(path)
+	m.active.source.text.MoveTo(3, false)
 	m.removeTab(m.active)
+	item := m.closedTabs[len(m.closedTabs)-1]
+	if item.source == nil || item.bytes != 0 || item.source.Content != "" || item.doc.saved != "" {
+		t.Fatal("closing a clean file retained a text snapshot")
+	}
 	if err := os.WriteFile(path, []byte("after"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	m.reopenClosedTab()
-	if m.active.source.text.String() != "after" || m.active.modified() {
-		t.Fatal("clean file did not reread disk")
+	if m.active.source.text.String() != "after" || m.active.modified() || m.active.source.text.Caret() != 3 {
+		t.Fatal("clean file did not reread disk and restore its caret")
 	}
 	m.removeTab(m.active)
 	m.load(path)

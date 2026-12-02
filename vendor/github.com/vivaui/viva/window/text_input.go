@@ -181,6 +181,9 @@ type TextInput struct {
 	// on Cut. It never falls back to the native selection while CopyOverride is set.
 	// Editing still uses State or Editor.
 	CopyOverride bool
+	// CopyCutShortcut offers Ctrl+C and Ctrl+X to the window handler for this
+	// field on Windows. Masked fields never offer these chords.
+	CopyCutShortcut bool
 	// CopyRectangular requests column-selection clipboard metadata on Windows.
 	// It does not alter the editor's selection or evaluate CopyText during paint.
 	CopyRectangular bool

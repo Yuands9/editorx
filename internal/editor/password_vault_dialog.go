@@ -108,7 +108,7 @@ func (m *editorApp) passwordVaultModal(c ui.C) {
 				row := &d.importRows[i]
 				if row.willImport() {
 					count++
-					invalid = invalid || validatePasswordEntry(row.entry(d.group)) != nil
+					invalid = invalid || row.issue != nil
 				}
 			}
 			if count > 0 {
@@ -238,8 +238,12 @@ func (m *editorApp) passwordGroupSelect(c ui.C, data passwordVaultData, group *i
 
 func (m *editorApp) passwordEntryForm(c ui.C, v *passwordVaultView, d *passwordVaultDialog) bool {
 	submitted := false
+	placeholder := "条目名称"
+	if d.id == 0 {
+		placeholder = "留空时自动生成"
+	}
 	ui.Row(c.Part("name-type")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-		name := ui.TextField(c.Part("entry-name"), &d.name, uiText("名称"), uiText("条目名称")).Grow(1).MinWidth(0).Height(34).AutoFocus()
+		name := ui.TextField(c.Part("entry-name"), &d.name, uiText("名称"), uiText(placeholder)).Grow(1).MinWidth(0).Height(34).AutoFocus()
 		if name.Changed() {
 			d.problem = ""
 			m.vaultTouch()
@@ -353,7 +357,7 @@ func (m *editorApp) passwordCustomFieldsForm(c ui.C, d *passwordVaultDialog) {
 }
 
 func (m *editorApp) passwordSecretInput(c ui.C, d *passwordVaultDialog, field *ui.Field, label string) ui.Box {
-	field.BlockClipboardCopy()
+	field.UseClipboardShortcuts()
 	input := m.passwordInput(c, field, label, "输入"+label, 34, false, &d.problem)
 	if input.Changed() {
 		m.vaultTouch()
@@ -412,7 +416,7 @@ func (m *editorApp) passwordImportForm(c ui.C, v *passwordVaultView, d *password
 			if d.csv != nil {
 				m.passwordCSVColumns(c.Part("mapping"), d)
 			} else {
-				d.source.BlockClipboardCopy()
+				d.source.UseClipboardShortcuts()
 				if ui.TextArea(c.Part("source-text"), &d.source, uiText("待识别的原文"), uiText("粘贴账号密码文本或 Markdown 表格")).FillWidth().Height(245).AutoFocus().Changed() {
 					m.vaultTouch()
 				}
@@ -426,29 +430,45 @@ func (m *editorApp) passwordImportForm(c ui.C, v *passwordVaultView, d *password
 				ui.Wrap(c, uiText("支持 Markdown、带标签的文本，以及按地址、账号、密码排列的列表。保存前可逐条核对。")).FillWidth().Muted().FontSize(12)
 				return
 			}
+			problems := 0
+			for i := range d.importRows {
+				if d.importRows[i].issue != nil {
+					problems++
+				}
+			}
+			if problems > 0 {
+				ui.Wrap(c.Part("validation-summary"), fmt.Sprintf(uiText("%d 条无法保存，修改对应条目或取消勾选后可保存其余条目。"), problems)).
+					FillWidth().Color(m.theme.Danger).FontSize(12)
+			}
 			ui.Scroll(c.Part("matches")).FillWidth().Height(96).Scrollbars().Children(func() {
 				ui.Column(c).FillWidth().Gap(3).Children(func() {
 					for index := range d.importRows {
 						row := &d.importRows[index]
-						ui.Row(c.KeyInt(index)).FillWidth().Items(ui.Center).Gap(5).Children(func() {
-							if ui.Checkbox(c.Part("include"), &row.included, fmt.Sprintf(uiText("选择第 %d 条"), index+1)).FontSize(11).Width(88).Shrink(0).Changed() {
-								m.vaultTouch()
-							}
-							label := row.name.Text()
-							if label == "" {
-								label = "未命名条目"
-							}
-							if row.duplicate {
-								label += " · " + uiText("重复账号")
-							}
-							choice := m.passwordListRow(c.Part("select").KeyInt(index), label, gfx.Icon{}, 26, d.id == index, false).
-								Grow(1).Basis(0).Tooltip(row.source)
-							if choice.Clicked() {
-								c.After(func() {
-									d.importRows[d.id].secret.Secure = true
-									d.id, d.problem = index, ""
+						ui.Column(c.KeyInt(index)).FillWidth().Gap(2).Children(func() {
+							ui.Row(c.Part("candidate")).FillWidth().Items(ui.Center).Gap(5).Children(func() {
+								if ui.Checkbox(c.Part("include"), &row.included, fmt.Sprintf(uiText("选择第 %d 条"), index+1)).FontSize(11).Width(88).Shrink(0).Changed() {
 									m.vaultTouch()
-								})
+								}
+								label := row.name.Text()
+								if strings.TrimSpace(label) == "" {
+									label = uiText("未命名条目")
+								}
+								if row.duplicate {
+									label += " · " + uiText("重复账号")
+								}
+								choice := m.passwordListRow(c.Part("select"), label, gfx.Icon{}, 26, d.id == index, false).
+									Grow(1).Basis(0).Tooltip(row.source)
+								if choice.Clicked() {
+									c.After(func() {
+										d.importRows[d.id].secret.Secure = true
+										d.id, d.problem = index, ""
+										m.vaultTouch()
+									})
+								}
+							})
+							if row.issue != nil {
+								ui.Wrap(c.Part("validation"), fmt.Sprintf(uiText("第 %d 条：%s"), index+1, row.issue.Error())).
+									FillWidth().PadX(8).Color(m.theme.Danger).FontSize(12)
 							}
 						})
 					}
@@ -490,9 +510,7 @@ func (m *editorApp) passwordImportForm(c ui.C, v *passwordVaultView, d *password
 				ui.Select(c.Part("duplicate-action").KeyInt(d.id), &row.decision, choices, uiText).
 					Label(uiText("重复条目处理")).FillWidth().Height(30)
 			}
-			if issue := validatePasswordEntry(row.entry(d.group)); issue != nil {
-				ui.Wrap(c, issue.Error()).FillWidth().Muted().FontSize(12)
-			} else if before != nil {
+			if before != nil && validatePasswordEntry(row.entry(d.group)) == nil {
 				row.included = true
 			}
 		})

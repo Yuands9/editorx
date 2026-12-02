@@ -31,6 +31,14 @@ func (m *editorApp) closeProjectWatches() {
 	m.projectWatches, m.paletteProjects = nil, nil
 }
 
+func (m *editorApp) dropProjectWatch(path string) {
+	if state := m.projectWatches[path]; state != nil && state.watch != nil {
+		state.watch.Close()
+	}
+	delete(m.projectWatches, path)
+	delete(m.paletteProjects, path)
+}
+
 func (m *editorApp) updateProjectWatches(c ui.C) {
 	if !m.watchFiles || m.windowClosed || m.workspace == nil {
 		m.closeProjectWatches()
@@ -39,13 +47,9 @@ func (m *editorApp) updateProjectWatches(c ui.C) {
 	if m.projectWatches == nil {
 		m.projectWatches = map[string]*projectWatchState{}
 	}
-	for path, state := range m.projectWatches {
+	for path := range m.projectWatches {
 		if m.workspace.project(path) == nil {
-			if state.watch != nil {
-				state.watch.Close()
-			}
-			delete(m.projectWatches, path)
-			delete(m.paletteProjects, path)
+			m.dropProjectWatch(path)
 		}
 	}
 	for _, root := range m.workspace.roots {

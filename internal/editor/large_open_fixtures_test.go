@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"archive/zip"
 	"bytes"
 	"fmt"
 	"image"
@@ -55,12 +54,6 @@ func TestMakeLargeOpenFixtures(t *testing.T) {
 	})
 
 	pictures := largeOpenPictures(t)
-	t.Run("docx", func(t *testing.T) {
-		data := makeLargeDOCX(t, pictures[:24])
-		if err := os.WriteFile(filepath.Join(directory, "large.docx"), data, 0600); err != nil {
-			t.Fatal(err)
-		}
-	})
 	t.Run("pdf", func(t *testing.T) {
 		data := makeLargePDF(pictures)
 		if err := os.WriteFile(filepath.Join(directory, "large.pdf"), data, 0600); err != nil {
@@ -113,73 +106,6 @@ func largeOpenPictures(t *testing.T) [][]byte {
 		pictures[index] = data.Bytes()
 	}
 	return pictures
-}
-
-func makeLargeDOCX(t *testing.T, pictures [][]byte) []byte {
-	t.Helper()
-	sample := sampleDocx(t)
-	original := string(zipPart(t, sample, "word/document.xml"))
-	header, content, found := strings.Cut(original, "<w:body>")
-	body, section, hasSection := strings.Cut(content, "<w:sectPr>")
-	_, imageBody, hasImage := strings.Cut(body, "<w:drawing>")
-	drawing, _, hasEnd := strings.Cut(imageBody, "</w:drawing>")
-	if !found || !hasSection || !hasImage || !hasEnd {
-		t.Fatal("the small DOCX template is missing its page or drawing")
-	}
-
-	var document strings.Builder
-	document.WriteString(header)
-	document.WriteString("<w:body>")
-	for page := 0; page < 72; page++ {
-		document.WriteString("<w:p>")
-		if page > 0 {
-			document.WriteString("<w:pPr><w:pageBreakBefore/></w:pPr>")
-		}
-		fmt.Fprintf(&document, "<w:r><w:t>项目操作记录 第 %d 页</w:t></w:r></w:p>", page+1)
-		for paragraph := 1; paragraph <= 16; paragraph++ {
-			fmt.Fprintf(&document, "<w:p><w:r><w:t>记录 %03d-%02d。此次检查覆盖文件打开、中文编辑与表格资料的日常整理。This is a synthetic paragraph for a local editing test.</w:t></w:r></w:p>", page+1, paragraph)
-		}
-		if page%3 == 0 {
-			index := page/3 + 1
-			imageXML := strings.ReplaceAll(drawing, "rIdImage", fmt.Sprintf("rIdQA%d", index))
-			imageXML = strings.ReplaceAll(imageXML, `id="1"`, fmt.Sprintf(`id="%d"`, index))
-			imageXML = strings.ReplaceAll(imageXML, `cx="914400" cy="914400"`, `cx="3657600" cy="2057400"`)
-			fmt.Fprintf(&document, "<w:p><w:r><w:drawing>%s</w:drawing></w:r></w:p>", imageXML)
-		}
-	}
-	document.WriteString("<w:sectPr>")
-	document.WriteString(section)
-
-	var relationships strings.Builder
-	relationships.WriteString(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`)
-	for index := range pictures {
-		fmt.Fprintf(&relationships, `<Relationship Id="rIdQA%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/page-%d.jpg"/>`, index+1, index+1)
-	}
-	relationships.WriteString("</Relationships>")
-	types := strings.Replace(string(zipPart(t, sample, "[Content_Types].xml")), "</Types>", `<Default Extension="jpg" ContentType="image/jpeg"/></Types>`, 1)
-	var result bytes.Buffer
-	archive := zip.NewWriter(&result)
-	add := func(path string, data []byte) {
-		t.Helper()
-		file, err := archive.Create(path)
-		if err == nil {
-			_, err = file.Write(data)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	add("[Content_Types].xml", []byte(types))
-	add("_rels/.rels", zipPart(t, sample, "_rels/.rels"))
-	add("word/_rels/document.xml.rels", []byte(relationships.String()))
-	add("word/document.xml", []byte(document.String()))
-	for index, picture := range pictures {
-		add(fmt.Sprintf("word/media/page-%d.jpg", index+1), picture)
-	}
-	if err := archive.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return result.Bytes()
 }
 
 func makeLargePDF(pictures [][]byte) []byte {

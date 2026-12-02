@@ -140,6 +140,16 @@ func TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference(t *testing
 			service.pending != nil, service.problem, err, session.Texts())
 	}
 	check(session.ClickLabel("button:Ctrl+Alt+T"))
+	for _, key := range "acvx" {
+		_, err := session.Driver().ShortcutChord(gfx.ModifierControl, key)
+		check(err)
+		if !m.appSettings.shortcutEdit.recording() || m.appSettings.shortcutEdit.problem == "" {
+			t.Fatalf("TodoX accepted Ctrl+%c as a global shortcut", key)
+		}
+		if _, err := parseTodoXShortcut("Ctrl+" + string(key)); err == nil {
+			t.Fatalf("an existing Ctrl+%c binding could still register globally", key)
+		}
+	}
 	_, err = session.Driver().ShortcutChord(gfx.ModifierControl|gfx.ModifierAlt, 'y')
 	check(err)
 	if !session.HasText("Ctrl+Alt+Y 已用于「全局快速添加」。") {

@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -11,89 +10,37 @@ import (
 	"time"
 )
 
-func editedDocx(t *testing.T, original []byte, text string) []byte {
-	t.Helper()
-	reader, err := zip.NewReader(bytes.NewReader(original), int64(len(original)))
+func TestUnavailableWordDraftIsStillExportable(t *testing.T) {
+	draft := sampleDocx(t)
+	office, err := restoreOffice(officeSession{Kind: "docx", Snapshot: draft, Dirty: true}, "草稿.docx")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var buffer bytes.Buffer
-	writer := zip.NewWriter(&buffer)
-	for _, part := range reader.File {
-		stream, err := part.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, err := io.ReadAll(stream)
-		stream.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if part.Name == "word/document.xml" {
-			body = bytes.ReplaceAll(body, []byte("中文文档测试"), []byte(text))
-		}
-		entry, err := writer.Create(part.Name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = entry.Write(body); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err = writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buffer.Bytes()
-}
-
-func TestOfficeCompactDraftCompatibility(t *testing.T) {
-	original := sampleDocx(t)
-	draft := editedDocx(t, original, "旧版本保存的中文草稿")
-	office, err := restoreOffice(officeSession{Kind: "docx", Original: original, Snapshot: draft, Dirty: true}, "草稿.docx")
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved := office.snapshotSession()
-	if len(saved.Snapshot) != 0 || !bytes.Equal(saved.Original, draft) || !saved.Dirty {
-		t.Fatal("legacy draft was not compacted")
-	}
-	// A background save must keep its captured bytes while a newer export replaces the live draft.
-	next := editedDocx(t, original, "下一次编辑")
-	office.received = next
-	office.acceptSnapshot()
-	encoded, err := json.Marshal(saved)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var restoredState officeSession
-	if err = json.Unmarshal(encoded, &restoredState); err != nil {
-		t.Fatal(err)
-	}
-	restored, err := restoreOffice(restoredState, "草稿.docx")
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := restored.output()
+	data, err := office.output()
 	if err != nil || !bytes.Equal(data, draft) {
-		t.Fatalf("in-flight session changed: %v", err)
-	}
-	data, err = office.output()
-	if err != nil || !bytes.Equal(data, next) {
-		t.Fatalf("latest export lost: %v", err)
+		t.Fatalf("existing Word draft bytes were lost: %v", err)
 	}
 }
 
 func TestOfficeSnapshotServerReplacesOldContent(t *testing.T) {
-	original := sampleDocx(t)
-	office, err := restoreOffice(officeSession{Kind: "docx", Original: original}, "草稿.docx")
+	original := sampleWorkbook(t)
+	office, err := restoreOffice(officeSession{Kind: "xlsx", Original: original}, "草稿.xlsx")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = office.serve("草稿.docx"); err != nil {
+	if err = office.serve("草稿.xlsx"); err != nil {
 		t.Fatal(err)
 	}
 	defer office.close()
-	latest := editedDocx(t, original, "服务器最新版本")
+	book, err := office.workbook()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := json.Marshal(book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest := append(bytes.Clone(first), '\n')
 	post := func(revision string, body []byte) {
 		t.Helper()
 		request, _ := http.NewRequest("POST", office.url+"snapshot?revision="+revision, bytes.NewReader(body))
@@ -109,7 +56,7 @@ func TestOfficeSnapshotServerReplacesOldContent(t *testing.T) {
 	}
 	post("2", latest)
 	office.acceptSnapshot()
-	post("1", original)
+	post("1", first)
 	response, err := http.Get(office.url + "document")
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +81,7 @@ func TestOfficeSnapshotServerReplacesOldContent(t *testing.T) {
 		t.Fatal("closed server retained document buffers")
 	}
 	data, err := office.output()
-	if err != nil || !bytes.Equal(data, latest) {
+	if err != nil || len(data) == 0 || !bytes.Equal(office.state.Snapshot, latest) {
 		t.Fatalf("close discarded session draft: %v", err)
 	}
 	if response, err = http.Get(office.url + "info"); err == nil {

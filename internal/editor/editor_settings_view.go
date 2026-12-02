@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/vivaui/viva/app"
@@ -105,6 +107,30 @@ func (m *editorApp) editorSettings(c ui.C) {
 		}
 		m.applicationSettingSwitch(c.Part("frontend-format"), uiText("保存时使用 Prettier"),
 			uiText("保存已改动的前端源码时使用项目安装的 Prettier 和现有格式配置。"), &draft.FrontendFormatOnSave)
+	}
+	ui.Text(c, uiText("文件标签")).Bold().FontSize(14)
+	m.applicationSettingSwitch(c.Part("wrap-file-tabs"), uiText("多行显示文件标签"),
+		uiText("标签栏宽度不足时自动换行。"), &draft.WrapFileTabs)
+	limitText := strconv.Itoa(draft.OpenTabLimit)
+	if s.tabLimitSaved != limitText {
+		s.tabLimitField.SetText(limitText)
+		s.tabLimitSaved = limitText
+	}
+	label := uiText("打开文件上限")
+	limit, err := strconv.Atoi(strings.TrimSpace(s.tabLimitField.Text()))
+	valid := err == nil && limit >= 0
+	m.applicationSetting(c.Part("open-tab-limit"), label, uiText("0 表示不限。超过上限时从左向右关闭标签，保留固定、未保存和分屏中的文件。"), func() {
+		ui.Row(c).Gap(6).Items(ui.Center).Children(func() {
+			field := ui.TextField(c.Part("limit"), &s.tabLimitField, label, "0").Width(76).Height(32)
+			apply := ui.Button(c.Part("apply-limit"), uiText("应用")).Height(32).Disabled(!valid || limit == draft.OpenTabLimit)
+			if valid && (apply.Clicked() || field.Submitted()) {
+				draft.OpenTabLimit = limit
+				s.tabLimitField.SetText(strconv.Itoa(limit))
+			}
+		})
+	})
+	if !valid {
+		ui.Text(c, uiText("请输入 0 或正整数")).Color(m.theme.Danger).FontSize(12)
 	}
 	if !draft.equal(before) {
 		c.After(m.saveApplicationSettings)

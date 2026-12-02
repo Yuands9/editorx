@@ -28,6 +28,8 @@ type editorPreferences struct {
 	SyntaxScheme               string   `json:"syntaxScheme,omitempty"`
 	FontFamily                 string   `json:"fontFamily,omitempty"`
 	FontSize                   int      `json:"fontSize"`
+	WrapFileTabs               bool     `json:"wrapFileTabs,omitempty"`
+	OpenTabLimit               int      `json:"openTabLimit,omitempty"`
 	TabWidth                   int      `json:"tabWidth"`
 	HardTabs                   bool     `json:"hardTabs,omitempty"`
 	WrapFileTypes              []string `json:"wrapFileTypes"`
@@ -58,6 +60,7 @@ func (p editorPreferences) normalized() editorPreferences {
 	if !slices.Contains(editorTabWidths, p.TabWidth) {
 		p.TabWidth = defaults.TabWidth
 	}
+	p.OpenTabLimit = max(0, p.OpenTabLimit)
 	if p.WrapFileTypes == nil {
 		p.WrapFileTypes = defaults.WrapFileTypes
 	}
@@ -83,6 +86,12 @@ func (p editorPreferences) withChanges(original, draft editorPreferences) editor
 	}
 	if draft.FontSize != original.FontSize {
 		p.FontSize = draft.FontSize
+	}
+	if draft.WrapFileTabs != original.WrapFileTabs {
+		p.WrapFileTabs = draft.WrapFileTabs
+	}
+	if draft.OpenTabLimit != original.OpenTabLimit {
+		p.OpenTabLimit = draft.OpenTabLimit
 	}
 	if draft.TabWidth != original.TabWidth {
 		p.TabWidth = draft.TabWidth
@@ -122,6 +131,7 @@ func (p editorPreferences) withChanges(original, draft editorPreferences) editor
 func (p editorPreferences) equal(other editorPreferences) bool {
 	return p.SyntaxScheme == other.SyntaxScheme && p.FontFamily == other.FontFamily && p.FontSize == other.FontSize &&
 		p.TabWidth == other.TabWidth && p.HardTabs == other.HardTabs &&
+		p.WrapFileTabs == other.WrapFileTabs && p.OpenTabLimit == other.OpenTabLimit &&
 		p.AutomaticCompletion == other.AutomaticCompletion && p.AutoSaveText == other.AutoSaveText && p.DisableIDEAutoSave == other.DisableIDEAutoSave &&
 		p.DisableGitLineHistory == other.DisableGitLineHistory && p.DisableFrontendDiagnostics == other.DisableFrontendDiagnostics && p.FrontendFormatOnSave == other.FrontendFormatOnSave &&
 		p.JSONIndent == other.JSONIndent && slices.Equal(p.WrapFileTypes, other.WrapFileTypes)
@@ -144,6 +154,9 @@ func (p *editorPreferences) setWrapFileType(language string, enabled bool) {
 func (m *editorApp) applyEditorPreferences(preferences editorPreferences) {
 	if preferences.equal(m.editorPrefs) {
 		return
+	}
+	if preferences.WrapFileTabs != m.editorPrefs.WrapFileTabs {
+		m.tabReveal = true
 	}
 	m.editorPrefs = preferences
 	for _, tab := range m.tabs {

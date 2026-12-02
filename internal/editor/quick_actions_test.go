@@ -79,7 +79,7 @@ func TestQuickActionsRespectModalAndFileKind(t *testing.T) {
 	checkDisabled("保存文件", true)
 	checkDisabled("查找内容", true)
 	m.newDocument()
-	m.active.office = &officeDocument{state: officeSession{Kind: "docx"}}
+	m.active.office = &officeDocument{state: officeSession{Kind: "xlsx"}}
 	check(s.Frame())
 	checkDisabled("保存文件", false)
 	checkDisabled("查找内容", true)

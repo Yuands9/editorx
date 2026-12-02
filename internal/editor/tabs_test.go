@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -276,6 +277,172 @@ func TestTabStripAdaptsToRenamedTitles(t *testing.T) {
 	check(s.ClickLabel(group.label()))
 	if bounds(group.label()).Width <= expanded.Width {
 		t.Fatal("collapsed group did not account for the member count")
+	}
+}
+
+func TestWrappedFileTabs(t *testing.T) {
+	for name, create := range map[string]func() *editorApp{"editor": newEditorApp, "ide": newIDEEditorApp} {
+		t.Run(name, func(t *testing.T) {
+			m := create()
+			m.dataDirectory = t.TempDir()
+			m.showFiles = false
+			for index := 1; index <= 12; index++ {
+				m.addTab(document{eol: "LF"}, fmt.Sprintf("long-file-name-%02d.txt", index))
+			}
+			first, last := m.tabs[0], m.active
+			m.editorPrefs.WrapFileTabs = true
+			m.activate(first)
+			s := openTestSession(t, m)
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			check(s.Resize(850, 550))
+			check(s.Frame())
+			var nextRow *editorTab
+			for _, tab := range m.tabs {
+				if tab.tabBounds.Y > first.tabBounds.Y && tab.tabBounds.Width > 0 {
+					nextRow = tab
+					break
+				}
+			}
+			if nextRow == nil {
+				t.Fatal("file tabs did not wrap at the document pane edge")
+			}
+			firstHit, err := s.Locate("button:" + first.title())
+			check(err)
+			nextHit, err := s.Locate("button:" + nextRow.title())
+			check(err)
+			x, y := nextHit.Bounds.X+40, nextHit.Bounds.Y+nextHit.Bounds.Height/2
+			check(s.Press(firstHit.Bounds.X+40, firstHit.Bounds.Y+firstHit.Bounds.Height/2))
+			check(s.Move(x, y))
+			check(s.Release(x, y))
+			if slices.Index(m.tabs, first) <= slices.Index(m.tabs, nextRow) {
+				t.Fatal("dragging onto the next row did not reorder the tabs")
+			}
+			m.activate(last)
+			check(s.Frame())
+			check(s.Frame())
+			lastHit, err := s.Locate("button:" + last.title())
+			check(err)
+			if lastHit.Bounds.Y <= 0 || lastHit.Bounds.Y+lastHit.Bounds.Height > 550/2 {
+				t.Fatalf("active tab was not revealed without covering the editor: %+v", lastHit.Bounds)
+			}
+			m.editorPrefs.WrapFileTabs = false
+			m.activate(first)
+			check(s.Frame())
+			check(s.Frame())
+			// Activating the end from a single-row strip must reveal it horizontally.
+			m.activate(last)
+			check(s.Frame())
+			check(s.Frame())
+			hit, err := s.Locate("button:" + last.title())
+			check(err)
+			if m.tabs[0].tabBounds.Y != last.tabBounds.Y || hit.Bounds.Width < last.tabBounds.Width-8 {
+				t.Fatalf("single-row mode did not restore active-tab scrolling: %+v", hit.Bounds)
+			}
+		})
+	}
+}
+
+func TestOpenTabLimitSettingsAndCloseOrder(t *testing.T) {
+	dir := t.TempDir()
+	for _, ide := range []bool{false, true} {
+		name, create := "editor", newEditorApp
+		if ide {
+			name, create = "ide", newIDEEditorApp
+		}
+		t.Run(name, func(t *testing.T) {
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			m := create()
+			m.dataDirectory = dir
+			m.showFiles = false
+			addFile := func(name string) *editorTab {
+				path := filepath.Join(dir, name+".txt")
+				check(os.WriteFile(path, []byte(name), 0600))
+				m.load(path)
+				return m.active
+			}
+			pinned := addFile("pinned")
+			m.newTabGroup(pinned)
+			m.toggleGroupPin(pinned.group)
+			m.newDocument()
+			draft := m.active
+			draft.source.replace("保留草稿")
+			first, second := addFile("first"), addFile("second")
+			active := addFile("last")
+			s := openTestSession(t, m)
+			m.showSettings(settingsEditor)
+			check(s.Resize(1400, 1450))
+			check(s.Frame())
+			if m.appSettings.draft.Editor.OpenTabLimit != 0 || m.appSettings.draft.Editor.WrapFileTabs {
+				t.Fatal("a fresh mode should start with a single row and unlimited tabs")
+			}
+			check(s.ClickLabel("switch:多行显示文件标签"))
+			check(s.ClickLabel("打开文件上限"))
+			_, keyErr := s.Driver().ShortcutChord(gfx.ModifierControl, 'a')
+			check(keyErr)
+			check(s.Type("-1"))
+			check(s.Driver().Key(gfx.KeyEnter, 0))
+			check(s.Frame())
+			if !s.HasText("请输入 0 或正整数") || m.editorPrefs.OpenTabLimit != 0 {
+				t.Fatal("invalid limit was not rejected")
+			}
+			_, keyErr = s.Driver().ShortcutChord(gfx.ModifierControl, 'a')
+			check(keyErr)
+			check(s.Type("3"))
+			if len(m.tabs) != 5 {
+				t.Fatal("typing an unfinished limit closed tabs")
+			}
+			if ide {
+				check(s.ClickLabel("应用"))
+			} else {
+				check(s.Driver().Key(gfx.KeyEnter, 0))
+			}
+			check(s.Frame())
+			want := []*editorTab{pinned, draft, active}
+			if !slices.Equal(m.tabs, want) || m.confirm || !draft.modified() {
+				t.Fatalf("applying the limit did not preserve the active, pinned and dirty tabs: %d open", len(m.tabs))
+			}
+			if len(m.closedTabs) != 2 || m.closedTabs[0].doc.path != first.doc.path || m.closedTabs[1].doc.path != second.doc.path {
+				t.Fatal("eligible tabs did not close from the left")
+			}
+			saved, err := readApplicationPreferences(dir)
+			check(err)
+			got := saved.forMode(ide).Editor
+			if got.OpenTabLimit != 3 || !got.WrapFileTabs {
+				t.Fatalf("file tab preferences did not persist for %s: %+v", name, got)
+			}
+			m.closeSettings()
+			m.reopenClosedTab()
+			check(s.Frame())
+			if len(m.tabs) != 3 || m.active.doc.path != second.doc.path || slices.Contains(m.tabs, active) {
+				t.Fatal("reopening a closed file did not respect the limit")
+			}
+			m.editorPrefs.OpenTabLimit = 1
+			check(s.Frame())
+			if len(m.tabs) != 3 || m.confirm || m.active.doc.path != second.doc.path {
+				t.Fatal("protected tabs must be allowed to exceed the limit")
+			}
+			old := m.active
+			jsonPath := filepath.Join(dir, "comparison.json")
+			check(os.WriteFile(jsonPath, []byte("{}"), 0600))
+			m.load(jsonPath)
+			comparison := m.active
+			comparison.comparison.replace("[1, 2]")
+			m.activate(old)
+			check(s.Frame())
+			if !slices.Contains(m.tabs, comparison) {
+				t.Fatal("the limit discarded a hidden JSON comparison draft")
+			}
+		})
 	}
 }
 

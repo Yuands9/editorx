@@ -19,7 +19,8 @@ func (m *editorApp) requestJavaSource(action string) {
 		m.attachLocalJava()
 		return
 	}
-	if state.request != nil {
+	navigation := action == "definition" || action == "control-click"
+	if state.request != nil && !navigation {
 		return
 	}
 	tab := m.active
@@ -28,7 +29,8 @@ func (m *editorApp) requestJavaSource(action string) {
 	caret := 0
 	if action != "routes" {
 		mapper := action == "mapper-definition"
-		if !(m.javaTab(tab) || mapper && m.mybatisXMLTab(tab)) || tab.source.text.CompositionActive() || m.editorSplit != nil {
+		if !(m.javaTab(tab) || mapper && m.mybatisXMLTab(tab)) || tab.source.text.CompositionActive() ||
+			m.editorSplit != nil && !navigation {
 			return
 		}
 		root, path, source = m.javaProject(tab), tab.doc.path, tab.source.text.CommittedString()
@@ -85,9 +87,18 @@ func (m *editorApp) requestJavaSource(action string) {
 		index, cache, err := prepareIDEJavaProjectIndex(ctx, directory, root, previous, drafts, nil, catalog)
 		reply.cache = cache
 		if err != nil {
+			if navigation && ctx.Err() == nil {
+				reply.action, reply.locations = javaNavigationInCurrentFile(ctx, path, source, caret, action)
+				if reply.action == "definition" && len(reply.locations) != 0 {
+					return reply, nil
+				}
+			}
 			return reply, err
 		}
 		reply.index = index
+		if action == "control-click" {
+			reply.action = index.controlClickAction(path, caret)
+		}
 		if action == "mapper-definition" {
 			reply.locations = index.mybatisMapperDefinition(namespace, method)
 			return reply, nil
@@ -119,16 +130,37 @@ func (m *editorApp) requestJavaSource(action string) {
 				return reply, err
 			}
 		}
-		reply.locations, err = index.navigate(ctx, path, source, caret, action, drafts)
-		if err == nil && action == "definition" && len(reply.locations) == 0 {
-			if target := nearestMavenModule(path, workspace); target.directory != "" {
-				prefs, _ := readIDEJavaSettings(data)
-				reply.dependency = index.mavenJavaDefinition(ctx, target, prefs, path, source, caret)
+		reply.locations, err = index.navigate(ctx, path, source, caret, reply.action, drafts)
+		if err == nil && reply.action == "definition" && len(reply.locations) == 0 {
+			if index.files[strings.ToLower(path)] == nil {
+				reply.action, reply.locations = javaNavigationInCurrentFile(ctx, path, source, caret, action)
+			}
+			if reply.action == "definition" && len(reply.locations) == 0 {
+				if target := nearestMavenModule(path, workspace); target.directory != "" {
+					prefs, _ := readIDEJavaSettings(data)
+					reply.dependency = index.mavenJavaDefinition(ctx, target, prefs, path, source, caret)
+				}
 			}
 		}
 		return reply, err
 	})
 	m.invalidator.Invalidate()
+}
+
+func javaNavigationInCurrentFile(ctx context.Context, path, source string, caret int, action string) (string, []lspLocation) {
+	file := parseJavaSource(path, source)
+	index := &javaSourceIndex{
+		files: map[string]*javaSourceFile{strings.ToLower(path): file},
+		types: make(map[string][]*javaSourceType),
+	}
+	for _, typ := range file.types {
+		index.types[typ.fullName] = append(index.types[typ.fullName], typ)
+	}
+	if action == "control-click" {
+		action = index.controlClickAction(path, caret)
+	}
+	locations, _ := index.navigate(ctx, path, source, caret, action, map[string]string{strings.ToLower(path): source})
+	return action, locations
 }
 
 const javaDraftLimitMessage = "未保存的 Java 内容超过 16 MiB，请保存部分文件后重试"

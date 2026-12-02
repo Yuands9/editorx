@@ -34,10 +34,12 @@ const (
 
 func (m *editorApp) tabStrip(c ui.C, scroll ui.Box, blocked bool) float32 {
 	state := scroll.ScrollState()
+	wrap := m.editorPrefs.WrapFileTabs
 	dragged := tabDragSource{first: -1}
 	drop := tabDropPosition{index: -1}
 	dropSlot := -1
-	var dragWidth, dropX float32
+	var dragWidth float32
+	var dropAt gfx.Point
 	drawDropLine := false
 	dragging := m.tabDrag.Dragging() && !blocked
 	if dragging {
@@ -70,29 +72,54 @@ func (m *editorApp) tabStrip(c ui.C, scroll ui.Box, blocked bool) float32 {
 	}
 
 	accept, commit := m.acceptTabDrop, m.dropTab
+	slideWidth := dragWidth
+	if wrap {
+		slideWidth = 0
+	}
+	var activeSlot ui.Box
 	var activeLeft, activeRight, usedWidth float32
 	scroll.Children(func() {
-		ui.Row(c).FillWidth().Height(tabStripHeight).Children(func() {
+		var strip ui.Box
+		if wrap {
+			strip = ui.Flow(c).FillWidth()
+		} else {
+			strip = ui.Row(c).FillWidth().Height(tabStripHeight)
+		}
+		strip.Children(func() {
 			var left float32
 			addTab := func(index int) {
 				tab := m.tabs[index]
 				modified := tab.modified() && !m.quietTextAutoSave(tab)
 				width := tabCardWidth(c.Canvas(), tab.tabTitle(), modified)
+				slot := ui.Stack(c.KeyInt(tab.id)).Width(width).Height(tabStripHeight).Shrink(0)
+				if wrap {
+					slot.MaxWidthPercent(100)
+				}
 				if tab == m.active {
+					activeSlot = slot
 					activeLeft, activeRight = left, left+width
 				}
 				left += width
-				slot := ui.Stack(c.KeyInt(tab.id)).Width(width).Height(tabStripHeight).Shrink(0)
 				if index < dragged.first || index >= dragged.end || dragged.first < 0 {
 					slot.Children(func() {
-						dx := tabSlide(c, tab.tabHit, dragged, dropSlot, 2*index+1, dragWidth)
+						dx := tabSlide(c, tab.tabHit, dragged, dropSlot, 2*index+1, slideWidth)
 						m.drawTabCard(c, tab, index, width, dx, modified, blocked)
 					})
+					if wrap && tab.group != nil {
+						slot.Draw(func(d *ui.DrawContext) {
+							drawTabGroupLine(d, tab.group, d.Rect.X+2, d.Rect.Width-4, dropSlot >= 0 && drop.group == tab.group)
+						})
+					}
 				}
 				slot.DrawOver(func(d *ui.DrawContext) {
 					tab.tabBounds = d.Rect
-					if dropSlot >= 0 && drop.group == nil && drop.index == index && tab.group == nil {
-						dropX, drawDropLine = d.Rect.X+2, true
+					if wrap && dropSlot >= 0 && m.tabDrag.Target() == tab.tabHit {
+						dropAt, drawDropLine = gfx.Point{X: d.Rect.X + 2, Y: d.Rect.Y}, true
+						if drop.index > index {
+							dropAt.X = d.Rect.X + d.Rect.Width - 2
+						}
+					} else if !wrap && dropSlot >= 0 && drop.group == nil && drop.index == index && tab.group == nil {
+						dropAt, drawDropLine = gfx.Point{X: d.Rect.X + 2, Y: d.Rect.Y}, true
 					}
 					if !blocked {
 						m.registerTabDrop(d, tab.tabHit, d.Rect, scroll.Rect(), accept, commit)
@@ -139,32 +166,33 @@ func (m *editorApp) tabStrip(c ui.C, scroll ui.Box, blocked bool) float32 {
 					}
 				}
 				slot := ui.Stack(c.KeyInt(-group.ID)).Width(width).Height(tabStripHeight).Shrink(0)
+				if wrap {
+					slot.MaxWidthPercent(100)
+				}
 				slot.Children(func() {
 					group.beforeDrop = ui.ID(c.Part("insert-before"))
 					group.afterDrop = ui.ID(c.Part("insert-after"))
 					if group != dragged.group {
-						headerOffset = tabSlide(c, group.hit, dragged, dropSlot, 2*index, dragWidth)
-						m.drawTabGroupHeader(c, group, members, width, headerOffset, joining, blocked)
+						headerOffset = tabSlide(c, group.hit, dragged, dropSlot, 2*index, slideWidth)
+						m.drawTabGroupHeader(c, group, members, headerOffset, joining, blocked)
 					}
 				})
 				if group != dragged.group {
 					slot.Draw(func(d *ui.DrawContext) {
-						accent := group.accent()
-						line := gfx.Rect{X: d.Rect.X + headerOffset + 8, Y: d.Rect.Y + tabStripHeight - 4, Width: groupWidth + widthChange - 16, Height: 2}
-						if joining {
-							line.Y--
-							line.Height = 4
-						} else {
-							accent.Alpha = .72
+						lineWidth := groupWidth + widthChange
+						if wrap {
+							lineWidth = d.Rect.Width
 						}
-						d.Canvas.Rounded(line, line.Height/2, d.Fade(accent))
+						drawTabGroupLine(d, group, d.Rect.X+headerOffset+8, lineWidth-16, joining)
 					})
 				}
 				slot.DrawOver(func(d *ui.DrawContext) {
 					group.bounds = d.Rect
-					group.bounds.Width = groupWidth
+					if !wrap {
+						group.bounds.Width = groupWidth
+					}
 					if dropSlot >= 0 && drop.group == nil && drop.index == first {
-						dropX, drawDropLine = d.Rect.X+2, true
+						dropAt, drawDropLine = gfx.Point{X: d.Rect.X + 2, Y: d.Rect.Y}, true
 					}
 					if !blocked {
 						m.registerGroupDrop(d, group, d.Rect, scroll.Rect(), accept, commit)
@@ -182,15 +210,15 @@ func (m *editorApp) tabStrip(c ui.C, scroll ui.Box, blocked bool) float32 {
 				index = end
 			}
 			usedWidth = left
-			blank := ui.Slot(c).Grow(1).MinWidth(0).FillHeight()
+			blank := ui.Slot(c).Grow(1).MinWidth(0).Height(tabStripHeight)
 			if m.tabDrag.Dragging() {
 				blank.MinWidth(44)
 			}
 			m.tabEndHit = ui.ID(c)
 			blank.HitWith(m.tabEndHit, uiText("双击新建"), gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked})
 			blank.DrawOver(func(d *ui.DrawContext) {
-				if dropSlot >= 0 && drop.group == nil && drop.index == len(m.tabs) {
-					dropX, drawDropLine = d.Rect.X+2, true
+				if dropSlot >= 0 && drop.group == nil && drop.index == len(m.tabs) && (!wrap || m.tabDrag.Target() == m.tabEndHit) {
+					dropAt, drawDropLine = gfx.Point{X: d.Rect.X + 2, Y: d.Rect.Y}, true
 				}
 				if !blocked {
 					m.registerTabDrop(d, m.tabEndHit, d.Rect, scroll.Rect(), accept, commit)
@@ -201,23 +229,32 @@ func (m *editorApp) tabStrip(c ui.C, scroll ui.Box, blocked bool) float32 {
 			}
 		})
 	})
-	reveal, previousWidth := m.tabReveal, state.ViewportWidth
+	reveal, previousWidth, previousHeight := m.tabReveal, state.ViewportWidth, state.Viewport
 	m.tabReveal = false
-	if reveal && !dragging && activeRight > activeLeft {
+	if !wrap && reveal && !dragging && activeRight > activeLeft {
 		state.ScrollToX(tabRevealOffset(activeLeft, activeRight, state.OffsetX, previousWidth))
 	}
 	scroll.DrawOver(func(d *ui.DrawContext) {
 		if dragging {
 			m.paintTabGhost(d, dragWidth, dragged.end-dragged.first)
-			if drawDropLine && dropX >= d.Rect.X && dropX < d.Rect.X+d.Rect.Width {
-				marker := gfx.Rect{X: dropX - 1.5, Y: d.Rect.Y + 6, Width: 3, Height: tabStripItemSize + 1}
+			if drawDropLine && dropAt.X >= d.Rect.X && dropAt.X < d.Rect.X+d.Rect.Width {
+				marker := gfx.Rect{X: dropAt.X - 1.5, Y: dropAt.Y + 6, Width: 3, Height: tabStripItemSize + 1}
 				d.Canvas.Rounded(marker, 1.5, m.theme.Ring)
 			}
 			m.scrollTabDrag(d, state)
 			return
 		}
 		width := state.ViewportWidth
-		if activeRight <= activeLeft || width <= 0 || !reveal && width == previousWidth {
+		if activeRight <= activeLeft || width <= 0 || !reveal && width == previousWidth && state.Viewport == previousHeight {
+			return
+		}
+		if wrap {
+			top := activeSlot.Rect().Y - d.Rect.Y + state.Offset
+			offset := min(state.Max(), max(0, tabRevealOffset(top, top+tabStripHeight, state.Offset, state.Viewport)))
+			if offset != state.Offset {
+				state.ScrollTo(offset)
+				d.Canvas.RequestFrame()
+			}
 			return
 		}
 		if offset := tabRevealOffset(activeLeft, activeRight, state.OffsetX, width); offset != state.OffsetX {
@@ -275,7 +312,7 @@ func tabCardWidth(canvas *gfx.Canvas, title string, modified bool) float32 {
 func (m *editorApp) drawTabCard(c ui.C, tab *editorTab, index int, width, dx float32, modified, blocked bool) {
 	active := tab == m.active
 	diskChanged := tab.diskChange != nil && tab.diskChange.changed
-	card := ui.Column(c).Absolute().Left(tabStripInset+dx).Top(tabStripItemTop).Size(width-2*tabStripInset, tabStripItemSize)
+	card := ui.Column(c).Absolute().Left(tabStripInset + dx).Right(tabStripInset - dx).Top(tabStripItemTop).Height(tabStripItemSize)
 	if active || tab.group == nil {
 		background := m.theme.Background
 		if active {
@@ -393,8 +430,8 @@ func tabGroupHeaderWidth(canvas *gfx.Canvas, group *tabGroup, members int) float
 	return min(tabStripMaxGroupWidth, float32(math.Ceil(float64(width))))
 }
 
-func (m *editorApp) drawTabGroupHeader(c ui.C, group *tabGroup, members int, width, dx float32, joining, blocked bool) {
-	header := ui.Row(c).Absolute().Left(tabStripInset+dx).Top(tabStripItemTop).Size(width-2*tabStripInset, tabStripItemSize).
+func (m *editorApp) drawTabGroupHeader(c ui.C, group *tabGroup, members int, dx float32, joining, blocked bool) {
+	header := ui.Row(c).Absolute().Left(tabStripInset + dx).Right(tabStripInset - dx).Top(tabStripItemTop).Height(tabStripItemSize).
 		PadLeft(tabStripPaddingLeft).PadRight(tabStripPaddingRight).Gap(tabStripGap).Items(ui.Center)
 	if joining {
 		tint := group.accent()
@@ -463,6 +500,18 @@ func tabStripCloseVisible(canvas *gfx.Canvas, card, pin, close gfx.ID, blocked b
 	return hoveringControl || hovered == card || focused == card || focused == pin || focused == close, hoveringControl
 }
 
+func drawTabGroupLine(d *ui.DrawContext, group *tabGroup, x, width float32, joining bool) {
+	accent := group.accent()
+	line := gfx.Rect{X: x, Y: d.Rect.Y + tabStripHeight - 4, Width: max(0, width), Height: 2}
+	if joining {
+		line.Y--
+		line.Height = 4
+	} else {
+		accent.Alpha = .72
+	}
+	d.Canvas.Rounded(line, line.Height/2, d.Fade(accent))
+}
+
 func drawGroupUnderlineHighlight(d *ui.DrawContext, accent gfx.Color) {
 	if d.State.Disabled || !d.State.Hovered && !d.State.FocusVisible {
 		return
@@ -487,6 +536,9 @@ func (m *editorApp) paintTabGhost(d *ui.DrawContext, slotWidth float32, count in
 	at := m.tabDrag.At()
 	grabX := min(m.tabGrabX, width-8)
 	bounds := gfx.Rect{X: max(d.Rect.X, min(at.X-grabX+tabStripInset, d.Rect.X+d.Rect.Width-width)), Y: d.Rect.Y + tabStripItemTop, Width: width, Height: tabStripItemSize}
+	if m.editorPrefs.WrapFileTabs {
+		bounds.Y = max(d.Rect.Y, min(at.Y-tabStripItemSize/2, d.Rect.Y+d.Rect.Height-tabStripItemSize))
+	}
 	var title string
 	var icon gfx.Icon
 	accent := m.theme.Ring

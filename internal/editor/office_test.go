@@ -150,8 +150,8 @@ func TestOfficeWorkbookRoundTrip(t *testing.T) {
 }
 func TestOfficeSessionAndConflict(t *testing.T) {
 	directory := t.TempDir()
-	path := filepath.Join(directory, "文档.docx")
-	original := sampleDocx(t)
+	path := filepath.Join(directory, "工作簿.xlsx")
+	original := sampleWorkbook(t)
 	os.WriteFile(path, original, 0600)
 	doc, office, err := readOffice(path)
 	if err != nil {
@@ -160,7 +160,6 @@ func TestOfficeSessionAndConflict(t *testing.T) {
 	m := newEditorApp()
 	m.openLoadedFile(openedEditorFile{doc: doc, office: office})
 	m.active.office.state.Dirty = true
-	m.active.office.state.Snapshot = original
 	restored := newEditorApp()
 	restored.restoreSession(m.snapshotSession())
 	if restored.active.office == nil || !restored.active.modified() {
@@ -170,7 +169,7 @@ func TestOfficeSessionAndConflict(t *testing.T) {
 	if err := saveOfficeFile(&restored.active.doc, restored.active.office, path, nil); err == nil {
 		t.Fatal("overwrote external edit")
 	}
-	alternate := filepath.Join(directory, "另存.docx")
+	alternate := filepath.Join(directory, "另存.xlsx")
 	previous := append(bytes.Clone(original), 1)
 	if err := os.WriteFile(alternate, previous, 0600); err != nil {
 		t.Fatal(err)
@@ -188,11 +187,11 @@ func TestOfficeSessionAndConflict(t *testing.T) {
 	}
 }
 func TestOfficeLoopback(t *testing.T) {
-	office, err := restoreOffice(officeSession{Kind: "docx", Original: sampleDocx(t)}, "测试.docx")
+	office, err := restoreOffice(officeSession{Kind: "xlsx", Original: sampleWorkbook(t)}, "测试.xlsx")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = office.serve("测试.docx"); err != nil {
+	if err = office.serve("测试.xlsx"); err != nil {
 		t.Fatal(err)
 	}
 	defer office.close()
@@ -212,7 +211,15 @@ func TestOfficeLoopback(t *testing.T) {
 	if response.StatusCode != 403 {
 		t.Fatal("cross-origin snapshot allowed")
 	}
-	request, _ := http.NewRequest("POST", office.url+"snapshot?revision=1", bytes.NewReader(office.state.Original))
+	book, err := office.workbook()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := json.Marshal(book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, _ := http.NewRequest("POST", office.url+"snapshot?revision=1", bytes.NewReader(snapshot))
 	request.Header.Set("Origin", strings.TrimSuffix(strings.Split(office.url, "/")[0]+"//"+strings.Split(office.url, "/")[2], "/"))
 	response, err = http.DefaultClient.Do(request)
 	if err != nil {
@@ -278,7 +285,7 @@ func TestOfficeBrowserFixture(t *testing.T) {
 	directory := filepath.Join(".dev", "office-qa")
 	os.MkdirAll(directory, 0700)
 	urls := map[string]string{}
-	for kind, data := range map[string][]byte{"xlsx": sampleWorkbook(t), "docx": sampleDocx(t)} {
+	for kind, data := range map[string][]byte{"xlsx": sampleWorkbook(t)} {
 		os.WriteFile(filepath.Join(directory, "sample."+kind), data, 0600)
 		office, err := restoreOffice(officeSession{Kind: kind, Original: data}, "sample."+kind)
 		if err != nil {

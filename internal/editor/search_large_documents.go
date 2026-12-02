@@ -58,6 +58,14 @@ func (m *editorApp) startLargeDocumentSearch(t *editorTab, allOpen, replacing bo
 		s.errorText = uiText("正则表达式无效：") + err.Error()
 		return true
 	}
+	if s.selectionOnly {
+		edit := t.largeText.editing
+		if !s.validLargeScope(edit.revision) {
+			s.errorText = uiText("选区范围已失效，请重新选择")
+			return true
+		}
+		stream.scope = s.largeSpan
+	}
 	var replacement string
 	if replacing {
 		s.compiled = query
@@ -192,6 +200,7 @@ func (m *editorApp) updateSearchBatch(c ui.C) {
 	}
 	r := &m.results
 	r.allOpen, r.origin, r.pane, r.query, r.options = job.allOpen, job.origin, s.target, job.query, job.options
+	r.scope = nil
 	r.fixed, r.dirty, r.truncated, r.total = true, false, false, 0
 	r.groups = make([]searchResultGroup, 0, len(files))
 	for _, file := range files {

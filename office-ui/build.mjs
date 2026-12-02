@@ -3,8 +3,7 @@ import { mkdir, copyFile, readFile, writeFile, cp, readdir } from "node:fs/promi
 import { basename, join, resolve } from "node:path";
 const output = resolve(process.argv[2] ?? "../internal/editor/assets/office");
 const publicRelease = process.argv.includes("--public-release");
-const officeKinds = publicRelease ? ["xlsx"] : ["xlsx", "docx"];
-const entryPoints = ["src/main.js", ...officeKinds.map((kind) => "src/" + kind + ".js"), "src/pdf.js"];
+const entryPoints = ["src/main.js", "src/xlsx.js", "src/pdf.js"];
 async function shareHyphenationPatterns() {
   // Share identical rule strings and keep each language's exceptions in its own module.
   const root = resolve("node_modules/@univerjs/engine-render/lib/es");
@@ -51,27 +50,14 @@ async function shareHyphenationPatterns() {
 
 await mkdir(output, { recursive: true });
 const { metafile } = await build({ metafile: true, entryPoints, outdir: output, bundle: true, format: "esm", splitting: true, minify: true, target: "chrome120", loader: { ".woff2": "file", ".woff": "file", ".ttf": "file", ".png": "file", ".gif": "file", ".svg": "file" }, assetNames: "assets/[name]-[hash]", legalComments: "external", logLevel: "info", plugins: [await shareHyphenationPatterns()] });
-if (publicRelease) {
-  const wordInput = Object.keys(metafile.inputs).find((input) => /(?:^|\/)(?:@superdoc\/|superdoc\/|src\/docx\.js$)/.test(input));
-  if (wordInput) {
-    throw new Error("Public release includes a Word editor input: " + wordInput);
-  }
-} else {
-  await cp("node_modules/@superdoc/docx-engine/dist/assets", join(output, "assets"), { recursive: true });
-}
 function preloadViewerChunk(entry, chunk) {
   const output = Object.values(metafile.outputs).find((file) => file.entryPoint === "src/" + entry + ".js");
   const module = output?.imports.find((item) => item.kind === "dynamic-import" && basename(item.path).startsWith(chunk));
   return module ? '<link rel="modulepreload" href="' + basename(module.path) + '">' : "";
 }
 const template = await readFile("src/index.html", "utf8");
-for (const kind of officeKinds) {
-  const page = template
-    .replace('<html lang="zh-CN">', '<html lang="zh-CN" data-kind="' + kind + '">')
-    .replace("</head>", '<link rel="modulepreload" href="' + kind + '.js"><link rel="stylesheet" href="' + kind + '.css">' +
-      (kind === "docx" ? preloadViewerChunk(kind, "docx-engine.") : "") + "</head>");
-  await writeFile(join(output, kind + ".html"), page);
-}
+const xlsxPage = template.replace("</head>", '<link rel="modulepreload" href="xlsx.js"><link rel="stylesheet" href="xlsx.css"></head>');
+await writeFile(join(output, "xlsx.html"), xlsxPage);
 const pdfPage = await readFile("src/pdf.html", "utf8");
 await writeFile(join(output, "pdf.html"), pdfPage.replace("</head>", preloadViewerChunk("pdf", "pdf_viewer-") + "</head>"));
 const pdfPackage = "node_modules/pdfjs-dist";
@@ -84,9 +70,6 @@ for (const directory of ["cmaps", "iccs", "standard_fonts", "wasm"]) {
 await cp(join(pdfPackage, "web/images"), join(pdfResources, "images"), { recursive: true });
 const notices = ["Bundled document viewing and editing components. Full component notices are retained below.\n"];
 const officeLicenses = [["Univer", "@univerjs/core/LICENSE"], ["PDF.js", "pdfjs-dist/LICENSE"]];
-if (!publicRelease) {
-  officeLicenses.push(["SuperDoc", "superdoc/LICENSE"], ["DOCX Engine", "@superdoc/docx-engine/DOCX-ENGINE-LICENSE.md"]);
-}
 for (const [name, file] of officeLicenses) {
   notices.push(`
 ## ${name}

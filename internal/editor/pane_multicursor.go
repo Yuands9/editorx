@@ -12,20 +12,19 @@ import (
 
 const maxEditorSelections = 2000
 
-func (p *editorPane) columnKey(event gfx.KeyEvent) gfx.EventResult {
-	if p.readOnly || (event.Modifiers != ui.Alt|ui.Shift && event.Modifiers != ui.Ctrl|ui.Alt|ui.Shift) || p.text.CompositionActive() {
-		return gfx.EventResult{}
+func (p *editorPane) extendColumnSelection(key gfx.Key) bool {
+	if p.readOnly || p.text.CompositionActive() {
+		return false
 	}
 	var movement components.TextareaMovement
-	switch event.Key {
+	switch key {
 	case gfx.KeyUp:
 		movement = components.TextareaMoveUp
 	case gfx.KeyDown:
 		movement = components.TextareaMoveDown
-	case gfx.KeyLeft:
-	case gfx.KeyRight:
+	case gfx.KeyLeft, gfx.KeyRight:
 	default:
-		return gfx.EventResult{}
+		return false
 	}
 	value := p.text.String()
 	if !p.keyboardColumn || p.columnSource != value || p.columnPrimary != p.text.Caret() {
@@ -33,12 +32,12 @@ func (p *editorPane) columnKey(event gfx.KeyEvent) gfx.EventResult {
 		p.columnCaret = p.columnAnchor
 	}
 	to := p.columnCaret
-	if event.Key == gfx.KeyLeft {
+	if key == gfx.KeyLeft {
 		if to > 0 {
 			_, size := utf8.DecodeLastRuneInString(value[:to])
 			to -= size
 		}
-	} else if event.Key == gfx.KeyRight {
+	} else if key == gfx.KeyRight {
 		if to < len(value) {
 			_, size := utf8.DecodeRuneInString(value[to:])
 			to += size
@@ -56,7 +55,7 @@ func (p *editorPane) columnKey(event gfx.KeyEvent) gfx.EventResult {
 	p.columnCaret = to
 	p.columnSource = value
 	p.columnPrimary = p.text.Caret()
-	return gfx.EventResult{Handled: true, Repaint: true}
+	return true
 }
 
 func (p *editorPane) paintSelections() {
@@ -190,6 +189,7 @@ func (p *editorPane) multiPointer(event gfx.PointerEvent) gfx.EventResult {
 			return gfx.EventResult{}
 		}
 		p.columnAnchor, p.columnCaret, p.columnDragging, p.keyboardColumn = offset, offset, true, false
+		p.columnSource = ""
 		caret := p.text.RuneIndex(offset)
 		if rectangleDrag {
 			p.text.MoveTo(caret, false)

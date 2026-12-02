@@ -1,6 +1,9 @@
 package editor
 
 import (
+	"maps"
+	"slices"
+
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/keymap"
 	"github.com/vivaui/viva/ui"
@@ -19,6 +22,13 @@ func shortcutPreset(name string) shortcutOverrides {
 	bindings := shortcutOverrides{}
 	set := func(action editorShortcut, mods gfx.Modifiers, char byte) {
 		bindings[editorShortcutSpecs[action].id] = keymap.Chord{Modifiers: mods, Char: char}
+	}
+	if name == vsCodeShortcutPreset || name == ideaShortcutPreset || name == pycharmShortcutPreset {
+		for action := shortcutColumnUp; action <= shortcutColumnRight; action++ {
+			chord := editorShortcutSpecs[action].chord
+			chord.Modifiers |= ui.Ctrl
+			bindings[editorShortcutSpecs[action].id] = chord
+		}
 	}
 	switch name {
 	case "Notepad++":
@@ -56,6 +66,8 @@ func shortcutPreset(name string) shortcutOverrides {
 		set(shortcutRecentFiles, ui.Ctrl, 'e')
 		set(shortcutSaveAll, ui.Ctrl, 's')
 		setKey(shortcutCloseTab, ui.Ctrl, gfx.KeyF4)
+		setKey(shortcutMoveLineUp, ui.Alt|ui.Shift, gfx.KeyUp)
+		setKey(shortcutMoveLineDown, ui.Alt|ui.Shift, gfx.KeyDown)
 		setKey(shortcutNextTab, ui.Alt, gfx.KeyRight)
 		setKey(shortcutPreviousTab, ui.Alt, gfx.KeyLeft)
 		setKey(shortcutNavigateBack, ui.Ctrl|ui.Alt, gfx.KeyLeft)
@@ -75,6 +87,32 @@ func shortcutPreset(name string) shortcutOverrides {
 		set(shortcutJavaSymbols, ui.Ctrl|ui.Alt|ui.Shift, 'n')
 		setKey(shortcutTerminal, ui.Alt, gfx.KeyF12)
 		set(shortcutOpenSettings, ui.Ctrl|ui.Alt, 's')
+	}
+	return bindings
+}
+
+func addNewPresetBindings(bindings shortcutOverrides, preferred string) shortcutOverrides {
+	if preferred != vsCodeShortcutPreset && preferred != ideaShortcutPreset && preferred != pycharmShortcutPreset {
+		return bindings
+	}
+	preset := shortcutPreset(preferred)
+	var updated shortcutOverrides
+	for action := shortcutMoveLineUp; action <= shortcutColumnRight; action++ {
+		id := editorShortcutSpecs[action].id
+		chord, fromPreset := preset[id]
+		if _, exists := bindings[id]; !fromPreset || exists || slices.Contains(slices.Collect(maps.Values(bindings)), chord) {
+			continue
+		}
+		if updated == nil {
+			updated = maps.Clone(bindings)
+			if updated == nil {
+				updated = make(shortcutOverrides)
+			}
+		}
+		updated[id] = chord
+	}
+	if updated != nil {
+		return updated
 	}
 	return bindings
 }

@@ -233,7 +233,14 @@ func (t *editorTab) reportLargeEditReplacement(result largeEditReplacement, err 
 		return
 	}
 	if result.count > 0 {
+		previous := t.largeText.editing.revision
+		scoped := s.selectionOnly && s.validLargeScope(previous)
 		t.noteLargeEdit(result.revision, largeEditPosition{result.first, result.first}, false)
+		if scoped {
+			s.largeScope = t.largeText.editing.revision
+			s.largeSpan.End += int(s.largeScope.size - previous.size)
+			t.refreshLargeEditSearch()
+		}
 	}
 	if result.advance {
 		t.refreshLargeEditSearch()

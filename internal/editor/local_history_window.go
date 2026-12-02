@@ -45,7 +45,7 @@ func (state *historyCompareState) windowConfig() app.Config {
 			comparison := state.comparison
 			if owner.nativeWindow != nil && (state.read != nil || comparison != nil &&
 				len(comparison.old.saved)+len(comparison.current.saved) >= closedTextCollectionThreshold) {
-				releaseClosedTextMemory()
+				releaseUnusedEditorMemory()
 			}
 		},
 	}

@@ -19,6 +19,7 @@ type largeEditQuery struct {
 	expression, continued *regexp.Regexp
 	foldedLiteral         []byte
 	normalizeCRLF         bool
+	scope                 text.Span
 }
 
 func newLargeEditQuery(query *find.Query) (largeEditQuery, error) {
@@ -55,6 +56,24 @@ func newLargeEditQuery(query *find.Query) (largeEditQuery, error) {
 func (q largeEditQuery) walk(ctx context.Context, revision *largeEditRevision, from int64, visit func(text.Span, []int) bool) error {
 	if q.query.Empty() {
 		return nil
+	}
+	if q.scope.End > 0 {
+		scope := q.scope
+		section := &largeEditRevision{store: revision.store}
+		if err := revision.copyPieces(section, int64(scope.Start), int64(scope.End)); err != nil {
+			return err
+		}
+		q.scope = text.Span{}
+		return q.walk(ctx, section, max(0, from-int64(scope.Start)), func(span text.Span, groups []int) bool {
+			for i, offset := range groups {
+				if offset >= 0 {
+					groups[i] += scope.Start
+				}
+			}
+			span.Start += scope.Start
+			span.End += scope.Start
+			return visit(span, groups)
+		})
 	}
 	options := q.query.Options()
 	if q.expression == nil || len(q.foldedLiteral) > 0 {

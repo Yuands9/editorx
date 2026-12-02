@@ -55,7 +55,7 @@ func (m *editorApp) aiAttachmentChips(c ui.C, blocked bool) {
 
 func (m *editorApp) aiContextPicker(c ui.C, blocked bool) {
 	a := &m.ai
-	add := ui.Button(c, uiText("添加文件上下文")).Icon(plusIcon).IconOnly().Outline().Size(32, 32).Radius(16).
+	add := ui.Button(c, uiText("添加文件上下文")).Icon(plusIcon).IconOnly().Ghost().Size(27, 28).Shrink(0).Radius(6).
 		Tooltip(uiText("添加文件或文件夹")).Disabled(blocked)
 	if add.Clicked() {
 		a.contextMenu = !a.contextMenu

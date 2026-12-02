@@ -6,7 +6,6 @@ import "embed"
 
 const (
 	officeAssetDirectory = "assets/office-public/packed"
-	hasWordEditor        = false
 )
 
 //go:embed assets/office-public/packed

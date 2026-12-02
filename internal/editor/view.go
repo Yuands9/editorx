@@ -62,6 +62,7 @@ func (m *editorApp) page(c ui.C) {
 	m.updateTextIO(c.Part("document-io"))
 	m.updateFileWatches(c.Part("file-watch"))
 	m.updateTextAutoSave(c)
+	m.enforceOpenTabLimit()
 	m.checkMacroRecording()
 	m.updateProgress()
 	m.browserUpdate(c)
@@ -771,11 +772,6 @@ func (m *editorApp) fileAppearance(name string) (gfx.Icon, gfx.Color) {
 			return spreadsheetIcon, gfx.RGB(28, 119, 80)
 		}
 		return spreadsheetIcon, gfx.RGB(116, 196, 159)
-	case ".docx":
-		if m.light {
-			return wordIcon, gfx.RGB(45, 98, 176)
-		}
-		return wordIcon, gfx.RGB(137, 181, 243)
 	case ".json":
 		if m.light {
 			return jsonIcon, gfx.RGB(151, 84, 22)
@@ -818,7 +814,10 @@ func (m *editorApp) tabBar(c ui.C, blocked bool) {
 	if !blocked {
 		blocked = m.handleGroupDoubleClick(c)
 	}
-	bar := ui.Row(c).FillWidth().Height(tabStripHeight + 4).PadX(4).Items(ui.Center)
+	bar := ui.Row(c).FillWidth().PadX(4).PadY(2).Items(ui.Center)
+	if !m.editorPrefs.WrapFileTabs {
+		bar.Height(tabStripHeight + 4)
+	}
 	bar.Children(func() {
 		if !m.showFiles && m.ide == nil {
 			m.mainMenu(c, m.active, blocked)
@@ -839,7 +838,14 @@ func (m *editorApp) tabBar(c ui.C, blocked bool) {
 			}
 		}
 		m.fileTabScopePicker(c.Part("file-tab-scope"), blocked)
-		scroll := ui.Scroll(c).Sideways().Scrollbars().Grow(1).MinWidth(0).FillHeight()
+		scroll := ui.Scroll(c).Scrollbars().Grow(1).MinWidth(0)
+		if m.editorPrefs.WrapFileTabs {
+			// Leave room for the document. Additional rows scroll vertically.
+			rows := max(1, int(c.Bounds().Height/(3*tabStripHeight)))
+			scroll.MinHeight(tabStripHeight).MaxHeight(float32(rows) * tabStripHeight)
+		} else {
+			scroll.Sideways().Height(tabStripHeight)
+		}
 		usedWidth := m.tabStrip(c, scroll, blocked)
 		showIDE := m.ide == nil && m.desktop != nil
 		fullActionsWidth := tabActionSize + 2*tabNewMargin + tabFormatActionWidth
@@ -912,9 +918,9 @@ func (m *editorApp) documentHeader(c ui.C, t *editorTab, blocked bool) {
 		nav := &m.navigation
 		if nav.index > 0 && nav.index < len(nav.points) {
 			point := nav.points[nav.index]
-			if point.tabID == t.id && point.method.name != "" {
-				ui.Row(c.Part("method-return")).FillWidth().Height(28).PadX(10).Items(ui.Center).Children(func() {
-					if ui.Button(c.Part("back"), point.method.name+"()").Icon(chevronLeftIcon).Ghost().Height(25).
+			if point.tabID == t.id && point.symbol.name != "" {
+				ui.Row(c.Part("symbol-return")).FillWidth().Height(28).PadX(10).Items(ui.Center).Children(func() {
+					if ui.Button(c.Part("back"), uiText("返回上一个位置")+" · "+point.symbol.name).Icon(chevronLeftIcon).Ghost().Height(25).
 						Tooltip(m.shortcutHint("返回上一个位置", shortcutNavigateBack)).Disabled(blocked).Clicked() {
 						c.After(func() { m.navigateLocation(-1) })
 					}
@@ -1057,7 +1063,7 @@ func (m *editorApp) documentView(c ui.C, t *editorTab, blocked bool) {
 		switch format {
 		case "CSV", "TSV":
 			m.delimitedTableView(c.Part("delimited-table"), t, blocked)
-		case "XLSX", "DOCX":
+		case "XLSX":
 			m.officeView(c, t, blocked)
 		case "HTML":
 			m.htmlView(c, t, blocked)

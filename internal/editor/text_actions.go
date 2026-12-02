@@ -271,8 +271,8 @@ func (m *editorApp) textActions(c ui.C, menu *ui.MenuItems, tab *editorTab) {
 		shortcut editorShortcut
 	}{
 		{"复制当前行", components.CodeEditorDuplicateLinesDown, shortcutDuplicateLine},
-		{"上移选中行", components.CodeEditorMoveLinesUp, shortcutNone},
-		{"下移选中行", components.CodeEditorMoveLinesDown, shortcutNone},
+		{"上移选中行", components.CodeEditorMoveLinesUp, shortcutMoveLineUp},
+		{"下移选中行", components.CodeEditorMoveLinesDown, shortcutMoveLineDown},
 		{"删除选中行", components.CodeEditorDeleteLines, shortcutDeleteLine},
 	} {
 		largeEditable := tab.largeText != nil && tab.largeText.editing != nil && !tab.largeText.busyEditing()

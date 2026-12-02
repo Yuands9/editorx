@@ -28,7 +28,7 @@ type settingSection struct {
 
 var settingSections = []settingSection{
 	{settingsAppearance, "界面语言、简体中文、English、颜色主题、跟随系统、深浅配色、托盘、关闭窗口、退出程序、双击打开、默认打开模式、EditorX、EditorX IDE、询问保存、不再询问", themeIcon},
-	{settingsEditor, "字体、字号、代码配色、语法高亮、Darcula、IntelliJ Classic、Monokai、Tab 缩进、自动折行、自动保存、JSON、输入时自动补全、前端实时检查、ESLint、Prettier、保存格式化", codeIcon},
+	{settingsEditor, "字体、字号、代码配色、语法高亮、Darcula、IntelliJ Classic、Monokai、Tab 缩进、自动折行、自动保存、JSON、输入时自动补全、前端实时检查、ESLint、Prettier、保存格式化、多行文件标签、标签换行、打开文件上限、自动关闭标签", codeIcon},
 	{settingsSidebar, "左侧、右侧、顶部、底部、显示隐藏文件、单击打开、双击打开、透明、显示按钮、设置按钮、模板库、本地词库、AI 翻译、密码本", leftPanelIcon},
 	{settingsStorage, "应用数据、数据目录、存储位置、文件夹、迁移、本地历史、历史版本、保存天数、版本数、占用空间、项目索引、Java 索引、缓存、清理", folderIcon},
 	{settingsShortcuts, "文件、切换标签、查找替换、Ctrl、F3、自动折行、IntelliJ IDEA、VS Code、补全", keyboardIcon},
@@ -95,6 +95,8 @@ type settingsPageState struct {
 	fonts                           []string
 	fontRequest                     *ui.EffectState[[]string, int]
 	wrapTypesOpen                   bool
+	tabLimitField                   ui.Field
+	tabLimitSaved                   string
 	shortcutEdit                    shortcutEditState
 	sidebarTransparency             ui.SliderState
 	history                         localHistoryPage

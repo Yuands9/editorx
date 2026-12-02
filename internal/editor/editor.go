@@ -351,7 +351,7 @@ func newEditorApp() *editorApp {
 		filesSplit:    ui.SplitterState{Pos: 252},
 		outlineSplit:  ui.SplitterState{Ratio: 0.20},
 		aiEditorSplit: ui.SplitterState{Ratio: 0.66},
-		aiPromptSplit: ui.SplitterState{Ratio: 0.76},
+		aiPromptSplit: ui.SplitterState{Ratio: aiTranscriptRatio},
 		tools:         projectTools{split: ui.SplitterState{Ratio: 0.70}},
 	}
 }
@@ -427,16 +427,18 @@ func nextUntitledName(usedNames map[string]bool) string {
 }
 
 func (m *editorApp) activate(t *editorTab) {
-	if s := m.editorSplit; s != nil && t != nil && t != s.left && t != s.right {
-		if historyEditableTab(t) {
-			if s.rightFocused {
-				s.right = t
-				s.mirror = nil
-			} else {
-				s.left = t
+	if s := m.editorSplit; s != nil && t != nil {
+		switch {
+		case t == s.left || t == s.right:
+			if s.left != s.right {
+				s.rightFocused = t == s.right
 			}
-		} else {
+		case !historyEditableTab(t):
 			m.editorSplit = nil
+		case s.rightFocused:
+			s.right, s.mirror = t, nil
+		default:
+			s.left = t
 		}
 	}
 	m.leavePasswordVault()
@@ -769,7 +771,7 @@ func (m *editorApp) openWithEncoding(enc textEncoding) {
 	}
 	paths, err := app.OpenFiles(app.OpenFileOptions{
 		Title: title, AllowMultiple: true,
-		Filters: []app.FileFilter{{Name: uiText("所有文件"), Pattern: "*.*"}, {Name: uiText("代码与配置"), Pattern: "*.xml;*.json;*.md;*.yaml;*.yml;*.properties;*.toml;*.ini;*.env;.env.*;*.go;*.java;*.txt;*.html;*.htm;*.css;*.js;*.svg;*.code-workspace"}, {Name: uiText("Office 文档"), Pattern: "*.xlsx;*.docx"}, {Name: uiText("PDF 与思维导图"), Pattern: "*.pdf;*.xmind"}, {Name: uiText("图片"), Pattern: "*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.tif;*.tiff"}},
+		Filters: []app.FileFilter{{Name: uiText("所有文件"), Pattern: "*.*"}, {Name: uiText("代码与配置"), Pattern: "*.xml;*.json;*.md;*.yaml;*.yml;*.properties;*.toml;*.ini;*.env;.env.*;*.go;*.java;*.txt;*.html;*.htm;*.css;*.js;*.svg;*.code-workspace"}, {Name: uiText("Excel 工作簿"), Pattern: "*.xlsx"}, {Name: uiText("PDF 与思维导图"), Pattern: "*.pdf;*.xmind"}, {Name: uiText("图片"), Pattern: "*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.tif;*.tiff"}},
 	})
 	m.focusActiveSource()
 	if errors.Is(err, app.ErrCanceled) {
@@ -839,12 +841,14 @@ func readEditorFile(path string, enc textEncoding) (openedEditorFile, error) {
 		}
 	}
 	switch {
+	case wordDocument(path):
+		err = errUnsupportedWord
 	case previewFormat(path) != "":
 		file.preview, err = readDocumentPreview(path)
 		file.doc.path = path
 	case officeKind(path) != "":
 		file.doc, file.office, err = readOffice(path)
-	case strings.EqualFold(filepath.Ext(path), ".xls") || strings.EqualFold(filepath.Ext(path), ".doc"):
+	case strings.EqualFold(filepath.Ext(path), ".xls"):
 		err = errLegacyOfficeFormat
 	case isImageFile(path):
 		file.picture, err = readImage(path)
@@ -1353,6 +1357,9 @@ func (m *editorApp) releaseWindowState() {
 		state := m.snapshotSession()
 		m.closedSession = &state
 	} else {
+		if m.nativeWindow != nil {
+			defer releaseUnusedEditorMemory()
+		}
 		m.ide.cancelBuilds()
 		m.ide.java.stop()
 		m.ide.python.stopLanguage()

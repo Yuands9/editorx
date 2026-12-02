@@ -21,6 +21,19 @@ func (t *editorTab) hasLargeEdit() bool {
 	return t.largeText != nil && t.largeText.editing != nil
 }
 
+func (s *documentSearch) captureLargeScope(edit *largeEditView) {
+	start, end := edit.position.rangeOffsets()
+	s.largeSpan = text.Span{Start: int(start), End: int(end)}
+	s.largeScope = nil
+	if start < end {
+		s.largeScope = edit.revision
+	}
+}
+
+func (s *documentSearch) validLargeScope(revision *largeEditRevision) bool {
+	return s.largeScope == revision && s.largeSpan.Start < s.largeSpan.End
+}
+
 func (t *editorTab) refreshLargeEditSearch() {
 	s, edit := &t.search, t.largeText.editing
 	if s.composing() {
@@ -34,13 +47,18 @@ func (t *editorTab) refreshLargeEditSearch() {
 	s.message, s.errorText, s.compiled = "", "", nil
 	edit.searchQuery, edit.searchJob, edit.searchSelected = largeEditQuery{}, nil, false
 	t.largeText.selectedResult = -1
-	if len(pattern) > largeTextQueryLimit {
+	if s.selectionOnly && !s.validLargeScope(edit.revision) {
+		s.errorText = uiText("选区范围已失效，请重新选择")
+	} else if len(pattern) > largeTextQueryLimit {
 		s.errorText = uiText("查找内容过长")
 	} else {
 		query, err := s.options.compile(pattern)
 		if err == nil {
 			edit.searchQuery, err = newLargeEditQuery(query)
 			edit.searchQuery.normalizeCRLF = t.doc.eol == "CRLF"
+			if s.selectionOnly {
+				edit.searchQuery.scope = s.largeSpan
+			}
 		}
 		if err != nil {
 			s.errorText = uiText("正则表达式无效：") + err.Error()
@@ -92,11 +110,15 @@ func (t *editorTab) startLargeEditFind(from int64, direction int, skipEmpty bool
 
 func searchLargeEdit(ctx context.Context, revision *largeEditRevision, query largeEditQuery, from int64, direction int, wrap, skipEmpty bool) (text.Span, error) {
 	none := text.Span{Start: -1}
+	lower, upper := int64(0), revision.size
+	if query.scope.End > 0 {
+		lower, upper = int64(query.scope.Start), int64(query.scope.End)
+	}
 	search := func(at int64, skip bool) (text.Span, error) {
-		if direction < 0 && at == 0 {
+		if direction < 0 && at <= lower {
 			return none, nil
 		}
-		if query.expression == nil && !query.query.Options().WholeWord {
+		if query.scope.End == 0 && query.expression == nil && !query.query.Options().WholeWord {
 			pattern := query.query.Pattern()
 			start, err := findLargeEdit(ctx, revision, pattern, at, direction)
 			if err != nil || start < 0 {
@@ -107,7 +129,7 @@ func searchLargeEdit(ctx context.Context, revision *largeEditRevision, query lar
 		match := none
 		scanFrom := at
 		if direction < 0 {
-			scanFrom = 0
+			scanFrom = lower
 		}
 		err := query.walk(ctx, revision, scanFrom, func(span text.Span, _ []int) bool {
 			if direction < 0 {
@@ -129,11 +151,11 @@ func searchLargeEdit(ctx context.Context, revision *largeEditRevision, query lar
 	if err != nil || match.Start >= 0 || !wrap {
 		return match, err
 	}
-	if direction < 0 && from <= revision.size {
-		return search(revision.size+1, false)
+	if direction < 0 && from <= upper {
+		return search(upper+1, false)
 	}
-	if direction > 0 && (from > 0 || skipEmpty) {
-		return search(0, false)
+	if direction > 0 && (from > lower || skipEmpty) {
+		return search(lower, false)
 	}
 	return match, nil
 }

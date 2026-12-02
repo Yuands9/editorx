@@ -11,6 +11,57 @@ import (
 	"github.com/vivaui/viva/gfx"
 )
 
+func TestAIEmptyConversationKeepsFocusOnComposer(t *testing.T) {
+	m := newTestEditorWithDocument()
+	m.dataDirectory = t.TempDir()
+	s := openTestSession(t, m)
+	if err := s.Resize(1100, 1090); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClickLabel("AI 助手"); err != nil {
+		t.Fatal(err)
+	}
+	m.ai.attachments = nil
+	for _, light := range []bool{false, true} {
+		m.setLightMode(light)
+		if err := s.Frame(); err != nil {
+			t.Fatal(err)
+		}
+		prompt, err := s.Locate("AI 指令")
+		if err != nil || prompt.Bounds.Height < 46 || prompt.Bounds.Height > 90 {
+			t.Fatalf("default input height in a tall panel: %v (%v)", prompt, err)
+		}
+		if !s.HasText("告诉我你想了解什么，我来帮你分析") || s.HasText("问一问，或开始写作") || s.HasText("帮我批准") {
+			t.Fatal("the empty panel should show the welcome message above the composer")
+		}
+		if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+			name := "ai-welcome-dark.png"
+			if light {
+				name = "ai-welcome-light.png"
+			}
+			if err := s.Screenshot(filepath.Join(preview, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := s.ClickLabel("AI 指令"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Type("解释这个问题"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.HasText("告诉我你想了解什么，我来帮你分析") || len(m.ai.turns) != 0 || m.ai.prompt.Text() != "解释这个问题" {
+		t.Fatal("composing a draft should keep the welcome visible until the first turn")
+	}
+	m.ai.turns = []*aiTurn{{prompt: "解释这个问题", reply: "回答"}}
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if s.HasText("告诉我你想了解什么，我来帮你分析") {
+		t.Fatal("the welcome message remained visible over the transcript")
+	}
+}
+
 func TestAIMessageBubblesAndSelection(t *testing.T) {
 	m := newTestEditorWithDocument()
 	m.ai.open = true
@@ -243,14 +294,14 @@ func TestWorkspacePanelsShareCornersAndPromptHasNoOutline(t *testing.T) {
 			if isInput && shape.Color == m.theme.Primary {
 				t.Fatalf("the focused prompt painted its old outline in light=%t", light)
 			}
+			if isInput && shape.Color == m.theme.Card && shape.Radius == m.theme.Metrics.RadiusControl {
+				promptFill = true
+			}
 			if shape.Color != m.theme.Background {
 				continue
 			}
 			if shape.Radius == m.theme.Metrics.RadiusSurface && shape.Bounds.Height > 400 {
 				panels = append(panels, shape.Bounds)
-			}
-			if isInput && shape.Radius == m.theme.Metrics.RadiusControl {
-				promptFill = true
 			}
 		}
 		if !promptFill || len(panels) != 3 {
@@ -322,10 +373,10 @@ func TestAIProviderLogosAndGroupedModelSearch(t *testing.T) {
 	check(err)
 	send, err := s.Locate("发送给模型")
 	check(err)
-	if model.Bounds.X-mode.Bounds.X-mode.Bounds.Width < 16 ||
+	if model.Bounds.X-mode.Bounds.X-mode.Bounds.Width < 5 ||
 		send.Bounds.X-model.Bounds.X-model.Bounds.Width > 8 ||
 		model.Bounds.X+model.Bounds.Width > send.Bounds.X {
-		t.Fatalf("model picker is not adjacent to send with room on the left: %+v", model.Bounds)
+		t.Fatalf("model picker overlaps the mode selector or is not adjacent to send: mode=%+v model=%+v send=%+v", mode.Bounds, model.Bounds, send.Bounds)
 	}
 	if target := os.Getenv("VIVA_PREVIEW_DIR"); target != "" {
 		check(s.Screenshot(filepath.Join(target, "ai-composer-dark.png")))
@@ -375,6 +426,16 @@ func TestAIProviderLogosAndGroupedModelSearch(t *testing.T) {
 		t.Fatal("selecting a search result did not close the picker and switch models")
 	}
 	check(s.ClickLabel("选择 AI 模式"))
+	check(s.ClickLabel("tab:Ask"))
+	check(s.Keys("tab"))
+	check(s.Keys("home"))
+	check(s.Keys("down"))
+	check(s.Keys("enter"))
+	if m.ai.modeMenu || m.ai.mode != aiExplain || m.ai.prompt.Text() != "请解释这两个配置项的作用" {
+		t.Fatal("selecting an Ask action did not preserve the draft and close the picker")
+	}
+	check(s.ClickLabel("选择 AI 模式"))
+	check(s.ClickLabel("tab:Agent"))
 	check(s.ClickLabel("menuitem:新建草稿"))
 	if m.ai.mode != aiDraft || m.ai.prompt.Text() != "请解释这两个配置项的作用" {
 		t.Fatal("mode switch lost the draft")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,54 +18,55 @@ import (
 )
 
 type ideJavaState struct {
-	assistance          *javaAssistance
-	refactor            *javaRefactorDialog
-	refactorUndo        []javaRefactorUndoFile
-	index               *javaSourceIndex
-	indexIdleAt         time.Time
-	recentIndex         *javaSourceIndex
-	recentIndexUntil    time.Time
-	inspection          ideJavaInspection
-	warmRoot            string
-	warm                *ui.EffectState[ideJavaWarmResult, int]
-	warmProgress        *javaIndexProgress
-	cacheJob            *ui.EffectState[string, int]
-	cacheNext           *javaIndexCacheWrite
-	afterWarm           func()
-	structureOpen       bool
-	structure           javaStructureState
-	routeQuery          ui.Field
-	routeMethod         string
-	routeFilter         [2]string
-	routeFilterReady    bool
-	routeMatches        []int
-	menu                bool
-	panel, status, root string
-	settings            ideJavaSettings
-	settingsRead        bool
-	config              *ideJavaConfig
-	server              *ideLanguageServer
-	cancel              context.CancelFunc
-	request             *ui.EffectState[ideLanguageResult, int]
-	dependency          *ui.EffectState[javaDependency, int]
-	tab                 *editorTab
-	revision            uint64
-	caret               int
-	locations           []lspLocation
-	locationList        ui.ListState
-	locationScroll      float32
-	routeList           ui.ListState
-	routeScroll         float32
-	routes              []javaSourceRoute
-	debug               ideDebugState
-	debugTools          *javaDebugToolsDialog
+	assistance                *javaAssistance
+	refactor                  *javaRefactorDialog
+	refactorUndo              []javaRefactorUndoFile
+	index                     *javaSourceIndex
+	indexIdleAt               time.Time
+	recentIndex               *javaSourceIndex
+	recentIndexUntil          time.Time
+	inspection                ideJavaInspection
+	looseDirectory, looseRoot string
+	warmRoot                  string
+	warm                      *ui.EffectState[ideJavaWarmResult, int]
+	warmProgress              *javaIndexProgress
+	cacheRoot                 string
+	cacheJob                  *ui.EffectState[string, int]
+	cacheNext                 *javaIndexCacheWrite
+	afterWarm                 func()
+	structureOpen             bool
+	structure                 javaStructureState
+	routeQuery                ui.Field
+	routeMethod               string
+	routeFilter               [2]string
+	routeFilterReady          bool
+	routeMatches              []int
+	menu                      bool
+	panel, status, root       string
+	settings                  ideJavaSettings
+	settingsRead              bool
+	config                    *ideJavaConfig
+	server                    *ideLanguageServer
+	cancel                    context.CancelFunc
+	request                   *ui.EffectState[ideLanguageResult, int]
+	dependency                *ui.EffectState[javaDependency, int]
+	tab                       *editorTab
+	revision                  uint64
+	caret                     int
+	locations                 []lspLocation
+	locationList              ui.ListState
+	locationScroll            float32
+	routeList                 ui.ListState
+	routeScroll               float32
+	routes                    []javaSourceRoute
+	debug                     ideDebugState
+	debugTools                *javaDebugToolsDialog
 }
 
 type javaDependency struct {
 	location lspLocation
 	name     string
 	source   string
-	method   string
 }
 
 type ideLanguageResult struct {
@@ -106,7 +108,45 @@ func (m *editorApp) javaProject(tab *editorTab) string {
 	if root := m.projectRoot(tab.doc.path); root != "" {
 		return root
 	}
-	return filepath.Dir(tab.doc.path)
+	directory := filepath.Dir(tab.doc.path)
+	state := &m.ide.java
+	if directory == state.looseDirectory {
+		return state.looseRoot
+	}
+	// A file opened directly can still have callers in sibling packages or modules.
+	root := directory
+	foundModule := false
+	for dir := directory; filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
+		parent := filepath.Dir(dir)
+		if strings.EqualFold(filepath.Base(dir), "java") &&
+			(strings.EqualFold(filepath.Base(parent), "main") || strings.EqualFold(filepath.Base(parent), "test")) &&
+			strings.EqualFold(filepath.Base(filepath.Dir(parent)), "src") {
+			module := filepath.Dir(filepath.Dir(parent))
+			if filepath.Dir(module) != module && !foundModule {
+				root = module
+			}
+		}
+		if pom, err := readMavenPom(mavenPomPath(dir)); err == nil {
+			if !foundModule || slices.ContainsFunc(pom.Modules, func(module string) bool {
+				return strings.EqualFold(filepath.Join(dir, filepath.FromSlash(strings.TrimSpace(module))), root)
+			}) {
+				root, foundModule = dir, true
+			}
+		}
+		if _, err := os.Stat(filepath.Join(dir, "settings.gradle")); err == nil {
+			root = dir
+			break
+		}
+		if _, err := os.Stat(filepath.Join(dir, "settings.gradle.kts")); err == nil {
+			root = dir
+			break
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			break
+		}
+	}
+	state.looseDirectory, state.looseRoot = directory, root
+	return root
 }
 
 func (m *editorApp) javaSettings() (ideJavaSettings, error) {
@@ -177,6 +217,9 @@ func (m *editorApp) updateIDEJava(c ui.C) {
 			s.stop()
 		}
 		s.status = err.Error()
+		if reply.action == "callers" || reply.action == "definition" || reply.action == "control-click" {
+			m.status = s.status
+		}
 		if reply.action == "debug" {
 			s.debug.status = s.status
 		}
@@ -227,7 +270,7 @@ func (m *editorApp) updateIDEJava(c ui.C) {
 		m.openJavaDependency(reply.dependency)
 		return
 	}
-	if len(reply.locations) == 0 {
+	if reply.action != "callers" && len(reply.locations) == 0 {
 		if reply.action == "mapper-definition" {
 			s.status = uiText("没有找到 Mapper 语句对应的 Java 方法")
 		} else if reply.action == "spring-injection" {
@@ -237,12 +280,23 @@ func (m *editorApp) updateIDEJava(c ui.C) {
 		}
 		return
 	}
-	if reply.action != "references" && len(reply.locations) == 1 {
+	if reply.action != "references" && reply.action != "callers" && len(reply.locations) == 1 {
 		m.openJavaLocation(reply.locations[0])
 		return
 	}
 	s.panel, s.locations, s.locationList = "references", reply.locations, ui.ListState{}
 	s.locationScroll = 0
+	if reply.action == "callers" {
+		s.panel = "callers"
+		switch len(s.locations) {
+		case 0:
+			s.status = uiText("当前源码中未找到此方法的调用位置")
+			m.status = s.status
+		case 1:
+			m.openJavaLocation(s.locations[0])
+			return
+		}
+	}
 	m.ide.dock.pythonUsages, m.ide.dock.frontendUsages = false, false
 	m.showIDETool(ideUsages)
 }
@@ -317,11 +371,8 @@ func (m *editorApp) openJavaDependency(dependency javaDependency) {
 	}
 	next := m.currentLocation()
 	if origin.tabID != 0 && next.tabID != 0 && next != origin {
-		if ok && dependency.method != "" {
-			next.method = editorMethodJump{
-				name: dependency.method, span: text.Span{Start: offset, End: offset + len(dependency.method)},
-				revision: tab.source.text.TrackEdits(),
-			}
+		if ok {
+			next.symbol = navigationSymbolAt(tab, offset)
 		}
 		m.navigation.addJump(origin, next)
 		m.navigation.last = next
@@ -363,14 +414,12 @@ func (m *editorApp) openIDELocation(location lspLocation, path string) {
 		offset, ok := lspPositionOffset(value, location.Range.Start)
 		if ok {
 			tab.source.text.MoveTo(tab.source.text.RuneIndex(offset), false)
+			m.focusNavigationSource(tab).view.Code.Reveal(offset)
 		}
 		next := m.currentLocation()
 		if origin.tabID != 0 && next.tabID != 0 && next != origin {
-			if ok && m.ide != nil {
-				next.method = m.javaNavigationMethod(path, value, offset)
-				if next.method.name != "" {
-					next.method.revision = tab.source.text.TrackEdits()
-				}
+			if ok && m.ide != nil && (m.javaTab(tab) || m.pythonTab(tab) || m.frontendTab(tab) || m.mybatisXMLTab(tab)) {
+				next.symbol = navigationSymbolAt(tab, offset)
 			}
 			m.navigation.addJump(origin, next)
 			m.navigation.last = next
@@ -378,36 +427,53 @@ func (m *editorApp) openIDELocation(location lspLocation, path string) {
 	})
 }
 
-func (m *editorApp) javaNavigationMethod(path, value string, offset int) editorMethodJump {
-	if strings.EqualFold(filepath.Ext(path), ".xml") {
-		name, span := mybatisStatementAt(value[offset:])
-		return editorMethodJump{name: name, span: text.Span{Start: offset + span.Start, End: offset + span.End}}
-	}
-	if index := m.ide.java.index; index != nil {
-		if file := index.files[strings.ToLower(path)]; file != nil {
-			for _, typ := range file.types {
-				for _, method := range typ.methods {
-					if !method.generated && method.offset == offset {
-						return editorMethodJump{name: method.name, span: text.Span{Start: offset, End: offset + len(method.name)}}
-					}
-				}
-			}
-		}
-	}
-	return editorMethodJump{}
+func sourceSymbolRune(r rune) bool {
+	return completionWord(r) || r == '$' || unicode.IsMark(r)
 }
 
-func (m *editorApp) controlClickSource(tab *editorTab, offset int) bool {
-	if m.active != tab || m.editorSplit != nil || tab.source.text.CompositionActive() {
+func navigationSymbolAt(tab *editorTab, offset int) navigationSymbol {
+	editor := tab.source.text
+	value := editor.CommittedString()
+	span := text.Span{Start: offset, End: offset}
+	if strings.EqualFold(filepath.Ext(tab.doc.path), ".xml") {
+		_, id := mybatisStatementAt(value[offset:])
+		span.Start, span.End = offset+id.Start, offset+id.End
+	} else {
+		for _, r := range value[offset:] {
+			if !sourceSymbolRune(r) {
+				break
+			}
+			span.End += utf8.RuneLen(r)
+		}
+	}
+	if span.Start == span.End {
+		return navigationSymbol{}
+	}
+	return navigationSymbol{name: strings.Clone(value[span.Start:span.End]), span: span, revision: editor.TrackEdits()}
+}
+
+func (m *editorApp) controlClickSource(tab *editorTab, offset int, pastLine bool) bool {
+	if m.ide == nil || m.active != tab || tab.source.text.CompositionActive() {
 		return false
 	}
 	editor := tab.source.text
+	value := editor.CommittedString()
+	if offset < 0 || offset > len(value) {
+		return false
+	}
+	next, _ := utf8.DecodeRuneInString(value[offset:])
+	prior, priorSize := utf8.DecodeLastRuneInString(value[:offset])
+	blank := pastLine || (!sourceSymbolRune(prior) && (offset == len(value) || unicode.IsSpace(next)))
 	nav := &m.navigation
 	if nav.index > 0 && nav.index < len(nav.points) {
 		point := nav.points[nav.index]
-		if method := point.method; point.tabID == tab.id && method.name != "" {
-			if edits, _, ok := editor.EditsSince(method.revision, nil); ok {
-				span := method.span
+		if symbol := point.symbol; point.tabID == tab.id && symbol.name != "" {
+			if blank {
+				m.navigateLocation(-1)
+				return true
+			}
+			if edits, _, ok := editor.EditsSince(symbol.revision, nil); ok {
+				span := symbol.span
 				for _, edit := range edits {
 					if edit.Start+edit.Removed <= span.Start {
 						delta := edit.Inserted - edit.Removed
@@ -418,19 +484,18 @@ func (m *editorApp) controlClickSource(tab *editorTab, offset int) bool {
 						break
 					}
 				}
-				if span.End > span.Start && span.Start <= offset && offset <= span.End {
+				if span.Start <= offset && offset <= span.End && span.End <= len(value) && value[span.Start:span.End] == symbol.name {
 					m.navigateLocation(-1)
 					return true
 				}
 			}
 		}
 	}
-	python, mapper, frontend := m.pythonTab(tab), m.mybatisXMLTab(tab), m.frontendTab(tab)
-	if !python && !mapper && !frontend && !m.javaTab(tab) {
+	python, mapper, frontend, java := m.pythonTab(tab), m.mybatisXMLTab(tab), m.frontendTab(tab), m.javaTab(tab)
+	if !python && !mapper && !frontend && !java || m.editorSplit != nil && !java {
 		return false
 	}
-	value := editor.CommittedString()
-	if offset < 0 || offset > len(value) {
+	if pastLine {
 		return false
 	}
 	if mapper {
@@ -438,30 +503,25 @@ func (m *editorApp) controlClickSource(tab *editorTab, offset int) bool {
 			return false
 		}
 		editor.MoveTo(editor.RuneIndex(offset), false)
-		tab.source.focus = true
+		m.focusNavigationSource(tab)
 		m.requestJavaSource("mapper-definition")
 		return true
 	}
-	symbolRune := func(r rune) bool {
-		return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '$'
-	}
-	next, _ := utf8.DecodeRuneInString(value[offset:])
-	prior, priorSize := utf8.DecodeLastRuneInString(value[:offset])
-	if !symbolRune(next) && !symbolRune(prior) {
+	if !sourceSymbolRune(next) && !sourceSymbolRune(prior) {
 		return false
 	}
-	if !symbolRune(next) {
+	if !sourceSymbolRune(next) {
 		offset -= priorSize
 	}
 	editor.MoveTo(editor.RuneIndex(offset), false)
-	tab.source.focus = true
+	m.focusNavigationSource(tab)
 	switch {
 	case frontend:
 		m.requestFrontend("definition")
 	case python:
 		m.requestPython("definition")
 	default:
-		m.requestJava("definition")
+		m.requestJava("control-click")
 	}
 	return true
 }
@@ -544,7 +604,14 @@ func (m *editorApp) javaCodeMenu(c ui.C, menu *ui.MenuItems) {
 
 func (m *editorApp) ideJavaPanel(c ui.C, blocked bool) {
 	s := &m.ide.java
-	m.ideLocationPanel(c, fmt.Sprintf(uiText("Java 位置（%d）"), len(s.locations)), &s.locationList, &s.locationScroll, s.locations, blocked,
+	title := fmt.Sprintf(uiText("Java 位置（%d）"), len(s.locations))
+	if s.panel == "callers" {
+		title = fmt.Sprintf(uiText("方法调用位置（%d）"), len(s.locations))
+		if len(s.locations) == 0 {
+			title = uiText("当前源码中未找到此方法的调用位置")
+		}
+	}
+	m.ideLocationPanel(c, title, &s.locationList, &s.locationScroll, s.locations, blocked,
 		m.hideIDETools, m.openJavaLocation)
 }
 

@@ -116,6 +116,13 @@ func (field *Field) BlockClipboardCopy() {
 	field.input.CopyOverride = true
 }
 
+// UseClipboardShortcuts routes Ctrl+C and Ctrl+X to the window's shortcut
+// handler while keeping the default clipboard writer blocked.
+func (field *Field) UseClipboardShortcuts() {
+	field.BlockClipboardCopy()
+	field.input.CopyCutShortcut = true
+}
+
 // Select selects the runes [start, end) of the field, placing the caret at end,
 // as a drag or Shift-click does. A field painted read-only shows the selection
 // without offering an editor. Like SetText, it must run on the window thread.

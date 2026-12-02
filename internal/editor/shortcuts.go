@@ -47,6 +47,13 @@ const (
 	shortcutCaretAbove
 	shortcutCaretBelow
 	shortcutDeleteLine
+	shortcutMoveLineUp
+	shortcutMoveLineDown
+	shortcutColumnUp
+	shortcutColumnDown
+	shortcutColumnLeft
+	shortcutColumnRight
+	shortcutFindSelection
 	shortcutDirectoryReplace
 	shortcutFiles
 	shortcutRevealProjectFile
@@ -119,6 +126,13 @@ var editorShortcutSpecs = [editorShortcutCount]struct {
 	shortcutDuplicateLine:      {"duplicateLine", "复制当前行", keymap.Chord{Modifiers: ui.Ctrl, Char: 'd'}},
 	shortcutDuplicateLineAbove: {"duplicateLineAbove", "向上复制行", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'd'}},
 	shortcutDeleteLine:         {"deleteLine", "删除选中行", keymap.Chord{Modifiers: ui.Ctrl, Char: 'l'}},
+	shortcutMoveLineUp:         {"moveLineUp", "上移选中行", keymap.Chord{Modifiers: ui.Alt, Key: gfx.KeyUp}},
+	shortcutMoveLineDown:       {"moveLineDown", "下移选中行", keymap.Chord{Modifiers: ui.Alt, Key: gfx.KeyDown}},
+	shortcutColumnUp:           {"columnUp", "向上扩展列选择", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Key: gfx.KeyUp}},
+	shortcutColumnDown:         {"columnDown", "向下扩展列选择", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Key: gfx.KeyDown}},
+	shortcutColumnLeft:         {"columnLeft", "向左扩展列选择", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Key: gfx.KeyLeft}},
+	shortcutColumnRight:        {"columnRight", "向右扩展列选择", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Key: gfx.KeyRight}},
+	shortcutFindSelection:      {"findSelection", "仅在选区内查找", keymap.Chord{Modifiers: ui.Alt, Char: 'l'}},
 	shortcutFiles:              {"files", "文件栏", keymap.Chord{Modifiers: ui.Ctrl, Char: 'b'}},
 	shortcutRevealProjectFile:  {"revealProjectFile", "在项目中定位当前文件", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'e'}},
 	shortcutJavaSymbols:        {"javaSymbols", "搜索 Java 类和方法", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Char: 'n'}},
@@ -253,6 +267,11 @@ func (m *editorApp) editorShortcuts(c ui.C) {
 	for action := shortcutNewFile; action < editorShortcutCount; action++ {
 		if action == shortcutOpenSettings || action == shortcutSearchNewline ||
 			action >= shortcutNamingFormat && action <= shortcutConvertDate || action == shortcutDeleteLine && m.keyBindings.chord(action) == controlY {
+			continue
+		}
+		if chord := m.keyBindings.chord(action); chord.Key != gfx.KeyUnknown &&
+			(action >= shortcutMoveLineUp && action <= shortcutColumnRight ||
+				action == shortcutDuplicateLine || action == shortcutDuplicateLineAbove || action == shortcutDeleteLine) {
 			continue
 		}
 		if m.shortcutPressed(c, action) {
@@ -498,16 +517,24 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 			m.toggleTextBookmark(tab)
 		case shortcutNextBookmark, shortcutPreviousBookmark:
 			m.stepTextBookmark(tab, action == shortcutNextBookmark)
-		case shortcutDuplicateLine, shortcutDuplicateLineAbove, shortcutDeleteLine:
+		case shortcutFindSelection:
+			return m.toggleSearchSelection(tab)
+		case shortcutColumnUp, shortcutColumnDown, shortcutColumnLeft, shortcutColumnRight:
+			return m.runPaneEditingShortcut(tab, m.splitEditingPane(), action)
+		case shortcutDuplicateLine, shortcutDuplicateLineAbove, shortcutDeleteLine, shortcutMoveLineUp, shortcutMoveLineDown:
 			if m.editorSplit == nil && !editableTextSource(tab) && !protectedPane && (tab.largeText == nil || tab.largeText.editing == nil) {
 				return false
 			}
 			command := components.CodeEditorDuplicateLinesDown
-			if action == shortcutDuplicateLineAbove {
+			switch action {
+			case shortcutDuplicateLineAbove:
 				command = components.CodeEditorDuplicateLinesUp
-			}
-			if action == shortcutDeleteLine {
+			case shortcutDeleteLine:
 				command = components.CodeEditorDeleteLines
+			case shortcutMoveLineUp:
+				command = components.CodeEditorMoveLinesUp
+			case shortcutMoveLineDown:
+				command = components.CodeEditorMoveLinesDown
 			}
 			return m.runLineCommand(tab, m.splitEditingPane(), command)
 		case shortcutWrap:
@@ -523,6 +550,31 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 		}
 	}
 	return true
+}
+
+func (m *editorApp) runPaneEditingShortcut(tab *editorTab, pane *editorPane, action editorShortcut) bool {
+	if pane == nil || pane.readOnly {
+		return false
+	}
+	switch action {
+	case shortcutMoveLineUp:
+		return m.runLineCommand(tab, pane, components.CodeEditorMoveLinesUp)
+	case shortcutMoveLineDown:
+		return m.runLineCommand(tab, pane, components.CodeEditorMoveLinesDown)
+	case shortcutDuplicateLine:
+		return m.runLineCommand(tab, pane, components.CodeEditorDuplicateLinesDown)
+	case shortcutDuplicateLineAbove:
+		return m.runLineCommand(tab, pane, components.CodeEditorDuplicateLinesUp)
+	case shortcutDeleteLine:
+		return m.runLineCommand(tab, pane, components.CodeEditorDeleteLines)
+	case shortcutColumnUp, shortcutColumnDown, shortcutColumnLeft, shortcutColumnRight:
+		if tab.largeText != nil {
+			return false
+		}
+		directions := [...]gfx.Key{gfx.KeyUp, gfx.KeyDown, gfx.KeyLeft, gfx.KeyRight}
+		return pane.extendColumnSelection(directions[action-shortcutColumnUp])
+	}
+	return false
 }
 
 func (m *editorApp) runLineCommand(tab *editorTab, pane *editorPane, command components.CodeEditorCommand) bool {

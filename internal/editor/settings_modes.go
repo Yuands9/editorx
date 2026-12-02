@@ -132,6 +132,7 @@ func (mode modePreferences) normalized() modePreferences {
 	}
 	mode.Editor = mode.Editor.normalized()
 	mode.Sidebar = mode.Sidebar.normalized()
+	mode.Shortcuts = addNewPresetBindings(mode.Shortcuts, mode.ShortcutPreset)
 	if mode.ProjectWindow != "current" && mode.ProjectWindow != "new" {
 		mode.ProjectWindow = ""
 	}

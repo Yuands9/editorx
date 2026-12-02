@@ -277,10 +277,6 @@ var spreadsheetIcon = gfx.Icon{ViewBox: 24, Stroke: 1.5, Cap: gfx.CapRound, Join
 	gfx.MoveTo(4, 3), gfx.LineTo(20, 3), gfx.LineTo(20, 21), gfx.LineTo(4, 21), gfx.LineTo(4, 3),
 	gfx.MoveTo(4, 8), gfx.LineTo(20, 8), gfx.MoveTo(4, 14), gfx.LineTo(20, 14), gfx.MoveTo(10, 8), gfx.LineTo(10, 21),
 }}
-var wordIcon = gfx.Icon{ViewBox: 24, Stroke: 1.5, Cap: gfx.CapRound, Join: gfx.JoinRound, Commands: []gfx.PathCommand{
-	gfx.MoveTo(5, 3), gfx.LineTo(15, 3), gfx.LineTo(20, 8), gfx.LineTo(20, 21), gfx.LineTo(5, 21), gfx.LineTo(5, 3),
-	gfx.MoveTo(15, 3), gfx.LineTo(15, 8), gfx.LineTo(20, 8), gfx.MoveTo(8, 12), gfx.LineTo(17, 12), gfx.MoveTo(8, 16), gfx.LineTo(15, 16),
-}}
 
 var passwordRecognizeIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound, Commands: []gfx.PathCommand{
 	gfx.MoveTo(3, 8), gfx.LineTo(3, 3), gfx.LineTo(8, 3), gfx.MoveTo(16, 3), gfx.LineTo(21, 3), gfx.LineTo(21, 8),

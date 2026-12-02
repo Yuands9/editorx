@@ -21,7 +21,7 @@ func TestNativeLargeOpen(t *testing.T) {
 		t.Skip("run tools/large-open.ps1 to measure a cold open")
 	}
 	switch format {
-	case "xlsx", "docx", "pdf", "json", "html":
+	case "xlsx", "pdf", "json", "html":
 	default:
 		t.Fatalf("unknown file fixture %q", format)
 	}
@@ -133,7 +133,7 @@ func TestNativeLargeOpen(t *testing.T) {
 								return
 							}
 							ready = tab.preview.ready
-						case "xlsx", "docx":
+						case "xlsx":
 							if tab.office.errorText != "" {
 								finish(fmt.Errorf("opening Office editor: %s", tab.office.errorText))
 								return
@@ -141,9 +141,6 @@ func TestNativeLargeOpen(t *testing.T) {
 							if tab.office.ready && !editSent {
 								editSent = true
 								edit := `window.office.workbook.getActiveSheet().getRange("A1").setValue("Viva benchmark edit")`
-								if format == "docx" {
-									edit = `window.office.editor.activeEditor.doc.insert({type:"text", value:"验收输入"})`
-								}
 								tab.office.view.Eval(`try { ` + edit + ` } catch (error) { window.viva.postMessage(JSON.stringify({kind:"error", message:error.message})) }`)
 							}
 							ready = editSent && tab.modified()

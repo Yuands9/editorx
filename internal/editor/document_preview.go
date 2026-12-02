@@ -23,9 +23,6 @@ import (
 type documentPreview struct {
 	kind, issue string
 	mindMap     []mindMapSheet
-	word        wordPreviewContent
-	wordPane    *editorPane
-	wordText    bool
 	view        *app.WebView
 	server      *http.Server
 	pdf         *os.File
@@ -57,7 +54,8 @@ func (m *editorApp) trackBackgroundPreview(previous *editorTab) {
 		return item.tab == m.active
 	})
 	now := time.Now()
-	if previous != nil && (previous.html.view != nil || previous.preview != nil && previous.preview.view != nil) {
+	if previous != nil && (previous.html.view != nil || previous.preview != nil && previous.preview.view != nil ||
+		previous.office != nil && previous.office.view != nil) {
 		m.backgroundPreviews = append(m.backgroundPreviews, backgroundPreview{previous, now.Add(backgroundPreviewIdle)})
 	}
 	m.reclaimBackgroundPreviews(now)
@@ -84,6 +82,7 @@ func (m *editorApp) stopPreviewReclaim() {
 func (m *editorApp) reclaimBackgroundPreviews(now time.Time) {
 	m.stopPreviewReclaim()
 	count := 0
+	var deferred []backgroundPreview
 	for _, item := range m.backgroundPreviews {
 		if len(m.backgroundPreviews)-count <= backgroundPreviewKeep && item.expires.After(now) {
 			break
@@ -92,9 +91,13 @@ func (m *editorApp) reclaimBackgroundPreviews(now time.Time) {
 		if item.tab != m.active {
 			item.tab.html.close()
 			item.tab.preview.close()
+			if !m.reclaimOfficeView(item.tab) {
+				deferred = append(deferred, backgroundPreview{item.tab, now.Add(10 * time.Second)})
+			}
 		}
 	}
-	m.backgroundPreviews = slices.Delete(m.backgroundPreviews, 0, count)
+	m.backgroundPreviews = append(slices.Delete(m.backgroundPreviews, 0, count), deferred...)
+	slices.SortStableFunc(m.backgroundPreviews, func(left, right backgroundPreview) int { return left.expires.Compare(right.expires) })
 	if len(m.backgroundPreviews) == 0 || m.post == nil || m.windowClosed {
 		return
 	}
@@ -145,16 +148,31 @@ var xmindPage []byte
 
 var xmindTemplate = previewTemplate("xmind", xmindPage)
 
+type unsupportedWordError struct{}
+
+func (unsupportedWordError) Error() string {
+	return uiText("EditorX 无法打开 Word 文档，请使用 Word 或其他办公软件打开。")
+}
+
+var errUnsupportedWord = unsupportedWordError{}
+
+func wordDocument(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".doc", ".docx", ".docm", ".dotx", ".dotm":
+		return true
+	}
+	return false
+}
+
 func previewFormat(path string) string {
+	if wordDocument(path) {
+		return "Word"
+	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".pdf":
 		return "PDF"
 	case ".xmind":
 		return "XMind"
-	case ".docx":
-		if !hasWordEditor {
-			return "Word"
-		}
 	}
 	return ""
 }
@@ -162,11 +180,7 @@ func previewFormat(path string) string {
 func readDocumentPreview(path string) (*documentPreview, error) {
 	preview := &documentPreview{kind: previewFormat(path)}
 	if preview.kind == "Word" {
-		word, err := readWordPreview(path)
-		preview.word = word
-		if err != nil {
-			preview.issue = uiText("无法读取 Word 正文：") + err.Error()
-		}
+		preview.issue = errUnsupportedWord.Error()
 		return preview, nil
 	}
 	if preview.kind == "XMind" {
@@ -332,7 +346,7 @@ func (preview *documentPreview) close() {
 
 func (m *editorApp) openDocumentPreview(t *editorTab) {
 	preview := t.preview
-	if m.active != t || !m.webReady || preview == nil || preview.view != nil || preview.issue != "" || preview.wordText {
+	if m.active != t || !m.webReady || preview == nil || preview.view != nil || preview.issue != "" {
 		return
 	}
 	if preview.kind == "PDF" {
@@ -340,15 +354,7 @@ func (m *editorApp) openDocumentPreview(t *editorTab) {
 		return
 	}
 	var html bytes.Buffer
-	var err error
-	if preview.kind == "Word" {
-		content := preview.word
-		content.Title, content.Light = t.title(), m.light
-		err = wordPreviewTemplate().Execute(&html, content)
-	} else {
-		err = xmindTemplate().Execute(&html, struct{ Sheets []mindMapSheet }{preview.mindMap})
-	}
-	if err != nil {
+	if err := xmindTemplate().Execute(&html, struct{ Sheets []mindMapSheet }{preview.mindMap}); err != nil {
 		preview.issue = uiText("无法生成 ") + preview.kind + uiText(" 预览：") + err.Error()
 		return
 	}
@@ -454,58 +460,16 @@ func (m *editorApp) writePreviewFile(content string) (string, error) {
 
 func (m *editorApp) documentPreviewView(c ui.C, t *editorTab, blocked bool) {
 	preview := t.preview
-	if preview.kind == "Word" {
-		m.wordPreviewActions(c.Part("word-actions"), t, blocked)
-	}
-	if preview.view != nil && !preview.wordText && !blocked && (preview.kind != "Word" || preview.ready) {
+	if preview.view != nil && !blocked {
 		ui.Slot(c).FillWidth().Grow(1).MinHeight(0).NativeView(preview.view.ID())
 		return
 	}
-	if m.webReady && preview.view == nil && preview.issue == "" && !preview.wordText && !blocked {
+	if m.webReady && preview.view == nil && preview.issue == "" && !blocked {
 		c.After(func() { m.openDocumentPreview(t) })
 	}
 	message := "正在打开 " + preview.kind + " 预览…"
 	if preview.issue != "" {
 		message = preview.issue
 	}
-	if preview.kind == "Word" && (!preview.ready || preview.wordText || preview.issue != "") && preview.word.Text != "" {
-		if preview.wordPane == nil {
-			preview.wordPane = newEditorPane(preview.word.Text, true)
-			preview.wordPane.applyEditorPreferences(m.editorPrefs)
-		}
-		ui.Text(c, uiText("Word · 正文预览")).Muted().PadX(14).PadY(6)
-		pane := preview.wordPane
-		body := pane.declare(c.Part("word-body"), "Word 正文", !blocked).FillWidth().Grow(1).MinHeight(0)
-		if !blocked {
-			m.editorContextMenu(c, body, t, pane)
-		}
-		return
-	}
 	ui.Wrap(c, message).FillWidth().Pad(20).Muted()
-}
-
-func (m *editorApp) wordPreviewActions(c ui.C, t *editorTab, blocked bool) {
-	preview := t.preview
-	ui.Row(c).FillWidth().PadX(10).Height(36).Gap(8).Items(ui.Center).Children(func() {
-		label := uiText("正文视图")
-		if preview.wordText {
-			label = uiText("文档预览")
-		}
-		if m.webReady && preview.issue == "" && preview.word.Text != "" &&
-			ui.Button(c.Part("mode"), label).Secondary().Height(28).Disabled(blocked).Clicked() {
-			c.After(func() {
-				preview.wordText = !preview.wordText
-				if preview.wordText {
-					preview.close()
-				}
-			})
-		}
-		if t.doc.path != "" && settingsExternalLink(c.Part("system"), uiText("在系统中打开")).Disabled(blocked).Clicked() {
-			c.After(func() {
-				if err := app.OpenPath(t.doc.path); err != nil {
-					m.fail(err)
-				}
-			})
-		}
-	})
 }

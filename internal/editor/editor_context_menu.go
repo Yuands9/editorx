@@ -5,6 +5,8 @@ import (
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/components"
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/keymap"
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/window"
 )
@@ -12,7 +14,7 @@ import (
 func (m *editorApp) sourceEditor(c ui.C, tab *editorTab, blocked bool) ui.Box {
 	tab.source.onFocused, tab.source.onControlClick = nil, nil
 	if m.ide != nil && !blocked {
-		tab.source.onControlClick = func(offset int) bool { return m.controlClickSource(tab, offset) }
+		tab.source.onControlClick = func(offset int, pastLine bool) bool { return m.controlClickSource(tab, offset, pastLine) }
 	}
 	snapshot := &tab.source.view.Snapshot
 	snapshot.LineAnnotations = nil
@@ -27,6 +29,13 @@ func (m *editorApp) sourceEditor(c ui.C, tab *editorTab, blocked bool) ui.Box {
 }
 
 func (m *editorApp) editorContextMenu(c ui.C, box ui.Box, tab *editorTab, pane *editorPane) {
+	pane.codeShortcut = func(event gfx.KeyEvent) bool {
+		if m.interactionBlocked() || event.Key == gfx.KeyUnknown || event.Modifiers == 0 && (event.Key < gfx.KeyF1 || event.Key > gfx.KeyF12) {
+			return false
+		}
+		chord, ok := keymap.FromEvent(event)
+		return ok && m.runPaneEditingShortcut(tab, pane, m.keyBindings.actionFor(chord))
+	}
 	redoModifiers, redoKey := ui.Ctrl, "y"
 	if !pane.readOnly && m.keyBindings.chord(shortcutDeleteLine) == controlY {
 		redoModifiers, redoKey = ui.Ctrl|ui.Shift, "z"
@@ -56,6 +65,7 @@ func (m *editorApp) editorContextMenu(c ui.C, box ui.Box, tab *editorTab, pane *
 			}
 		}
 		_, composing := editor.Composition()
+		line := m.canCopyEditorLine(tab, pane)
 		// An empty paste removes only the selected ranges and forms its own undo unit.
 		removeSelection := window.TextEvent{Kind: window.TextPaste}
 		menu.RowHeight(28)
@@ -71,17 +81,21 @@ func (m *editorApp) editorContextMenu(c ui.C, box ui.Box, tab *editorTab, pane *
 				})
 			}
 			menu.Separator()
-			if menu.Item(m.menuText("剪切")).Icon(blankMenuIcon).Keys(ui.Ctrl, "x").Disabled(composing || !selected).Clicked() {
+			if menu.Item(m.menuText("剪切")).Icon(blankMenuIcon).Keys(ui.Ctrl, "x").Disabled(composing || !selected && !line).Clicked() {
 				c.After(func() {
-					if m.copyEditorSelection(tab, pane) {
+					if line {
+						m.copyEditorLine(tab, pane, true)
+					} else if m.copyEditorSelection(tab, pane) {
 						m.applyEditorMenuEvent(tab, pane, removeSelection)
 					}
 				})
 			}
 		}
-		if menu.Item(m.menuText("复制")).Icon(copyIcon).Keys(ui.Ctrl, "c").Disabled(composing || !selected).Clicked() {
+		if menu.Item(m.menuText("复制")).Icon(copyIcon).Keys(ui.Ctrl, "c").Disabled(composing || !selected && !line).Clicked() {
 			c.After(func() {
-				if m.copyEditorSelection(tab, pane) {
+				if line {
+					m.copyEditorLine(tab, pane, false)
+				} else if m.copyEditorSelection(tab, pane) {
 					pane.focus = true
 				}
 			})
@@ -185,6 +199,94 @@ func (m *editorApp) applyEditorMenuEvent(tab *editorTab, pane *editorPane, event
 		}
 	} else {
 		event.Apply(pane.text)
+	}
+	pane.focus = true
+}
+
+func (m *editorApp) editorLineClipboardShortcut(event gfx.KeyEvent) bool {
+	tab := m.active
+	if tab == nil || m.appSettings.open || m.interactionBlocked() || event.Release || event.Target.IsZero() ||
+		event.Modifiers != gfx.ModifierControl || event.Text != "c" && event.Text != "x" {
+		return false
+	}
+	for _, pane := range []*editorPane{m.splitEditingPane(), tab.source, tab.result, tab.comparison} {
+		if pane != nil && event.Target == pane.id && m.canCopyEditorLine(tab, pane) {
+			m.copyEditorLine(tab, pane, event.Text == "x")
+			return true
+		}
+	}
+	return false
+}
+
+func (m *editorApp) canCopyEditorLine(tab *editorTab, pane *editorPane) bool {
+	if tab.protection != nil || pane.readOnly || pane.text.CompositionActive() {
+		return false
+	}
+	if tab.hasLargeEdit() && pane == tab.source {
+		start, end := tab.largeText.editing.position.rangeOffsets()
+		return start == end && tab.largeText.editing.revision.size > 0 && !tab.largeText.busyEditing()
+	}
+	selection := pane.text.Selection()
+	return pane.text.RuneCount() != 0 && pane.text.SelectionCount() == 1 && selection.Start == selection.End
+}
+
+func (m *editorApp) copyEditorLine(tab *editorTab, pane *editorPane, cut bool) {
+	eol := "\n"
+	if tab.doc.eol == "CRLF" {
+		eol = "\r\n"
+	} else if tab.doc.eol == "CR" {
+		eol = "\r"
+	}
+	editor := pane.text
+	var value string
+	if tab.hasLargeEdit() && pane == tab.source {
+		edit := tab.largeText.editing
+		offset, _ := edit.position.rangeOffsets()
+		line, err := edit.revision.lineAt(offset)
+		if err != nil {
+			m.fail(err)
+			return
+		}
+		start, err := edit.revision.lineStart(line)
+		if err != nil {
+			m.fail(err)
+			return
+		}
+		end, err := edit.revision.lineStart(line + 1)
+		if err != nil {
+			m.fail(err)
+			return
+		}
+		if end-start >= 64<<20 {
+			m.status = uiText("当前行过长，无法复制到剪贴板")
+			return
+		}
+		value, err = edit.revision.read(start, end)
+		if err != nil {
+			m.fail(err)
+			return
+		}
+	} else {
+		source, caret := editor.CommittedString(), editor.ByteOffset(editor.Caret())
+		start := strings.LastIndexByte(source[:caret], '\n') + 1
+		end := len(source)
+		if newline := strings.IndexByte(source[caret:], '\n'); newline >= 0 {
+			end = caret + newline + 1
+		}
+		value = source[start:end]
+		if strings.HasSuffix(value, "\n") && !strings.HasSuffix(value, "\r\n") && eol != "\n" {
+			value = strings.TrimSuffix(value, "\n") + eol
+		}
+	}
+	if !strings.HasSuffix(value, "\n") && !strings.HasSuffix(value, "\r") {
+		value += eol
+	}
+	if err := app.SetClipboardText(value); err != nil {
+		m.fail(err)
+		return
+	}
+	if cut {
+		m.runLineCommand(tab, pane, components.CodeEditorDeleteLines)
 	}
 	pane.focus = true
 }
