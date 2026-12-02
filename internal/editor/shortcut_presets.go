@@ -22,59 +22,62 @@ func shortcutPreset(name string) shortcutOverrides {
 	}
 	switch name {
 	case "Notepad++":
-		set(shortcutReplace, ui.Ctrl, 'h')
-		set(shortcutSaveAll, ui.Ctrl|ui.Shift, 's')
-		set(shortcutSaveAs, ui.Ctrl|ui.Alt, 's')
+		set(shortcutReplace, keymap.Primary, 'h')
+		set(shortcutSaveAll, keymap.Primary|ui.Shift, 's')
+		set(shortcutSaveAs, keymap.Primary|ui.Alt, 's')
 	case "Sublime Text":
-		set(shortcutSelectNext, ui.Ctrl, 'd')
-		set(shortcutSplitSelection, ui.Ctrl|ui.Shift, 'l')
-		set(shortcutOpenLink, ui.Ctrl|ui.Alt, 'l')
-		set(shortcutReplace, ui.Ctrl, 'h')
-		set(shortcutDuplicateLine, ui.Ctrl|ui.Shift, 'd')
-		set(shortcutDeleteLine, ui.Ctrl|ui.Shift, 'k')
+		set(shortcutSelectNext, keymap.Primary, 'd')
+		set(shortcutSplitSelection, keymap.Primary|ui.Shift, 'l')
+		set(shortcutOpenLink, keymap.Primary|ui.Alt, 'l')
+		set(shortcutReplace, keymap.Primary, 'h')
+		set(shortcutDuplicateLine, keymap.Primary|ui.Shift, 'd')
+		set(shortcutDeleteLine, keymap.Primary|ui.Shift, 'k')
 	case "EditPlus":
-		set(shortcutReplace, ui.Ctrl, 'h')
-		set(shortcutDuplicateLine, ui.Ctrl, 'j')
-		set(shortcutSaveAll, ui.Ctrl|ui.Shift, 's')
-		set(shortcutSaveAs, ui.Ctrl|ui.Alt, 's')
+		set(shortcutReplace, keymap.Primary, 'h')
+		set(shortcutDuplicateLine, keymap.Primary, 'j')
+		set(shortcutSaveAll, keymap.Primary|ui.Shift, 's')
+		set(shortcutSaveAs, keymap.Primary|ui.Alt, 's')
 	case vsCodeShortcutPreset:
-		set(shortcutReplace, ui.Ctrl, 'h')
-		set(shortcutDirectoryReplace, ui.Ctrl|ui.Shift, 'h')
-		set(shortcutSelectNext, ui.Ctrl, 'd')
-		set(shortcutSelectAllMatches, ui.Ctrl|ui.Shift, 'l')
-		set(shortcutOpenLink, ui.Ctrl|ui.Alt, 'l')
-		set(shortcutDeleteLine, ui.Ctrl|ui.Shift, 'k')
-		set(shortcutTerminal, ui.Ctrl, '`')
+		set(shortcutReplace, keymap.Primary, 'h')
+		set(shortcutDirectoryReplace, keymap.Primary|ui.Shift, 'h')
+		set(shortcutSelectNext, keymap.Primary, 'd')
+		set(shortcutSelectAllMatches, keymap.Primary|ui.Shift, 'l')
+		set(shortcutOpenLink, keymap.Primary|ui.Alt, 'l')
+		set(shortcutDeleteLine, keymap.Primary|ui.Shift, 'k')
+		set(shortcutTerminal, keymap.Primary, '`')
 		bindings[editorShortcutSpecs[shortcutDuplicateLine].id] = keymap.Chord{Modifiers: ui.Alt | ui.Shift, Key: gfx.KeyDown}
 		bindings[editorShortcutSpecs[shortcutDuplicateLineAbove].id] = keymap.Chord{Modifiers: ui.Alt | ui.Shift, Key: gfx.KeyUp}
 	case ideaShortcutPreset, pycharmShortcutPreset:
 		setKey := func(action editorShortcut, mods gfx.Modifiers, key gfx.Key) {
 			bindings[editorShortcutSpecs[action].id] = keymap.Chord{Modifiers: mods, Key: key}
 		}
-		set(shortcutQuickOpen, ui.Ctrl|ui.Shift, 'n')
-		set(shortcutCommandPalette, ui.Ctrl|ui.Shift, 'a')
-		set(shortcutRecentFiles, ui.Ctrl, 'e')
-		set(shortcutSaveAll, ui.Ctrl, 's')
-		setKey(shortcutCloseTab, ui.Ctrl, gfx.KeyF4)
-		setKey(shortcutNextTab, ui.Alt, gfx.KeyRight)
-		setKey(shortcutPreviousTab, ui.Alt, gfx.KeyLeft)
-		setKey(shortcutNavigateBack, ui.Ctrl|ui.Alt, gfx.KeyLeft)
-		setKey(shortcutNavigateForward, ui.Ctrl|ui.Alt, gfx.KeyRight)
-		set(shortcutComplete, ui.Ctrl|ui.Alt, ' ')
-		set(shortcutDirectoryReplace, ui.Ctrl|ui.Shift, 'r')
+		set(shortcutQuickOpen, keymap.Primary|ui.Shift, 'n')
+		set(shortcutCommandPalette, keymap.Primary|ui.Shift, 'a')
+		set(shortcutRecentFiles, keymap.Primary, 'e')
+		set(shortcutSaveAll, keymap.Primary, 's')
+		setKey(shortcutCloseTab, keymap.Primary, gfx.KeyF4)
+		// Keep Control+Tab and Control+Shift+Tab on macOS. Option+arrows move by word.
+		if keymap.Primary != gfx.ModifierMeta {
+			setKey(shortcutNextTab, ui.Alt, gfx.KeyRight)
+			setKey(shortcutPreviousTab, ui.Alt, gfx.KeyLeft)
+		}
+		setKey(shortcutNavigateBack, keymap.Primary|ui.Alt, gfx.KeyLeft)
+		setKey(shortcutNavigateForward, keymap.Primary|ui.Alt, gfx.KeyRight)
+		set(shortcutComplete, keymap.Primary|ui.Alt, ' ')
+		set(shortcutDirectoryReplace, keymap.Primary|ui.Shift, 'r')
 		bindings[editorShortcutSpecs[shortcutDeleteLine].id] = controlY
 		set(shortcutSelectNext, ui.Alt, 'j')
-		set(shortcutSelectAllMatches, ui.Ctrl|ui.Alt|ui.Shift, 'j')
+		set(shortcutSelectAllMatches, keymap.Primary|ui.Alt|ui.Shift, 'j')
 		set(shortcutSplitSelection, ui.Alt|ui.Shift, 'g')
 		setKey(shortcutToggleBookmark, 0, gfx.KeyF11)
 		set(shortcutFiles, ui.Alt, '1')
 		setKey(shortcutRevealProjectFile, ui.Alt, gfx.KeyF1)
 		set(shortcutGit, ui.Alt, '9')
-		set(shortcutGitCommit, ui.Ctrl, 'k')
-		set(shortcutGitNewBranch, ui.Ctrl|ui.Alt, 'n')
-		set(shortcutJavaSymbols, ui.Ctrl|ui.Alt|ui.Shift, 'n')
+		set(shortcutGitCommit, keymap.Primary, 'k')
+		set(shortcutGitNewBranch, keymap.Primary|ui.Alt, 'n')
+		set(shortcutJavaSymbols, keymap.Primary|ui.Alt|ui.Shift, 'n')
 		setKey(shortcutTerminal, ui.Alt, gfx.KeyF12)
-		set(shortcutOpenSettings, ui.Ctrl|ui.Alt, 's')
+		set(shortcutOpenSettings, keymap.Primary|ui.Alt, 's')
 	}
 	return bindings
 }

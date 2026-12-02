@@ -13,7 +13,7 @@ import (
 // Diagnostics use tsserver's own protocol. Interactive navigation still goes
 // through the language server, including the Vue bridge when a command needs it.
 func startFrontendTypeServer(ctx context.Context, root, sdk, plugin, preferredNode string) (*ideLanguageServer, error) {
-	node, err := lookupIDERuntime("node.exe", preferredNode)
+	node, err := lookupIDERuntime(toolName("node.exe"), preferredNode)
 	if err != nil {
 		return nil, errors.New(uiText("未找到 Node.js，无法启动前端语言服务。"))
 	}
@@ -36,7 +36,7 @@ func startFrontendTypeServer(ctx context.Context, root, sdk, plugin, preferredNo
 	}
 	logs := &ideBuildRun{}
 	command.Stderr = logs
-	if err := command.Start(); err != nil {
+	if err := startEditorTool(command); err != nil {
 		input.Close()
 		output.Close()
 		return nil, err
@@ -46,7 +46,7 @@ func startFrontendTypeServer(ctx context.Context, root, sdk, plugin, preferredNo
 	go func() {
 		server.rpc.read()
 		_ = input.Close()
-		_ = command.Wait()
+		_ = waitEditorTool(command)
 		close(server.exited)
 	}()
 	init, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -56,7 +56,7 @@ func startFrontendTypeServer(ctx context.Context, root, sdk, plugin, preferredNo
 		config["extraFileExtensions"] = []map[string]any{{"extension": ".vue", "isMixedContent": true, "scriptKind": 7}}
 	}
 	if err := server.rpc.call(init, "configure", config, nil); err != nil {
-		_ = command.Process.Kill()
+		_ = command.Cancel()
 		log, _, _ := logs.snapshot(0, 1200)
 		return nil, fmt.Errorf("%w %s", err, strings.TrimSpace(log))
 	}
@@ -64,7 +64,7 @@ func startFrontendTypeServer(ctx context.Context, root, sdk, plugin, preferredNo
 		"options": map[string]any{"allowJs": true, "allowSyntheticDefaultImports": true, "jsx": "preserve", "target": "ESNext",
 			"module": "ESNext", "moduleResolution": "Bundler"},
 	}, nil); err != nil {
-		_ = command.Process.Kill()
+		_ = command.Cancel()
 		return nil, err
 	}
 	return server, nil

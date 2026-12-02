@@ -22,6 +22,7 @@ type editorDesktop struct {
 	textSessionDeferred  bool
 	ide                  *editorApp
 	exiting              bool
+	reopenPaths          []string
 	exitConfirmation     *exitSaveConfirmation
 	restart              bool
 	updateFile           string
@@ -98,6 +99,15 @@ func (d *editorDesktop) activate(paths []string) {
 			app.ShowFatalError(applicationName, err.Error())
 		}
 	}
+}
+
+func (d *editorDesktop) openSystemFiles(paths []string) {
+	if d.exiting {
+		// Finder delivers files to this process even while the quit dialog is open.
+		d.reopenPaths = append(d.reopenPaths, paths...)
+		return
+	}
+	d.activate(paths)
 }
 
 func (d *editorDesktop) presentFromTray() *editorApp {
@@ -375,6 +385,11 @@ func (d *editorDesktop) finishExit() {
 
 func (d *editorDesktop) cancelExit(window *editorApp, err error) {
 	d.exiting, d.restart, d.updateFile, d.exitConfirmation = false, false, "", nil
+	if len(d.reopenPaths) != 0 {
+		paths := d.reopenPaths
+		d.reopenPaths = nil
+		d.activate(paths)
+	}
 	if window == nil || window.windowClosed {
 		window = d.presentFromTray()
 	}

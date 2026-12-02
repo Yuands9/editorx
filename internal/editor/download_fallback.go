@@ -55,7 +55,7 @@ func (m *editorApp) openTodoXGitHubDownload() {
 	}
 	client := editorUpdateHTTP
 	state.probe = ui.NewEffect[bool, int](func(ctx context.Context) (bool, error) {
-		return probeGitHubDownload(ctx, client, todoxGitHubRelease+"/download/TodoX.exe")
+		return probeGitHubDownload(ctx, client, todoXDownloadProbe)
 	})
 	m.invalidator.Invalidate()
 }

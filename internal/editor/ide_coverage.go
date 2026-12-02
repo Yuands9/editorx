@@ -114,7 +114,7 @@ func (report *ideCoverageReport) source(path string, reportTime time.Time) *ideC
 	if !gitPathWithin(report.root, path) {
 		return nil
 	}
-	key := strings.ToLower(filepath.Clean(path))
+	key := editorPathKey(path)
 	if file := report.files[key]; file != nil {
 		return file
 	}
@@ -306,7 +306,7 @@ func (m *editorApp) markIDECoverage(tab *editorTab) {
 	if tab.largeText != nil || tab.doc.path == "" || m.ide.coverage.report.files == nil {
 		return
 	}
-	file := m.ide.coverage.report.files[strings.ToLower(filepath.Clean(tab.doc.path))]
+	file := m.ide.coverage.report.files[editorPathKey(tab.doc.path)]
 	if file == nil || tab.modified() {
 		return
 	}

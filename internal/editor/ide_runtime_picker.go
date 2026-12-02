@@ -95,7 +95,7 @@ func detectIDERuntimePaths(ctx context.Context, kind, project, automatic string)
 		binary := path
 		if kind == "JDK" {
 			path = ideProjectJDKPath(path)
-			binary = filepath.Join(path, "bin", "javac.exe")
+			binary = filepath.Join(path, "bin", toolName("javac.exe"))
 		}
 		if kind == "Maven" {
 			path = mavenInstallPath(path)
@@ -117,7 +117,7 @@ func detectIDERuntimePaths(ctx context.Context, kind, project, automatic string)
 	var patterns []string
 	switch kind {
 	case "JDK":
-		filename = "java.exe"
+		filename = toolName("java.exe")
 		for _, name := range []string{"JAVA_HOME", "JDK_HOME"} {
 			add(cleanRuntimeEnv(os.Getenv(name)))
 		}
@@ -129,12 +129,12 @@ func detectIDERuntimePaths(ctx context.Context, kind, project, automatic string)
 		}
 		patterns = []string{filepath.Join(home, ".jdks", "*"), filepath.Join(local, "Programs", "Java", "*")}
 	case "Maven":
-		filename = "mvn.cmd"
+		filename = toolName("mvn.cmd")
 		for _, name := range []string{"MAVEN_HOME", "M2_HOME"} {
 			add(filepath.Join(cleanRuntimeEnv(os.Getenv(name)), "bin", filename))
 		}
 		for folder := project; folder != "" && ctx.Err() == nil; {
-			add(filepath.Join(folder, "mvnw.cmd"))
+			add(filepath.Join(folder, toolName("mvnw.cmd")))
 			parent := filepath.Dir(folder)
 			if parent == folder {
 				break
@@ -142,14 +142,14 @@ func detectIDERuntimePaths(ctx context.Context, kind, project, automatic string)
 			folder = parent
 		}
 	case "Python":
-		filename = "python.exe"
+		filename = toolName("python.exe")
 		for _, name := range []string{"VIRTUAL_ENV", "CONDA_PREFIX"} {
 			folder := cleanRuntimeEnv(os.Getenv(name))
-			add(filepath.Join(folder, "Scripts", filename))
+			add(filepath.Join(folder, pythonEnvironmentBin(), filename))
 			add(filepath.Join(folder, filename))
 		}
 		for _, folder := range []string{".venv", "venv", "env"} {
-			add(filepath.Join(project, folder, "Scripts", filename))
+			add(filepath.Join(project, folder, pythonEnvironmentBin(), filename))
 		}
 		if entries, err := os.ReadDir(project); err == nil {
 			for _, entry := range entries {
@@ -159,7 +159,7 @@ func detectIDERuntimePaths(ctx context.Context, kind, project, automatic string)
 				if entry.IsDir() {
 					folder := filepath.Join(project, entry.Name())
 					if info, err := os.Stat(filepath.Join(folder, "pyvenv.cfg")); err == nil && info.Mode().IsRegular() {
-						add(filepath.Join(folder, "Scripts", filename))
+						add(filepath.Join(folder, pythonEnvironmentBin(), filename))
 					}
 				}
 			}

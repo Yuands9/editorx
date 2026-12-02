@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/keymap"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/text/find"
 	"github.com/vivaui/viva/ui"
@@ -158,20 +159,25 @@ func (t *editorTab) largeTextKey(event gfx.KeyEvent) gfx.EventResult {
 	if t.largeText.edit != nil {
 		return gfx.EventResult{}
 	}
+	wordModifier := gfx.ModifierControl
+	onMac := keymap.Primary == gfx.ModifierMeta
+	if onMac {
+		wordModifier = gfx.ModifierAlt
+	}
 	handled := true
 	switch {
-	case event.Modifiers == ui.Ctrl && event.Key == gfx.KeyHome:
+	case event.Modifiers == keymap.Primary && (event.Key == gfx.KeyHome || onMac && event.Key == gfx.KeyUp):
 		t.moveLargeText(0, false)
-	case event.Modifiers == ui.Ctrl && event.Key == gfx.KeyEnd:
+	case event.Modifiers == keymap.Primary && (event.Key == gfx.KeyEnd || onMac && event.Key == gfx.KeyDown):
 		t.moveLargeText(-1, true)
 	case event.Modifiers == 0 && event.Key == gfx.KeyPageUp && t.source.view.Code.ScrollY() == 0:
 		handled = t.stepLargeText(-1, true)
 	case event.Modifiers == 0 && event.Key == gfx.KeyPageDown && t.source.view.Code.ScrollY() >= t.source.view.Code.MaxScrollY():
 		handled = t.stepLargeText(1, true)
-	case (event.Key == gfx.KeyLeft || event.Key == gfx.KeyRight) && event.Modifiers&^(ui.Ctrl|ui.Shift) == 0:
+	case (event.Key == gfx.KeyLeft || event.Key == gfx.KeyRight) && event.Modifiers&^(wordModifier|ui.Shift) == 0:
 		editor := t.source.text
 		extend := event.Modifiers&ui.Shift != 0
-		if event.Modifiers&ui.Ctrl != 0 {
+		if event.Modifiers&wordModifier != 0 {
 			editor.MoveWord(event.Key == gfx.KeyRight, extend)
 		} else if event.Key == gfx.KeyRight {
 			editor.MoveRight(extend)
@@ -440,10 +446,10 @@ func (m *editorApp) largeTextView(c ui.C, tab *editorTab, blocked bool) {
 	if blocked {
 		return
 	}
-	if box.Shortcut(ui.Ctrl, "c") {
+	if box.Shortcut(keymap.Primary, "c") {
 		c.After(func() { m.copyEditorSelection(tab, tab.source) })
 	}
-	if box.Shortcut(ui.Ctrl, "a") {
+	if box.Shortcut(keymap.Primary, "a") {
 		c.After(func() { tab.source.text.SetSelection(text.Range{End: tab.source.text.RuneCount()}) })
 	}
 	if !state.busyEditing() {

@@ -224,7 +224,7 @@ func ideIndexCacheDirectory(data string) string {
 }
 
 func javaIndexCachePath(directory, root string) string {
-	key := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(root))))
+	key := sha256.Sum256([]byte(editorPathKey(root)))
 	return filepath.Join(directory, javaIndexDirectory, fmt.Sprintf("%x.gob", key))
 }
 
@@ -300,12 +300,13 @@ func loadJavaDiskIndex(ctx context.Context, path, root string) *javaSourceIndex 
 	}
 	defer reader.Close()
 	limited := &io.LimitedReader{R: reader, N: maxJavaIndexDiskBytes + 1}
-	decoder := gob.NewDecoder(bufio.NewReaderSize(limited, 64<<10))
+	buffered := bufio.NewReaderSize(limited, 64<<10)
+	decoder := gob.NewDecoder(buffered)
 	header, err := decodeJavaIndexHeader(decoder)
-	if err != nil || header.Version != javaIndexVersion || !strings.EqualFold(header.Root, root) {
+	if err != nil || header.Version != javaIndexVersion || !editorPathsEqual(header.Root, root) {
 		return nil
 	}
-	index := &javaSourceIndex{root: root, files: make(map[string]*javaSourceFile, header.Files)}
+	index := &javaSourceIndex{root: root, paths: projectPathModeFor(root), files: make(map[string]*javaSourceFile, header.Files)}
 	for range header.Files {
 		if ctx.Err() != nil {
 			return nil
@@ -318,10 +319,11 @@ func loadJavaDiskIndex(ctx context.Context, path, root string) *javaSourceIndex 
 		if err != nil {
 			return nil
 		}
-		index.files[strings.ToLower(file.path)] = file
+		index.files[index.paths.key(file.path)] = file
 	}
 	// Read through the gzip trailer and reject extra records or outsize data.
-	if len(index.files) != header.Files || decoder.Decode(nil) != io.EOF || limited.N == 0 {
+	_, tailErr := buffered.Peek(1)
+	if len(index.files) != header.Files || tailErr != io.EOF || limited.N == 0 {
 		return nil
 	}
 	return index
@@ -390,7 +392,7 @@ func prepareIDEJavaProjectIndex(ctx context.Context, directory, root string, pre
 		javaDiskCache.ticket++
 		pending = &javaIndexCacheWrite{path: path, epoch: javaDiskCache.epochs[path], ticket: javaDiskCache.ticket}
 		javaDiskCache.Unlock()
-		if previous == nil || !strings.EqualFold(previous.root, root) {
+		if previous == nil || !editorPathsEqual(previous.root, root) {
 			previous = loadJavaDiskIndex(ctx, path, root)
 		}
 	}

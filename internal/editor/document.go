@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -81,7 +82,7 @@ func decodeDocumentAs(path string, data []byte, requested textEncoding) (documen
 }
 
 func (doc document) checkDisk(ctx context.Context, path string) (os.FileInfo, error) {
-	if doc.path == "" || !strings.EqualFold(filepath.Clean(path), filepath.Clean(doc.path)) {
+	if doc.path == "" || doc.path != path && protectedPathID(path) != protectedPathID(doc.path) {
 		return nil, nil
 	}
 	input, err := os.Open(path)
@@ -186,6 +187,15 @@ func writeFileFrom(path string, data io.Reader, size int64) error {
 }
 
 func writeFileAtomically(path string, write func(io.Writer) error) error {
+	if runtime.GOOS == "darwin" {
+		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			target, err := filepath.EvalSymlinks(path)
+			if err != nil {
+				return err
+			}
+			path = target
+		}
+	}
 	file, err := os.CreateTemp(filepath.Dir(path), ".viva-save-*")
 	if err != nil {
 		return err

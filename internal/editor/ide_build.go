@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -288,11 +287,11 @@ func (target ideBuildTarget) executable(prefs ideJavaSettings) (string, error) {
 		if prefs.Maven != "" {
 			return prefs.Maven, nil
 		}
-		wrapper, name = "mvnw.cmd", "mvn.cmd"
+		wrapper, name = toolName("mvnw.cmd"), toolName("mvn.cmd")
 	case "Gradle":
-		wrapper, name = "gradlew.bat", "gradle.bat"
+		wrapper, name = toolName("gradlew.bat"), toolName("gradle.bat")
 	case "Go":
-		name = "go.exe"
+		name = toolName("go.exe")
 	default:
 		return "", errors.New(uiText("不支持此构建工具"))
 	}
@@ -307,21 +306,6 @@ func (target ideBuildTarget) executable(prefs ideJavaSettings) (string, error) {
 		return "", fmt.Errorf(uiText("未找到 %s，请确认项目 Wrapper 或系统 PATH 已配置"), target.tool)
 	}
 	return path, nil
-}
-
-func ideBuildToolCommand(ctx context.Context, executable string, args []string) (*exec.Cmd, error) {
-	// Keep paths and arguments out of PowerShell source.
-	payload, err := json.Marshal(args)
-	if err != nil {
-		return nil, err
-	}
-	shell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	command := exec.CommandContext(ctx, shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-		"$ErrorActionPreference='Stop'; $items=@(ConvertFrom-Json -InputObject $env:EDITORX_BUILD_ARGS); & $env:EDITORX_BUILD_EXE @items; exit $LASTEXITCODE")
-	command.Env = append(os.Environ(), "EDITORX_BUILD_EXE="+executable, "EDITORX_BUILD_ARGS="+string(payload))
-	command.WaitDelay = 2 * time.Second
-	configureCustomTool(command)
-	return command, nil
 }
 
 func (m *editorApp) openIDEFrontend() {
@@ -584,7 +568,7 @@ func (m *editorApp) startIDEBuild(build *ideBuildOutput, commands []mavenTask, o
 			if settings.Maven == "" && options.specialMavenRun() {
 				root := m.projectRoot(command.target.directory)
 				for path := command.target.directory; gitPathWithin(root, path); path = filepath.Dir(path) {
-					wrapper := filepath.Join(path, "mvnw.cmd")
+					wrapper := filepath.Join(path, toolName("mvnw.cmd"))
 					if info, err := os.Stat(wrapper); err == nil && info.Mode().IsRegular() {
 						settings.Maven = wrapper
 						break
@@ -717,7 +701,7 @@ func (m *editorApp) startIDEBuild(build *ideBuildOutput, commands []mavenTask, o
 			if err == nil && command != nil {
 				command.Stdout, command.Stderr = task, task
 				if python {
-					err = command.Run()
+					err = runEditorTool(command)
 				} else {
 					err = runIDEBuildCommand(command)
 				}

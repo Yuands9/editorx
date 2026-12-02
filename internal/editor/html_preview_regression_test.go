@@ -7,22 +7,34 @@ import (
 	"testing"
 )
 
+func htmlPreviewFixture(t *testing.T) (original, rootURL string) {
+	t.Helper()
+	volume := filepath.VolumeName(t.TempDir())
+	original = filepath.Join(volume+string(filepath.Separator), "项目 中文", "page.html")
+	rootURL = "file:///" + volume
+	if volume != "" {
+		rootURL += "/"
+	}
+	return original, rootURL
+}
+
 func TestPreviewHTMLBaseAndRawText(t *testing.T) {
 	source := `<!DOCTYPE html><HTML><HEAD><!-- <base href="bad/"> --><script>const s='<base href="fake/">';</script><BASE target="_blank" HREF="../assets/?a=1&amp;b=2" data-test="中文"></HEAD><body><base href="later/"><p>中文</p></body></HTML>`
-	output := previewHTML(source, `D:\项目 中文\index.html`)
+	original, rootURL := htmlPreviewFixture(t)
+	output := previewHTML(source, original)
 	for _, expected := range []string{
-		`<meta charset="utf-8">`, `href="file:///D:/assets/?a=1&amp;b=2"`, `target="_blank"`, `data-test="中文"`,
+		`<meta charset="utf-8">`, `href="` + rootURL + `assets/?a=1&amp;b=2"`, `target="_blank"`, `data-test="中文"`,
 		`const s='<base href="fake/">';`, `<base href="later/">`,
 	} {
 		if !strings.Contains(output, expected) {
 			t.Fatalf("missing %s in %s", expected, output)
 		}
 	}
-	if strings.Contains(output, `href="file:///D:/项目`) {
+	if strings.Count(strings.ToLower(output), "<base ") != strings.Count(strings.ToLower(source), "<base ") {
 		t.Fatal("added a second base instead of resolving first existing href")
 	}
-	lateBase := previewHTML(`<html><head></head><body><BaSe href="../assets/"></body></html>`, `D:\项目\index.html`)
-	if strings.Count(strings.ToLower(lateBase), "<base ") != 1 || !strings.Contains(lateBase, `href="file:///D:/assets/"`) {
+	lateBase := previewHTML(`<html><head></head><body><BaSe href="../assets/"></body></html>`, original)
+	if strings.Count(strings.ToLower(lateBase), "<base ") != 1 || !strings.Contains(lateBase, `href="`+rootURL+`assets/"`) {
 		t.Fatal("explicit base outside head was ignored", lateBase)
 	}
 	fragment := `<div data-html="<head>">中文 &amp; 正文</div>`

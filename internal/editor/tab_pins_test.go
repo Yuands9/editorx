@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-
-	"github.com/vivaui/viva/gfx"
 )
 
 func TestPinnedTabCanJoinAGroupByMenuAndDrag(t *testing.T) {
@@ -114,7 +112,7 @@ func TestPinnedGroupRestoresPinsAndAllowsExplicitClose(t *testing.T) {
 	}
 	m.activate(personal)
 	check(s.Frame())
-	handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'w')
+	handled, err := s.Driver().ShortcutChord(testPrimary, 'w')
 	check(err)
 	if !handled || !m.confirm || m.confirmTab != personal {
 		t.Fatal("Ctrl+W did not ask to save the pinned draft")

@@ -1,4 +1,4 @@
-import * as pdfjs from "pdfjs-dist";
+import * as pdfjs from "pdfjs-dist/build/pdf.mjs";
 import "./pdf-view.css";
 import { bindDocumentOutline } from "./document-outline.js";
 import { readPDFOutline } from "./pdf-outline.js";

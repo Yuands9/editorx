@@ -12,12 +12,6 @@ const (
 	ballRevealDelay  = 2 * time.Second
 )
 
-type DockOptions struct {
-	Opacity          int
-	AutoHide         bool
-	DisableAnimation bool
-}
-
 func (ball *Ball) SetDockOptions(options DockOptions) {
 	var flags uintptr
 	if options.AutoHide {

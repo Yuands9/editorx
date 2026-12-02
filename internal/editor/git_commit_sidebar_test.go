@@ -16,7 +16,7 @@ func TestGitCommitSidebarGroupingAndTerminal(t *testing.T) {
 	t.Cleanup(func() { setUILanguage(menuChinese) })
 	root, git := gitReviewFixture(t)
 	remote := t.TempDir()
-	exe, err := exec.LookPath("git.exe")
+	exe, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		t.Fatal(err)
 	}

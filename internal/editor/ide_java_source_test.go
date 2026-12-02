@@ -33,6 +33,82 @@ func javaSourceFixture(t *testing.T) (string, map[string]string) {
 	return root, files
 }
 
+func TestJavaIndexRespectsProjectVolumeCase(t *testing.T) {
+	ctx, root, cache := context.Background(), t.TempDir(), t.TempDir()
+	upper, lower := filepath.Join(root, "A.java"), filepath.Join(root, "a.java")
+	write := func(path, source string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const source = "class Upper { void test() {} void call(){ test(); } }"
+	write(upper, source)
+	_, aliasErr := os.Stat(lower)
+	sensitive := os.IsNotExist(aliasErr)
+	if aliasErr != nil && !sensitive {
+		t.Fatal(aliasErr)
+	}
+	want := 1
+	if sensitive {
+		want = 2
+		write(lower, "class Lower {}")
+	}
+	catalog := newProjectFileCatalog(root)
+	refresh := func(previous *javaSourceIndex, drafts map[string]string) *javaSourceIndex {
+		t.Helper()
+		index, saveErr, err := refreshIDEJavaProjectIndex(ctx, cache, root, previous, drafts, nil, catalog)
+		if err != nil || saveErr != nil || len(index.files) != want {
+			t.Fatalf("source files on volume (case sensitive=%t): want %d, index=%v, %v, %v", sensitive, want, index, err, saveErr)
+		}
+		return index
+	}
+	cold := refresh(nil, nil)
+	disk := loadJavaDiskIndex(ctx, javaIndexCachePath(cache, root), root)
+	if disk == nil || len(disk.files) != want || (cold.files[cold.paths.key(upper)] != cold.files[cold.paths.key(lower)]) != sensitive {
+		t.Fatal("cached Java paths do not match the volume")
+	}
+	warm := refresh(disk, nil)
+	m := newIDEEditorApp()
+	m.load(lower)
+	m.active.source.text.Insert("class LowerDraft {} ")
+	if sensitive {
+		m.load(upper)
+		m.active.source.text.Insert("class UpperDraft {} ")
+	}
+	drafts, ok := m.javaDrafts(root)
+	if !ok || len(drafts) != want {
+		t.Fatalf("wrong open drafts: %v", drafts)
+	}
+	edited := refresh(warm, drafts)
+	if len(edited.types["LowerDraft"]) != 1 || sensitive && len(edited.types["UpperDraft"]) != 1 {
+		t.Fatal("an unsaved declaration was lost")
+	}
+	opened := upper
+	if !sensitive {
+		opened = lower
+	}
+	value := drafts[edited.paths.key(opened)]
+	got, err := edited.navigate(ctx, opened, value, strings.LastIndex(value, "test()")+1, "definition", drafts)
+	if err != nil || len(got) != 1 || lspURIPath(got[0].URI) != upper {
+		t.Fatalf("navigation used the wrong source: %v, %v", got, err)
+	}
+	write(upper, "class Replaced {}")
+	names := []string{"A.java"}
+	if sensitive {
+		if err := os.Remove(lower); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, "a.java")
+		want = 1
+	}
+	catalog.note(app.DirectoryChanges{Names: names})
+	rebuilt := refresh(edited, nil)
+	if len(rebuilt.types["Replaced"]) != 1 || len(rebuilt.types) != 1 {
+		t.Fatalf("incremental refresh retained stale declarations: %v", rebuilt.types)
+	}
+}
+
 func TestJavaSourceNavigationAndRoutes(t *testing.T) {
 	root, files := javaSourceFixture(t)
 	index, err := buildJavaSourceIndex(context.Background(), root, nil, nil)
@@ -83,12 +159,12 @@ func TestJavaSourceNavigationAndRoutes(t *testing.T) {
 		t.Fatalf("native completion: %+v", items)
 	}
 	updated := strings.ReplaceAll(source, "service.fetch(id)", "service.fetch(id, id)")
-	buffers := map[string]string{strings.ToLower(path): updated}
+	buffers := map[string]string{index.paths.key(path): updated}
 	second, err := buildJavaSourceIndex(context.Background(), root, index, buffers)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.files[strings.ToLower(filepath.Join(root, "api", "Service.java"))] != index.files[strings.ToLower(filepath.Join(root, "api", "Service.java"))] {
+	if second.files[index.paths.key(filepath.Join(root, "api", "Service.java"))] != index.files[index.paths.key(filepath.Join(root, "api", "Service.java"))] {
 		t.Fatal("unchanged declarations were reparsed")
 	}
 	locations, err := second.navigate(context.Background(), path, updated, at, "implementation", buffers)
@@ -144,7 +220,7 @@ func TestJavaSourceShortcutsDoNotStartJVM(t *testing.T) {
 			if err := s.Click(caret.X, caret.Y+caret.Height/2); err != nil {
 				t.Fatal(err)
 			}
-			if handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, 't'); err != nil || !handled {
+			if handled, err := s.Driver().ShortcutChord(testPrimary, 't'); err != nil || !handled {
 				t.Fatalf("Ctrl+T handled=%v error=%v focused=%v blocked=%v", handled, err, pane.focused, m.interactionBlocked())
 			}
 		} else {

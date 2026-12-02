@@ -73,7 +73,7 @@ func TestIDEFrontendWorkspaceAndSyntax(t *testing.T) {
 	}
 	check(s.Keys("Escape"))
 	check(s.Driver().QueueOpenFiles([]string{workspace}, nil))
-	check(s.Keys("Ctrl+O"))
+	check(s.Keys(testPrimaryKeys("Ctrl+O")))
 	check(s.Frame())
 	if got := m.projectDirectories(); !slices.Equal(got, []string{vue, react}) || m.ide.build.run != nil {
 		t.Fatal("opening the workspace did not add both local projects or started a task", got)
@@ -175,7 +175,7 @@ func TestIDEFrontendVSCodeProjectSettings(t *testing.T) {
 }
 
 func TestIDEFrontendRunsAndStopsProjectScripts(t *testing.T) {
-	if _, err := exec.LookPath("npm.cmd"); err != nil {
+	if _, err := exec.LookPath(toolName("npm.cmd")); err != nil {
 		t.Skip("npm is required for the frontend integration check")
 	}
 	root := t.TempDir()

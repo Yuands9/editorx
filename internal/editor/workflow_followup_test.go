@@ -47,7 +47,7 @@ func TestPasswordVaultProtectedSelectionAndDuplicateReview(t *testing.T) {
 	check(s.ClickLabel("密码"))
 	v.dialog.secret.Select(0, 7)
 	check(s.Frame())
-	check(s.Keys("ctrl+c"))
+	check(s.Keys(testPrimaryKeys("ctrl+c")))
 	if s.Driver().Clipboard() != "example" || v.clipboardCleanup == nil {
 		t.Fatal("revealed field copy did not enter the password clipboard path")
 	}

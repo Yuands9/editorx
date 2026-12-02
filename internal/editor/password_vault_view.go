@@ -75,7 +75,7 @@ func (m *editorApp) passwordGate(c ui.C, v *passwordVaultView, blocked bool) {
 		if v.useMaster {
 			hint = fmt.Sprintf(uiText("请选择至少 %d 个字符的主密码。忘记主密码将无法解锁。"), passwordVaultMinMasterLength)
 		} else {
-			hint = uiText("由当前 Windows 账户保护，打开时直接进入。")
+			hint = uiText("由当前系统账户保护，打开时直接进入。")
 		}
 	} else if v.backupSource != "" {
 		title, hint, submit = uiText("恢复加密备份"), filepath.Base(v.backupSource), uiText("恢复密码本")

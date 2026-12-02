@@ -172,3 +172,23 @@ func TestOfficeFlushTimerStopsAtCompletion(t *testing.T) {
 		t.Fatal("close retained pending request")
 	}
 }
+
+func TestOfficeOpenFailureReleasesDocumentServer(t *testing.T) {
+	office := &officeDocument{state: officeSession{Kind: "xlsx", Snapshot: []byte("draft")}}
+	window := newEditorApp()
+	window.webReady = true
+	tab := &editorTab{office: office}
+	for range 2 {
+		window.openOffice(tab) // No native WebHost is attached.
+		if office.errorText == "" || office.url == "" {
+			t.Fatal("expected the web view to fail after the document server started")
+		}
+		if office.server != nil || office.serverContent != nil {
+			office.close()
+			t.Fatal("failed view retained its document server or content")
+		}
+		if string(office.state.Snapshot) != "draft" {
+			t.Fatal("failed view discarded the draft")
+		}
+	}
+}

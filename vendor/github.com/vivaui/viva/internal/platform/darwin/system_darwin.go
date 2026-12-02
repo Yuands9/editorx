@@ -1,5 +1,6 @@
 //go:build darwin
 
+// Modified for EditorX: multiple folder selection.
 package darwin
 
 /*
@@ -231,6 +232,14 @@ func SetCursorImage(image *gfx.CursorImage) error {
 }
 
 func OpenFiles(options OpenFileOptions) ([]string, bool, error) {
+	return openItems(options, false)
+}
+
+func OpenDirectories(options OpenDirectoryOptions) ([]string, bool, error) {
+	return openItems(OpenFileOptions{Title: options.Title, AllowMultiple: true}, true)
+}
+
+func openItems(options OpenFileOptions, directories bool) ([]string, bool, error) {
 	title, err := systemCString("open file title", options.Title)
 	if err != nil {
 		return nil, false, err
@@ -252,7 +261,7 @@ func OpenFiles(options OpenFileOptions) ([]string, bool, error) {
 		nativeStringPointer(nativeExtensions),
 		C.size_t(len(nativeExtensions)),
 		C.int(systemBoolInt(options.AllowMultiple)),
-		0,
+		C.int(systemBoolInt(directories)),
 		&result,
 		&nativeError,
 	)
@@ -273,26 +282,14 @@ func OpenFiles(options OpenFileOptions) ([]string, bool, error) {
 }
 
 func OpenDirectory(options OpenDirectoryOptions) (string, bool, error) {
-	title, err := systemCString("open directory title", options.Title)
-	if err != nil {
-		return "", false, err
+	paths, canceled, err := openItems(OpenFileOptions{Title: options.Title}, true)
+	if canceled || err != nil {
+		return "", canceled, err
 	}
-	defer C.free(unsafe.Pointer(title))
-	var result C.viva_system_string_array
-	var nativeError *C.char
-	status := C.viva_system_open_files(title, nil, 0, 0, 1, &result, &nativeError)
-	if status == 1 {
-		return "", true, nil
+	if len(paths) != 1 {
+		return "", false, fmt.Errorf("darwin: open directory returned %d paths", len(paths))
 	}
-	if status != 0 {
-		return "", false, systemError("open directory", nativeError)
-	}
-	defer C.viva_system_free_string_array(result)
-	if result.count != 1 {
-		return "", false, fmt.Errorf("darwin: open directory returned %d paths", result.count)
-	}
-	items := unsafe.Slice((**C.char)(unsafe.Pointer(result.items)), 1)
-	return C.GoString(items[0]), false, nil
+	return paths[0], false, nil
 }
 
 func SaveFile(options SaveFileOptions) (string, bool, error) {

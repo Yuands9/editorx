@@ -366,14 +366,14 @@ func TestSessionDirectoryLock(t *testing.T) {
 }
 
 func TestPreviewHTMLKeepsRelativeResources(t *testing.T) {
-	original := `D:\项目 中文\page.html`
+	original, rootURL := htmlPreviewFixture(t)
 	source := `<!doctype html><!-- <head>fake --><html><head><script>const example="<base href='fake/'>"</script></head><body><img src="图.png"></body></html>`
 	output := previewHTML(source, original)
-	if !strings.Contains(output, `<head><meta charset="utf-8"><base href="file:///D:/`) || !strings.Contains(output, `<img src="图.png">`) || !strings.Contains(output, `const example="<base href='fake/'>"`) {
+	if !strings.Contains(output, `<head><meta charset="utf-8"><base href="`+rootURL+`%E9%A1%B9%E7%9B%AE%20%E4%B8%AD%E6%96%87/page.html">`) || !strings.Contains(output, `<img src="图.png">`) || !strings.Contains(output, `const example="<base href='fake/'>"`) {
 		t.Fatal(output)
 	}
 	withBase := previewHTML(`<head><base href="../assets/"></head>`, original)
-	if !strings.Contains(withBase, `<base href="file:///D:/assets/">`) || strings.Count(withBase, `<base href=`) != 1 {
+	if !strings.Contains(withBase, `<base href="`+rootURL+`assets/">`) || strings.Count(withBase, `<base href=`) != 1 {
 		t.Fatal(withBase)
 	}
 	if !strings.Contains(previewHTML("<h1>中文</h1>", ""), `<meta charset="utf-8">`) {

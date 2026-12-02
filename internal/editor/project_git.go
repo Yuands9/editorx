@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -129,12 +128,12 @@ func runGitCommandEnvironment(ctx context.Context, git, directory, input string,
 	cmd.Dir = directory
 	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never", "LC_ALL=C")
 	cmd.Env = append(cmd.Env, environment...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	configureBackgroundCommand(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Stdin = strings.NewReader(input)
 	stdout, stderr := aiCLICapture{limit: limit}, aiCLICapture{limit: 16 << 10}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
+	err := runEditorTool(cmd)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -159,7 +158,22 @@ func gitRepositoryRoot(ctx context.Context, git, directory string) (string, erro
 		}
 		return "", err
 	}
-	return filepath.Clean(strings.TrimSpace(root)), nil
+	root = filepath.Clean(strings.TrimSpace(root))
+	// Git reports a physical working tree. Keep the user's spelling when the
+	// project was opened through a directory alias, e.g. /var on macOS.
+	if !gitPathWithin(root, directory) {
+		if rootInfo, err := os.Stat(root); err == nil {
+			for path := filepath.Clean(directory); filepath.IsAbs(path); path = filepath.Dir(path) {
+				if info, err := os.Stat(path); err == nil && os.SameFile(info, rootInfo) {
+					return path, nil
+				}
+				if filepath.Dir(path) == path {
+					break
+				}
+			}
+		}
+	}
+	return root, nil
 }
 
 func readGitStatus(ctx context.Context, git, directory string) (gitStatus, error) {
@@ -355,9 +369,9 @@ func commitSelectedGitFiles(ctx context.Context, git, root, message string, path
 
 func runProjectGit(ctx context.Context, directory string, action gitAction, input string, paths, openFiles []string) gitResult {
 	result := gitResult{action: action}
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
-		result.fail = "找不到 Git，请安装 Git for Windows"
+		result.fail = "找不到 Git，请安装 Git"
 		return result
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)

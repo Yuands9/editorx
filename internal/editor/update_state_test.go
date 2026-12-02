@@ -75,6 +75,9 @@ func TestUpdateConditionalRequestAndPersistentCache(t *testing.T) {
 		t.Fatal(cache, err)
 	}
 	cached, err := fetchEditorRelease(context.Background(), server.Client(), server.URL, version.Number, &cache)
+	if manualPlatformUpdates {
+		release.Download, release.Size, release.Checksum, release.PageOnly = "", 0, [sha256.Size]byte{}, true
+	}
 	if err != nil || cached != release || requests.Load() != 2 {
 		t.Fatal("conditional request lost cached notes", cached, err)
 	}
@@ -93,7 +96,12 @@ func TestUpdateConditionalRequestAndPersistentCache(t *testing.T) {
 	if err := state.save(directory); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readEditorUpdateCache(directory, version.Number); err == nil {
+	saved, err := readEditorUpdateCache(directory, version.Number)
+	if manualPlatformUpdates {
+		if err != nil || !saved.Release.PageOnly || saved.Release.Download != "" || saved.Release.Size != 0 {
+			t.Fatal("Mac release cache must discard executable downloads", saved, err)
+		}
+	} else if err == nil {
 		t.Fatal("untrusted cached download accepted")
 	}
 }
@@ -298,96 +306,5 @@ func TestUpdateHomeIndicatorSkipAndManualCheck(t *testing.T) {
 	check(s.Frame())
 	if _, err := s.Locate("button:发现新版本 " + next.Version); err != nil {
 		t.Fatal("skipping one version hid the next", err)
-	}
-}
-
-func TestUpdateDownloadContinuesAcrossWindowsAndCleansCancellation(t *testing.T) {
-	if hasWordEditor {
-		t.Skip("local Word build does not replace itself with the public binary")
-	}
-	binary, err := os.ReadFile(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	allow := make(chan struct{}, 2)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(binary[:512<<10])
-		w.(http.Flusher).Flush()
-		select {
-		case <-allow:
-			_, _ = w.Write(binary[512<<10:])
-		case <-r.Context().Done():
-		}
-	}))
-	defer server.Close()
-	previous := editorUpdateHTTP
-	editorUpdateHTTP = server.Client()
-	defer func() { editorUpdateHTTP = previous }()
-	store, err := openSessionStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	desktop := &editorDesktop{store: store, update: editorUpdateState{initialized: true, cache: editorUpdateCache{Release: testEditorRelease(t, 1)}}}
-	release := &desktop.update.cache.Release
-	release.Download, release.Size, release.Checksum = server.URL, int64(len(binary)), sha256.Sum256(binary)
-	desktop.update.cache.SkippedVersion = release.Version
-	first, second := newEditorApp(), newEditorApp()
-	for _, window := range []*editorApp{first, second} {
-		store.attach(window)
-		window.desktop = desktop
-	}
-	s := openTestSession(t, second)
-	defer desktop.update.close()
-	first.downloadEditorRelease()
-	if !desktop.update.available() {
-		t.Fatal("manual download of a skipped version has no progress entry")
-	}
-	path, job := desktop.update.staged, desktop.update.download
-	second.downloadEditorRelease()
-	if desktop.update.download != job {
-		t.Fatal("second window started a duplicate download")
-	}
-	if err := s.WaitFor(func(app.Snapshot) bool { return desktop.update.progress.received.Load() >= 512<<10 }, time.Second); err != nil {
-		t.Fatal(err)
-	}
-	first.releaseWindowState()
-	if desktop.update.download != job {
-		t.Fatal("closing one window stopped the download")
-	}
-	allow <- struct{}{}
-	if err := s.WaitFor(func(app.Snapshot) bool { second.updateProgress(); return desktop.update.download == nil }, 4*time.Second); err != nil {
-		t.Fatal(err)
-	}
-	if desktop.update.problem != "" || desktop.update.staged != path {
-		t.Fatal("download not ready", desktop.update.problem)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || sha256.Sum256(data) != release.Checksum {
-		t.Fatal("staged file not verified", err)
-	}
-	second.update.open = true
-	if err := s.Frame(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Locate("button:安装并重启"); err != nil {
-		t.Fatal(err)
-	}
-	if directory := os.Getenv("VIVA_PREVIEW_DIR"); directory != "" {
-		if err := s.Screenshot(filepath.Join(directory, "update-ready.png")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	second.cancelEditorDownload()
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("discarding ready update left staged file", err)
-	}
-	second.downloadEditorRelease()
-	path = desktop.update.staged
-	if err := s.WaitFor(func(app.Snapshot) bool { return desktop.update.progress.received.Load() >= 512<<10 }, time.Second); err != nil {
-		t.Fatal(err)
-	}
-	second.cancelEditorDownload()
-	if err := s.WaitFor(func(app.Snapshot) bool { _, err := os.Stat(path); return os.IsNotExist(err) }, 2*time.Second); err != nil {
-		t.Fatal("canceled download left a file", err)
 	}
 }

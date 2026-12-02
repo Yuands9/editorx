@@ -319,7 +319,7 @@ func (index *javaSourceIndex) variableDefinitions(file *javaSourceFile, tokens [
 }
 
 func (index *javaSourceIndex) navigate(ctx context.Context, path, source string, caret int, action string, buffers map[string]string) ([]lspLocation, error) {
-	file := index.files[strings.ToLower(path)]
+	file := index.files[index.paths.key(path)]
 	if file == nil {
 		return nil, nil
 	}
@@ -405,7 +405,7 @@ func (index *javaSourceIndex) navigate(ctx context.Context, path, source string,
 }
 
 func (index *javaSourceIndex) completions(path, source string, caret int) []lspCompletionItem {
-	file := index.files[strings.ToLower(path)]
+	file := index.files[index.paths.key(path)]
 	if file == nil {
 		return nil
 	}

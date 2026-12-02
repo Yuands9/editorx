@@ -255,8 +255,22 @@ func TestEditingDepthKeyboardColumn(t *testing.T) {
 	s := openTestSession(t, m)
 	tab.source.text.MoveTo(1, false)
 	s.Frame()
+	mods := ui.Alt | ui.Shift
+	if testPrimary == gfx.ModifierMeta {
+		mods |= gfx.ModifierMeta
+		if err := s.Driver().Key(gfx.KeyRight, ui.Alt); err != nil {
+			t.Fatal(err)
+		}
+		if tab.source.text.Caret() != 6 || tab.source.text.SelectionCount() != 1 {
+			t.Fatalf("Option+Right did not move by a word: %d", tab.source.text.Caret())
+		}
+		tab.source.text.MoveTo(1, false)
+		if err := s.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, key := range []gfx.Key{gfx.KeyRight, gfx.KeyRight, gfx.KeyDown, gfx.KeyDown} {
-		if err := s.Driver().Key(key, ui.Alt|ui.Shift); err != nil {
+		if err := s.Driver().Key(key, mods); err != nil {
 			t.Fatal(err)
 		}
 	}

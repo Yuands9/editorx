@@ -2,6 +2,7 @@ package editor
 
 import (
 	"fmt"
+	"github.com/vivaui/viva/keymap"
 	"strconv"
 	"strings"
 
@@ -156,10 +157,10 @@ func (m *editorApp) searchResultsView(c ui.C) {
 		}
 		scroll := list.ScrollState()
 		list.DrawOver(func(d *ui.DrawContext) { r.selectWithPointer(d, scroll, face, cell, numberWidth) })
-		if list.Shortcut(ui.Ctrl, "a") {
+		if list.Shortcut(keymap.Primary, "a") {
 			r.selection = searchResultSelection{all: true}
 		}
-		if list.Shortcut(ui.Ctrl, "c") {
+		if list.Shortcut(keymap.Primary, "c") {
 			if r.selection.all {
 				c.After(m.copySearchResults)
 			} else if value := r.selectedText(); value != "" {

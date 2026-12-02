@@ -1,5 +1,6 @@
 //go:build darwin
 
+// Modified for EditorX: multiple folder selection.
 package app
 
 import (
@@ -63,6 +64,18 @@ func nativeOpenDirectory(options OpenDirectoryOptions) (string, error) {
 		return "", ErrCanceled
 	}
 	return path, err
+}
+
+// OpenDirectories lets the user select one or more folders in the same panel.
+func OpenDirectories(options OpenDirectoryOptions) ([]string, error) {
+	if paths, err, handled := driverOpenFiles(OpenFileOptions{Title: options.Title, AllowMultiple: true}); handled {
+		return paths, err
+	}
+	paths, canceled, err := darwinplatform.OpenDirectories(darwinplatform.OpenDirectoryOptions{Title: options.Title})
+	if canceled {
+		return nil, ErrCanceled
+	}
+	return paths, err
 }
 
 func nativeSaveFile(options SaveFileOptions) (string, error) {

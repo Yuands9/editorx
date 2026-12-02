@@ -57,7 +57,7 @@ func TestDelimitedTableUIEditsAndSavesTSV(t *testing.T) {
 	check(s.ClickLabel("button:重做"))
 	check(s.ClickLabel("button:A2"))
 	s.Driver().SetClipboard("0007\t\"第一行\n第二行\"")
-	check(s.Keys("Ctrl+V"))
+	check(s.Keys(testPrimaryKeys("Ctrl+V")))
 	if got := m.active.source.text.CommittedString(); got != "编号\t状态\n0007\t\"第一行\n第二行\"\n" {
 		t.Fatalf("pasted %q", got)
 	}
@@ -65,7 +65,7 @@ func TestDelimitedTableUIEditsAndSavesTSV(t *testing.T) {
 	if got := s.Driver().Clipboard(); got != "0007\t\"第一行\n第二行\"" {
 		t.Fatalf("copied %q", got)
 	}
-	check(s.Keys("Ctrl+Z"))
+	check(s.Keys(testPrimaryKeys("Ctrl+Z")))
 	if !m.saveTab(m.active, false) {
 		t.Fatal("table save failed")
 	}

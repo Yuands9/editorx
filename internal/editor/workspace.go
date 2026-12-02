@@ -101,7 +101,7 @@ func newFolderTree() *folderTree {
 			selected = tree.activePath
 		}
 		node := ui.TreeNode{Depth: row.depth, Branch: row.node.directory, Expanded: row.node.expanded,
-			Selected: strings.EqualFold(row.node.path, selected), Disabled: tree.blocked}
+			Selected: editorPathsEqual(row.node.path, selected), Disabled: tree.blocked}
 		if row.depth == 0 {
 			node.Height = 34
 		}
@@ -132,7 +132,7 @@ func (tree *folderTree) canMoveEntry(from, to int, where ui.TreeDrop) bool {
 
 func (tree *folderTree) project(path string) *fileNode {
 	for _, root := range tree.roots {
-		if strings.EqualFold(root.path, path) {
+		if editorPathsEqual(root.path, path) {
 			return root
 		}
 	}
@@ -279,7 +279,7 @@ func expandedProjectFolders(root *fileNode) []string {
 	var collect func(*fileNode)
 	collect = func(node *fileNode) {
 		for _, folder := range node.pendingExpanded {
-			if !strings.EqualFold(folder, node.path) {
+			if !editorPathsEqual(folder, node.path) {
 				folders = append(folders, folder)
 			}
 		}
@@ -306,7 +306,7 @@ func (tree *folderTree) restoreExpanded(root *fileNode, folders []string) error 
 		}
 		folder = filepath.Join(root.path, relative)
 		wanted[strings.ToLower(folder)] = true
-		for !strings.EqualFold(folder, root.path) {
+		for !editorPathsEqual(folder, root.path) {
 			folder = filepath.Dir(folder)
 			key := strings.ToLower(folder)
 			if _, known := wanted[key]; known {
@@ -414,7 +414,7 @@ func (m *editorApp) refreshProject(root *fileNode, reveal string) *projectDirect
 	if _, inside := aiRelativeTo(root.path, reveal); reveal != "" && inside {
 		for directory := filepath.Dir(reveal); ; directory = filepath.Dir(directory) {
 			folders = append(folders, directory)
-			if strings.EqualFold(directory, root.path) {
+			if editorPathsEqual(directory, root.path) {
 				break
 			}
 		}
@@ -439,11 +439,11 @@ func (m *editorApp) removeProject(root *fileNode) {
 		*git = gitPanelState{}
 	}
 	if m.ide != nil {
-		if strings.EqualFold(m.ide.coverage.report.root, root.path) {
+		if editorPathsEqual(m.ide.coverage.report.root, root.path) {
 			m.clearIDECoverage()
 		}
 		state := &m.ide.java
-		if strings.EqualFold(state.root, root.path) || strings.EqualFold(state.warmRoot, root.path) {
+		if editorPathsEqual(state.root, root.path) || editorPathsEqual(state.warmRoot, root.path) {
 			state.stop()
 			state.status, state.panel = "", ""
 		}

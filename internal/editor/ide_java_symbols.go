@@ -104,7 +104,7 @@ func (m *editorApp) updateJavaSymbolSearch(c ui.C, state *javaSymbolSearch, quer
 		state.index, state.matches = result.index, result.items
 		java := &m.ide.java
 		java.queueIndexCache(result.cache)
-		if java.request == nil && java.warm == nil && strings.EqualFold(m.javaSymbolRoot(), state.root) {
+		if java.request == nil && java.warm == nil && editorPathsEqual(m.javaSymbolRoot(), state.root) {
 			java.root, java.index = state.root, result.index
 		}
 		return true
@@ -121,7 +121,7 @@ func (m *editorApp) updateGlobalJavaSymbols(c ui.C, palette *navigationPalette) 
 	}
 	var roots []string
 	for _, project := range palette.projects {
-		if !palette.currentOnly || strings.EqualFold(project.root, palette.currentProject) {
+		if !palette.currentOnly || editorPathsEqual(project.root, palette.currentProject) {
 			roots = append(roots, project.root)
 		}
 	}

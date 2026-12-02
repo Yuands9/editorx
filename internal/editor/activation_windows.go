@@ -44,6 +44,8 @@ var passwordWTS = syscall.NewLazyDLL("wtsapi32.dll")
 var passwordRegisterSession = passwordWTS.NewProc("WTSRegisterSessionNotification")
 var passwordUnregisterSession = passwordWTS.NewProc("WTSUnRegisterSessionNotification")
 
+func editorLaunchPaths(paths []string) ([]string, error) { return paths, nil }
+
 // The same mutex also guards the session against older EditorX builds.
 func claimEditorInstance(directory string, paths []string) (func(), error) {
 	release, err := lockSessionDirectory(directory)

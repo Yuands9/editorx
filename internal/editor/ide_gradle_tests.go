@@ -86,7 +86,7 @@ func gradleSelectedTestTask(module, project, task string) string {
 
 func nearestGradleWrapper(directory, project string) string {
 	for gitPathWithin(project, directory) {
-		wrapper := filepath.Join(directory, "gradlew.bat")
+		wrapper := filepath.Join(directory, toolName("gradlew.bat"))
 		if info, err := os.Stat(wrapper); err == nil && info.Mode().IsRegular() {
 			return wrapper
 		}
@@ -101,7 +101,7 @@ func nearestGradleWrapper(directory, project string) string {
 
 func gradleRerunOption(executable string) string {
 	var version []string
-	if strings.EqualFold(filepath.Base(executable), "gradlew.bat") {
+	if strings.EqualFold(filepath.Base(executable), toolName("gradlew.bat")) {
 		properties, _ := readTextAsset(filepath.Join(filepath.Dir(executable), "gradle", "wrapper", "gradle-wrapper.properties"), 64<<10)
 		for line := range strings.SplitSeq(string(properties), "\n") {
 			key, value, found := strings.Cut(strings.TrimSpace(line), "=")

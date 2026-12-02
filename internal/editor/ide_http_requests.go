@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/vivaui/viva/keymap"
 	"io"
 	"net"
 	"net/http"
@@ -502,7 +503,7 @@ func (m *editorApp) ideHTTPDocumentView(c ui.C, tab *editorTab, blocked bool) {
 		source := ui.Column(c.Part("source")).FillHeight().Grow(1).MinWidth(0).Clip()
 		source.Children(func() {
 			editor := m.sourceEditor(c, tab, blocked).Fill()
-			if !blocked && d.job == nil && editor.Shortcut(ui.Ctrl, "enter") {
+			if !blocked && d.job == nil && editor.Shortcut(keymap.Primary, "enter") {
 				c.After(func() { m.runIDEHTTP(tab, root) })
 			}
 		})

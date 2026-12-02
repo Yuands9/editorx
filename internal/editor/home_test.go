@@ -95,7 +95,7 @@ func TestTablessHomeThroughUI(t *testing.T) {
 			}
 		}
 	}
-	if s.HasText("打开的文件会显示在这里") || s.HasText("打开已有文件或新建文件 · Ctrl+N") {
+	if s.HasText("打开的文件会显示在这里") || s.HasText(testPrimaryKeys("打开已有文件或新建文件 · Ctrl+N")) {
 		t.Fatal("tabless welcome page displayed redundant copy")
 	}
 	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
@@ -109,10 +109,10 @@ func TestTablessHomeThroughUI(t *testing.T) {
 	check(s.ClickLabel("打开文件"))
 	expectHome()
 	check(s.Driver().QueueOpenFiles([]string{filepath.Join(directory, "缺失文件")}, nil))
-	check(s.Keys("ctrl+o"))
+	check(s.Keys(testPrimaryKeys("ctrl+o")))
 	check(s.ClickLabel("确定"))
 	expectHome()
-	check(s.Keys("ctrl+n"))
+	check(s.Keys(testPrimaryKeys("ctrl+n")))
 	if len(m.tabs) != 1 || m.active.title() != "未命名-1" {
 		t.Fatal("Ctrl+N did not create the first tab")
 	}
@@ -162,7 +162,7 @@ func TestTablessHomeThroughUI(t *testing.T) {
 	if len(m.tabs) != 1 || m.active.doc.path != latest {
 		t.Fatal("recent dialog did not open a file from home")
 	}
-	check(s.Keys("ctrl+w"))
+	check(s.Keys(testPrimaryKeys("ctrl+w")))
 	expectHome()
 	check(s.Driver().QueueOpenFiles([]string{directory}, nil))
 	check(s.ClickLabel("打开项目"))
@@ -193,15 +193,15 @@ func TestOpenFilesReusesBlankOnceAndPreservesDraft(t *testing.T) {
 		check(os.WriteFile(path, []byte("文件正文"), 0600))
 	}
 	check(s.Driver().QueueOpenFiles([]string{first, second}, nil))
-	check(s.Keys("ctrl+o"))
+	check(s.Keys(testPrimaryKeys("ctrl+o")))
 	if len(m.tabs) != 2 || m.tabs[0] != blank || blank.doc.path != first || m.active.doc.path != second {
 		t.Fatal("opening multiple files did not use the blank page exactly once")
 	}
-	check(s.Keys("ctrl+n"))
+	check(s.Keys(testPrimaryKeys("ctrl+n")))
 	draft := m.active
 	check(s.Type("保留这份草稿"))
 	check(s.Driver().QueueOpenFiles([]string{third}, nil))
-	check(s.Keys("ctrl+o"))
+	check(s.Keys(testPrimaryKeys("ctrl+o")))
 	if len(m.tabs) != 4 || m.active.doc.path != third || draft.doc.path != "" || draft.source.text.String() != "保留这份草稿" {
 		t.Fatal("opening another file replaced the active draft")
 	}

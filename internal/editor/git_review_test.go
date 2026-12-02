@@ -17,7 +17,7 @@ import (
 
 func gitReviewFixture(t *testing.T) (string, func(...string) string) {
 	t.Helper()
-	exe, err := exec.LookPath("git.exe")
+	exe, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		t.Skip("Git not installed")
 	}

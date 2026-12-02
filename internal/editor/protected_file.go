@@ -12,7 +12,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -189,16 +188,23 @@ func writeNewProtectedFile(path string, data []byte) error {
 	return publishNewProtectedFile(file.Name(), path)
 }
 
-func protectedPathID(path string) string {
-	return strings.ToLower(filepath.Clean(path))
-}
-
 func protectedDraftPath(directory, path string) string {
 	if directory == "" {
 		return ""
 	}
-	digest := sha256.Sum256([]byte(protectedPathID(path)))
-	return filepath.Join(directory, "protected-drafts", fmt.Sprintf("%x.lock", digest))
+	draft := func(key string) string {
+		digest := sha256.Sum256([]byte(key))
+		return filepath.Join(directory, "protected-drafts", fmt.Sprintf("%x.lock", digest))
+	}
+	key := protectedPathID(path)
+	if prior := editorPathKey(path); prior != key {
+		// Recover drafts created before macOS alias normalization.
+		old := draft(prior)
+		if _, err := os.Stat(old); err == nil {
+			return old
+		}
+	}
+	return draft(key)
 }
 
 func writeProtectedDraft(path string, data []byte) error {

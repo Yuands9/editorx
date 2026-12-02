@@ -71,7 +71,7 @@ func (index *javaSourceIndex) mybatisMapperDefinition(namespace, method string) 
 }
 
 func (index *javaSourceIndex) mybatisImplementations(ctx context.Context, path, source string, caret int, catalog *projectFileCatalog) ([]lspLocation, error) {
-	file := index.files[strings.ToLower(path)]
+	file := index.files[index.paths.key(path)]
 	if file == nil {
 		return nil, nil
 	}

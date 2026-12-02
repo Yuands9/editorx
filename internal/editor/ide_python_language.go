@@ -80,12 +80,15 @@ func pythonToolDirectory(data string) string { return filepath.Join(data, "pytho
 
 func pyrightCommand(ctx context.Context, data, root string) (*exec.Cmd, error) {
 	var paths = []string{filepath.Join(pythonToolDirectory(data), "node_modules", "pyright", "langserver.index.js")}
-	if shim, err := exec.LookPath("pyright-langserver.cmd"); err == nil {
+	if shim, err := exec.LookPath(toolName("pyright-langserver.cmd")); err == nil {
 		paths = append(paths, filepath.Join(filepath.Dir(shim), "node_modules", "pyright", "langserver.index.js"))
+		if resolved, err := filepath.EvalSymlinks(shim); err == nil && filepath.Base(resolved) == "langserver.index.js" {
+			paths = append(paths, resolved)
+		}
 	}
 	for _, entry := range paths {
 		if info, err := os.Stat(entry); err == nil && !info.IsDir() {
-			node, err := lookupIDERuntime("node.exe", readIDERuntimeToolPaths(data, root)["Node.js"])
+			node, err := lookupIDERuntime(toolName("node.exe"), readIDERuntimeToolPaths(data, root)["Node.js"])
 			if err != nil {
 				return nil, errors.New(uiText("未找到 Node.js，Python 语义分析需要 Node.js"))
 			}
@@ -134,7 +137,7 @@ func startPythonLanguageServer(ctx context.Context, data, root string) (*ideLang
 	}
 	logs := &ideBuildRun{}
 	command.Stderr = logs
-	if err := command.Start(); err != nil {
+	if err := startEditorTool(command); err != nil {
 		return nil, err
 	}
 	server := &ideLanguageServer{language: "python", rpc: newIDEProtocol(output, input, false), ready: make(chan struct{}),
@@ -165,7 +168,7 @@ func startPythonLanguageServer(ctx context.Context, data, root string) (*ideLang
 	go func() {
 		server.rpc.read()
 		_ = input.Close()
-		_ = command.Wait()
+		_ = waitEditorTool(command)
 		close(server.exited)
 	}()
 	initCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -178,12 +181,12 @@ func startPythonLanguageServer(ctx context.Context, data, root string) (*ideLang
 				"definition": map[string]bool{"linkSupport": true}},
 		},
 	}, nil); err != nil {
-		_ = command.Process.Kill()
+		_ = command.Cancel()
 		log, _, _ := logs.snapshot(0, 2048)
 		return nil, fmt.Errorf("%w %s", err, strings.TrimSpace(log))
 	}
 	if err := server.rpc.notify("initialized", map[string]any{}); err != nil {
-		_ = command.Process.Kill()
+		_ = command.Cancel()
 		return nil, err
 	}
 	close(server.ready)
@@ -356,13 +359,13 @@ func (m *editorApp) installPythonTools(root string) {
 		if err := os.MkdirAll(tools, 0700); err != nil {
 			return false, err
 		}
-		node, err := exec.LookPath("node.exe")
+		node, err := exec.LookPath(toolName("node.exe"))
 		if err != nil {
 			return false, errors.New(uiText("请先安装 Node.js，以便安装 Python 语义组件"))
 		}
-		npm := filepath.Join(filepath.Dir(node), "node_modules", "npm", "bin", "npm-cli.js")
-		if shim, err := exec.LookPath("npm.cmd"); err == nil {
-			npm = filepath.Join(filepath.Dir(shim), "node_modules", "npm", "bin", "npm-cli.js")
+		npm, err := npmCLIEntry(node)
+		if err != nil {
+			return false, err
 		}
 		prefs, err := configuredPython(data, root)
 		if err != nil {
@@ -374,7 +377,7 @@ func (m *editorApp) installPythonTools(root string) {
 		}
 		target := filepath.Join(tools, "debugpy")
 		args := append(launcher, "-m", "pip", "install", "--disable-pip-version-check", "--target", target, "debugpy==1.8.20")
-		if uv, err := exec.LookPath("uv.exe"); err == nil && len(launcher) == 0 {
+		if uv, err := exec.LookPath(toolName("uv.exe")); err == nil && len(launcher) == 0 {
 			python, args = uv, []string{"pip", "install", "--target", target, "--python", python, "debugpy==1.8.20"}
 		}
 		for _, cmd := range []*exec.Cmd{
@@ -385,7 +388,7 @@ func (m *editorApp) installPythonTools(root string) {
 			configureCustomTool(cmd)
 			logs := &ideBuildRun{}
 			cmd.Stdout, cmd.Stderr = logs, logs
-			if err := cmd.Run(); err != nil {
+			if err := runEditorTool(cmd); err != nil {
 				log, _, _ := logs.snapshot(0, 1500)
 				return false, fmt.Errorf("%w %s", err, strings.TrimSpace(log))
 			}

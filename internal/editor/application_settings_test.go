@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/vivaui/viva/app"
-	"github.com/vivaui/viva/gfx"
 )
 
 func TestTodoXDesktopPreferencesDefaultOffAndPreserveOptions(t *testing.T) {
@@ -135,10 +134,10 @@ func TestApplicationSettingsPersistFromMenu(t *testing.T) {
 		t.Fatalf("saving a second window's settings lost existing preferences: %+v, %v", saved, err)
 	}
 
-	if _, err := session.Driver().ShortcutChord(gfx.ModifierControl, ','); err != nil || m.appSettings.open {
+	if _, err := session.Driver().ShortcutChord(testPrimary, ','); err != nil || m.appSettings.open {
 		t.Fatalf("Ctrl+, did not close settings: %v", err)
 	}
-	if _, err := session.Driver().ShortcutChord(gfx.ModifierControl, ','); err != nil || !m.appSettings.open {
+	if _, err := session.Driver().ShortcutChord(testPrimary, ','); err != nil || !m.appSettings.open {
 		t.Fatalf("Ctrl+, did not reopen settings: %v", err)
 	}
 	click("AI")

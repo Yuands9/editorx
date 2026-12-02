@@ -25,9 +25,9 @@ func TestCoreMultiCursorEditing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'd')
+	_, err := s.Driver().ShortcutChord(testPrimary, 'd')
 	check(err)
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'd')
+	_, err = s.Driver().ShortcutChord(testPrimary, 'd')
 	check(err)
 	if tab.source.text.SelectionCount() != 2 {
 		t.Fatalf("selections: %+v", tab.source.text.Selections())
@@ -39,12 +39,12 @@ func TestCoreMultiCursorEditing(t *testing.T) {
 	if len(tab.source.view.Snapshot.ExtraCarets) != 1 {
 		t.Fatal("extra caret not painted")
 	}
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'z')
+	_, err = s.Driver().ShortcutChord(testPrimary, 'z')
 	check(err)
 	if tab.source.text.String() != "中文 alpha 中文 alpha" {
 		t.Fatal("multi edit undo lost content")
 	}
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'y')
+	_, err = s.Driver().ShortcutChord(testPrimary, 'y')
 	check(err)
 	if tab.source.text.String() != "替换 alpha 替换 alpha" {
 		t.Fatal("multi edit redo lost content")
@@ -140,7 +140,7 @@ func TestCoreDirectorySearchUI(t *testing.T) {
 	}
 	m.addProjects(root)
 	s := openTestSession(t, m)
-	_, err := s.Driver().ShortcutChord(gfx.ModifierControl|gfx.ModifierShift, 'f')
+	_, err := s.Driver().ShortcutChord(testPrimary|gfx.ModifierShift, 'f')
 	if err != nil {
 		t.Fatal(err)
 	}

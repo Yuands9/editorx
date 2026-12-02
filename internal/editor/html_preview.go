@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/vivaui/viva/app"
@@ -27,7 +28,7 @@ type htmlPreview struct {
 }
 
 func fileURL(path string) string {
-	return (&url.URL{Scheme: "file", Path: "/" + filepath.ToSlash(path)}).String()
+	return lspFileURI(path)
 }
 
 // 快速排除常见的无 base 页面。可能出现在注释或脚本中的候选仍交给分词器判断。
@@ -157,7 +158,15 @@ func (m *editorApp) refreshHTML(t *editorTab) {
 		return
 	}
 	source := t.source.text.String()
-	if t.html.file == "" {
+	content, base := "", ""
+	if runtime.GOOS == "darwin" {
+		// WebKit grants local subresources access to this directory when loading HTML
+		// from memory. The base tag still resolves against the original document URL.
+		content = previewHTML(source, t.doc.path)
+		if t.doc.path != "" {
+			base = strings.TrimSuffix(fileURL(filepath.Dir(t.doc.path)), "/") + "/"
+		}
+	} else if t.html.file == "" {
 		file, err := m.writePreviewFile(previewHTML(source, t.doc.path))
 		if err != nil {
 			t.html.errorText = err.Error()
@@ -172,9 +181,12 @@ func (m *editorApp) refreshHTML(t *editorTab) {
 	}
 	t.html.source, t.html.path = source, t.doc.path
 	t.html.errorText, t.html.ready = "", false
-	address := fileURL(t.html.file)
+	address := ""
+	if t.html.file != "" {
+		address = fileURL(t.html.file)
+	}
 	if t.html.view == nil {
-		view, err := m.webHost.Open(app.WebViewConfig{URL: address, Ephemeral: true, TopCornerRadius: 12, BridgeMainFrameOnly: true,
+		view, err := m.webHost.Open(app.WebViewConfig{URL: address, HTML: content, BaseURL: base, Ephemeral: true, TopCornerRadius: 12, BridgeMainFrameOnly: true,
 			LetterShortcut: func(letter rune, modifiers gfx.Modifiers) func() {
 				if m.active != t || m.appSettings.open || m.interactionBlocked() {
 					return nil
@@ -203,7 +215,7 @@ func (m *editorApp) refreshHTML(t *editorTab) {
 				}
 			},
 			OnLoad: func(load app.WebLoad) {
-				if load.Phase != app.WebLoadFinished || t.html.view == nil || t.html.file == "" {
+				if load.Phase != app.WebLoadFinished || t.html.view == nil {
 					return
 				}
 				t.html.ready = true
@@ -212,9 +224,14 @@ func (m *editorApp) refreshHTML(t *editorTab) {
 		})
 		if err != nil {
 			t.html.errorText = fmt.Sprintf(uiText("无法启动内嵌预览，请检查 Microsoft Edge WebView2 Runtime：%v"), err)
+			if runtime.GOOS == "darwin" {
+				t.html.errorText = fmt.Sprintf("WebKit: %v", err)
+			}
 			return
 		}
 		t.html.view = view
+	} else if content != "" {
+		t.html.view.LoadHTML(content, base)
 	} else {
 		t.html.view.Load(address)
 	}

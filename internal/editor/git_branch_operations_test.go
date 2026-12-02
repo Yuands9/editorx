@@ -28,7 +28,7 @@ func TestGitRemoteBranchCheckoutAndComparison(t *testing.T) {
 	repoGit("fetch", "origin")
 	repoGit("remote", "set-head", "origin", "main")
 	repoGit("switch", "-c", "main", "origin/main")
-	git, _ := exec.LookPath("git.exe")
+	git, _ := exec.LookPath(toolName("git.exe"))
 	ctx := context.Background()
 	branches, err := readGitBranches(ctx, git, repo)
 	ref := gitBranchRef{name: "origin/feature/table", ref: "refs/remotes/origin/feature/table"}

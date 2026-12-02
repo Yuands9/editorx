@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/app"
-	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 )
 
@@ -46,7 +45,7 @@ func TestIDEJavaImplementationFromController(t *testing.T) {
 	pane.text.MoveTo(pane.text.RuneIndex(strings.Index(source, "fetch")+2), false)
 	pane.focused = true
 	start := time.Now()
-	if handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, 't'); err != nil || !handled {
+	if handled, err := s.Driver().ShortcutChord(testPrimary, 't'); err != nil || !handled {
 		t.Fatalf("Ctrl+T was not handled: %v, %v", handled, err)
 	}
 	if err := s.WaitFor(func(app.Snapshot) bool { return m.active.doc.path == impl }, 120*time.Second); err != nil {
@@ -89,11 +88,11 @@ func ctrlClickSourceText(t *testing.T, session *headless.Session, tab *editorTab
 	if !ok {
 		t.Fatalf("text at byte offset %d is outside the editor", offset)
 	}
-	if err := session.KeyDown("ctrl"); err != nil {
+	if err := session.KeyDown(testPrimaryKeys("ctrl")); err != nil {
 		t.Fatal(err)
 	}
 	err := session.Click(rect.X, rect.Y+rect.Height/2)
-	release := session.KeyUp("ctrl")
+	release := session.KeyUp(testPrimaryKeys("ctrl"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,12 +25,17 @@ func (m *editorApp) aboutSettings(c ui.C) {
 	case "arm64":
 		arch = "ARM64"
 	}
+	platform := "Windows"
+	if runtime.GOOS == "darwin" {
+		platform = "macOS"
+		buildType = uiText("本机构建")
+	}
 	fields := []struct {
 		label, value string
 		icon         gfx.Icon
 	}{
 		{"版本", "v" + version.Number + " · " + buildType, infoIcon},
-		{"运行平台", "Windows · " + arch, browserIcon},
+		{"运行平台", platform + " · " + arch, browserIcon},
 		{"构建", version.Build(), settingsIcon},
 		{"运行时", runtime.Version(), codeIcon},
 	}
@@ -38,6 +43,7 @@ func (m *editorApp) aboutSettings(c ui.C) {
 	if m.ide != nil {
 		name, modeDescription = applicationIDEName, "在 Windows 上编辑、运行和构建开发项目。"
 	}
+	modeDescription = strings.ReplaceAll(modeDescription, "Windows", platform)
 	ui.Row(c.Part("editorx")).FillWidth().Pad(16).Gap(16).Items(ui.Center).
 		Background(m.theme.Card).Radius(14).Border(1, m.theme.Border).Children(func() {
 		ui.Image(c, editorLogo(m.light)).Size(56, 56).Shrink(0)
@@ -89,7 +95,12 @@ func (m *editorApp) aboutSettings(c ui.C) {
 	if m.appSettings.openWithRegistered {
 		description = uiText("已添加，可在资源管理器的「打开方式」中选择 EditorX。")
 	}
-	m.applicationSetting(c.Part("open-with"), uiText("Windows 打开方式"), description, func() {
+	openWithLabel := uiText("Windows 打开方式")
+	if runtime.GOOS == "darwin" {
+		openWithLabel = "Finder"
+		description = uiText("在 Finder 的「打开方式」菜单中选择 EditorX。")
+	}
+	m.applicationSetting(c.Part("open-with"), openWithLabel, description, func() {
 		if ui.Button(c, uiText("添加到打开方式")).Icon(addOpenWithIcon).Secondary().Height(34).PadX(12).Radius(9).Shrink(0).Clicked() {
 			c.After(func() {
 				if err := registerEditorOpenWith(); err != nil {
@@ -155,6 +166,9 @@ func (m *editorApp) updateDialog(c ui.C) {
 				}
 				if release.PageOnly {
 					description = uiText("已从 GitHub 公开发布页确认新版本。可打开发布页下载。")
+					if manualPlatformUpdates {
+						description = uiText("项目有新版本。请在发布页确认是否提供适用于这台 Mac 的安装包。")
+					}
 				}
 				if state.staged != "" && state.download == nil {
 					description = uiText("当前版本 ") + version.Number + uiText("。安装前保存会话，完成后自动重新打开。")
@@ -227,9 +241,18 @@ func (m *editorApp) updateDialog(c ui.C) {
 		}
 		switch {
 		case release.PageOnly:
-			if settingsExternalLink(c, uiText("打开 GitHub 发布页")).FontSize(12).Clicked() {
+			label := "打开 GitHub 发布页"
+			if manualPlatformUpdates {
+				label = "打开发布页"
+			}
+			if settingsExternalLink(c, uiText(label)).FontSize(12).Clicked() {
 				c.After(func() {
-					if err := app.OpenURL(release.Page); err != nil {
+					page := release.Page
+					if manualPlatformUpdates {
+						preferences, _ := m.applicationPreferences()
+						page = release.manualPage(preferences.updateRepository())
+					}
+					if err := app.OpenURL(page); err != nil {
 						state.problem = uiText("无法打开发布页：") + err.Error()
 					}
 				})

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +64,7 @@ func TestWorkflowTextCompare(t *testing.T) {
 	if right.source.text.String() == before {
 		t.Fatal("merge not applied", state.problem, state.notice)
 	}
-	_, err = comparison.Driver().ShortcutChord(gfx.ModifierControl, 'z')
+	_, err = comparison.Driver().ShortcutChord(testPrimary, 'z')
 	workflowCheck(t, err)
 	if right.source.text.String() != before {
 		t.Fatal("undo lost current buffer")
@@ -225,11 +226,18 @@ func TestWorkflowCustomTool(t *testing.T) {
 		t.Fatal("missing path accepted")
 	}
 	tool := customEditorTool{Name: "roundtrip", Executable: "powershell.exe", Arguments: []string{"-NoProfile", "-Command", "[Console]::Out.Write([Console]::In.ReadToEnd()); exit 7"}, SelectionInput: true}
+	if runtime.GOOS == "darwin" {
+		tool.Executable = "/bin/sh"
+		tool.Arguments = []string{"-c", "cat; exit 7"}
+	}
 	result, err := runCustomTool(context.Background(), tool, values)
 	if err == nil || !strings.Contains(result.output, values.selection) {
 		t.Fatal(result, err)
 	}
 	tool.Arguments = []string{"-NoProfile", "-Command", "[Console]::Out.Write(('x' * 1100000))"}
+	if runtime.GOOS == "darwin" {
+		tool.Arguments = []string{"-c", "head -c 1100000 /dev/zero | tr '\\000' x"}
+	}
 	result, err = runCustomTool(context.Background(), tool, values)
 	workflowCheck(t, err)
 	if !result.truncated || len(result.output) != toolOutputLimit {
@@ -238,6 +246,9 @@ func TestWorkflowCustomTool(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 	tool.Arguments = []string{"-NoProfile", "-Command", "Start-Sleep -Seconds 60"}
+	if runtime.GOOS == "darwin" {
+		tool.Arguments = []string{"-c", "exec sleep 60"}
+	}
 	_, err = runCustomTool(ctx, tool, values)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("cancel", err)

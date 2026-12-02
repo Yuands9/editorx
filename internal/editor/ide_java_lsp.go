@@ -55,7 +55,10 @@ func lspFileURI(path string) string {
 		host, tail, _ := strings.Cut(plain[2:], "/")
 		return (&url.URL{Scheme: "file", Host: host, Path: "/" + tail}).String()
 	}
-	return (&url.URL{Scheme: "file", Path: "/" + plain}).String()
+	if !strings.HasPrefix(plain, "/") {
+		plain = "/" + plain
+	}
+	return (&url.URL{Scheme: "file", Path: plain}).String()
 }
 
 func lspURIPath(value string) string {
@@ -187,11 +190,11 @@ func startJavaLanguageServer(ctx context.Context, directory, root string, settin
 	if len(launchers) == 0 {
 		return nil, errors.New(uiText("未找到已解压的 Eclipse JDT LS 目录"))
 	}
-	configuration := filepath.Join(settings.LanguageServer, "config_win")
+	configuration := filepath.Join(settings.LanguageServer, jdtConfiguration())
 	if info, err := os.Stat(configuration); err != nil || !info.IsDir() {
-		return nil, errors.New(uiText("JDT LS 目录中缺少 config_win"))
+		return nil, fmt.Errorf("%s: %w", configuration, os.ErrNotExist)
 	}
-	fingerprint := sha256.Sum256([]byte(strings.ToLower(root) + "\x00" + launchers[len(launchers)-1]))
+	fingerprint := sha256.Sum256([]byte(projectPathModeFor(root).key(root) + "\x00" + launchers[len(launchers)-1]))
 	cache := ideIndexCacheDirectory(directory)
 	if cache == "" {
 		return nil, errors.New(uiText("无法取得 EditorX IDE 缓存目录"))
@@ -228,7 +231,7 @@ func startJavaLanguageServer(ctx context.Context, directory, root string, settin
 	}
 	logs := &ideBuildRun{}
 	command.Stderr = logs
-	if err := command.Start(); err != nil {
+	if err := startEditorTool(command); err != nil {
 		stdin.Close()
 		stdout.Close()
 		return nil, err
@@ -284,7 +287,7 @@ func startJavaLanguageServer(ctx context.Context, directory, root string, settin
 	go func() {
 		server.rpc.read()
 		_ = stdin.Close()
-		_ = command.Wait()
+		_ = waitEditorTool(command)
 		close(server.exited)
 	}()
 	var bundles []string
@@ -306,7 +309,7 @@ func startJavaLanguageServer(ctx context.Context, directory, root string, settin
 		"initializationOptions": map[string]any{"bundles": bundles, "workspaceFolders": folderURIs(folders),
 			"settings": map[string]any{"java": javaConfig}, "extendedClientCapabilities": map[string]bool{"classFileContentsSupport": true}},
 	}, nil); err != nil {
-		_ = command.Process.Kill()
+		_ = command.Cancel()
 		log, _, _ := logs.snapshot(0, 2200)
 		if strings.TrimSpace(log) != "" {
 			return nil, fmt.Errorf("%w\n%s", err, log)
@@ -314,7 +317,7 @@ func startJavaLanguageServer(ctx context.Context, directory, root string, settin
 		return nil, err
 	}
 	if err := server.rpc.notify("initialized", map[string]any{}); err != nil {
-		_ = command.Process.Kill()
+		_ = command.Cancel()
 		return nil, err
 	}
 	return server, nil

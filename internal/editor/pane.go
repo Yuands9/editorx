@@ -2,6 +2,7 @@ package editor
 
 import (
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/keymap"
 	"maps"
 
 	"github.com/vivaui/viva/components"
@@ -161,7 +162,7 @@ func (p *editorPane) pointer(event gfx.PointerEvent) gfx.EventResult {
 	line := p.view.Code.LineAtY(event.Y) + 1
 	repaint := len(snapshot.LineAnnotations) != 0 && snapshot.AnnotationLine != line
 	snapshot.AnnotationLine = line
-	if p.onControlClick != nil && event.Modifiers == gfx.ModifierControl && !p.text.CompositionActive() {
+	if p.onControlClick != nil && event.Modifiers == keymap.Primary && !p.text.CompositionActive() {
 		offset, virtual, ok := p.view.Code.OffsetWithVirtualAt(gfx.Point{X: event.X, Y: event.Y})
 		if ok && virtual == 0 && p.onControlClick(offset) {
 			return gfx.EventResult{Handled: true, Repaint: true}

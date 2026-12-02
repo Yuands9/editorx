@@ -9,10 +9,10 @@ import (
 )
 
 func javaFixtureIndex(root string, sources map[string]string) *javaSourceIndex {
-	index := &javaSourceIndex{root: root, files: make(map[string]*javaSourceFile), types: make(map[string][]*javaSourceType)}
+	index := &javaSourceIndex{root: root, paths: projectPathModeFor(root), files: make(map[string]*javaSourceFile), types: make(map[string][]*javaSourceType)}
 	for name, source := range sources {
 		file := parseJavaSource(filepath.Join(root, name), source)
-		index.files[strings.ToLower(file.path)] = file
+		index.files[index.paths.key(file.path)] = file
 		for _, typ := range file.types {
 			index.types[typ.fullName] = append(index.types[typ.fullName], typ)
 		}
@@ -176,14 +176,14 @@ func TestJavaSourceSuperBuilderIncrementalParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	buffers := map[string]string{
-		strings.ToLower(filepath.Join(root, "Parent.java")): strings.ReplaceAll(parent, "owner", "principal"),
-		strings.ToLower(filepath.Join(root, "Calls.java")):  strings.ReplaceAll(calls, "owner", "principal"),
+		first.paths.key(filepath.Join(root, "Parent.java")): strings.ReplaceAll(parent, "owner", "principal"),
+		first.paths.key(filepath.Join(root, "Calls.java")):  strings.ReplaceAll(calls, "owner", "principal"),
 	}
 	second, err := buildJavaSourceIndex(context.Background(), root, first, buffers)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.files[strings.ToLower(filepath.Join(root, "Child.java"))] != second.files[strings.ToLower(filepath.Join(root, "Child.java"))] {
+	if first.files[first.paths.key(filepath.Join(root, "Child.java"))] != second.files[first.paths.key(filepath.Join(root, "Child.java"))] {
 		t.Fatal("unchanged subclass reparsed")
 	}
 	path := filepath.Join(root, "Calls.java")
@@ -191,7 +191,7 @@ func TestJavaSourceSuperBuilderIncrementalParent(t *testing.T) {
 		index        *javaSourceIndex
 		source, word string
 	}{
-		{first, calls, "owner"}, {second, buffers[strings.ToLower(path)], "principal"},
+		{first, calls, "owner"}, {second, buffers[first.paths.key(path)], "principal"},
 	} {
 		locations, err := probe.index.navigate(context.Background(), path, probe.source, strings.Index(probe.source, probe.word)+1, "definition", nil)
 		if err != nil || len(locations) != 1 || filepath.Base(lspURIPath(locations[0].URI)) != "Parent.java" {

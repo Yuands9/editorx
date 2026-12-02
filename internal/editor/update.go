@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,12 +24,13 @@ import (
 )
 
 const (
-	editorRepositoryURL = "https://github.com/Yuands9/editorx"
-	latestReleaseAPI    = "https://api.github.com/repos/Yuands9/editorx/releases/latest"
-	latestReleasePage   = editorRepositoryURL + "/releases/latest"
-	updateExecutable    = "EditorX.exe"
-	maxUpdateBytes      = 200 << 20
-	editorUpdateTimeout = 3 * time.Minute
+	manualPlatformUpdates = runtime.GOOS == "darwin"
+	editorRepositoryURL   = "https://github.com/Yuands9/editorx"
+	latestReleaseAPI      = "https://api.github.com/repos/Yuands9/editorx/releases/latest"
+	latestReleasePage     = editorRepositoryURL + "/releases/latest"
+	updateExecutable      = "EditorX.exe"
+	maxUpdateBytes        = 200 << 20
+	editorUpdateTimeout   = 3 * time.Minute
 )
 
 type githubReleaseAsset struct {
@@ -163,13 +165,13 @@ func checkEditorRelease(ctx context.Context, client, mirror *http.Client, api, p
 
 	attempt, cancel := context.WithTimeout(ctx, 8*time.Second)
 	release, pageErr := fetchEditorReleasePage(attempt, client, page, current)
-	if pageErr == nil && release.Version == cache.Release.Version && !cache.Release.PageOnly {
+	if pageErr == nil && release.Version == cache.Release.Version && (!cache.Release.PageOnly || manualPlatformUpdates) {
 		cancel()
 		return cache.Release, nil
 	}
 	cache.ETag = ""
 	var assetErr error
-	if pageErr == nil && release.comparison > 0 {
+	if pageErr == nil && release.comparison > 0 && !manualPlatformUpdates {
 		assetErr = fetchEditorReleaseDigest(attempt, client, page, current, &release)
 	}
 	cancel()
@@ -255,6 +257,11 @@ func fetchEditorRelease(ctx context.Context, client *http.Client, endpoint, curr
 		return editorRelease{}, err
 	}
 	release.Notes = editorReleaseNotes(record.Body)
+	if manualPlatformUpdates {
+		cache.ETag = response.Header.Get("ETag")
+		release.PageOnly = true
+		return release, nil
+	}
 	if release.comparison <= 0 {
 		cache.ETag = response.Header.Get("ETag")
 		return release, nil
@@ -387,16 +394,16 @@ func replaceEditorExecutable(path, staged string) (installedEditorUpdate, error)
 	return update, nil
 }
 
-func (update installedEditorUpdate) restart() error {
-	if err := startEditorExecutable(update.path); err != nil {
+func (update installedEditorUpdate) restart(paths ...string) error {
+	if err := startEditorExecutable(update.path, paths...); err != nil {
 		restoreErr := os.Rename(update.backup, update.path)
 		return fmt.Errorf(uiText("无法启动更新后的 EditorX：%w"), errors.Join(err, restoreErr))
 	}
 	return nil
 }
 
-func startEditorExecutable(path string) error {
-	process := exec.Command(path)
+func startEditorExecutable(path string, paths ...string) error {
+	process := exec.Command(path, paths...)
 	process.Dir = filepath.Dir(path)
 	if err := process.Start(); err != nil {
 		return err

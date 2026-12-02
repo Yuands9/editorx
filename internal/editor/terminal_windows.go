@@ -27,15 +27,8 @@ var (
 	deleteTerminalAttributes     = shellKernel.NewProc("DeleteProcThreadAttributeList")
 )
 
-type terminalSize struct{ cols, rows int }
-
 func (size terminalSize) word() uintptr {
 	return uintptr(min(512, max(2, size.cols)) | min(256, max(2, size.rows))<<16)
-}
-
-type terminalInput struct {
-	text string
-	size terminalSize
 }
 
 type terminalProcess struct {
@@ -65,18 +58,7 @@ func windowsTerminalShells() ([]terminalShell, error) {
 	}, nil
 }
 
-func windowsTerminalDirectory(directory string) string {
-	if info, err := os.Stat(directory); err == nil && info.IsDir() {
-		return directory
-	}
-	home, _ := os.UserHomeDir()
-	if info, err := os.Stat(home); err == nil && info.IsDir() {
-		return home
-	}
-	return ""
-}
-
-func openWindowsTerminal(directory string) error {
+func openSystemTerminal(directory string) error {
 	shells, err := windowsTerminalShells()
 	if err != nil {
 		return err
@@ -84,7 +66,7 @@ func openWindowsTerminal(directory string) error {
 	var failures error
 	for _, shell := range shells {
 		command := exec.Command(shell.path, shell.args...)
-		command.Dir = windowsTerminalDirectory(directory)
+		command.Dir = terminalDirectory(directory)
 		command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
 		if err := command.Start(); err == nil {
 			go func() { _ = command.Wait() }()
@@ -131,7 +113,7 @@ func startTerminalProcess(directory string, size terminalSize) (*terminalProcess
 	var shellName string
 	var failures error
 	for _, shell := range shells {
-		process, err = startInPseudoConsole(shell, windowsTerminalDirectory(directory), console)
+		process, err = startInPseudoConsole(shell, terminalDirectory(directory), console)
 		if err == nil {
 			shellName = shell.name
 			break
@@ -256,26 +238,5 @@ func (process *terminalProcess) writeInput() {
 				return
 			}
 		}
-	}
-}
-
-func (process *terminalProcess) enqueue(message terminalInput) bool {
-	select {
-	case <-process.done:
-		return false
-	default:
-	}
-	select {
-	case process.input <- message:
-		return true
-	default:
-		return false
-	}
-}
-
-func (process *terminalProcess) close() {
-	select {
-	case process.stop <- struct{}{}:
-	default:
 	}
 }

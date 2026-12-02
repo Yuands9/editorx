@@ -130,7 +130,7 @@ func TestFindDialogIMEWrapAndNarrowWindow(t *testing.T) {
 	if tab.search.open {
 		t.Fatal("Esc from dialog button failed")
 	}
-	if _, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'f'); err != nil {
+	if _, err := s.Driver().ShortcutChord(testPrimary, 'f'); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Compose("nihao"); err != nil {
@@ -404,7 +404,7 @@ func TestMarkdownOutlinePopupKeepsToolPanelOpen(t *testing.T) {
 		tab.source.text.ByteOffset(tab.source.text.Caret()) != strings.Index(source, "## 定位章节") {
 		t.Fatal("floating outline did not jump or disturbed the persistent panels")
 	}
-	check(s.Keys("ctrl+alt+b"))
+	check(s.Keys(testPrimaryKeys("ctrl+alt+b")))
 	_, err := s.Locate("button:定位章节")
 	check(err)
 	check(s.Keys("escape"))
@@ -495,7 +495,7 @@ func TestMarkdownPreviewSelectsAndCopiesRenderedText(t *testing.T) {
 			if got := tab.markdown.SelectedText(); got != text[start:end] {
 				t.Fatalf("mouse selected %q, expected %q", got, text[start:end])
 			}
-			handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'c')
+			handled, err := s.Driver().ShortcutChord(testPrimary, 'c')
 			check(err)
 			if !handled || s.Driver().Clipboard() != text[start:end] || tab.modified() {
 				t.Fatalf("unexpected clipboard or document edit: %q", s.Driver().Clipboard())
@@ -514,7 +514,7 @@ func TestMarkdownPreviewSelectsAndCopiesRenderedText(t *testing.T) {
 			if tab.markdown.SelectedText() != "粗体文字" {
 				t.Fatalf("double-click selected %q", tab.markdown.SelectedText())
 			}
-			handled, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'c')
+			handled, err = s.Driver().ShortcutChord(testPrimary, 'c')
 			check(err)
 			if !handled || s.Driver().Clipboard() != "粗体文字" || tab.modified() {
 				t.Fatal("could not copy double-click selection")

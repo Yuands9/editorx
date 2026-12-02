@@ -83,12 +83,12 @@ func TestFindDialogVisibleTitleDrag(t *testing.T) {
 					t.Fatal("close button started dragging")
 				}
 				// 每次重新打开居中；浮窗已打开时重复 Ctrl+F 只聚焦输入，不突然跳位。
-				_, err = session.Driver().ShortcutChord(gfx.ModifierControl, 'f')
+				_, err = session.Driver().ShortcutChord(testPrimary, 'f')
 				check(err)
 				checkCentered(size.Width, size.Height)
 				drag(gfx.Point{X: 80, Y: 29}, gfx.Point{X: -30, Y: 20})
 				dragged := tab.search.bounds
-				_, err = session.Driver().ShortcutChord(gfx.ModifierControl, 'f')
+				_, err = session.Driver().ShortcutChord(testPrimary, 'f')
 				check(err)
 				if tab.search.bounds != dragged {
 					t.Fatal("refocusing an open dialog moved it")
@@ -96,7 +96,7 @@ func TestFindDialogVisibleTitleDrag(t *testing.T) {
 				check(session.ClickLabel("关闭搜索"))
 				check(session.Resize(1000, 700))
 				m.showFiles = true
-				_, err = session.Driver().ShortcutChord(gfx.ModifierControl, 'f')
+				_, err = session.Driver().ShortcutChord(testPrimary, 'f')
 				check(err)
 				checkCentered(1000, 700)
 			})

@@ -112,9 +112,9 @@ func TestPDFAndMindMapOpenReadOnlyAndRestore(t *testing.T) {
 }
 
 func TestProjectGitStageCommitPushFetchAndPull(t *testing.T) {
-	executable, err := exec.LookPath("git.exe")
+	executable, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
-		t.Skip("Git for Windows is required for the local integration test")
+		t.Skip("Git is required for the local integration test")
 	}
 	const stepTimeout = 20 * time.Second
 	root := t.TempDir()

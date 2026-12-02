@@ -14,11 +14,11 @@ import (
 
 func TestIDEPythonInterpreterAndArguments(t *testing.T) {
 	root := t.TempDir()
-	python := filepath.Join(root, ".venv", "Scripts", "python.exe")
+	python := filepath.Join(root, ".venv", pythonEnvironmentBin(), toolName("python.exe"))
 	if err := os.MkdirAll(filepath.Dir(python), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(python, nil, 0600); err != nil {
+	if err := os.WriteFile(python, nil, 0700); err != nil {
 		t.Fatal(err)
 	}
 	prefs := idePythonSettings{Module: "package.entry", Arguments: "with spaces\r\n&literal", TestRunner: "unittest"}
@@ -77,6 +77,7 @@ func TestIDEPythonRunsRealProject(t *testing.T) {
 		t.Fatal("Python settings must select the active script's project")
 	}
 	d.interpreter.SetText(python)
+	d.interpreter.configured = python
 	d.runner = "unittest"
 	d.arguments.SetText("参数 with spaces")
 	d.module.SetText("main")

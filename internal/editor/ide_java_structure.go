@@ -76,7 +76,7 @@ func (m *editorApp) javaStructurePanel(c ui.C, tab *editorTab, blocked bool) {
 		}
 		*state = javaStructureState{path: tab.doc.path, source: source, list: list}
 		if index := m.ide.java.index; index != nil {
-			file := index.files[strings.ToLower(tab.doc.path)]
+			file := index.files[index.paths.key(tab.doc.path)]
 			if file != nil && file.digest == sha256.Sum256([]byte(source)) {
 				state.file = file
 				state.rows = javaStructureRows(file)

@@ -101,11 +101,11 @@ func ideNodeCommand(ctx context.Context, directory, workspace, action, script st
 }
 
 func ideNodePackageExecutable(manager string) (string, error) {
-	path, err := exec.LookPath(manager + ".cmd")
+	path, err := exec.LookPath(toolName(manager + ".cmd"))
 	if err == nil {
 		return path, nil
 	}
-	return exec.LookPath(manager + ".exe")
+	return exec.LookPath(toolName(manager + ".exe"))
 }
 
 func (m *editorApp) updateIDENodeScripts(c ui.C) {

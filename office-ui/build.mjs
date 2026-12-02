@@ -3,6 +3,7 @@ import { mkdir, copyFile, readFile, writeFile, cp, readdir } from "node:fs/promi
 import { basename, join, resolve } from "node:path";
 const output = resolve(process.argv[2] ?? "../internal/editor/assets/office");
 const publicRelease = process.argv.includes("--public-release");
+const webkit = process.platform === "darwin";
 const officeKinds = publicRelease ? ["xlsx"] : ["xlsx", "docx"];
 const entryPoints = ["src/main.js", ...officeKinds.map((kind) => "src/" + kind + ".js"), "src/pdf.js"];
 async function shareHyphenationPatterns() {
@@ -50,7 +51,8 @@ async function shareHyphenationPatterns() {
 }
 
 await mkdir(output, { recursive: true });
-const { metafile } = await build({ metafile: true, entryPoints, outdir: output, bundle: true, format: "esm", splitting: true, minify: true, target: "chrome120", loader: { ".woff2": "file", ".woff": "file", ".ttf": "file", ".png": "file", ".gif": "file", ".svg": "file" }, assetNames: "assets/[name]-[hash]", legalComments: "external", logLevel: "info", plugins: [await shareHyphenationPatterns()] });
+const pdfCompatibility = webkit ? { "pdfjs-dist": "pdfjs-dist/legacy" } : {};
+const { metafile } = await build({ metafile: true, entryPoints, outdir: output, bundle: true, format: "esm", splitting: true, minify: true, target: webkit ? "safari16.6" : "chrome120", alias: pdfCompatibility, loader: { ".woff2": "file", ".woff": "file", ".ttf": "file", ".png": "file", ".gif": "file", ".svg": "file" }, assetNames: "assets/[name]-[hash]", legalComments: "external", logLevel: "info", plugins: [await shareHyphenationPatterns()] });
 if (publicRelease) {
   const wordInput = Object.keys(metafile.inputs).find((input) => /(?:^|\/)(?:@superdoc\/|superdoc\/|src\/docx\.js$)/.test(input));
   if (wordInput) {
@@ -67,6 +69,7 @@ function preloadViewerChunk(entry, chunk) {
 const template = await readFile("src/index.html", "utf8");
 for (const kind of officeKinds) {
   const page = template
+    .replaceAll("Ctrl+S", webkit ? "⌘S" : "Ctrl+S")
     .replace('<html lang="zh-CN">', '<html lang="zh-CN" data-kind="' + kind + '">')
     .replace("</head>", '<link rel="modulepreload" href="' + kind + '.js"><link rel="stylesheet" href="' + kind + '.css">' +
       (kind === "docx" ? preloadViewerChunk(kind, "docx-engine.") : "") + "</head>");
@@ -77,7 +80,7 @@ await writeFile(join(output, "pdf.html"), pdfPage.replace("</head>", preloadView
 const pdfPackage = "node_modules/pdfjs-dist";
 const pdfResources = join(output, "pdf-resources");
 await mkdir(pdfResources, { recursive: true });
-await copyFile(join(pdfPackage, "build/pdf.worker.min.mjs"), join(pdfResources, "pdf.worker.min.mjs"));
+await copyFile(join(pdfPackage, webkit ? "legacy/build/pdf.worker.min.mjs" : "build/pdf.worker.min.mjs"), join(pdfResources, "pdf.worker.min.mjs"));
 for (const directory of ["cmaps", "iccs", "standard_fonts", "wasm"]) {
   await cp(join(pdfPackage, directory), join(pdfResources, directory), { recursive: true });
 }

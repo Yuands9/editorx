@@ -157,7 +157,7 @@ func gitBranchSwitchArgs(ctx context.Context, git, root string, branch gitBranch
 
 func switchGitBranches(ctx context.Context, active string, roots []string, branch gitBranchRef, openFiles []string) gitResult {
 	result := gitResult{action: gitSwitchBranches}
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		result.fail = err.Error()
 		return result

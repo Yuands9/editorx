@@ -350,11 +350,11 @@ type javaIndexGroup struct {
 func groupJavaIndexes(indexes []javaIndexUsage, projects []string) []javaIndexGroup {
 	known := make(map[string]string, len(projects))
 	for _, path := range projects {
-		known[strings.ToLower(filepath.Clean(path))] = path
+		known[editorPathKey(path)] = path
 	}
 	groups := make(map[string]*javaIndexGroup)
 	for _, index := range indexes {
-		key := strings.ToLower(filepath.Clean(index.root))
+		key := editorPathKey(index.root)
 		root, ok := known[key]
 		if index.root == "" || !ok {
 			key, root = "", ""

@@ -89,7 +89,7 @@ func (m *editorApp) todoXShortcutSettings(c ui.C, query string) bool {
 }
 
 func assignableTodoXShortcut(chord keymap.Chord) bool {
-	if !chord.Valid() || chord.Modifiers == 0 || chord.Modifiers&gfx.ModifierMeta != 0 {
+	if !chord.Valid() || chord.Modifiers == 0 || chord.Modifiers&gfx.ModifierMeta != 0 && keymap.Primary != gfx.ModifierMeta {
 		return false
 	}
 	if key := chord.Char; key != 0 {

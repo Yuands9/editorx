@@ -153,6 +153,9 @@ func (m *editorApp) startOfflineDownload(model offlineComponent) {
 	runtime := offlineRuntime
 	progress := &dictionaryProgress{invalidate: m.invalidator.Invalidate}
 	task := ui.NewEffect[bool, int](func(ctx context.Context) (bool, error) {
+		if err := checkOfflineRuntime(); err != nil {
+			return false, err
+		}
 		client := *editorUpdateHTTP
 		client.Timeout = 15 * time.Minute
 		client.CheckRedirect = func(request *http.Request, previous []*http.Request) error {

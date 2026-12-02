@@ -262,7 +262,7 @@ func stubTodoXDownload(t *testing.T, status int) {
 	t.Helper()
 	old := editorUpdateHTTP
 	editorUpdateHTTP = &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
-		if !strings.HasSuffix(request.URL.Path, "/download/TodoX.exe") || request.Header.Get("Range") != "bytes=0-0" {
+		if request.URL.String() != todoXDownloadProbe || request.Header.Get("Range") != "bytes=0-0" {
 			t.Errorf("unexpected TodoX download probe: %s", request.URL)
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("")), Request: request}, nil

@@ -55,7 +55,7 @@ func TestAIMessageBubblesAndSelection(t *testing.T) {
 	if strings.TrimSpace(selected) != "查看" {
 		t.Fatalf("the mouse did not select the beginning of the question: %q", selected)
 	}
-	check(s.Keys("ctrl+c"))
+	check(s.Keys(testPrimaryKeys("ctrl+c")))
 	if got := s.Driver().Clipboard(); got != selected {
 		t.Fatalf("copied question selection %q, want %q", got, selected)
 	}
@@ -72,7 +72,7 @@ func TestAIMessageBubblesAndSelection(t *testing.T) {
 		t.Fatal("could not locate the selection in the formatted reply")
 	}
 	drag(gfx.Point{X: left.X, Y: left.Y + left.Height/2}, gfx.Point{X: right.X, Y: right.Y + right.Height/2})
-	check(s.Keys("ctrl+c"))
+	check(s.Keys(testPrimaryKeys("ctrl+c")))
 	if got := s.Driver().Clipboard(); got != answerPart {
 		t.Fatalf("copied Markdown selection %q, want %q", got, answerPart)
 	}
@@ -198,7 +198,7 @@ func TestAIResizableEditorAndPromptKeepTheirState(t *testing.T) {
 	}
 	if send.X+send.Width > 900 || send.Y+send.Height > 532 || prompt.Height < 46 ||
 		bounds("代码编辑区").Width < 205 || m.ai.prompt.Text() != "请分析这份配置。" {
-		t.Fatalf("minimum viewport clipped controls, editor or draft: send=%+v prompt=%+v", send, prompt)
+		t.Fatalf("minimum viewport clipped controls, editor or draft: send=%+v prompt=%+v editor=%+v draft=%q", send, prompt, bounds("代码编辑区"), m.ai.prompt.Text())
 	}
 }
 

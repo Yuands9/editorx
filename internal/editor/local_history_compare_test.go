@@ -197,14 +197,14 @@ func TestHistoryCompareFromEditorAndProject(t *testing.T) {
 	}
 	check(session.ClickLabel("button:合并此区别"))
 	waitForDiff(func(state *historyCompareState) bool { return len(state.comparison.diff.blocks) == 0 })
-	if handled, err := session.Driver().ShortcutChord(gfx.ModifierControl, 'z'); err != nil || !handled {
+	if handled, err := session.Driver().ShortcutChord(testPrimary, 'z'); err != nil || !handled {
 		t.Fatalf("the last merge could not be undone after the differences disappeared: %v", err)
 	}
 	waitForDiff(func(state *historyCompareState) bool { return len(state.comparison.diff.blocks) == 1 })
 	if tab.source.text.CommittedString() != currentPartial {
 		t.Fatal("undoing the last merge also changed the earlier merge")
 	}
-	if handled, err := session.Driver().ShortcutChord(gfx.ModifierControl, 'z'); err != nil || !handled {
+	if handled, err := session.Driver().ShortcutChord(testPrimary, 'z'); err != nil || !handled {
 		t.Fatalf("history merge undo was not delivered in the comparison window: %v", err)
 	}
 	waitForDiff(func(state *historyCompareState) bool { return len(state.comparison.diff.blocks) == 2 })
@@ -281,7 +281,7 @@ func TestHistoryComparisonEditsCurrentBuffer(t *testing.T) {
 		t.Fatal("typing on the historical side changed the current document")
 	}
 	check(session.ClickLabel("textfield:当前版本编辑区"))
-	check(session.Driver().Key(gfx.KeyHome, gfx.ModifierControl))
+	check(session.Keys(testPrimaryKeys("ctrl+home")))
 	if m.active != nil {
 		t.Fatal("selecting current text unexpectedly opened a tab")
 	}
@@ -295,16 +295,16 @@ func TestHistoryComparisonEditsCurrentBuffer(t *testing.T) {
 	if !main.HasText("中文 hello") || m.active.doc.saved != current {
 		t.Fatal("the main editor did not show the unsaved change")
 	}
-	if handled, err := session.Driver().ShortcutChord(gfx.ModifierControl, 'z'); err != nil || !handled {
+	if handled, err := session.Driver().ShortcutChord(testPrimary, 'z'); err != nil || !handled {
 		t.Fatalf("right-side undo was not delivered: %v", err)
 	}
 	if m.active.source.text.CommittedString() != current {
 		t.Fatal("right-side IME edit was not undoable as one operation")
 	}
-	if handled, err := session.Driver().ShortcutChord(gfx.ModifierControl, 'y'); err != nil || !handled {
+	if handled, err := session.Driver().ShortcutChord(testPrimary, 'y'); err != nil || !handled {
 		t.Fatalf("right-side redo was not delivered: %v", err)
 	}
-	if handled, err := session.Driver().ShortcutChord(gfx.ModifierControl, 's'); err != nil || !handled {
+	if handled, err := session.Driver().ShortcutChord(testPrimary, 's'); err != nil || !handled {
 		t.Fatalf("right-side save was not delivered: %v", err)
 	}
 	if disk, err := os.ReadFile(path); err != nil || string(disk) != updated {
@@ -338,7 +338,7 @@ func TestHistoryComparisonLargerText(t *testing.T) {
 	if m.active == nil || m.active.source.text.CommittedString() != previous {
 		t.Fatal("restoring a large version did not apply the changed text")
 	}
-	if handled, err := session.Driver().ShortcutChord(gfx.ModifierControl, 'z'); err != nil || !handled {
+	if handled, err := session.Driver().ShortcutChord(testPrimary, 'z'); err != nil || !handled {
 		t.Fatalf("undo was not delivered: %v", err)
 	}
 	if m.active.source.text.CommittedString() != current {

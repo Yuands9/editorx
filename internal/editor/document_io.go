@@ -55,7 +55,7 @@ func (m *editorApp) loadTextFile(path string, enc textEncoding, complete func(*e
 		return
 	}
 	for _, job := range m.textOpens {
-		if strings.EqualFold(job.path, path) {
+		if job.path == path || protectedPathID(job.path) == protectedPathID(path) {
 			if complete != nil {
 				job.complete = append(job.complete, complete)
 			}

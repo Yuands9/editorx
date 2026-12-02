@@ -63,8 +63,8 @@ func (m *editorApp) createProjectFolder(state *projectFolderDialog) {
 		return
 	}
 	name := strings.TrimSpace(state.name.Text())
-	if !validWindowsEntryName(name) {
-		state.problem = uiText("请输入有效的 Windows 文件夹名称")
+	if !validProjectEntryName(name) {
+		state.problem = uiText("请输入有效的文件夹名称")
 		return
 	}
 	path := filepath.Join(state.directory, name)

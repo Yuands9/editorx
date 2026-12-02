@@ -66,7 +66,7 @@ func TestLargeFindAllNavigatesAndHighlights(t *testing.T) {
 	if got := pane.text.String()[pane.text.ByteOffset(sel.Start):pane.text.ByteOffset(sel.End)]; got != query {
 		t.Fatalf("cross-page result selected %q", got)
 	}
-	handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'g')
+	handled, err := s.Driver().ShortcutChord(testPrimary, 'g')
 	check(err)
 	if !handled {
 		t.Fatal("Ctrl+G was not handled")

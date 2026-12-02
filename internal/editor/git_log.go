@@ -26,7 +26,7 @@ type gitLogPage struct {
 
 func readGitLogPage(ctx context.Context, root string, query gitLogQuery) (gitLogPage, error) {
 	var page gitLogPage
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		return page, err
 	}

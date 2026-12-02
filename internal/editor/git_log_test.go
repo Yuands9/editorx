@@ -44,7 +44,7 @@ func TestGitLogFiltersPaginationAndUI(t *testing.T) {
 			i+1, timestamp, len(message), message, parent)
 	}
 	history.WriteString("done\n")
-	executable, err := exec.LookPath("git.exe")
+	executable, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -70,7 +70,7 @@ func TestTextSelectionWithShiftAcrossScroll(t *testing.T) {
 			}
 			shortcut := func(key rune) {
 				t.Helper()
-				handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, key)
+				handled, err := s.Driver().ShortcutChord(testPrimary, key)
 				check(err)
 				if !handled {
 					t.Fatalf("Ctrl+%c was not handled", key)
@@ -102,7 +102,7 @@ func TestTextSelectionWithShiftAcrossScroll(t *testing.T) {
 			checkCopy(anchor, end)
 
 			anchor = clickOffset(1)
-			check(s.Keys("ctrl+shift+home"))
+			check(s.Keys(testPrimaryKeys("ctrl+shift+home")))
 			checkCopy(anchor, 0)
 			// The anchor of the reversed selection also survives the next Shift click.
 			check(s.KeyDown("shift"))
@@ -110,10 +110,10 @@ func TestTextSelectionWithShiftAcrossScroll(t *testing.T) {
 			check(s.KeyUp("shift"))
 			checkCopy(anchor, end)
 
-			check(s.Keys("ctrl+home"))
+			check(s.Keys(testPrimaryKeys("ctrl+home")))
 			check(s.Keys("shift+right"))
 			checkCopy(0, 1)
-			check(s.Keys("ctrl+shift+right"))
+			check(s.Keys(testPrimaryKeys("ctrl+shift+right")))
 			checkCopy(0, int64(len("alpha ")))
 			check(s.Keys("shift+end"))
 			checkCopy(0, int64(len(line)))
@@ -123,7 +123,7 @@ func TestTextSelectionWithShiftAcrossScroll(t *testing.T) {
 			if got := s.Driver().Clipboard(); len(got) <= 2*len(line) || !strings.HasPrefix(raw, got) {
 				t.Fatal("Shift+PageDown did not extend the existing selection")
 			}
-			check(s.Keys("ctrl+shift+end"))
+			check(s.Keys(testPrimaryKeys("ctrl+shift+end")))
 			checkCopy(0, int64(len(raw)))
 			shortcut('x')
 			if !tab.modified() {
@@ -132,7 +132,7 @@ func TestTextSelectionWithShiftAcrossScroll(t *testing.T) {
 			shortcut('v')
 			shortcut('a')
 			checkCopy(0, int64(len(raw)))
-			check(s.Keys("ctrl+home"))
+			check(s.Keys(testPrimaryKeys("ctrl+home")))
 			lineClick := clickOffset(3)
 			lineStart := int64(strings.LastIndexByte(raw[:lineClick], '\n') + 1)
 			lineEnd := lineClick + int64(strings.IndexByte(raw[lineClick:], '\n')) + 1
@@ -162,16 +162,16 @@ func TestLargeTextBrowseKeyboardSelection(t *testing.T) {
 	if err := s.Keys("home"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Keys("ctrl+shift+right"); err != nil {
+	if err := s.Keys(testPrimaryKeys("ctrl+shift+right")); err != nil {
 		t.Fatal(err)
 	}
 	if sel := tab.source.text.Selection(); sel.End <= sel.Start {
 		t.Fatal("read-only large-file page did not extend the keyboard selection")
 	}
-	if handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'a'); err != nil || !handled {
+	if handled, err := s.Driver().ShortcutChord(testPrimary, 'a'); err != nil || !handled {
 		t.Fatalf("Ctrl+A did not select the visible page: %v", err)
 	}
-	if handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'c'); err != nil || !handled || s.Driver().Clipboard() != value {
+	if handled, err := s.Driver().ShortcutChord(testPrimary, 'c'); err != nil || !handled || s.Driver().Clipboard() != value {
 		t.Fatalf("Ctrl+C did not copy the selected page: %v", err)
 	}
 }

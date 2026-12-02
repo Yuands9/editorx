@@ -6,12 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
@@ -269,14 +267,14 @@ func TestPasswordVaultThroughUI(t *testing.T) {
 	if s.Driver().Snapshot().Focused != v.password.ID {
 		t.Fatal("password input did not receive focus")
 	}
-	handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'c')
+	handled, err := s.Driver().ShortcutChord(testPrimary, 'c')
 	check(err)
 	if !handled || v.password.Text() != master || s.Driver().Clipboard() != "样例" {
 		t.Fatal("Ctrl+C did not copy only the selected characters from the revealed password")
 	}
 	v.password.Select(0, v.password.GetEditor().RuneCount())
 	check(s.Frame())
-	handled, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'c')
+	handled, err = s.Driver().ShortcutChord(testPrimary, 'c')
 	check(err)
 	if !handled || s.Driver().Clipboard() != master {
 		t.Fatal("could not copy the full revealed password")
@@ -290,7 +288,7 @@ func TestPasswordVaultThroughUI(t *testing.T) {
 	expectPasswordEye("主密码", true, "")
 	v.confirmation.SetText("")
 	click("确认主密码")
-	handled, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'v')
+	handled, err = s.Driver().ShortcutChord(testPrimary, 'v')
 	check(err)
 	if !handled || v.confirmation.Text() != master {
 		t.Fatal("could not paste the copied password into the confirmation")
@@ -761,7 +759,7 @@ func TestPasswordVaultOptionalMasterPassword(t *testing.T) {
 		t.Fatal("failed master setup changed the encrypted file")
 	}
 	click("textfield:主密码")
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'a')
+	_, err = s.Driver().ShortcutChord(testPrimary, 'a')
 	check(err)
 	check(s.Type(master + " "))
 	if s.HasText("两次输入的密码不同") || v.dialog.problem != "" {
@@ -770,7 +768,7 @@ func TestPasswordVaultOptionalMasterPassword(t *testing.T) {
 	v.dialog.master.SetText(master)
 	click("button:完成")
 	click("textfield:确认主密码")
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'a')
+	_, err = s.Driver().ShortcutChord(testPrimary, 'a')
 	check(err)
 	check(s.Type(master))
 	if s.HasText("两次输入的密码不同") || v.dialog.problem != "" {
@@ -1067,7 +1065,7 @@ func TestPasswordVaultSidebarNavigation(t *testing.T) {
 		t.Fatal("word wrap did not act on the last document")
 	}
 	click(railSelector)
-	check(s.Keys("Ctrl+F"))
+	check(s.Keys(testPrimaryKeys("Ctrl+F")))
 	if m.vaultActive() || !tab.search.open {
 		t.Fatal("document search did not open from the password vault")
 	}
@@ -1075,38 +1073,11 @@ func TestPasswordVaultSidebarNavigation(t *testing.T) {
 	click(railSelector)
 	path := filepath.Join(t.TempDir(), "saved.txt")
 	check(s.Driver().QueueSaveFile(path, nil))
-	check(s.Keys("Ctrl+S"))
+	check(s.Keys(testPrimaryKeys("Ctrl+S")))
 	saved, err := os.ReadFile(path)
 	check(err)
 	if m.vaultActive() || tab.doc.path != path || string(saved) != content {
 		t.Fatal("save did not act on the last document")
-	}
-}
-
-func TestNativePasswordVaultSessionLock(t *testing.T) {
-	if os.Getenv("VIVA_NATIVE_SMOKE") != "1" {
-		t.Skip("native session notification test is opt-in")
-	}
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	directory := filepath.Join(t.TempDir(), "vault-lock")
-	var locked bool
-	stop, watch, err := listenForEditorActivation(directory, func([]string) bool { return false }, func() { locked = true })
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stop()
-	if !watch() {
-		t.Fatal("Windows session notification registration failed")
-	}
-	title := activationWindowTitle(directory)
-	handle, _, _ := findWindowEx.Call(messageOnlyWindow, 0, uintptr(unsafe.Pointer(activationClassName)), uintptr(unsafe.Pointer(title)))
-	if handle == 0 {
-		t.Fatal("activation window was not created")
-	}
-	editorUser.NewProc("SendMessageW").Call(handle, 0x02B1, 7, 0)
-	if !locked {
-		t.Fatal("Windows lock notification did not reach the registered handler")
 	}
 }
 

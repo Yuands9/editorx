@@ -209,7 +209,7 @@ func readPaletteProject(ctx context.Context, project paletteProjectSource) palet
 			return files
 		}
 	}
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil || len(files.paths) == 0 {
 		return files
 	}

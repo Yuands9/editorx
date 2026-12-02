@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -49,6 +50,10 @@ func (m *editorApp) showImageOCR() {
 }
 
 func (state *imageOCRDialog) refresh() {
+	if runtime.GOOS == "darwin" {
+		state.installed = true
+		return
+	}
 	installation, err := readOfflineInstallation(state.directory, imageOCRComponent)
 	if installation == nil && err == nil {
 		_, err = os.Lstat(offlineComponentPath(state.directory, imageOCRComponent))
@@ -164,7 +169,7 @@ func (m *editorApp) imageOCRView(c ui.C) {
 			}
 			return
 		}
-		if state.installed || state.damaged {
+		if runtime.GOOS != "darwin" && (state.installed || state.damaged) {
 			if ui.Button(c, uiText("移除 OCR 组件")).Ghost().Clicked() {
 				c.After(func() { m.startImageOCR(imageOCRRemove) })
 			}

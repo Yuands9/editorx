@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/app"
-	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
 )
@@ -130,12 +129,12 @@ func TestGitCommitAIGeneratesOnlySelectedChanges(t *testing.T) {
 				t.Fatal("removed explanatory lines are still visible")
 			}
 			check(s.ClickLabel(uiText("提交说明")))
-			_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'z')
+			_, err = s.Driver().ShortcutChord(testPrimary, 'z')
 			check(err)
 			if m.tools.git.commit.Text() != "my original draft" {
 				t.Fatal("undo could not restore the handwritten commit message")
 			}
-			_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'y')
+			_, err = s.Driver().ShortcutChord(testPrimary, 'y')
 			check(err)
 			if !strings.HasPrefix(m.tools.git.commit.Text(), "更新所选文本") {
 				t.Fatal("redo could not restore the generated message")

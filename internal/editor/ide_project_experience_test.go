@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -29,7 +28,7 @@ func TestIDEProjectHistoryAndTree(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := syscall.SetFileAttributes(syscall.StringToUTF16Ptr(filepath.Join(project, "hidden.txt")), syscall.FILE_ATTRIBUTE_HIDDEN); err != nil {
+	if err := markFixtureHidden(filepath.Join(project, "hidden.txt")); err != nil {
 		t.Fatal(err)
 	}
 	store, err := openWindowSessionStore(context.Background(), filepath.Join(directory, "data"), ideSessionFile)
@@ -143,7 +142,7 @@ func TestProjectTreeOpenModeAndHiddenVisibility(t *testing.T) {
 				}
 			}
 			for _, name := range []string{"hidden.txt", "hidden-dir"} {
-				if err := syscall.SetFileAttributes(syscall.StringToUTF16Ptr(filepath.Join(root, name)), syscall.FILE_ATTRIBUTE_HIDDEN); err != nil {
+				if err := markFixtureHidden(filepath.Join(root, name)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -307,7 +306,7 @@ func TestIDEJavaDiskIndexLifecycle(t *testing.T) {
 			t.Fatalf("index failed to retain routes and navigation: %v %v", locations, err)
 		}
 	}
-	draft := build(warm, map[string]string{strings.ToLower(path): strings.ReplaceAll(source, "Controller", "UnsavedController")})
+	draft := build(warm, map[string]string{warm.paths.key(path): strings.ReplaceAll(source, "Controller", "UnsavedController")})
 	if len(draft.types["web.UnsavedController"]) != 1 {
 		t.Fatal("navigation index ignored open edits")
 	}

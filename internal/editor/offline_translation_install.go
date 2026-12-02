@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -96,7 +97,7 @@ func installOfflineComponent(ctx context.Context, client *http.Client, directory
 		}
 		info.Bytes += file.Archive.Bytes
 	}
-	if component.ID == offlineRuntime.ID {
+	if runtime.GOOS == "windows" && component.ID == offlineRuntime.ID {
 		// SentencePiece's official wheel already carries this redistributable DLL.
 		// CTranslate2 imports its standard name; keep an app-local copy so no system
 		// Visual C++ installation or administrator rights are required.

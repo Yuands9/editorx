@@ -274,11 +274,11 @@ func (state *historyCompareState) shortcut(event gfx.KeyEvent) gfx.EventResult {
 	}
 	changed := false
 	switch chord {
-	case keymap.Chord{Modifiers: ui.Ctrl, Char: 'z'}:
+	case keymap.Chord{Modifiers: keymap.Primary, Char: 'z'}:
 		if editor != nil && editor.Undo() {
 			state.notice, changed = uiText("已撤销"), true
 		}
-	case keymap.Chord{Modifiers: ui.Ctrl, Char: 'y'}, keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'z'}:
+	case keymap.Chord{Modifiers: keymap.Primary, Char: 'y'}, keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 'z'}:
 		if editor != nil && editor.Redo() {
 			state.notice, changed = uiText("已重做"), true
 		}

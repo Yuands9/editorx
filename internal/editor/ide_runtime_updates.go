@@ -19,7 +19,7 @@ func runtimeProjectKey(root string) string {
 	if root == "" {
 		return ""
 	}
-	return strings.ToLower(filepath.Clean(root))
+	return editorPathKey(root)
 }
 
 func readIDERuntimeToolPaths(data, root string) ideRuntimeToolPaths {
@@ -90,7 +90,7 @@ func runtimePathSelection(label, path string) (string, error) {
 		candidates = []string{label + ".cmd", label + ".exe", "bin/" + label + ".cmd"}
 	}
 	for _, name := range candidates {
-		file := filepath.Join(path, filepath.FromSlash(name))
+		file := filepath.Join(path, filepath.FromSlash(toolName(name)))
 		if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() {
 			if label == "项目 JDK" {
 				return path, nil

@@ -97,11 +97,7 @@ func (m *editorApp) encryptOpenFile(tab *editorTab, key *protectedKey) error {
 		return err
 	}
 	if history := m.documentHistory(); history != nil {
-		versions, err := history.versionsFor(localHistoryFileID(path))
-		if err == nil && len(versions) > 0 {
-			_, err = history.remove(versions)
-		}
-		if err != nil {
+		if err := history.purgeForEncryption(path); err != nil {
 			protectedSessionPaths.Delete(protectedPathID(path))
 			return err
 		}

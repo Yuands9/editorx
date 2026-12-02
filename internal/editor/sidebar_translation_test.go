@@ -238,7 +238,7 @@ func TestSidebarCollapsesWithoutVisibleButtons(t *testing.T) {
 	if editorBounds() != withoutRail {
 		t.Fatal("an empty left sidebar also needs to give its full width to the editor")
 	}
-	handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, ',')
+	handled, err := s.Driver().ShortcutChord(testPrimary, ',')
 	check(err)
 	if !handled || !m.appSettings.open {
 		t.Fatal("the settings shortcut stopped working with the sidebar hidden")
@@ -393,26 +393,26 @@ func TestJSONSourceKeepsFreeInput(t *testing.T) {
 	if strings.Count(second, "\n") <= strings.Count(first, "\n") {
 		t.Fatal("another blank line was collapsed")
 	}
-	_, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'z')
+	_, err := s.Driver().ShortcutChord(testPrimary, 'z')
 	check(err)
 	if tab.source.text.String() != first {
 		t.Fatal("undo lost the original input")
 	}
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'y')
+	_, err = s.Driver().ShortcutChord(testPrimary, 'y')
 	check(err)
 	if tab.source.text.String() != second {
 		t.Fatal("redo reformatted the original input")
 	}
 	for _, value := range []string{"{\n\n \t\"x\" : [  1,\n\n2  ]\n\n}\n", "{\n\n unfinished input\n"} {
 		s.Driver().SetClipboard(value)
-		_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'a')
+		_, err = s.Driver().ShortcutChord(testPrimary, 'a')
 		check(err)
-		_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'v')
+		_, err = s.Driver().ShortcutChord(testPrimary, 'v')
 		check(err)
 		if tab.source.text.String() != value {
 			t.Fatal("source paste changed whitespace or incomplete input")
 		}
-		_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 's')
+		_, err = s.Driver().ShortcutChord(testPrimary, 's')
 		check(err)
 		data, err := os.ReadFile(file)
 		check(err)

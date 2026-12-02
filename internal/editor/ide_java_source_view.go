@@ -41,7 +41,7 @@ func (m *editorApp) requestJavaSource(action string) {
 	if root == "" {
 		return
 	}
-	if state.warm != nil && strings.EqualFold(state.warmRoot, root) {
+	if state.warm != nil && editorPathsEqual(state.warmRoot, root) {
 		var revision uint64
 		if action != "routes" {
 			revision = tab.source.text.TrackEdits()
@@ -136,8 +136,10 @@ const javaDraftLimitMessage = "未保存的 Java 内容超过 16 MiB，请保存
 func (m *editorApp) javaDrafts(root string) (map[string]string, bool) {
 	drafts := make(map[string]string)
 	remaining := 16 << 20
+	paths := projectPathModeFor(root)
+	rootKey := paths.key(root)
 	for _, other := range m.tabs {
-		if !m.javaTab(other) || !gitPathWithin(root, other.doc.path) {
+		if !m.javaTab(other) || !gitPathWithin(rootKey, paths.key(other.doc.path)) {
 			continue
 		}
 		if !other.modified() && (other.diskChange == nil || !other.diskChange.changed && !other.diskChange.missing) {
@@ -147,7 +149,7 @@ func (m *editorApp) javaDrafts(root string) (map[string]string, bool) {
 		if len(value) > remaining {
 			return nil, false
 		}
-		drafts[strings.ToLower(other.doc.path)] = value
+		drafts[paths.key(other.doc.path)] = value
 		remaining -= len(value)
 	}
 	return drafts, true

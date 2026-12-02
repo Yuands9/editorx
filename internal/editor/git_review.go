@@ -60,7 +60,7 @@ func gitReviewPatch(ctx context.Context, git string, data gitReviewData) (string
 
 func readGitReview(ctx context.Context, root string, change gitChange, staged bool, revision, parent string) (gitReviewData, error) {
 	data := gitReviewData{root: root, path: change.path, change: change, staged: staged, revision: revision}
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		return data, err
 	}
@@ -125,7 +125,7 @@ func readGitWorkingReview(ctx context.Context, root string, change gitChange) (g
 
 func readGitWorkingReviewFrom(ctx context.Context, root string, change gitChange, base string) (gitReviewData, error) {
 	data := gitReviewData{root: root, path: change.path, change: change, wholeWorking: true}
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		return data, err
 	}
@@ -224,7 +224,7 @@ func applyGitHunk(ctx context.Context, data gitReviewData, index int) error {
 	if index < 0 || index >= len(data.hunks) || data.revision != "" {
 		return errors.New(uiText("请选择可暂存的区别"))
 	}
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		return err
 	}
@@ -252,7 +252,7 @@ func readGitLog(ctx context.Context, root string) ([]gitCommitRecord, error) {
 
 func readGitCommitFiles(ctx context.Context, root, revision string) (gitCommitFiles, error) {
 	var result gitCommitFiles
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		return result, err
 	}

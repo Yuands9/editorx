@@ -10,7 +10,6 @@ import (
 	"io"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Yuands9/editorx/internal/version"
@@ -54,8 +53,8 @@ func (settings aiSettings) openCodex(ctx context.Context) (*codexRPC, error) {
 		"--disable", "shell_tool", "--disable", "unified_exec", "--disable", "multi_agent", "--disable", "multi_agent_v2",
 		"-c", `web_search="disabled"`, "-c", `model_provider="viva-http"`, "-c", codexHTTPSProvider)
 	cmd.Dir = job
-	cmd.Env = append(cmd.Environ(), "TEMP="+job, "TMP="+job)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	cmd.Env = append(cmd.Environ(), "TEMP="+job, "TMP="+job, "TMPDIR="+job)
+	configureBackgroundCommand(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	attempt := &codexRPC{job: job, cancel: cancel, command: cmd}
 	attempt.input, err = cmd.StdinPipe()
@@ -68,7 +67,7 @@ func (settings aiSettings) openCodex(ctx context.Context) (*codexRPC, error) {
 		attempt.close()
 		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
+	if err := startEditorTool(cmd); err != nil {
 		stdout.Close()
 		attempt.close()
 		return nil, err
@@ -96,7 +95,7 @@ func (client *codexRPC) close() {
 	}
 	client.cancel()
 	if client.command.Process != nil {
-		_ = client.command.Wait()
+		_ = waitEditorTool(client.command)
 	}
 	removeCLIJob(client.job)
 }

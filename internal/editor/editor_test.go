@@ -130,20 +130,20 @@ func TestEditorCompositionSaveAndReopen(t *testing.T) {
 	if err := driver.QueueSaveFile(path, nil); err != nil {
 		t.Fatal(err)
 	}
-	if handled, err := driver.ShortcutChord(gfx.ModifierControl, 's'); err != nil || !handled {
+	if handled, err := driver.ShortcutChord(testPrimary, 's'); err != nil || !handled {
 		t.Fatalf("save shortcut = %v, %v", handled, err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != "name = 你好😀\r\nvalue = 42" {
 		t.Fatalf("saved = %q, %v; UI error %s", data, err, m.errorText)
 	}
-	if handled, err := driver.ShortcutChord(gfx.ModifierControl, 'n'); err != nil || !handled {
+	if handled, err := driver.ShortcutChord(testPrimary, 'n'); err != nil || !handled {
 		t.Fatalf("new shortcut = %v, %v", handled, err)
 	}
 	if err := driver.QueueOpenFiles([]string{path}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if handled, err := driver.ShortcutChord(gfx.ModifierControl, 'o'); err != nil || !handled {
+	if handled, err := driver.ShortcutChord(testPrimary, 'o'); err != nil || !handled {
 		t.Fatalf("open shortcut = %v, %v", handled, err)
 	}
 	if m.active.source.text.String() != "name = 你好😀\nvalue = 42" || m.active.doc.path != path || m.showError {

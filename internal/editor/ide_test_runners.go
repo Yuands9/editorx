@@ -71,7 +71,7 @@ func externalTestCommand(ctx context.Context, dataDirectory, project, report str
 		executable = tools["Node.js"]
 		if executable == "" {
 			var err error
-			executable, err = exec.LookPath("node.exe")
+			executable, err = exec.LookPath(toolName("node.exe"))
 			if err != nil {
 				return nil, errors.New(uiText("未找到 Node.js"))
 			}

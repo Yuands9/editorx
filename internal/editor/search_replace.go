@@ -19,7 +19,7 @@ func (m *editorApp) windowShortcut(event gfx.KeyEvent) gfx.EventResult {
 	if m.todoXPasteShortcut(event) {
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
-	if !event.Release && !m.appSettings.open && event.Modifiers&(ui.Alt|ui.Ctrl) != 0 {
+	if !event.Release && !m.appSettings.open && event.Modifiers&(ui.Alt|ui.Ctrl|keymap.Primary) != 0 {
 		chord, _ := keymap.FromEvent(event)
 		if m.runFocusedDocumentShortcut(m.keyBindings.actionFor(chord), event) {
 			return gfx.EventResult{Handled: true, Repaint: true}
@@ -46,9 +46,9 @@ func (m *editorApp) windowShortcut(event gfx.KeyEvent) gfx.EventResult {
 			if m.ideDevelopmentKey(event) {
 				return gfx.EventResult{Handled: true, Repaint: true}
 			}
-			if m.ide != nil && event.Modifiers == gfx.ModifierControl {
+			if m.ide != nil && (event.Modifiers == keymap.Primary || event.Modifiers == gfx.ModifierControl) {
 				chord, _ := keymap.FromEvent(event)
-				if chord.Char == ' ' || chord.Key == gfx.KeySpace {
+				if event.Modifiers == gfx.ModifierControl && (chord.Char == ' ' || chord.Key == gfx.KeySpace) {
 					switch {
 					case m.frontendTab(m.active):
 						m.requestFrontend("completion")
@@ -61,7 +61,7 @@ func (m *editorApp) windowShortcut(event gfx.KeyEvent) gfx.EventResult {
 						return gfx.EventResult{Handled: true, Repaint: true}
 					}
 				}
-				if chord.Char == 't' && m.javaTab(m.active) && m.keyBindings.actionFor(chord) == shortcutNone {
+				if event.Modifiers == keymap.Primary && chord.Char == 't' && m.javaTab(m.active) && m.keyBindings.actionFor(chord) == shortcutNone {
 					m.requestJava("implementation")
 					return gfx.EventResult{Handled: true, Repaint: true}
 				}

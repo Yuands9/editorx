@@ -71,21 +71,21 @@ func (m *editorApp) ideDevelopmentKey(event gfx.KeyEvent) bool {
 		m.toggleJavaBreakpoint()
 	case keymap.Chord{Modifiers: gfx.ModifierAlt, Key: gfx.KeyEnter}:
 		m.requestJava("quick-fix")
-	case keymap.Chord{Modifiers: gfx.ModifierControl, Char: 'p'}:
+	case keymap.Chord{Modifiers: keymap.Primary, Char: 'p'}:
 		return m.requestJavaParameters()
 	case keymap.Chord{Modifiers: gfx.ModifierControl, Char: 'q'}:
 		m.requestJava("documentation")
-	case keymap.Chord{Modifiers: gfx.ModifierControl, Char: 'u'}:
+	case keymap.Chord{Modifiers: keymap.Primary, Char: 'u'}:
 		m.requestJava("super")
-	case keymap.Chord{Modifiers: gfx.ModifierControl | gfx.ModifierAlt, Char: 'h'}:
+	case keymap.Chord{Modifiers: keymap.Primary | gfx.ModifierAlt, Char: 'h'}:
 		m.requestJava("hierarchy")
-	case keymap.Chord{Modifiers: gfx.ModifierControl | gfx.ModifierAlt, Char: 'o'}:
+	case keymap.Chord{Modifiers: keymap.Primary | gfx.ModifierAlt, Char: 'o'}:
 		m.optimizeJavaImports()
 	case keymap.Chord{Modifiers: gfx.ModifierShift, Key: gfx.KeyF6}:
 		m.openJavaRefactor("rename")
-	case keymap.Chord{Modifiers: gfx.ModifierControl, Key: gfx.KeyF6}:
+	case keymap.Chord{Modifiers: keymap.Primary, Key: gfx.KeyF6}:
 		m.openJavaRefactor("signature")
-	case keymap.Chord{Modifiers: gfx.ModifierControl | gfx.ModifierAlt, Char: 'm'}:
+	case keymap.Chord{Modifiers: keymap.Primary | gfx.ModifierAlt, Char: 'm'}:
 		m.openJavaRefactor("extract")
 	default:
 		return false

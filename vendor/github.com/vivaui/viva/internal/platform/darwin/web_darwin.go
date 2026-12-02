@@ -1,5 +1,6 @@
 //go:build darwin
 
+// Modified for EditorX: native preview shortcuts and cleanup.
 package darwin
 
 /*
@@ -122,6 +123,7 @@ func (w *webState) open(config platform.WebViewConfig) (platform.WebView, error)
 		return nil, fmt.Errorf("darwin: %s", message)
 	}
 	C.viva_web_set_top_corner_radius(native, C.double(config.TopCornerRadius))
+	config.HTML, config.BaseURL, config.URL = "", "", ""
 	page := &darwinWeb{state: w, id: config.ID, native: native, config: config}
 	w.pages[config.ID] = page
 	w.layout(true)
@@ -188,12 +190,14 @@ func (page *darwinWeb) Focus() {
 }
 
 func (page *darwinWeb) Close() {
-	if !page.usable() {
+	if page.closed {
 		return
 	}
 	page.closed = true
 	delete(page.state.pages, page.id)
 	C.viva_web_close(page.native)
+	page.native = nil
+	page.config = platform.WebViewConfig{}
 }
 
 // frame takes what a frame says about the pages and what Viva draws, and lays them out again when
@@ -258,14 +262,30 @@ func (w *webState) layout(force bool) {
 	}
 }
 
-// closeAll forgets the pages of a window that is going away; its views take them with them.
+// The native hierarchy is still alive during windowWillClose.
 func (w *webState) closeAll() {
 	for _, page := range w.pages {
-		page.closed = true
-		// An answer still being made would otherwise message a task of a view that no longer exists.
-		C.viva_web_cancel_scheme_tasks(page.native)
+		page.Close()
 	}
-	clear(w.pages)
+}
+
+//export vivaWebLetterShortcut
+func vivaWebLetterShortcut(handle C.uintptr_t, id C.uint32_t, letter, modifiers C.int) C.int {
+	page := pageOf(handle, id)
+	if page == nil || !page.shown || page.config.LetterShortcut == nil {
+		return 0
+	}
+	action := page.config.LetterShortcut(rune(letter), gfx.Modifiers(modifiers))
+	if action == nil {
+		return 0
+	}
+	Post(func() {
+		if page.usable() && page.shown {
+			C.viva_web_focus_host(page.native)
+			action()
+		}
+	})
+	return 1
 }
 
 func pageOf(handle C.uintptr_t, id C.uint32_t) *darwinWeb {

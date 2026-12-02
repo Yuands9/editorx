@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -321,7 +322,12 @@ func (m *editorApp) openOffice(t *editorTab) {
 		},
 	})
 	if err != nil {
-		office.errorText = fmt.Sprintf(uiText("无法启动 Office 编辑器，请检查 WebView2：%v"), err)
+		office.close()
+		if runtime.GOOS == "darwin" {
+			office.errorText = fmt.Sprintf(uiText("无法启动 Office 编辑器（WebKit）：%v"), err)
+		} else {
+			office.errorText = fmt.Sprintf(uiText("无法启动 Office 编辑器，请检查 WebView2：%v"), err)
+		}
 		return
 	}
 	office.view = view

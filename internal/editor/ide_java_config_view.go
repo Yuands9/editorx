@@ -3,6 +3,7 @@ package editor
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -94,8 +95,14 @@ func (field *ideAutomaticPath) override() string {
 }
 
 func ideProjectJDKPath(path string) string {
+	if strings.HasSuffix(path, ".jdk") {
+		candidate := filepath.Join(path, "Contents", "Home")
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return candidate
+		}
+	}
 	bin := filepath.Dir(path)
-	if strings.EqualFold(filepath.Base(path), "java.exe") && strings.EqualFold(filepath.Base(bin), "bin") {
+	if strings.EqualFold(filepath.Base(path), toolName("java.exe")) && strings.EqualFold(filepath.Base(bin), "bin") {
 		return filepath.Dir(bin)
 	}
 	return path

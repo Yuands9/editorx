@@ -27,6 +27,7 @@ type localShell struct {
 	view             *app.WebView
 	process          *terminalProcess
 	starting, exited bool
+	stopProcess      chan struct{}
 	viewReady        atomic.Bool
 	size             terminalSize
 	wantFocus        bool
@@ -104,10 +105,11 @@ func (m *editorApp) closeLocalShell(shell *localShell) {
 			m.tools.terminal.wantFocus = true
 		}
 	}
-	if shell.process != nil {
-		shell.process.close()
-		shell.process = nil
+	if shell.stopProcess != nil {
+		close(shell.stopProcess)
+		shell.stopProcess = nil
 	}
+	shell.process = nil
 	if shell.view != nil {
 		shell.view.Close()
 		shell.view = nil
@@ -154,8 +156,8 @@ func (shell *localShell) setToggleShortcut(chord keymap.Chord) {
 	case gfx.KeyLeft, gfx.KeyRight, gfx.KeyUp, gfx.KeyDown:
 		key = "arrow" + key
 	}
-	shell.view.Eval(fmt.Sprintf("window.vivaTerminal?.setToggleShortcut(%q, %q, %t, %t, %t)", key, chord.Label(),
-		chord.Modifiers&ui.Ctrl != 0, chord.Modifiers&ui.Alt != 0, chord.Modifiers&ui.Shift != 0))
+	shell.view.Eval(fmt.Sprintf("window.vivaTerminal?.setToggleShortcut(%q, %q, %t, %t, %t, %t)", key, chord.Label(),
+		chord.Modifiers&ui.Ctrl != 0, chord.Modifiers&ui.Alt != 0, chord.Modifiers&ui.Shift != 0, chord.Modifiers&gfx.ModifierMeta != 0))
 }
 
 func serveTerminalAsset(path string) (string, []byte, bool) {
@@ -187,15 +189,21 @@ func (m *editorApp) startShellProcess(shell *localShell) {
 		return
 	}
 	shell.starting = true
+	stop := make(chan struct{})
+	shell.stopProcess = stop
+	desktop := m.desktop
+	if desktop != nil {
+		desktop.buildWork.Add(1)
+	}
 	initialSize := terminalSize{cols: 100, rows: 25}
 	go func() {
+		if desktop != nil {
+			defer desktop.buildWork.Done()
+		}
 		process, err := startTerminalProcess(shell.directory, initialSize)
 		m.post(func() {
 			shell.starting = false
 			if !slices.Contains(m.tools.terminals, shell) {
-				if process != nil {
-					process.close()
-				}
 				return
 			}
 			if err != nil {
@@ -216,12 +224,14 @@ func (m *editorApp) startShellProcess(shell *localShell) {
 		if err != nil {
 			return
 		}
+		finished := make(chan struct{})
 		process.run(func(data []byte) {
 			shell.appendOutput(data)
 			if shell.viewReady.Load() {
 				m.invalidator.Invalidate()
 			}
 		}, func() {
+			close(finished)
 			m.post(func() {
 				if shell.process == process {
 					shell.exited, shell.process = true, nil
@@ -230,6 +240,12 @@ func (m *editorApp) startShellProcess(shell *localShell) {
 				}
 			})
 		})
+		select {
+		case <-finished:
+		case <-stop:
+			process.close()
+			<-finished
+		}
 	}()
 }
 
@@ -360,7 +376,7 @@ func (m *editorApp) shellActions(c ui.C, blocked bool) {
 	if shell.issue != "" || shell.exited || shell.view == nil || !shell.viewReady.Load() {
 		if ui.Button(c, uiText("在系统终端打开")).Icon(externalLinkIcon).Ghost().Height(28).Disabled(blocked).Clicked() {
 			c.After(func() {
-				if err := openWindowsTerminal(shell.directory); err != nil {
+				if err := openSystemTerminal(shell.directory); err != nil {
 					m.fail(err)
 				}
 			})

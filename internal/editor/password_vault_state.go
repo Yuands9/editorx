@@ -254,7 +254,7 @@ func (m *editorApp) submitPasswordVault() {
 	}
 	if m.nativeWindow != nil && m.desktop != nil && (m.desktop.watchPasswordSession == nil || !m.desktop.watchPasswordSession()) {
 		v.password, v.confirmation = ui.Field{Secure: true}, ui.Field{Secure: true}
-		v.problem = uiText("暂时无法监听 Windows 锁屏，请稍后重试")
+		v.problem = uiText("暂时无法监听系统锁屏，请稍后重试")
 		return
 	}
 	password := v.password.Text()
@@ -544,7 +544,7 @@ func (v *passwordVaultView) releaseClipboard() {
 
 func (m *editorApp) passwordClipboardShortcut(event gfx.KeyEvent) gfx.EventResult {
 	if !m.vaultActive() || m.passwordVault.store == nil || event.Release || event.Target.IsZero() ||
-		event.Modifiers != gfx.ModifierControl {
+		event.Modifiers != keymap.Primary {
 		return gfx.EventResult{}
 	}
 	chord, _ := keymap.FromEvent(event)

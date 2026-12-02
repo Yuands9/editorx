@@ -18,11 +18,11 @@ func TestTextBookmarksTrackEditsAndRestore(t *testing.T) {
 	store.attach(m)
 	tab := m.openLoadedFile(openedEditorFile{name: "notes.txt", doc: document{saved: "one\ntwo\nthree\n"}})
 	s := openTestSession(t, m)
-	if err := s.Driver().Key(gfx.KeyF2, gfx.ModifierControl); err != nil {
+	if err := s.Driver().Key(gfx.KeyF2, testPrimary); err != nil {
 		t.Fatal(err)
 	}
 	tab.source.text.MoveTo(8, false)
-	if err := s.Driver().Key(gfx.KeyF2, gfx.ModifierControl); err != nil {
+	if err := s.Driver().Key(gfx.KeyF2, testPrimary); err != nil {
 		t.Fatal(err)
 	}
 	tab.source.text.ReplaceRange(text.Range{}, "inserted\n")

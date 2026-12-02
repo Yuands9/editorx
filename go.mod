@@ -3,6 +3,7 @@ module github.com/Yuands9/editorx
 go 1.26.0
 
 require (
+	github.com/mattn/go-sqlite3 v1.14.32
 	github.com/vivaui/viva v0.6.6
 	github.com/xuri/excelize/v2 v2.11.1
 	golang.org/x/crypto v0.59.0

@@ -133,7 +133,7 @@ func TestLinkedFileShortcutOpensTemporaryTabAndSavesOnRequest(t *testing.T) {
 		_, err := s.Driver().ShortcutChord(mods, key)
 		check(err)
 	}
-	defaultMods := gfx.ModifierControl | gfx.ModifierShift
+	defaultMods := testPrimary | gfx.ModifierShift
 	chord(defaultMods, 'l')
 	if !m.linkedFile.open {
 		t.Fatal("default shortcut did not open the link dialog")
@@ -141,8 +141,8 @@ func TestLinkedFileShortcutOpensTemporaryTabAndSavesOnRequest(t *testing.T) {
 	check(s.ClickLabel("button:取消"))
 	check(s.ClickLabel("button:设置"))
 	check(s.ClickLabel("button:快捷键"))
-	check(s.ClickLabel("button:Ctrl+Shift+L"))
-	chord(gfx.ModifierControl|gfx.ModifierAlt, 'l')
+	check(s.ClickLabel(testPrimaryKeys("button:Ctrl+Shift+L")))
+	chord(testPrimary|gfx.ModifierAlt, 'l')
 	check(s.ClickLabel("button:关闭设置"))
 	chord(defaultMods, 'l')
 	if m.linkedFile.open {
@@ -150,12 +150,12 @@ func TestLinkedFileShortcutOpensTemporaryTabAndSavesOnRequest(t *testing.T) {
 	}
 	preferences, err := readApplicationPreferences(store.directory)
 	check(err)
-	if preferences.Shortcuts.chord(shortcutOpenLink).Label() != "Ctrl+Alt+L" {
+	if preferences.Shortcuts.chord(shortcutOpenLink).Label() != testPrimaryKeys("Ctrl+Alt+L") {
 		t.Fatal("custom link shortcut did not persist")
 	}
 	m.newDocument()
 	blank := m.active
-	chord(gfx.ModifierControl|gfx.ModifierAlt, 'l')
+	chord(testPrimary|gfx.ModifierAlt, 'l')
 	check(s.ClickLabel("文件链接"))
 	check(s.Type(server.URL + "/说明.md"))
 	check(s.Driver().Key(gfx.KeyEnter, 0))
@@ -203,7 +203,7 @@ func TestLinkedFileSaveChoiceKeepsOriginalBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	check(s.Keys("ctrl+shift+l"))
+	check(s.Keys(testPrimaryKeys("ctrl+shift+l")))
 	check(s.ClickLabel("文件链接"))
 	check(s.Type(server.URL + "/resource"))
 	check(s.Driver().QueueSaveFile("", app.ErrCanceled))

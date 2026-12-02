@@ -3,6 +3,7 @@ package editor
 import (
 	"context"
 	"fmt"
+	"github.com/vivaui/viva/keymap"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -148,14 +149,14 @@ func (m *editorApp) updateIDEJava(c ui.C) {
 	}
 	requestedRoot := m.javaSymbolRoot()
 	if s.root != "" && len(m.projectDirectories()) > 0 && m.workspaceToolbar.project != "" &&
-		m.projectRoot(s.root) != "" && !strings.EqualFold(s.root, requestedRoot) && s.debug.session == nil && s.debug.starting == nil {
+		m.projectRoot(s.root) != "" && !editorPathsEqual(s.root, requestedRoot) && s.debug.session == nil && s.debug.starting == nil {
 		old, recent, expires := s.index, s.recentIndex, s.recentIndexUntil
 		s.stop()
 		s.status = ""
-		if recent != nil && strings.EqualFold(recent.root, requestedRoot) && time.Now().Before(expires) {
+		if recent != nil && editorPathsEqual(recent.root, requestedRoot) && time.Now().Before(expires) {
 			s.root, s.index = recent.root, recent
 		}
-		if old != nil && m.projectRoot(old.root) != "" && !strings.EqualFold(old.root, requestedRoot) {
+		if old != nil && m.projectRoot(old.root) != "" && !editorPathsEqual(old.root, requestedRoot) {
 			s.rememberJavaIndex(old)
 		}
 	}
@@ -384,7 +385,7 @@ func (m *editorApp) javaNavigationMethod(path, value string, offset int) editorM
 		return editorMethodJump{name: name, span: text.Span{Start: offset + span.Start, End: offset + span.End}}
 	}
 	if index := m.ide.java.index; index != nil {
-		if file := index.files[strings.ToLower(path)]; file != nil {
+		if file := index.files[index.paths.key(path)]; file != nil {
 			for _, typ := range file.types {
 				for _, method := range typ.methods {
 					if !method.generated && method.offset == offset {
@@ -497,14 +498,14 @@ func (m *editorApp) javaCodeMenu(c ui.C, menu *ui.MenuItems) {
 			c.After(func() { m.requestJava(action.kind) })
 		}
 	}
-	if menu.Item(uiText("整理 Java 导入")).Keys(ui.Ctrl|ui.Alt, "o").Disabled(!enabled).Clicked() {
+	if menu.Item(uiText("整理 Java 导入")).Keys(keymap.Primary|ui.Alt, "o").Disabled(!enabled).Clicked() {
 		c.After(m.optimizeJavaImports)
 	}
 	menu.Sub(uiText("Java 重构"), func(items *ui.MenuItems) {
 		for _, action := range []struct {
 			title, kind, key string
 			modifiers        gfx.Modifiers
-		}{{"重命名 Java 方法", "rename", "f6", ui.Shift}, {"提取 Java 方法", "extract", "m", ui.Ctrl | ui.Alt}, {"更改方法签名", "signature", "f6", ui.Ctrl}} {
+		}{{"重命名 Java 方法", "rename", "f6", ui.Shift}, {"提取 Java 方法", "extract", "m", keymap.Primary | ui.Alt}, {"更改方法签名", "signature", "f6", keymap.Primary}} {
 			if items.Item(uiText(action.title)).Keys(action.modifiers, action.key).Clicked() {
 				c.After(func() { m.openJavaRefactor(action.kind) })
 			}

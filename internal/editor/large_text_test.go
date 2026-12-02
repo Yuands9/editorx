@@ -120,7 +120,7 @@ func TestLargeTextBrowsingAndSession(t *testing.T) {
 	}
 	must(session.ClickLabel("button:关闭查找"))
 	must(session.Frame())
-	handled, err := session.Driver().ShortcutChord(gfx.ModifierControl, 'c')
+	handled, err := session.Driver().ShortcutChord(testPrimary, 'c')
 	must(err)
 	if !handled || session.Driver().Clipboard() != marker {
 		t.Fatalf("could not copy the selection: handled=%t focus=%t bytes=%d", handled, tab.source.focused, len(session.Driver().Clipboard()))
@@ -157,10 +157,10 @@ func TestLargeTextBrowsingAndSession(t *testing.T) {
 	if again.readOnlyPreview() || again.source.readOnly || again.doc.eol != "CRLF" {
 		t.Fatal("full editor was not restored")
 	}
-	_, err = editSession.Driver().ShortcutChord(gfx.ModifierControl, 'a')
+	_, err = editSession.Driver().ShortcutChord(testPrimary, 'a')
 	must(err)
 	must(editSession.Type("可以编辑\n"))
-	_, err = editSession.Driver().ShortcutChord(gfx.ModifierControl, 's')
+	_, err = editSession.Driver().ShortcutChord(testPrimary, 's')
 	must(err)
 	must(editSession.WaitFor(func(app.Snapshot) bool { return !again.modified() || restored.windows[0].showError }, 3*time.Second))
 	if restored.windows[0].showError {

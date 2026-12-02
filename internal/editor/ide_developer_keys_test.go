@@ -94,17 +94,17 @@ class Service extends Parent {
 		t.Fatal("Javadoc was missing")
 	}
 	check(s.Keys("Escape"))
-	check(s.Keys("Ctrl+U"))
+	check(s.Keys(testPrimaryKeys("Ctrl+U")))
 	wait(func() bool { return m.active == parentTab })
 	move(serviceTab, "calculate(int")
-	check(s.Keys("Ctrl+Alt+H"))
+	check(s.Keys(testPrimaryKeys("Ctrl+Alt+H")))
 	wait(func() bool { return state.assistance != nil })
 	if len(state.assistance.callers) != 1 || len(state.assistance.calls) != 2 {
 		t.Fatalf("unexpected call hierarchy: %+v", state.assistance)
 	}
 	check(s.Keys("Escape"))
 	move(serviceTab, "increment(value)")
-	check(s.Keys("Ctrl+P"))
+	check(s.Keys(testPrimaryKeys("Ctrl+P")))
 	if err := s.WaitFor(func(app.Snapshot) bool { return state.assistance != nil }, 2*time.Second); err != nil {
 		t.Fatalf("Ctrl+P: %v; Java=%q, palette=%t, blocked=%t, focused=%t, caret=%d, expected=%d",
 			err, state.status, m.palette != nil, m.interactionBlocked(), serviceTab.source.focused,
@@ -114,14 +114,14 @@ class Service extends Parent {
 		t.Fatal("parameter names did not appear")
 	}
 	check(s.Keys("Escape"))
-	check(s.Keys("Ctrl+Alt+O"))
+	check(s.Keys(testPrimaryKeys("Ctrl+Alt+O")))
 	if strings.Contains(serviceTab.source.text.CommittedString(), "import java.util.") {
 		t.Fatal("unused imports were retained")
 	}
 
 	edit := func(keys, name string) {
 		t.Helper()
-		check(s.Keys(keys))
+		check(s.Keys(testPrimaryKeys(keys)))
 		if state.refactor == nil {
 			t.Fatalf("no refactor dialog for %s", keys)
 		}

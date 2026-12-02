@@ -4,8 +4,8 @@
     <img src="internal/editor/assets/icon.png" width="64" height="64" alt="EditorX 图标">
   </picture>
   <h1>EditorX</h1>
-  <p>基于 Go 和 Viva 的 Windows 文本编辑器，支持文本、配置、日志和常用文档格式。</p>
-  <p><a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe"><strong>下载 EditorX.exe</strong></a> · Windows x64</p>
+  <p>基于 Go 和 Viva 的 Windows 与 macOS 桌面编辑器，支持文本、配置、日志和常用文档格式。</p>
+  <p><a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe"><strong>下载 EditorX.exe</strong></a> · Windows x64 · <a href="docs/macos.md">macOS 构建与使用</a></p>
   <p>下载后双击运行，把文件拖进窗口即可打开。有新版时侧栏会提示，也可在「设置 → 关于」手动检查。</p>
 </div>
 
@@ -14,7 +14,7 @@
 ## 主要功能
 
 - 多标签和分屏编辑，支持多光标、列选择、目录查找替换、编码与换行转换、大文件浏览和日志跟随。
-- Ctrl+P 快速打开文件，Ctrl+Shift+P 打开命令面板。可切换 EditorX、VS Code、IntelliJ IDEA、PyCharm、Notepad++、Sublime Text 和 EditPlus 快捷键预设，也可逐项搜索和自定义。
+- Windows 使用 Ctrl+P、Ctrl+Shift+P，Mac 使用 ⌘P、⌘⇧P，分别快速打开文件和命令面板。可切换 EditorX、VS Code、IntelliJ IDEA、PyCharm、Notepad++、Sublime Text 和 EditPlus 快捷键预设，也可逐项搜索和自定义。
 - 应用界面支持简体中文和英文，可在「设置 → 外观 → 界面语言」即时切换。输入时自动补全默认开启，可在编辑器设置中关闭。
 - 格式化和对比 JSON，预览 Markdown、HTML、PDF、Word 和图片，编辑 Excel 工作簿。
 - 项目树支持 Git 右键操作，提交侧栏可按文件勾选并用 AI 生成说明，提交记录可以在独立窗口查看。也支持本地终端、本地历史与差异合并、模板、加密密码本、宏、自定义工具和 AI 翻译。
@@ -35,6 +35,8 @@
 Viva 是 Go 原生桌面应用框架。EditorX 在仓库中固定了 Viva 版本，并保留了 Windows 窗口、输入和渲染相关的补丁。[Viva 项目](https://github.com/vivaui/viva) · [EditorX 的 Viva 补丁](patches)
 
 ## 从源码构建
+
+在 Mac 上使用 Go 1.26、Xcode Command Line Tools 和 Node.js 22.13+／npm。执行 `./dev-macos.sh build` 生成 `dist/EditorX.app`。本机 Word 编辑构建、平台差异和资源实测见 [macOS 说明](docs/macos.md)。
 
 在 Windows 上安装 Go 1.26、Node.js 和 PowerShell 7，在仓库根目录执行下面的命令。
 

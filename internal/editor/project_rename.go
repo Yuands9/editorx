@@ -1,3 +1,5 @@
+//go:build windows || darwin
+
 package editor
 
 import (
@@ -7,12 +9,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
+
 	"unicode/utf8"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
-	"golang.org/x/sys/windows"
 )
 
 type projectRenameDialog struct {
@@ -43,7 +44,7 @@ func (m *editorApp) projectEntryToRename(target gfx.ID) *fileNode {
 		if row.depth == 0 {
 			continue
 		}
-		if target.IsZero() && strings.EqualFold(row.node.path, tree.selectedPath) ||
+		if target.IsZero() && editorPathsEqual(row.node.path, tree.selectedPath) ||
 			!target.IsZero() && (target == tree.state.RowID(i) || target == tree.state.DisclosureID(i)) {
 			return row.node
 		}
@@ -115,8 +116,8 @@ func (m *editorApp) renameProjectEntry(path, name string) error {
 	if m.projectRoot(path) == "" || parent == path {
 		return errors.New(uiText("请选择项目中的文件或文件夹"))
 	}
-	if !validWindowsEntryName(name) {
-		return errors.New(uiText("请输入有效的 Windows 文件或文件夹名称"))
+	if !validProjectEntryName(name) {
+		return errors.New(uiText("请输入有效的文件或文件夹名称"))
 	}
 	if name == filepath.Base(path) {
 		return nil
@@ -144,7 +145,7 @@ func (m *editorApp) moveProjectEntry(path, directory string) error {
 
 func (m *editorApp) relocateProjectEntry(path, destination string) error {
 	parent, targetParent := filepath.Dir(path), filepath.Dir(destination)
-	moving := !strings.EqualFold(parent, targetParent)
+	moving := !editorPathsEqual(parent, targetParent)
 	resolvedParent, err := filepath.EvalSymlinks(parent)
 	if err != nil {
 		return fmt.Errorf(uiText("无法访问所在文件夹：%w"), err)
@@ -168,7 +169,7 @@ func (m *editorApp) relocateProjectEntry(path, destination string) error {
 		if gitPathWithin(resolved, resolvedTargetParent) {
 			return errors.New(uiText("不能将文件夹移入自身或子文件夹"))
 		}
-		if strings.EqualFold(resolvedParent, resolvedTargetParent) {
+		if editorPathsEqual(resolvedParent, resolvedTargetParent) {
 			return errors.New(uiText("文件或文件夹已在目标位置"))
 		}
 	}
@@ -212,13 +213,13 @@ func (m *editorApp) relocateProjectEntry(path, destination string) error {
 			}
 		}
 	}
-	// syscall.Rename uses MoveFileW, which refuses to overwrite an existing entry.
-	err = syscall.Rename(resolved, filepath.Join(resolvedTargetParent, filepath.Base(destination)))
+	// Keep an existing destination intact even if it appeared after validation.
+	err = renameExclusive(resolved, filepath.Join(resolvedTargetParent, filepath.Base(destination)))
 	if moving {
 		switch {
 		case errors.Is(err, os.ErrExist):
 			return errors.New(uiText("目标文件夹中已有同名文件或文件夹"))
-		case errors.Is(err, windows.ERROR_NOT_SAME_DEVICE):
+		case errors.Is(err, errDifferentVolume):
 			return errors.New(uiText("文件夹只能移动到同一磁盘卷上的目录"))
 		case err != nil:
 			return fmt.Errorf(uiText("无法移动 %s：%w"), filepath.Base(path), err)
@@ -306,7 +307,7 @@ func (m *editorApp) applyProjectRelocation(original, destination string, renameP
 			}
 			updatePaths(root)
 			reveal := ""
-			if !strings.EqualFold(root.path, destination) && gitPathWithin(root.path, destination) {
+			if !editorPathsEqual(root.path, destination) && gitPathWithin(root.path, destination) {
 				reveal = destination
 			}
 			m.refreshProject(root, reveal)

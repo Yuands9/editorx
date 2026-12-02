@@ -105,8 +105,11 @@ func frontendToolsDirectory(data string) string {
 
 func findFrontendModules(root, data string) (string, error) {
 	directories := []string{filepath.Join(frontendToolsDirectory(data), "node_modules")}
-	if shim, err := exec.LookPath("typescript-language-server.cmd"); err == nil {
+	if shim, err := exec.LookPath(toolName("typescript-language-server.cmd")); err == nil {
 		directories = append(directories, filepath.Join(filepath.Dir(shim), "node_modules"), filepath.Dir(filepath.Dir(shim)))
+		if resolved, err := filepath.EvalSymlinks(shim); err == nil {
+			directories = append(directories, filepath.Dir(filepath.Dir(filepath.Dir(resolved))))
+		}
 	}
 	for directory, depth := root, 0; depth < 7; depth++ {
 		directories = append(directories, filepath.Join(directory, "node_modules"))
@@ -140,7 +143,7 @@ func frontendProjectHasVue(root, path string) bool {
 }
 
 func startFrontendServer(ctx context.Context, root, entry string, options map[string]any, bridge *ideLanguageServer, preferredNode string, extra ...string) (*ideLanguageServer, error) {
-	node, err := lookupIDERuntime("node.exe", preferredNode)
+	node, err := lookupIDERuntime(toolName("node.exe"), preferredNode)
 	if err != nil {
 		return nil, errors.New(uiText("未找到 Node.js，无法启动前端语言服务。"))
 	}
@@ -159,7 +162,7 @@ func startFrontendServer(ctx context.Context, root, entry string, options map[st
 	}
 	logs := &ideBuildRun{}
 	command.Stderr = logs
-	if err := command.Start(); err != nil {
+	if err := startEditorTool(command); err != nil {
 		input.Close()
 		output.Close()
 		return nil, err
@@ -215,7 +218,7 @@ func startFrontendServer(ctx context.Context, root, entry string, options map[st
 	go func() {
 		server.rpc.read()
 		_ = input.Close()
-		_ = command.Wait()
+		_ = waitEditorTool(command)
 		close(server.exited)
 	}()
 	init, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -232,7 +235,7 @@ func startFrontendServer(ctx context.Context, root, entry string, options map[st
 		err = server.rpc.notify("initialized", map[string]any{})
 	}
 	if err != nil {
-		_ = command.Process.Kill()
+		_ = command.Cancel()
 		logs, _, _ := logs.snapshot(0, 1500)
 		return nil, fmt.Errorf("%w %s", err, strings.TrimSpace(logs))
 	}
@@ -588,13 +591,13 @@ func (m *editorApp) installFrontendTools() {
 		defer frontendInstall.Unlock()
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
-		node, err := exec.LookPath("node.exe")
+		node, err := exec.LookPath(toolName("node.exe"))
 		if err != nil {
 			return false, errors.New(uiText("未找到 Node.js，无法启动前端语言服务。"))
 		}
-		npm := filepath.Join(filepath.Dir(node), "node_modules", "npm", "bin", "npm-cli.js")
-		if shim, err := exec.LookPath("npm.cmd"); err == nil {
-			npm = filepath.Join(filepath.Dir(shim), "node_modules", "npm", "bin", "npm-cli.js")
+		npm, err := npmCLIEntry(node)
+		if err != nil {
+			return false, err
 		}
 		tools := frontendToolsDirectory(data)
 		if err := os.MkdirAll(tools, 0700); err != nil {
@@ -607,7 +610,7 @@ func (m *editorApp) installFrontendTools() {
 		configureCustomTool(command)
 		logs := &ideBuildRun{}
 		command.Stdout, command.Stderr = logs, logs
-		err = command.Run()
+		err = runEditorTool(command)
 		if err != nil {
 			log, _, _ := logs.snapshot(0, 1500)
 			return false, fmt.Errorf("%w %s", err, strings.TrimSpace(log))

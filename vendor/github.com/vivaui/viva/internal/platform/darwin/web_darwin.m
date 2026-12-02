@@ -1,3 +1,4 @@
+// Modified for EditorX: native preview shortcuts, file drops and cleanup.
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 #import <WebKit/WebKit.h>
@@ -11,6 +12,7 @@
 
 // What the page does reaches Go through these (web_darwin.go).
 extern void vivaWebMessage(uintptr_t handle, uint32_t id, char *utf8);
+extern int vivaWebLetterShortcut(uintptr_t handle, uint32_t id, int letter, int modifiers);
 extern void vivaWebLoad(uintptr_t handle, uint32_t id, int phase, char *url);
 extern int vivaWebNavigate(uintptr_t handle, uint32_t id, char *url, int mainFrame, int userGesture);
 extern int vivaWebNewWindow(uintptr_t handle, uint32_t id, char *url);
@@ -35,6 +37,7 @@ static void viva_web_main(void (^work)(void)) {
 @public
     uintptr_t _handle;
     uint32_t _id;
+    BOOL _mainFrameOnly;
     // The async requests still to be answered, by request id, and the reverse of the id by task, so
     // stopURLSchemeTask can find one. The dictionary retains the task: a task is never messaged
     // after it is removed from here, which is what keeps a late answer from touching a released one.
@@ -72,7 +75,7 @@ static uint64_t viva_web_next_request;
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
     (void)controller;
-    if (![message.body isKindOfClass:[NSString class]]) {
+    if ((_mainFrameOnly && !message.frameInfo.isMainFrame) || ![message.body isKindOfClass:[NSString class]]) {
         return;
     }
     vivaWebMessage(_handle, _id, (char *)[(NSString *)message.body UTF8String]);
@@ -271,6 +274,13 @@ static uint64_t viva_web_next_request;
 // cancelTasks lets go of the requests of a page that is closing. WebKit may not stop each one, and the
 // registry would otherwise keep the bridge alive.
 - (void)cancelTasks {
+    if (@available(macOS 11.3, *)) {
+        for (WKDownload *download in _downloads) {
+            download.delegate = nil;
+            [download cancel:nil];
+        }
+        [_downloads removeAllObjects];
+    }
     for (NSNumber *key in _tasks) {
         id<WKURLSchemeTask> task = [_tasks objectForKey:key];
         [_taskIDs removeObjectForKey:[NSValue valueWithNonretainedObject:task]];
@@ -388,6 +398,43 @@ static CGPathRef viva_web_outline(NSRect bounds, CGFloat requested, BOOL flipped
 @end
 
 @implementation VivaWebView
+
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    NSResponder *focus = self.window.firstResponder;
+    if (_bridge != nil && event.type == NSEventTypeKeyDown &&
+        (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) &&
+        [focus isKindOfClass:[NSView class]] && [(NSView *)focus isDescendantOf:self]) {
+        NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+        unichar letter = key.length == 1 ? [key characterAtIndex:0] : 0;
+        if (letter >= 'a' && letter <= 'z' &&
+            vivaWebLetterShortcut(_bridge->_handle, _bridge->_id, letter, viva_modifier_flags(event.modifierFlags))) {
+            return YES;
+        }
+    }
+    return [super performKeyEquivalent:event];
+}
+
+- (BOOL)hostHandlesFiles:(id<NSDraggingInfo>)drag {
+    return [self.superview.registeredDraggedTypes containsObject:NSPasteboardTypeFileURL] &&
+           [drag.draggingPasteboard.types containsObject:NSPasteboardTypeFileURL];
+}
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)drag {
+    return [self hostHandlesFiles:drag] ? [self.superview draggingEntered:drag] : [super draggingEntered:drag];
+}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)drag {
+    return [self hostHandlesFiles:drag] ? [self.superview draggingUpdated:drag] : [super draggingUpdated:drag];
+}
+- (void)draggingExited:(id<NSDraggingInfo>)drag {
+    if ([self hostHandlesFiles:drag]) [self.superview draggingExited:drag];
+    else [super draggingExited:drag];
+}
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)drag {
+    return [self hostHandlesFiles:drag] ? [self.superview prepareForDragOperation:drag] : [super prepareForDragOperation:drag];
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)drag {
+    return [self hostHandlesFiles:drag] ? [self.superview performDragOperation:drag] : [super performDragOperation:drag];
+}
 
 - (void)dealloc {
     [_cuts release];
@@ -540,6 +587,7 @@ void *viva_web_open(void *view, uint32_t id, uintptr_t handle, const char *url, 
         VivaWebBridge *bridge = [[VivaWebBridge alloc] init];
         bridge->_handle = handle;
         bridge->_id = id;
+        bridge->_mainFrameOnly = mainFrameOnly != 0;
         WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
         if (ephemeral || direct) {
             // Ephemeral pages keep nothing on disk. Direct pages also need a private store so
@@ -658,17 +706,19 @@ void viva_web_focus(void *web) {
 void viva_web_close(void *web) {
     viva_web_main(^{
         VivaWebView *view = (VivaWebView *)web;
-        [view cancelSchemeTasks];
-        [view.configuration.userContentController removeScriptMessageHandlerForName:@"viva"];
         view.navigationDelegate = nil;
         view.UIDelegate = nil;
+        [view stopLoading];
+        [view cancelSchemeTasks];
+        [view.configuration.userContentController removeScriptMessageHandlerForName:@"viva"];
         [view removeFromSuperview];
     });
 }
 
-void viva_web_cancel_scheme_tasks(void *web) {
+void viva_web_focus_host(void *web) {
     viva_web_main(^{
-        [(VivaWebView *)web cancelSchemeTasks];
+        NSView *view = (NSView *)web;
+        [view.window makeFirstResponder:view.superview];
     });
 }
 

@@ -339,7 +339,7 @@ func unlockPasswordVault(encoded []byte, password string) (*unlockedPasswordVaul
 		key, err = windowsUserData(header[len(passwordVaultWindowsMagic)+2:], false)
 		if err != nil || len(key) != 32 {
 			clear(key)
-			return nil, errors.New(uiText("当前 Windows 账户无法解锁密码本"))
+			return nil, errors.New(uiText("当前系统账户无法解锁密码本"))
 		}
 	} else {
 		if len(password) == 0 || len(password) > 4096 {
@@ -393,7 +393,7 @@ func createWindowsPasswordVault() (*unlockedPasswordVault, error) {
 	wrapped, err := windowsUserData(key, true)
 	if err != nil || len(wrapped) == 0 || len(wrapped) > passwordVaultMaxWrappedKey {
 		clear(key)
-		return nil, errors.New(uiText("当前 Windows 账户无法保护密码本"))
+		return nil, errors.New(uiText("当前系统账户无法保护密码本"))
 	}
 	header := binary.LittleEndian.AppendUint16([]byte(passwordVaultWindowsMagic), uint16(len(wrapped)))
 	return &unlockedPasswordVault{data: newPasswordVaultData(), key: key, header: append(header, wrapped...)}, nil

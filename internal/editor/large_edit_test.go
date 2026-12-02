@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,7 +218,7 @@ func TestLargeEditViewportKeyboardIMEAndDraft(t *testing.T) {
 	}
 	shortcut := func(key rune) {
 		t.Helper()
-		handled, err := session.Driver().ShortcutChord(gfx.ModifierControl, key)
+		handled, err := session.Driver().ShortcutChord(testPrimary, key)
 		check(err)
 		if !handled {
 			t.Fatalf("ctrl+%c not handled", key)
@@ -231,11 +232,11 @@ func TestLargeEditViewportKeyboardIMEAndDraft(t *testing.T) {
 	if !tab.modified() {
 		t.Fatal("redo lost the committed IME edit")
 	}
-	check(session.Driver().Key(gfx.KeyHome, gfx.ModifierControl))
+	check(session.Keys(testPrimaryKeys("ctrl+home")))
 	if ed.position.caret != 0 {
 		t.Fatal("Ctrl+Home did not move to the document start")
 	}
-	check(session.Driver().Key(gfx.KeyEnd, gfx.ModifierControl|gfx.ModifierShift))
+	check(session.Keys(testPrimaryKeys("ctrl+shift+end")))
 	if ed.position.anchor != 0 || ed.position.caret != ed.revision.size {
 		t.Fatalf("Ctrl+Shift+End did not select the whole document: %+v", ed.position)
 	}
@@ -419,7 +420,9 @@ func TestLargeEditReturnsToBrowsing(t *testing.T) {
 	hoverFill.Alpha *= .5
 	filled := false
 	for _, primitive := range s.Snapshot().Primitives {
-		if primitive.Kind == app.RectanglePrimitive && primitive.Bounds == open.Bounds && primitive.Color == hoverFill {
+		if primitive.Kind == app.RectanglePrimitive && primitive.Bounds.X == float32(math.Round(float64(open.Bounds.X))) &&
+			primitive.Bounds.Right() == float32(math.Round(float64(open.Bounds.Right()))) &&
+			primitive.Bounds.Y == open.Bounds.Y && primitive.Bounds.Height == open.Bounds.Height && primitive.Color == hoverFill {
 			filled = true
 			break
 		}
@@ -466,7 +469,7 @@ func TestLargeEditReturnsToBrowsing(t *testing.T) {
 	}
 
 	scratch := startEdit()
-	check(s.Driver().Key(gfx.KeyHome, gfx.ModifierControl))
+	check(s.Keys(testPrimaryKeys("ctrl+home")))
 	check(s.ClickLabel("button:退出完整编辑"))
 	assertBrowsing(scratch)
 
@@ -532,12 +535,12 @@ func TestLargeEditTabAndLineCommands(t *testing.T) {
 	if read() != "a\r\nc\nb" {
 		t.Fatal("moving the last line changed the original mixed line endings")
 	}
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'd')
+	_, err = s.Driver().ShortcutChord(testPrimary, 'd')
 	check(err)
 	if read() != "a\r\nc\nc\nb" {
 		t.Fatal("duplicate line failed")
 	}
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'l')
+	_, err = s.Driver().ShortcutChord(testPrimary, 'l')
 	check(err)
 	if read() != "a\r\nc\nb" {
 		t.Fatal("delete line failed")

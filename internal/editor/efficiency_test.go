@@ -23,7 +23,7 @@ func TestEfficiencyPaletteKeyboard(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'p')
+	_, err := s.Driver().ShortcutChord(testPrimary, 'p')
 	check(err)
 	if m.palette == nil || m.palette.commands {
 		t.Fatal("Ctrl+P did not open quick open")
@@ -36,7 +36,7 @@ func TestEfficiencyPaletteKeyboard(t *testing.T) {
 	if m.palette != nil || m.active == want {
 		t.Fatal("quick open did not activate the matching tab")
 	}
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl|gfx.ModifierShift, 'p')
+	_, err = s.Driver().ShortcutChord(testPrimary|gfx.ModifierShift, 'p')
 	check(err)
 	check(s.Type("newFile"))
 	if m.palette == nil || len(m.palette.matches) != 1 {
@@ -49,7 +49,7 @@ func TestEfficiencyPaletteKeyboard(t *testing.T) {
 	if len(m.tabs) != 3 || m.palette != nil {
 		t.Fatal("command did not create a document")
 	}
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'p')
+	_, err = s.Driver().ShortcutChord(testPrimary, 'p')
 	check(err)
 	check(s.Driver().Key(gfx.KeyEscape, 0))
 	if m.palette != nil {
@@ -197,8 +197,8 @@ func TestEfficiencyShortcutPresets(t *testing.T) {
 			seen[chord] = true
 		}
 	}
-	custom := shortcutOverrides{"find": {Modifiers: gfx.ModifierControl, Char: 'p'}}
-	if custom.chord(shortcutQuickOpen).Valid() || custom.actionFor(keymap.Chord{Modifiers: gfx.ModifierControl, Char: 'p'}) != shortcutFind {
+	custom := shortcutOverrides{"find": {Modifiers: testPrimary, Char: 'p'}}
+	if custom.chord(shortcutQuickOpen).Valid() || custom.actionFor(keymap.Chord{Modifiers: testPrimary, Char: 'p'}) != shortcutFind {
 		t.Fatal("new default overrode an existing custom binding")
 	}
 }

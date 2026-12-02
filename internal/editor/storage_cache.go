@@ -2,7 +2,7 @@ package editor
 
 import (
 	"os"
-	"path/filepath"
+
 	"strings"
 	"sync"
 )
@@ -22,7 +22,7 @@ var activeEditorCache = struct {
 }{paths: make(map[string]struct{})}
 
 func editorCacheKey(path string) string {
-	return strings.ToLower(filepath.Clean(path))
+	return editorPathKey(path)
 }
 
 func createEditorPreviewCache(directory, pattern string) (*os.File, error) {

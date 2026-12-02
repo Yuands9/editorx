@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 )
 
@@ -108,7 +107,7 @@ func TestJSONWorkbenchPastesEditsAndCopiesBothPanes(t *testing.T) {
 	}
 	shortcut := func(key rune) {
 		t.Helper()
-		if _, err := s.Driver().ShortcutChord(gfx.ModifierControl, key); err != nil {
+		if _, err := s.Driver().ShortcutChord(testPrimary, key); err != nil {
 			t.Fatalf("Ctrl+%c: %v", key, err)
 		}
 	}
@@ -299,7 +298,7 @@ func TestJSONAutoWrapAndReversibleConversions(t *testing.T) {
 		}
 	}
 	focusResult()
-	if _, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'z'); err != nil {
+	if _, err := s.Driver().ShortcutChord(testPrimary, 'z'); err != nil {
 		t.Fatal(err)
 	}
 	if tab.source.text.String() != original || tab.result.text.String() != formatted {
@@ -327,7 +326,7 @@ func TestJSONAutoWrapAndReversibleConversions(t *testing.T) {
 	if err := s.Type("6"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Driver().ShortcutChord(gfx.ModifierControl, 's'); err != nil {
+	if _, err := s.Driver().ShortcutChord(testPrimary, 's'); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := os.ReadFile(path)
@@ -359,7 +358,7 @@ func TestJSONPasteKeepsNonJSONTextAndFormatsCompare(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Driver().SetClipboard(`{"x":2}`)
-	if _, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'v'); err != nil {
+	if _, err := s.Driver().ShortcutChord(testPrimary, 'v'); err != nil {
 		t.Fatal(err)
 	}
 	if plain.source.text.String() != `{"x":2}` {

@@ -3,7 +3,6 @@ package editor
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"io"
 	"net/http"
@@ -222,93 +221,5 @@ func TestEditorReleaseHistoryPagination(t *testing.T) {
 	second, err := fetchEditorReleaseHistory(context.Background(), client, editorReleasesAPI, 2)
 	if err != nil || second.more || len(second.versions) != 1 || second.versions[0].tag != "v0.40.0" {
 		t.Fatalf("unexpected second page: %+v, %v", second, err)
-	}
-}
-
-func TestUpdateDefaultsToOfficialCNBWhenGitHubDownloadIsBlocked(t *testing.T) {
-	binary, err := os.ReadFile(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	release := testEditorRelease(t, 1)
-	release.Size, release.Checksum = 0, sha256.Sum256(binary)
-	github := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
-		if request.URL.String() != release.Download {
-			t.Errorf("wrong GitHub download: %s", request.URL)
-		}
-		return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(""))}, nil
-	})}
-	mirror := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
-		expected := officialCNBRepository + "/-/releases/download/v" + release.Version + "/EditorX.exe"
-		if request.URL.String() != expected {
-			t.Errorf("wrong official mirror download: %s", request.URL)
-		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(binary))}, nil
-	})}
-	file, err := os.CreateTemp(t.TempDir(), "*.exe")
-	if err != nil {
-		t.Fatal(err)
-	}
-	file.Close()
-	progress := &dictionaryProgress{invalidate: func() {}}
-	if err := downloadPreferredEditorUpdate(context.Background(), github, mirror, "", release, file.Name(), progress); err != nil {
-		t.Fatal(err)
-	}
-	if progress.received.Load() != int64(len(binary)) {
-		t.Fatal("the official mirror did not supply the verified executable")
-	}
-}
-
-func TestEditorCNBMirrorVerificationAndFallback(t *testing.T) {
-	repository, err := normalizeCNBRepository(" https://cnb.cool/group/sub/repository.git/ ")
-	if err != nil || repository != "https://cnb.cool/group/sub/repository" {
-		t.Fatalf("CNB URL = %q, %v", repository, err)
-	}
-	for _, address := range []string{"http://cnb.cool/group/repo", "https://cnb.cool.example/group/repo", "https://other@cnb.cool/group/repo", "https://cnb.cool/group/../repo", "https://cnb.cool/group/repo?id=1"} {
-		if _, err := normalizeCNBRepository(address); err == nil {
-			t.Fatalf("accepted CNB URL %s", address)
-		}
-	}
-	binary, err := os.ReadFile(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	release := testEditorRelease(t, 1)
-	release.Size, release.Checksum = int64(len(binary)), sha256.Sum256(binary)
-	wantMirrorURL := repository + "/-/releases/download/v" + release.Version + "/EditorX.exe"
-	for _, corrupted := range []bool{false, true} {
-		t.Run(fmt.Sprintf("corrupted=%t", corrupted), func(t *testing.T) {
-			var calls []string
-			clientFor := func(expected string, payload []byte) *http.Client {
-				return &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
-					calls = append(calls, request.URL.String())
-					if request.URL.String() != expected {
-						return nil, fmt.Errorf("unexpected URL: %v", request.URL)
-					}
-					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(payload))}, nil
-				})}
-			}
-			payload := binary
-			if corrupted {
-				payload = []byte("invalid mirror file")
-			}
-			path := filepath.Join(t.TempDir(), "staged.exe")
-			if err := os.WriteFile(path, nil, 0600); err != nil {
-				t.Fatal(err)
-			}
-			progress := &dictionaryProgress{invalidate: func() {}}
-			err := downloadPreferredEditorUpdate(context.Background(), clientFor(release.Download, binary),
-				clientFor(wantMirrorURL, payload), repository, release, path, progress)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(calls) != 1 && !corrupted || len(calls) != 2 && corrupted || calls[0] != wantMirrorURL {
-				t.Fatalf("unexpected source order: %v", calls)
-			}
-			if data, err := os.ReadFile(path); err != nil || sha256.Sum256(data) != release.Checksum ||
-				progress.received.Load() != release.Size {
-				t.Fatalf("staged update did not pass the intended verification: %v", err)
-			}
-		})
 	}
 }

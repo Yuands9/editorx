@@ -52,7 +52,7 @@ func javaNearParameters(source string, caret int) bool {
 }
 
 func (index *javaSourceIndex) javaDetails(ctx context.Context, path, source string, caret int, action string, buffers map[string]string) (*javaAssistance, []lspLocation, error) {
-	file := index.files[strings.ToLower(path)]
+	file := index.files[index.paths.key(path)]
 	if file == nil {
 		return nil, nil, nil
 	}
@@ -105,7 +105,7 @@ func (index *javaSourceIndex) javaDetails(ctx context.Context, path, source stri
 	case "documentation":
 		help.title = "快速文档"
 		for _, target := range targets {
-			value := javaIndexedText(target.owner.file, buffers)
+			value := index.javaIndexedText(target.owner.file, buffers)
 			help.items = append(help.items, javaDetailsItem(target, value, false))
 		}
 	case "hierarchy":
@@ -121,11 +121,11 @@ func (index *javaSourceIndex) javaDetails(ctx context.Context, path, source stri
 		}
 		seen := make(map[lspLocation]bool)
 		for _, reference := range references {
-			other := index.files[strings.ToLower(lspURIPath(reference.URI))]
+			other := index.files[index.paths.key(lspURIPath(reference.URI))]
 			if other == nil {
 				continue
 			}
-			value := javaIndexedText(other, buffers)
+			value := index.javaIndexedText(other, buffers)
 			if offset, ok := lspPositionOffset(value, reference.Range.Start); ok {
 				owner := index.sourceTypeAt(other, offset)
 				if owner == nil {
@@ -143,7 +143,7 @@ func (index *javaSourceIndex) javaDetails(ctx context.Context, path, source stri
 				}
 			}
 		}
-		value := javaIndexedText(target.owner.file, buffers)
+		value := index.javaIndexedText(target.owner.file, buffers)
 		body := javaSourceTokens(value)
 		query := index.sourceQuery(target.owner.file, body, target.method.offset)
 		clear(seen)
@@ -166,8 +166,8 @@ func (index *javaSourceIndex) javaDetails(ctx context.Context, path, source stri
 	return help, nil, ctx.Err()
 }
 
-func javaIndexedText(file *javaSourceFile, buffers map[string]string) string {
-	if value, ok := buffers[strings.ToLower(file.path)]; ok {
+func (index *javaSourceIndex) javaIndexedText(file *javaSourceFile, buffers map[string]string) string {
+	if value, ok := buffers[index.paths.key(file.path)]; ok {
 		return value
 	}
 	doc, err := readDocument(file.path)

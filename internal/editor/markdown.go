@@ -2,6 +2,7 @@ package editor
 
 import (
 	"fmt"
+	"github.com/vivaui/viva/keymap"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -164,7 +165,7 @@ func (m *editorApp) selectableMarkdown(c ui.C, label string, state *uimarkdown.S
 			}
 		}
 	}
-	if box.Shortcut(ui.Ctrl, "c") {
+	if box.Shortcut(keymap.Primary, "c") {
 		c.After(copySelection)
 	}
 	ui.ContextMenuAt(c, box, &input.menu, input.menuAt, func(menu *ui.MenuItems) {

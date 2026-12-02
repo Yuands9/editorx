@@ -181,13 +181,13 @@ func TestAIProfileManagementAndConnectionProbe(t *testing.T) {
 
 	s.Driver().SetClipboard("copy-before-shortcut")
 	click("API 密钥")
-	handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'a')
+	handled, err := s.Driver().ShortcutChord(testPrimary, 'a')
 	check(err)
 	selection := m.ai.settings.key.GetEditor().Selection()
 	if !handled || selection.Start != 0 || selection.End != len(key) {
 		t.Fatal("Ctrl+A did not select the saved key")
 	}
-	handled, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'c')
+	handled, err = s.Driver().ShortcutChord(testPrimary, 'c')
 	check(err)
 	if !handled || s.Driver().Clipboard() != key || m.ai.settings.dirty() {
 		t.Fatal("Ctrl+C did not copy the saved key without editing the configuration")

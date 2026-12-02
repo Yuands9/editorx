@@ -41,8 +41,9 @@ type projectFileSnapshot struct {
 // A window's project watcher feeds both consumers. Only the workers hold the
 // scan gate; a paint can report changes while enumeration is in progress.
 type projectFileCatalog struct {
-	root string
-	gate chan struct{}
+	root  string
+	paths projectPathMode
+	gate  chan struct{}
 
 	mu      sync.Mutex
 	pending map[string]string
@@ -57,7 +58,7 @@ var projectCatalogChange atomic.Uint64
 var errProjectCatalogLimit = errors.New("project catalog entry limit exceeded")
 
 func newProjectFileCatalog(root string) *projectFileCatalog {
-	catalog := &projectFileCatalog{root: root, gate: make(chan struct{}, 1)}
+	catalog := &projectFileCatalog{root: root, paths: projectPathModeFor(root), gate: make(chan struct{}, 1)}
 	catalog.version.Store(projectCatalogChange.Add(1))
 	return catalog
 }
@@ -98,7 +99,7 @@ func (catalog *projectFileCatalog) note(changes app.DirectoryChanges) {
 	for _, name := range changes.Names {
 		path := filepath.Clean(filepath.FromSlash(name))
 		if filepath.IsLocal(path) && path != "." {
-			catalog.pending[strings.ToLower(path)] = path
+			catalog.pending[catalog.paths.key(path)] = path
 		}
 	}
 }
@@ -132,13 +133,13 @@ func (catalog *projectFileCatalog) current(ctx context.Context) (*projectFileSna
 			paths = append(paths, path)
 		}
 		// Directory notifications can cover files also reported in the burst.
-		slices.SortFunc(paths, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+		slices.SortFunc(paths, func(a, b string) int { return strings.Compare(catalog.paths.key(a), catalog.paths.key(b)) })
 		var scanned string
 		for _, relative := range paths {
 			if err = ctx.Err(); err != nil {
 				break
 			}
-			key := strings.ToLower(relative)
+			key := catalog.paths.key(relative)
 			if scanned != "" && strings.HasPrefix(key, scanned) {
 				continue
 			}
@@ -230,7 +231,7 @@ func (catalog *projectFileCatalog) scan(ctx context.Context, root string, change
 		if entry.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
-		key := strings.ToLower(relative)
+		key := catalog.paths.key(relative)
 		if entry.IsDir() {
 			catalog.entries[key] = projectFileEntry{path: path, directory: true}
 		} else if entry.Type().IsRegular() {
@@ -260,7 +261,7 @@ func (catalog *projectFileCatalog) put(path, relative string, info fs.FileInfo, 
 	if catalog.isJavaSource(relative) {
 		record.java = &javaSourceEntry{path, info.ModTime(), info.Size(), change}
 	}
-	catalog.entries[strings.ToLower(relative)] = record
+	catalog.entries[catalog.paths.key(relative)] = record
 }
 
 func (catalog *projectFileCatalog) isExcluded(relative string) bool {

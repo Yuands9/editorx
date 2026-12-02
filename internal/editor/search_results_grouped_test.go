@@ -72,7 +72,7 @@ func TestSearchResultsSelectionAndClipboard(t *testing.T) {
 	}
 	shortcut := func(key rune) {
 		t.Helper()
-		handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, key)
+		handled, err := s.Driver().ShortcutChord(testPrimary, key)
 		check(err)
 		if !handled {
 			t.Fatalf("Ctrl+%c was not handled", key)
@@ -151,7 +151,7 @@ func TestLargeEditGroupedSearchResultsReveal(t *testing.T) {
 	s := openTestSession(t, m)
 	check(s.ClickLabel("button:打开完整编辑"))
 	check(s.WaitFor(func(app.Snapshot) bool { return tab.largeText.editing != nil }, 5*time.Second))
-	check(s.Driver().Key(gfx.KeyEnd, gfx.ModifierControl))
+	check(s.Keys(testPrimaryKeys("ctrl+end")))
 	edit := tab.largeText.editing
 	if edit.position.caret != edit.revision.size {
 		t.Fatal("fixture caret should start at the end of the log")
@@ -179,7 +179,7 @@ func TestLargeEditGroupedSearchResultsReveal(t *testing.T) {
 	if number := first.number - edit.viewport.line - 1; number < top || number > bottom {
 		t.Fatalf("selected result line %d is outside the visible editor rows %d–%d", first.number, edit.viewport.line+top+1, edit.viewport.line+bottom+1)
 	}
-	check(s.Driver().Key(gfx.KeyEnd, gfx.ModifierControl))
+	check(s.Keys(testPrimaryKeys("ctrl+end")))
 	check(s.DoubleClickLabel(fmt.Sprintf("结果 %s 行 %d 列 %d", tab.title(), first.number, first.column)))
 	if index, _ := edit.position.rangeOffsets(); index != int64(hit.span.Start) {
 		t.Fatal("clicking the already selected result should reveal it again")

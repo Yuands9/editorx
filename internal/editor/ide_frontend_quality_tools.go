@@ -105,7 +105,7 @@ func (out *frontendToolOutput) Write(value []byte) (int, error) {
 }
 
 func runFrontendQualityTool(ctx context.Context, directory, entry, tool, source, preferredNode string, legacy bool, args ...string) ([]byte, error) {
-	node, err := lookupIDERuntime("node.exe", preferredNode)
+	node, err := lookupIDERuntime(toolName("node.exe"), preferredNode)
 	if err != nil {
 		return nil, errors.New(uiText("未找到 Node.js，无法运行前端工具。"))
 	}
@@ -120,7 +120,7 @@ func runFrontendQualityTool(ctx context.Context, directory, entry, tool, source,
 	out, diagnostic := frontendToolOutput{limit: 8 << 20}, frontendToolOutput{limit: 4096}
 	command.Stdout, command.Stderr = &out, &diagnostic
 	configureCustomTool(command)
-	err = command.Run()
+	err = runEditorTool(command)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

@@ -793,8 +793,9 @@ func (m *editorApp) openWithEncoding(enc textEncoding) {
 }
 
 func (m *editorApp) tabAtPath(path string) *editorTab {
+	key := protectedPathID(path)
 	for _, tab := range m.tabs {
-		if tab.doc.path != "" && strings.EqualFold(tab.doc.path, path) {
+		if tab.doc.path != "" && (tab.doc.path == path || protectedPathID(tab.doc.path) == key) {
 			return tab
 		}
 	}
@@ -996,8 +997,12 @@ func (m *editorApp) textSavePath(t *editorTab, saveAs bool) (string, bool) {
 }
 
 func (m *editorApp) savePathInUse(t *editorTab, path string) bool {
+	key := protectedPathID(path)
+	matches := func(other string) bool {
+		return other != "" && (other == path || protectedPathID(other) == key)
+	}
 	for _, other := range m.tabs {
-		if other != t && (other.savingText != nil && strings.EqualFold(other.savingText.path, path) || strings.EqualFold(other.doc.path, path) || other.largeText != nil && strings.EqualFold(other.largeText.savePath, path)) {
+		if other != t && (other.savingText != nil && matches(other.savingText.path) || matches(other.doc.path) || other.largeText != nil && matches(other.largeText.savePath)) {
 			return true
 		}
 	}
@@ -1123,16 +1128,21 @@ func (m *editorApp) editorWindowConfig(application *app.Application) app.Config 
 
 // Run starts EditorX or forwards the requested paths to the running instance.
 func Run(paths []string) {
-	update, restart, err := runEditor(paths)
+	paths, err := editorLaunchPaths(paths)
+	if err != nil {
+		app.ShowFatalError(applicationName, err.Error())
+		return
+	}
+	update, restart, reopen, err := runEditor(paths)
 	if err == nil {
 		switch {
 		case update.path != "":
-			err = update.restart()
-		case restart:
+			err = update.restart(reopen...)
+		case restart || len(reopen) != 0:
 			var executable string
 			executable, err = os.Executable()
 			if err == nil {
-				err = startEditorExecutable(executable)
+				err = startEditorExecutable(executable, reopen...)
 			}
 			if err != nil {
 				err = fmt.Errorf(uiText("无法重新启动 EditorX：%w"), err)
@@ -1144,14 +1154,14 @@ func Run(paths []string) {
 	}
 }
 
-func runEditor(paths []string) (installedEditorUpdate, bool, error) {
+func runEditor(paths []string) (installedEditorUpdate, bool, []string, error) {
 	location, err := currentEditorDataLocation()
 	if err != nil {
-		return installedEditorUpdate{}, false, err
+		return installedEditorUpdate{}, false, nil, err
 	}
 	location, release, locationStatus, err := claimEditorDataLocation(location, paths)
 	if err != nil || release == nil {
-		return installedEditorUpdate{}, false, err
+		return installedEditorUpdate{}, false, nil, err
 	}
 	defer release()
 
@@ -1163,7 +1173,7 @@ func runEditor(paths []string) (installedEditorUpdate, bool, error) {
 	if !startIDE {
 		store, err = openSessionStore(directory)
 		if err != nil {
-			return installedEditorUpdate{}, false, err
+			return installedEditorUpdate{}, false, nil, err
 		}
 		if len(store.windows) == 0 {
 			store.attach(newEditorApp())
@@ -1188,6 +1198,7 @@ func runEditor(paths []string) (installedEditorUpdate, bool, error) {
 	}
 	defer desktop.historyWork.Wait()
 	defer desktop.buildWork.Wait()
+	defer stopEditorTools()
 
 	// 激活窗口与 Viva 的窗口使用同一 Windows 消息线程。
 	runtime.LockOSThread()
@@ -1206,11 +1217,7 @@ func runEditor(paths []string) (installedEditorUpdate, bool, error) {
 	err = app.RunApplication(func(application *app.Application) error {
 		desktop.application = application
 		stopActivation, desktop.watchPasswordSession, err = listenForEditorActivation(directory, func(paths []string) bool {
-			if desktop.exiting {
-				return false
-			}
-			application.Post(func() { desktop.activate(paths) })
-			return true
+			return desktop.forwardActivation(paths, application.Post, stop)
 		}, desktop.lockPasswordVaults)
 		if err != nil {
 			return err
@@ -1228,6 +1235,9 @@ func runEditor(paths []string) (installedEditorUpdate, bool, error) {
 				}
 			}
 		}
+		application.OnOpenFile(func(path string) { desktop.openSystemFiles([]string{path}) })
+		application.OnReopen(func() { desktop.presentFromTray() })
+		application.OnQuitRequest(func(allow func()) { desktop.quit() })
 		firstWindow := store.windows[0]
 		if preferences.TodoXEnabled {
 			firstWindow.submitTodoX(nil, nil)
@@ -1279,7 +1289,38 @@ func runEditor(paths []string) (installedEditorUpdate, bool, error) {
 		}()
 		return nil
 	})
-	return desktop.updated, desktop.restart, err
+	return desktop.updated, desktop.restart, desktop.reopenPaths, err
+}
+
+func (d *editorDesktop) forwardActivation(paths []string, post func(func()), stopped <-chan struct{}) bool {
+	if runtime.GOOS == "windows" {
+		// WM_COPYDATA already runs on the UI thread. Defer file I/O until the reply.
+		if d.exiting {
+			return false
+		}
+		post(func() { d.openSystemFiles(paths) })
+		return true
+	}
+	// The Unix socket runs on a worker. Only the UI thread can accept a launch
+	// or tell the caller to retry while the current instance is quitting.
+	accepted := make(chan bool, 1)
+	post(func() {
+		accepted <- !d.exiting
+		if !d.exiting {
+			d.activate(paths)
+		}
+	})
+	select {
+	case ok := <-accepted:
+		return ok
+	case <-stopped:
+		select {
+		case ok := <-accepted:
+			return ok
+		default:
+			return false
+		}
+	}
 }
 
 func (m *editorApp) interactionBlocked() bool {

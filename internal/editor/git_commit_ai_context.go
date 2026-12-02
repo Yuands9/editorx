@@ -24,7 +24,7 @@ func readGitCommitAIContext(ctx context.Context, root string, changes []gitChang
 	if len(changes) > gitCommitAIFileCount {
 		return "", errors.New(uiText("AI 提交说明最多处理 100 个文件，请减少所选文件"))
 	}
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		return "", err
 	}

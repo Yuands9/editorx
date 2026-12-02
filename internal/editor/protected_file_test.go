@@ -99,7 +99,7 @@ func TestProtectedFileWorkflow(t *testing.T) {
 		t.Fatal("password mismatch was not shown")
 	}
 	check(s.ClickLabel("textfield:确认密码"))
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'a')
+	_, err = s.Driver().ShortcutChord(testPrimary, 'a')
 	check(err)
 	check(s.Type(password))
 	if s.HasText("两次输入的密码不同") || m.protectedDialog.problem != "" {
@@ -147,7 +147,7 @@ func TestProtectedFileWorkflow(t *testing.T) {
 	editor.SetSelection(text.Range{End: editor.RuneCount()})
 	check(s.Frame())
 	check(s.Type(edited))
-	check(s.Keys("Ctrl+S"))
+	check(s.Keys(testPrimaryKeys("Ctrl+S")))
 	if tab.protection.pane.text.CommittedString() != edited || tab.modified() {
 		t.Fatal("native typing and Ctrl+S did not save the protected buffer")
 	}

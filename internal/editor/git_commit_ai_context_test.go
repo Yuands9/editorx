@@ -36,7 +36,7 @@ func TestGitCommitAIContextSelectedWorkingChanges(t *testing.T) {
 	}
 	write("new.txt", "new selected content\n")
 	write("image.bin", "\x00\x01binary secret bytes\x00")
-	executable, _ := exec.LookPath("git.exe")
+	executable, _ := exec.LookPath(toolName("git.exe"))
 	status, err := readGitStatus(context.Background(), executable, root)
 	if err != nil {
 		t.Fatal(err)

@@ -87,7 +87,7 @@ func readGitWorkspaceRepository(ctx context.Context, git, root string) gitWorksp
 }
 
 func readGitWorkspace(ctx context.Context, roots []string) ([]gitWorkspaceRepository, error) {
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		return nil, err
 	}

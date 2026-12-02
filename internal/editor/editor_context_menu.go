@@ -1,10 +1,12 @@
 package editor
 
 import (
+	"runtime"
 	"strings"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/components"
+	"github.com/vivaui/viva/keymap"
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/window"
 )
@@ -27,9 +29,12 @@ func (m *editorApp) sourceEditor(c ui.C, tab *editorTab, blocked bool) ui.Box {
 }
 
 func (m *editorApp) editorContextMenu(c ui.C, box ui.Box, tab *editorTab, pane *editorPane) {
-	redoModifiers, redoKey := ui.Ctrl, "y"
+	redoModifiers, redoKey := keymap.Primary, "y"
+	if runtime.GOOS == "darwin" {
+		redoModifiers, redoKey = keymap.Primary|ui.Shift, "z"
+	}
 	if !pane.readOnly && m.keyBindings.chord(shortcutDeleteLine) == controlY {
-		redoModifiers, redoKey = ui.Ctrl|ui.Shift, "z"
+		redoModifiers, redoKey = keymap.Primary|ui.Shift, "z"
 		if box.Shortcut(controlY.Modifiers, controlY.Name()) {
 			c.After(func() { m.runLineCommand(tab, pane, components.CodeEditorDeleteLines) })
 		}
@@ -60,7 +65,7 @@ func (m *editorApp) editorContextMenu(c ui.C, box ui.Box, tab *editorTab, pane *
 		removeSelection := window.TextEvent{Kind: window.TextPaste}
 		menu.RowHeight(28)
 		if !pane.readOnly {
-			if menu.Item(m.menuText("撤销")).Icon(blankMenuIcon).Keys(ui.Ctrl, "z").Disabled(composing || !canUndo).Clicked() {
+			if menu.Item(m.menuText("撤销")).Icon(blankMenuIcon).Keys(keymap.Primary, "z").Disabled(composing || !canUndo).Clicked() {
 				c.After(func() {
 					m.applyEditorMenuEvent(tab, pane, window.TextEvent{Kind: window.TextCommandEvent, Command: window.TextUndo})
 				})
@@ -71,7 +76,7 @@ func (m *editorApp) editorContextMenu(c ui.C, box ui.Box, tab *editorTab, pane *
 				})
 			}
 			menu.Separator()
-			if menu.Item(m.menuText("剪切")).Icon(blankMenuIcon).Keys(ui.Ctrl, "x").Disabled(composing || !selected).Clicked() {
+			if menu.Item(m.menuText("剪切")).Icon(blankMenuIcon).Keys(keymap.Primary, "x").Disabled(composing || !selected).Clicked() {
 				c.After(func() {
 					if m.copyEditorSelection(tab, pane) {
 						m.applyEditorMenuEvent(tab, pane, removeSelection)
@@ -79,7 +84,7 @@ func (m *editorApp) editorContextMenu(c ui.C, box ui.Box, tab *editorTab, pane *
 				})
 			}
 		}
-		if menu.Item(m.menuText("复制")).Icon(copyIcon).Keys(ui.Ctrl, "c").Disabled(composing || !selected).Clicked() {
+		if menu.Item(m.menuText("复制")).Icon(copyIcon).Keys(keymap.Primary, "c").Disabled(composing || !selected).Clicked() {
 			c.After(func() {
 				if m.copyEditorSelection(tab, pane) {
 					pane.focus = true
@@ -87,14 +92,14 @@ func (m *editorApp) editorContextMenu(c ui.C, box ui.Box, tab *editorTab, pane *
 			})
 		}
 		if !pane.readOnly {
-			if menu.Item(m.menuText("粘贴")).Icon(blankMenuIcon).Keys(ui.Ctrl, "v").Disabled(composing).Clicked() {
+			if menu.Item(m.menuText("粘贴")).Icon(blankMenuIcon).Keys(keymap.Primary, "v").Disabled(composing).Clicked() {
 				c.After(func() { m.pasteEditorClipboard(tab, pane) })
 			}
 			if menu.Item(m.menuText("删除选区")).Icon(aiDeleteIcon).Disabled(composing || !selected).Clicked() {
 				c.After(func() { m.applyEditorMenuEvent(tab, pane, removeSelection) })
 			}
 		}
-		if menu.Item(m.menuText(selectAll)).Icon(blankMenuIcon).Keys(ui.Ctrl, "a").Disabled(composing || !hasText).Clicked() {
+		if menu.Item(m.menuText(selectAll)).Icon(blankMenuIcon).Keys(keymap.Primary, "a").Disabled(composing || !hasText).Clicked() {
 			c.After(func() {
 				m.applyEditorMenuEvent(tab, pane, window.TextEvent{Kind: window.TextCommandEvent, Command: window.TextSelectAll})
 			})

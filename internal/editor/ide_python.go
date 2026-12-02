@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -71,21 +72,21 @@ func (p idePythonSettings) interpreter(root string) (string, []string, error) {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(root, path)
 		}
-		if entry, err := os.Stat(path); err != nil || entry.IsDir() || !strings.EqualFold(filepath.Ext(path), ".exe") {
-			return "", nil, errors.New(uiText("Python 解释器必须指向可用的 .exe 文件"))
+		if entry, err := os.Stat(path); err != nil || !runnableTool(path, entry) {
+			return "", nil, errors.New(uiText("Python 解释器必须指向可执行文件"))
 		}
 		return path, nil, nil
 	}
 	for _, name := range []string{".venv", "venv", "env"} {
-		path := filepath.Join(root, name, "Scripts", "python.exe")
+		path := filepath.Join(root, name, pythonEnvironmentBin(), toolName("python.exe"))
 		if info, err := os.Stat(path); err == nil && !info.IsDir() {
 			return path, nil, nil
 		}
 	}
-	if path, err := exec.LookPath("python.exe"); err == nil && !strings.Contains(strings.ToLower(filepath.ToSlash(path)), "/microsoft/windowsapps/") {
+	if path, err := exec.LookPath(toolName("python.exe")); err == nil && !strings.Contains(strings.ToLower(filepath.ToSlash(path)), "/microsoft/windowsapps/") {
 		return path, nil, nil
 	}
-	if path, err := exec.LookPath("py.exe"); err == nil {
+	if path, err := exec.LookPath("py.exe"); err == nil && runtime.GOOS == "windows" {
 		return path, []string{"-3"}, nil
 	}
 	return "", nil, errors.New(uiText("未找到 Python，请在运行配置中选择解释器"))

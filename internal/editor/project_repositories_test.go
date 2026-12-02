@@ -119,9 +119,9 @@ func TestEditorGitWorksForStandaloneFile(t *testing.T) {
 
 func makeGitProject(t *testing.T, root string) string {
 	t.Helper()
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
-		t.Skip("Git for Windows is unavailable")
+		t.Skip("Git is unavailable")
 	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)

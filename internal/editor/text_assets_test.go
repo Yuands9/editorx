@@ -30,7 +30,7 @@ func TestDocumentTemplatesThroughUI(t *testing.T) {
 	}
 	click := func(label string) { t.Helper(); check(s.ClickLabel(label)) }
 	check(s.Resize(900, 560))
-	handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'n')
+	handled, err := s.Driver().ShortcutChord(testPrimary, 'n')
 	check(err)
 	if !handled || m.templateDialog != nil || m.active.source.text.CommittedString() != "" || m.active.title() != "未命名-1" {
 		t.Fatal("Ctrl+N must open an empty tab directly")
@@ -138,7 +138,7 @@ func TestDocumentTemplatesThroughUI(t *testing.T) {
 	if draft.source.text.CommittedString() != "发布 v2发布 v3" {
 		t.Fatal("template did not insert at the caret")
 	}
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'z')
+	_, err = s.Driver().ShortcutChord(testPrimary, 'z')
 	check(err)
 	if draft.source.text.CommittedString() != "发布 v2" {
 		t.Fatal("template insertion was not a single undo unit")
@@ -180,7 +180,7 @@ func TestSelectionTranslationAIThroughUI(t *testing.T) {
 	}
 	click := func(label string) { t.Helper(); check(s.ClickLabel(label)) }
 	click("textfield:代码编辑区")
-	for _, key := range []string{"ctrl+home", "down", "home", "shift+end"} {
+	for _, key := range []string{testPrimaryKeys("ctrl+home"), "down", "home", "shift+end"} {
 		check(s.Keys(key))
 	}
 	if got := editor.Selection(); got != selection {
@@ -282,7 +282,7 @@ func TestSelectionTranslationAIThroughUI(t *testing.T) {
 	if editor.CommittedString() != strings.Replace(original, source, translated, 1) {
 		t.Fatal("reviewed translation did not replace just the selected line")
 	}
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'z')
+	_, err = s.Driver().ShortcutChord(testPrimary, 'z')
 	check(err)
 	if editor.CommittedString() != original {
 		t.Fatal("translated replacement was not undoable")
@@ -402,7 +402,7 @@ func TestLocalTranslationThroughUI(t *testing.T) {
 	if tab.source.text.CommittedString() != translated {
 		t.Fatal("the approved translation was not applied")
 	}
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'z')
+	_, err = s.Driver().ShortcutChord(testPrimary, 'z')
 	check(err)
 	if tab.source.text.CommittedString() != source {
 		t.Fatal("the replacement could not be undone in one step")

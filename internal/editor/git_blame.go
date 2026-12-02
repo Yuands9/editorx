@@ -83,7 +83,7 @@ func readGitBlame(ctx context.Context, doc document, value string, previous gitB
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		return gitBlameResult{}, err
 	}

@@ -19,8 +19,9 @@ import (
 
 func TestAICommandLineProvidersThroughEditor(t *testing.T) {
 	working := t.TempDir()
+	t.Setenv(editorDataDirectoryEnv, working)
 	source := filepath.Join(working, "fixture.go")
-	executable := filepath.Join(working, "CLI 测试.exe")
+	executable := filepath.Join(working, toolName("CLI 测试.exe"))
 	if err := os.WriteFile(source, []byte(`package main
 
 import (
@@ -177,7 +178,7 @@ func main() {
 `), 0600); err != nil {
 		t.Fatal(err)
 	}
-	build := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go.exe"), "build", "-o", executable, source)
+	build := exec.Command(filepath.Join(runtime.GOROOT(), "bin", toolName("go.exe")), "build", "-o", executable, source)
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("building CLI fixture: %v, %s", err, output)
 	}

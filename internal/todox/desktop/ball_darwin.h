@@ -1,0 +1,23 @@
+#include <stdint.h>
+typedef struct { int x, y; } TXPoint;
+typedef struct { int l, t, r, b; } TXRect;
+typedef struct { TXRect work; uint32_t display; } TXScreen;
+typedef void* TXBall;
+enum { TXEnter=1, TXExit, TXDown, TXDrag, TXUp, TXMenu, TXFace, TXHover, TXHide, TXScreenChange, TXWake };
+TXBall tx_create(uintptr_t handle);
+void tx_destroy(TXBall panel);
+void tx_show(TXBall panel, int visible);
+void tx_frame(TXBall panel, TXRect r);
+void tx_opacity(TXBall panel, double opacity);
+void tx_paint(TXBall panel, const void *pixels, int size);
+void tx_handle(TXBall panel, int light);
+void tx_timer(TXBall panel, int milliseconds);
+void tx_defer(TXBall panel, int event, int milliseconds);
+int tx_scale(TXBall panel);
+int tx_contains(TXBall panel);
+TXPoint tx_cursor(void);
+TXScreen tx_screen(TXPoint point, uint32_t display);
+int tx_preview_bounds(const char *title, TXRect *rect);
+void tx_preview_frame(const char *title, TXRect rect);
+void tx_preview_round(const char *title, int radius);
+int tx_preview_contains(const char *title);

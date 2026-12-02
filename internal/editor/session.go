@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
+
 	"sync"
 	"time"
 
@@ -723,7 +723,7 @@ func (m *editorApp) restoreProjects(state windowSession) int {
 		root := tree.newProject(path)
 		tree.roots = append(tree.roots, root)
 		for _, folder := range project.ExpandedFolders {
-			if strings.EqualFold(folder, root.path) {
+			if editorPathsEqual(folder, root.path) {
 				root.expanded = true
 			}
 		}
@@ -847,7 +847,7 @@ func (m *editorApp) rememberPath(path string, directory bool) {
 		return
 	}
 	path = filepath.Clean(path)
-	m.store.history = slices.DeleteFunc(m.store.history, func(item recentPath) bool { return strings.EqualFold(item.Path, path) })
+	m.store.history = slices.DeleteFunc(m.store.history, func(item recentPath) bool { return editorPathsEqual(item.Path, path) })
 	m.store.history = append([]recentPath{{Path: path, Directory: directory, OpenedAt: time.Now()}}, m.store.history...)
 	if len(m.store.history) > 30 {
 		m.store.history = m.store.history[:30]

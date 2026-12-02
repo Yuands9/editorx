@@ -46,7 +46,7 @@ func cloneProject(ctx context.Context, address, parent, name string) (string, er
 	if err != nil {
 		return "", err
 	}
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		return "", err
 	}
@@ -57,7 +57,7 @@ func cloneProject(ctx context.Context, address, parent, name string) (string, er
 }
 
 func newGitProjectTarget(parent, name string) (string, error) {
-	if !filepath.IsAbs(parent) || !validWindowsEntryName(name) {
+	if !filepath.IsAbs(parent) || !validProjectEntryName(name) {
 		return "", errors.New(uiText("请选择父目录并填写有效的项目名称"))
 	}
 	target := filepath.Join(parent, name)

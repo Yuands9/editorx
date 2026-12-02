@@ -101,7 +101,7 @@ type WebViewConfig struct {
 	Proxy string
 	// OnMessage receives what the page posts with window.viva.postMessage(text).
 	OnMessage func(text string)
-	// LetterShortcut selects an action for a modified A–Z key in a focused Windows WebView.
+	// LetterShortcut selects an action for a modified A–Z key in a focused Windows or macOS WebView.
 	// Return nil to leave the chord to the page. The action runs after the host takes focus.
 	LetterShortcut func(letter rune, modifiers gfx.Modifiers) func()
 	// TopCornerRadius rounds the top two corners in logical pixels; zero keeps a rectangular view.
@@ -226,6 +226,9 @@ func (host *WebHost) Open(config WebViewConfig) (*WebView, error) {
 		Ephemeral:       config.Ephemeral,
 		LetterShortcut:  config.LetterShortcut,
 	}
+	// The callbacks below capture config. Release the initial document after the
+	// engine takes it, even if the page remains open for later edits.
+	config.HTML = ""
 	// What a page tells the application usually changes what it shows, so a callback is followed
 	// by a paint.
 	if config.OnMessage != nil {

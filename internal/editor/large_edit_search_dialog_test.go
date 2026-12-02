@@ -129,7 +129,7 @@ func TestLargeEditFloatingFindAndReplace(t *testing.T) {
 		t.Fatal("all-document search should include the ordinary and complete-edit tabs")
 	}
 
-	if handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'r'); err != nil || !handled || !tab.search.open || !tab.search.replacing {
+	if handled, err := s.Driver().ShortcutChord(testPrimary, 'r'); err != nil || !handled || !tab.search.open || !tab.search.replacing {
 		t.Fatalf("Ctrl+R failed to open shared Replace: %t %v", handled, err)
 	}
 	tab.search.field.SetText("^(cat)$")

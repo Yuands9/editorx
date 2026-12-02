@@ -61,7 +61,7 @@ func TestAIAndTodoXClipboardImageWorkflows(t *testing.T) {
 	session := openTestSession(t, m)
 	paste := func() {
 		t.Helper()
-		handled, err := session.Driver().ShortcutChord(gfx.ModifierControl, 'v')
+		handled, err := session.Driver().ShortcutChord(testPrimary, 'v')
 		check(err)
 		if !handled {
 			t.Fatal("Ctrl+V did not reach the focused input")
@@ -109,7 +109,7 @@ func TestIDEProjectTabsSettingsAndRuntimeFolder(t *testing.T) {
 	root := t.TempDir()
 	first, second := filepath.Join(root, "one-project"), filepath.Join(root, "two-project")
 	jdk := filepath.Join(root, "selected-jdk")
-	java := filepath.Join(jdk, "bin", "java.exe")
+	java := filepath.Join(jdk, "bin", toolName("java.exe"))
 	check := func(err error) {
 		t.Helper()
 		if err != nil {

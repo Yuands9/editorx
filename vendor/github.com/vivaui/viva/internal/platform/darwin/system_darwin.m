@@ -977,22 +977,21 @@ int viva_system_effective_dark(void) {
 }
 
 int viva_system_dark_appearance(void) {
-    if (viva_appearance_override == 0) {
+    if (NSThread.isMainThread && viva_appearance_override == 0) {
         return viva_system_effective_dark();
     }
-    __block int dark = 0;
-    viva_on_main_sync(^{
+    // Foundation preferences are thread-safe, including before a main run loop exists.
+    @autoreleasepool {
         NSString *style = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleInterfaceStyle"];
-        dark = [style isEqualToString:@"Dark"] ? 1 : 0;
-    });
-    return dark;
+        return [style isEqualToString:@"Dark"] ? 1 : 0;
+    }
 }
 
 // viva_system_set_appearance pins the look of everything the system draws for the
 // application (its windows' buttons, menus, file dialogs, native text editing):
 // 1 light, 2 dark, 0 gives it back to the system.
 void viva_system_set_appearance(int mode) {
-    viva_on_main_sync(^{
+    viva_on_main_async(^{
         viva_appearance_override = mode;
         NSAppearance *appearance = nil;
         if (mode == 1) {

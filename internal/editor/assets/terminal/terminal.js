@@ -4,7 +4,7 @@ const dark = {background:"#17191c", foreground:"#ecedf0", cursor:"#b1cef7", sele
 const light = {background:"#f6f8fa", foreground:"#262c34", cursor:"#375884", selectionBackground:"#c4dbfc"};
 const terminal = new Terminal({
   theme: dark,
-  fontFamily: '"Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace',
+  fontFamily: '"Cascadia Mono",Consolas,Menlo,"Microsoft YaHei UI",monospace',
   fontSize: 14,
   cursorBlink: true,
   scrollback: 2500,
@@ -25,7 +25,7 @@ window.vivaTerminal = {
   },
   paste(text) { terminal.paste(text); },
   focus() { terminal.focus(); },
-  setToggleShortcut(key, label, ctrl, alt, shift) { toggleShortcut = {key, label, ctrl, alt, shift}; },
+  setToggleShortcut(key, label, ctrl, alt, shift, meta) { toggleShortcut = {key, label, ctrl, alt, shift, meta}; },
 };
 new MutationObserver(() => {
   terminal.options.theme = document.documentElement.classList.contains("light") ? light : dark;
@@ -39,16 +39,19 @@ terminal.attachCustomKeyEventHandler(event => {
     if (!event.repeat) send("hide-tool-window");
     return false;
   }
-  if (key === toggleShortcut.key && !event.metaKey && !event.isComposing && !event.getModifierState("AltGraph") &&
+  if (key === toggleShortcut.key && event.metaKey === toggleShortcut.meta && !event.isComposing && !event.getModifierState("AltGraph") &&
       event.ctrlKey === toggleShortcut.ctrl && event.altKey === toggleShortcut.alt && event.shiftKey === toggleShortcut.shift) {
     if (!event.repeat) send("toggle", {text:toggleShortcut.label});
     return false;
   }
-  if (event.ctrlKey && event.shiftKey && key === "c") {
+  const clipboardShortcut = !event.altKey && ((event.ctrlKey && event.shiftKey && !event.metaKey) || (event.metaKey && !event.ctrlKey && !event.shiftKey));
+  if (clipboardShortcut && key === "c") {
+    event.preventDefault();
     send("copy", {text:terminal.getSelection()});
     return false;
   }
-  if (event.ctrlKey && event.shiftKey && key === "v") {
+  if (clipboardShortcut && key === "v") {
+    event.preventDefault();
     send("paste");
     return false;
   }

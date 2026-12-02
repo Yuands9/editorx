@@ -56,7 +56,7 @@ func TestProjectCatalogReusesUnchangedJavaAndRefreshesSubtrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	newIndex := build(oldIndex, next)
-	keyB := strings.ToLower(b)
+	keyB := newIndex.paths.key(b)
 	if len(newIndex.types["C"]) != 1 || len(newIndex.types["A"]) != 0 || newIndex.files[keyB] != oldIndex.files[keyB] {
 		t.Fatal("edit with unchanged size and timestamp did not update only its declarations")
 	}
@@ -144,7 +144,7 @@ func TestProjectCatalogSharesWindowsChangesWithPaletteAndJava(t *testing.T) {
 	m.requestJavaSource("routes")
 	check(s.Frame())
 	check(s.WaitFor(func(app.Snapshot) bool { return m.ide.java.request == nil }, 5*time.Second))
-	if m.ide.java.index.files[strings.ToLower(renamed)] == nil || m.ide.java.index.files[strings.ToLower(added)] != nil {
+	if m.ide.java.index.files[m.ide.java.index.paths.key(renamed)] == nil || m.ide.java.index.files[m.ide.java.index.paths.key(added)] != nil {
 		t.Fatal("Java reused a stale path after the rename")
 	}
 }
@@ -181,7 +181,7 @@ func TestJavaReferencesKeepOverloadsSeparateAcrossOverrides(t *testing.T) {
 	const source = "package demo;\nclass Child extends Base<String> {\n void take(String value) {}\n void take(int value) {}\n void calls(Base<String> base, Child child) {\n base.take(\"base\");\n child.take(\"child\");\n base.take(42);\n child.take(42);\n child.take(unknown());\n }\n}\n"
 	index := javaFixtureIndex(root, map[string]string{"Base.java": base, "Child.java": source})
 	path := filepath.Join(root, "Child.java")
-	files := map[string]string{strings.ToLower(path): source, strings.ToLower(filepath.Join(root, "Base.java")): base}
+	files := map[string]string{index.paths.key(path): source, index.paths.key(filepath.Join(root, "Base.java")): base}
 	for _, test := range []struct {
 		query string
 		lines []int

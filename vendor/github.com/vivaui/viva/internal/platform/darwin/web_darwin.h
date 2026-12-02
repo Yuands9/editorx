@@ -1,3 +1,4 @@
+// Modified for EditorX: native preview shortcuts and cleanup.
 #ifndef VIVA_INTERNAL_PLATFORM_DARWIN_WEB_H
 #define VIVA_INTERNAL_PLATFORM_DARWIN_WEB_H
 
@@ -23,13 +24,11 @@ void viva_web_back(void *web);
 void viva_web_forward(void *web);
 void viva_web_eval(void *web, const char *script);
 void viva_web_focus(void *web);
+void viva_web_focus_host(void *web);
+int viva_modifier_flags(unsigned long flags);
 void viva_web_set_top_corner_radius(void *web, double radius);
 // viva_web_close closes the page. Its unanswered scheme requests are let go too.
 void viva_web_close(void *web);
-
-// viva_web_cancel_scheme_tasks lets go of a page's unanswered scheme requests, for a page that goes
-// away with its window before Close.
-void viva_web_cancel_scheme_tasks(void *web);
 
 // viva_web_place puts the page at a place in the view's top-left logical pixels. The first
 // visible_count of the count rectangles (x, y, width, height each) are cut out of its picture, where

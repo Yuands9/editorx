@@ -215,23 +215,7 @@ func TestIDEControlClickJavaVariablesAndMethods(t *testing.T) {
 	} {
 		tab := m.tabAtPath(path)
 		m.activate(tab)
-		check := func(err error) {
-			t.Helper()
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-		tab.source.text.MoveTo(tab.source.text.RuneIndex(probe.useOffset+1), false)
-		check(s.Frame())
-		position, visible := tab.source.view.Code.CaretBounds()
-		if !visible {
-			t.Fatalf("could not locate code at offset %d", probe.useOffset)
-		}
-		tab.source.text.MoveTo(0, false)
-		check(s.Frame())
-		check(s.KeyDown("ctrl"))
-		check(s.Click(position.X, position.Y+position.Height/2))
-		check(s.KeyUp("ctrl"))
+		ctrlClickSourceText(t, s, tab, probe.useOffset+1)
 		if err := s.WaitFor(func(app.Snapshot) bool {
 			return strings.EqualFold(m.active.doc.path, probe.declaration) && m.active.source.text.ByteOffset(m.active.source.text.Caret()) == probe.wantOffset
 		}, 3*time.Second); err != nil {

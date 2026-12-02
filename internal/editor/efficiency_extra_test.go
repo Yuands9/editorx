@@ -45,17 +45,17 @@ func TestEfficiencyPresetUIAndPersistence(t *testing.T) {
 		t.Fatal("preset was not saved and broadcast")
 	}
 	check(s.ClickLabel("button:关闭设置"))
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'd')
+	_, err = s.Driver().ShortcutChord(testPrimary, 'd')
 	check(err)
 	if tab.source.text.String() != "one\ntwo\nthree" {
 		t.Fatal("Sublime Ctrl+D duplicated text")
 	}
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl|gfx.ModifierShift, 'd')
+	_, err = s.Driver().ShortcutChord(testPrimary|gfx.ModifierShift, 'd')
 	check(err)
 	if tab.source.text.String() != "one\none\ntwo\nthree" {
 		t.Fatal("Sublime duplicate did not execute exactly once")
 	}
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl|gfx.ModifierShift, 'k')
+	_, err = s.Driver().ShortcutChord(testPrimary|gfx.ModifierShift, 'k')
 	check(err)
 	if tab.source.text.String() != "one\ntwo\nthree" {
 		t.Fatalf("delete key applied twice: %q", tab.source.text.String())
@@ -105,33 +105,43 @@ func TestIdeaShortcutPreset(t *testing.T) {
 	check(s.ClickLabel("button:关闭设置"))
 	check(s.ClickLabel("代码编辑区"))
 
-	chord(gfx.ModifierControl|gfx.ModifierShift, 'n')
+	chord(testPrimary|gfx.ModifierShift, 'n')
 	if m.palette == nil || m.palette.commands {
 		t.Fatal("Ctrl+Shift+N did not open quick file search")
 	}
 	check(s.Driver().Key(gfx.KeyEscape, 0))
-	chord(gfx.ModifierControl|gfx.ModifierShift, 'a')
+	chord(testPrimary|gfx.ModifierShift, 'a')
 	if m.palette == nil || !m.palette.commands {
 		t.Fatal("Ctrl+Shift+A did not open the command palette")
 	}
 	check(s.Driver().Key(gfx.KeyEscape, 0))
-	chord(gfx.ModifierControl|gfx.ModifierShift, 'r')
+	chord(testPrimary|gfx.ModifierShift, 'r')
 	if m.directorySearch == nil || !m.directorySearch.open || !m.directorySearch.replaceMode {
 		t.Fatal("Ctrl+Shift+R did not open directory replacement")
 	}
 	check(s.Driver().Key(gfx.KeyEscape, 0))
 
-	check(s.Driver().Key(gfx.KeyRight, gfx.ModifierAlt))
-	if m.active != right {
-		t.Fatal("Alt+Right did not switch tabs")
+	if testPrimary == gfx.ModifierMeta {
+		left.source.text.MoveTo(1, false)
+		check(s.Frame())
+		check(s.Driver().Key(gfx.KeyRight, gfx.ModifierAlt))
+		if m.active != left || left.source.text.Caret() <= 1 {
+			t.Fatal("Option+Right should navigate words in the IDEA preset")
+		}
+		check(s.Driver().Key(gfx.KeyTab, gfx.ModifierControl))
+	} else {
+		check(s.Driver().Key(gfx.KeyRight, gfx.ModifierAlt))
 	}
-	check(s.Driver().Key(gfx.KeyLeft, gfx.ModifierControl|gfx.ModifierAlt))
+	if m.active != right {
+		t.Fatal("the next-tab shortcut did not switch tabs")
+	}
+	check(s.Driver().Key(gfx.KeyLeft, testPrimary|gfx.ModifierAlt))
 	if m.active != left {
 		t.Fatal("Ctrl+Alt+Left did not return to the previous location")
 	}
 	left.source.text.MoveTo(left.source.text.RuneCount(), false)
 	check(s.Frame())
-	check(s.Driver().Key(gfx.KeySpace, gfx.ModifierControl|gfx.ModifierAlt))
+	check(s.Driver().Key(gfx.KeySpace, testPrimary|gfx.ModifierAlt))
 	if left.source.completion == nil || len(left.source.completion.items) == 0 {
 		t.Fatal("Ctrl+Alt+Space did not open completion")
 	}
@@ -139,19 +149,19 @@ func TestIdeaShortcutPreset(t *testing.T) {
 	if left.source.text.String() != "longerName\nlongerName" {
 		t.Fatal("IDEA completion did not change the editor")
 	}
-	chord(gfx.ModifierControl, 'y')
+	chord(testPrimary, 'y')
 	if left.source.text.String() != "longerName" {
 		t.Fatalf("Ctrl+Y did not delete exactly one line: %q", left.source.text.String())
 	}
-	chord(gfx.ModifierControl, 'z')
-	chord(gfx.ModifierControl|gfx.ModifierShift, 'z')
+	chord(testPrimary, 'z')
+	chord(testPrimary|gfx.ModifierShift, 'z')
 	if left.source.text.String() != "longerName" {
 		t.Fatal("Ctrl+Shift+Z did not redo the line deletion")
 	}
-	chord(gfx.ModifierControl, 'f')
+	chord(testPrimary, 'f')
 	check(s.Type("query"))
-	chord(gfx.ModifierControl, 'z')
-	chord(gfx.ModifierControl, 'y')
+	chord(testPrimary, 'z')
+	chord(testPrimary, 'y')
 	if left.search.query.String() != "query" || left.source.text.String() != "longerName" {
 		t.Fatal("Ctrl+Y did not remain redo in the search field")
 	}
@@ -176,7 +186,7 @@ func TestShortcutSearchAndPyCharmPreset(t *testing.T) {
 	}
 	check(s.ClickLabel("textfield:搜索快捷键"))
 	check(s.Keys("cmd+a"))
-	check(s.Type("Ctrl + K"))
+	check(s.Type(testPrimaryKeys("Ctrl + K")))
 	if !s.HasText("打开 Git 提交面板") || s.HasText("新建文件") {
 		t.Fatal("search by chord did not filter the shortcut list", s.Texts())
 	}
@@ -184,8 +194,8 @@ func TestShortcutSearchAndPyCharmPreset(t *testing.T) {
 	check(s.ClickLabel("option:PyCharm"))
 	saved, err := readApplicationPreferences(m.dataDirectory)
 	check(err)
-	if saved.ShortcutPreset != pycharmShortcutPreset || m.keyBindings.chord(shortcutComplete).Label() != "Ctrl+Alt+Space" ||
-		m.keyBindings.chord(shortcutCommandPalette).Label() != "Ctrl+Shift+A" {
+	if saved.ShortcutPreset != pycharmShortcutPreset || m.keyBindings.chord(shortcutComplete).Label() != testPrimaryKeys("Ctrl+Alt+Space") ||
+		m.keyBindings.chord(shortcutCommandPalette).Label() != testPrimaryKeys("Ctrl+Shift+A") {
 		t.Fatal("PyCharm keymap could not be selected and saved")
 	}
 }
@@ -217,12 +227,12 @@ func TestVSCodeShortcutPreset(t *testing.T) {
 	}
 	check(s.ClickLabel("button:关闭设置页"))
 	check(s.ClickLabel("textfield:代码编辑区"))
-	chord(gfx.ModifierControl, 'h')
+	chord(testPrimary, 'h')
 	if !tab.search.open || !tab.search.replacing {
 		t.Fatal("Ctrl+H did not open Replace")
 	}
 	check(s.Driver().Key(gfx.KeyEscape, 0))
-	chord(gfx.ModifierControl|gfx.ModifierShift, 'h')
+	chord(testPrimary|gfx.ModifierShift, 'h')
 	if m.directorySearch == nil || !m.directorySearch.open || !m.directorySearch.replaceMode {
 		t.Fatal("Ctrl+Shift+H did not open Replace in Files")
 	}
@@ -230,11 +240,11 @@ func TestVSCodeShortcutPreset(t *testing.T) {
 	const original = "word one\nword two\nword three"
 	tab.source.text.MoveTo(1, false)
 	check(s.Frame())
-	chord(gfx.ModifierControl, 'd')
+	chord(testPrimary, 'd')
 	if tab.source.text.Selection() != (text.Range{Start: 0, End: 4}) || tab.source.text.String() != original {
 		t.Fatal("Ctrl+D did not select the word without duplicating the line")
 	}
-	chord(gfx.ModifierControl|gfx.ModifierShift, 'l')
+	chord(testPrimary|gfx.ModifierShift, 'l')
 	if tab.source.text.SelectionCount() != 3 {
 		t.Fatal("Ctrl+Shift+L did not select all occurrences")
 	}
@@ -246,23 +256,23 @@ func TestVSCodeShortcutPreset(t *testing.T) {
 		if tab.source.text.String() != "word one\nword one\nword two\nword three" {
 			t.Fatalf("Alt+Shift+%v did not duplicate exactly one line: %q", key, tab.source.text.String())
 		}
-		chord(gfx.ModifierControl, 'z')
+		chord(testPrimary, 'z')
 	}
 	tab.source.text.MoveTo(1, false)
 	check(s.Frame())
-	check(s.Driver().Key(gfx.KeyDown, gfx.ModifierControl|gfx.ModifierAlt|gfx.ModifierShift))
+	check(s.Driver().Key(gfx.KeyDown, testPrimary|gfx.ModifierAlt|gfx.ModifierShift))
 	if tab.source.text.SelectionCount() != 2 {
 		t.Fatal("VS Code column selection did not add the second line")
 	}
 	check(s.Driver().Key(gfx.KeyEscape, 0))
 	tab.source.text.MoveTo(1, false)
 	check(s.Frame())
-	chord(gfx.ModifierControl|gfx.ModifierShift, 'k')
+	chord(testPrimary|gfx.ModifierShift, 'k')
 	if tab.source.text.String() != "word two\nword three" {
 		t.Fatalf("Ctrl+Shift+K did not delete exactly one line: %q", tab.source.text.String())
 	}
 	m.tools.terminalOpen = true
-	chord(gfx.ModifierControl, '`')
+	chord(testPrimary, '`')
 	if m.tools.terminalOpen {
 		t.Fatal("Ctrl+backtick did not toggle the terminal")
 	}
@@ -309,7 +319,7 @@ func TestEfficiencyQuickOpenProjectAndNavigation(t *testing.T) {
 	}
 	m.addProjects(dir)
 	s := openTestSession(t, m)
-	_, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'p')
+	_, err := s.Driver().ShortcutChord(testPrimary, 'p')
 	if err != nil {
 		t.Fatal(err)
 	}

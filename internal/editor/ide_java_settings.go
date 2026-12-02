@@ -3,6 +3,7 @@ package editor
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,13 +64,13 @@ func (p ideJavaSettings) save(directory string) error {
 
 func javaExecutable(home string) (string, error) {
 	if home != "" {
-		path := filepath.Join(home, "bin", "java.exe")
+		path := filepath.Join(home, "bin", toolName("java.exe"))
 		if info, err := os.Stat(path); err == nil && !info.IsDir() {
 			return path, nil
 		}
-		return "", errors.New(uiText("所选 JDK 目录没有 bin/java.exe"))
+		return "", fmt.Errorf("%s: %w", path, os.ErrNotExist)
 	}
-	return exec.LookPath("java.exe")
+	return exec.LookPath(toolName("java.exe"))
 }
 
 func (p ideJavaSettings) toolPaths(directory string) (ideJavaSettings, string, error) {
@@ -98,7 +99,7 @@ func (p ideJavaSettings) toolPaths(directory string) (ideJavaSettings, string, e
 
 func mavenInstallPath(program string) string {
 	bin := filepath.Dir(program)
-	if strings.EqualFold(filepath.Base(program), "mvn.cmd") && strings.EqualFold(filepath.Base(bin), "bin") {
+	if strings.EqualFold(filepath.Base(program), toolName("mvn.cmd")) && strings.EqualFold(filepath.Base(bin), "bin") {
 		return filepath.Dir(bin)
 	}
 	return program

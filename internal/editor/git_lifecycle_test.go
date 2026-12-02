@@ -33,7 +33,7 @@ func TestGitWatchAndConflictResolution(t *testing.T) {
 	git("switch", "main")
 	write("ours\n")
 	git("commit", "-am", "ours")
-	exe, _ := exec.LookPath("git.exe")
+	exe, _ := exec.LookPath(toolName("git.exe"))
 	if _, err := runGitCommand(context.Background(), exe, root, "merge", "incoming"); err == nil {
 		t.Fatal("fixture should conflict")
 	}

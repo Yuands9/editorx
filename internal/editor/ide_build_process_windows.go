@@ -1,10 +1,15 @@
 package editor
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf8"
 	"unsafe"
 )
@@ -102,4 +107,19 @@ func decodeIDEBuildText(value string) string {
 		return strings.ToValidUTF8(value, "�")
 	}
 	return syscall.UTF16ToString(wide[:written])
+}
+
+func ideBuildToolCommand(ctx context.Context, executable string, args []string) (*exec.Cmd, error) {
+	// Keep paths and arguments out of PowerShell source.
+	payload, err := json.Marshal(args)
+	if err != nil {
+		return nil, err
+	}
+	shell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	command := exec.CommandContext(ctx, shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+		"$ErrorActionPreference='Stop'; $items=@(ConvertFrom-Json -InputObject $env:EDITORX_BUILD_ARGS); & $env:EDITORX_BUILD_EXE @items; exit $LASTEXITCODE")
+	command.Env = append(os.Environ(), "EDITORX_BUILD_EXE="+executable, "EDITORX_BUILD_ARGS="+string(payload))
+	command.WaitDelay = 2 * time.Second
+	configureCustomTool(command)
+	return command, nil
 }

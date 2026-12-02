@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -30,43 +29,10 @@ var otherCLIPrograms = map[string][]string{
 	aiCodeBuddyCLI: {"codebuddy"}, aiQoderCLI: {"qodercli"}, aiGrokCLI: {"grok"}, aiPiCLI: {"pi"},
 }
 
-func (settings aiSettings) findOtherCLI() (string, error) {
-	for _, name := range otherCLIPrograms[settings.Provider] {
-		if path, err := exec.LookPath(name + ".exe"); err == nil {
-			return path, nil
-		}
-	}
-	var moduleRoots []string
-	for _, name := range otherCLIPrograms[settings.Provider] {
-		if shim, err := exec.LookPath(name + ".cmd"); err == nil {
-			moduleRoots = append(moduleRoots, filepath.Join(filepath.Dir(shim), "node_modules"))
-		}
-	}
-	moduleRoots = append(moduleRoots, filepath.Join(os.Getenv("APPDATA"), "npm", "node_modules"))
-	var entries []string
-	switch settings.Provider {
-	case aiOpenCodeCLI:
-		entries = []string{"opencode-ai/bin/opencode.exe", "opencode-windows-x64/bin/opencode.exe", "opencode-ai/node_modules/opencode-windows-x64/bin/opencode.exe", "opencode-ai/bin/opencode"}
-	case aiPiCLI:
-		entries = []string{"@earendil-works/pi-coding-agent/dist/bundle/cli.js", "@earendil-works/pi-coding-agent/dist/cli.js", "@mariozechner/pi-coding-agent/dist/cli.js"}
-	case aiCodeBuddyCLI:
-		entries = []string{"@tencent-ai/codebuddy-code/bin/codebuddy.exe", "@tencent-ai/codebuddy-code/bin/codebuddy", "@tencent-ai/codebuddy-code/cli.js", "@tencent-ai/codebuddy-code/dist/cli.js"}
-	}
-	for _, modules := range moduleRoots {
-		for _, entry := range entries {
-			path := filepath.Join(modules, filepath.FromSlash(entry))
-			if info, err := os.Stat(path); filepath.IsAbs(path) && err == nil && info.Mode().IsRegular() {
-				return path, nil
-			}
-		}
-	}
-	return "", fmt.Errorf(uiText("未找到 %s，请安装后填写 CLI 路径"), aiProviderLabel(settings.Provider))
-}
-
 func newAITextCommand(ctx context.Context, executable, job string, args []string) (*exec.Cmd, error) {
 	ext := strings.ToLower(filepath.Ext(executable))
-	if ext != ".exe" {
-		node, err := exec.LookPath("node.exe")
+	if needsNodeForCLI(ext) {
+		node, err := exec.LookPath(toolName("node.exe"))
 		if err != nil {
 			return nil, errors.New(uiText("运行此 CLI 需要 Node.js"))
 		}
@@ -75,8 +41,8 @@ func newAITextCommand(ctx context.Context, executable, job string, args []string
 	}
 	cmd := exec.CommandContext(ctx, executable, args...)
 	cmd.Dir = job
-	cmd.Env = append(cmd.Environ(), "TEMP="+job, "TMP="+job)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	cmd.Env = append(cmd.Environ(), "TEMP="+job, "TMP="+job, "TMPDIR="+job)
+	configureBackgroundCommand(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	return cmd, nil
 }
@@ -180,7 +146,7 @@ func (settings aiSettings) runTextCLI(ctx context.Context, system string, messag
 	if err != nil {
 		return aiCompletion{}, err
 	}
-	if err := cmd.Start(); err != nil {
+	if err := startEditorTool(cmd); err != nil {
 		pipe.Close()
 		return aiCompletion{}, err
 	}
@@ -188,7 +154,7 @@ func (settings aiSettings) runTextCLI(ctx context.Context, system string, messag
 	if streamErr != nil {
 		cancel()
 	}
-	waitErr := cmd.Wait()
+	waitErr := waitEditorTool(cmd)
 	if streamErr != nil {
 		return aiCompletion{}, streamErr
 	}
@@ -306,7 +272,7 @@ func (settings aiSettings) cliModelList(ctx context.Context) ([]string, error) {
 	}
 	output := aiCLICapture{limit: aiResponseLimit}
 	cmd.Stdout = &output
-	if err := cmd.Run(); err != nil {
+	if err := runEditorTool(cmd); err != nil {
 		return nil, fmt.Errorf(uiText("无法获取 %s 的模型列表，请检查 CLI 登录状态和版本"), aiProviderLabel(settings.Provider))
 	}
 	var models []string

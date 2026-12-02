@@ -5,13 +5,21 @@ import os
 import re
 import sys
 import time
-from ctypes import wintypes
+
 
 started = time.perf_counter()
 sys.stdout.reconfigure(encoding="utf-8")
 request = json.load(sys.stdin.buffer)
 
-import ctranslate2
+if sys.platform == "darwin":
+    if sys.version_info[:2] != (3, 9):
+        raise RuntimeError("离线翻译运行时需要 CPython 3.9")
+    # Load only the pinned inference extension. The package entry point also imports
+    # training and model-conversion tools, which are unnecessary for inference.
+    sys.path[:0] = [os.path.join(sys.argv[1], "ctranslate2"), sys.argv[1]]
+    import _ext as ctranslate2
+else:
+    import ctranslate2
 import sentencepiece
 
 model = request["model"]
@@ -53,19 +61,25 @@ for part in request["parts"]:
 
 finished = time.perf_counter()
 
-class MemoryCounters(ctypes.Structure):
-    _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
-        (name, ctypes.c_size_t) for name in ("PeakWorkingSetSize", "WorkingSetSize",
-        "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
-        "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage", "PrivateUsage")]
+if sys.platform == "win32":
+    from ctypes import wintypes
+    class MemoryCounters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+            (name, ctypes.c_size_t) for name in ("PeakWorkingSetSize", "WorkingSetSize",
+            "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+            "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage", "PrivateUsage")]
 
-memory = MemoryCounters()
-memory.cb = ctypes.sizeof(memory)
-ctypes.windll.kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-ctypes.windll.psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
-if not ctypes.windll.psapi.GetProcessMemoryInfo(ctypes.windll.kernel32.GetCurrentProcess(), ctypes.byref(memory), memory.cb):
-    raise ctypes.WinError()
+    memory = MemoryCounters()
+    memory.cb = ctypes.sizeof(memory)
+    ctypes.windll.kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    ctypes.windll.psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
+    if not ctypes.windll.psapi.GetProcessMemoryInfo(ctypes.windll.kernel32.GetCurrentProcess(), ctypes.byref(memory), memory.cb):
+        raise ctypes.WinError()
+    peak, private = memory.PeakWorkingSetSize, memory.PrivateUsage
+else:
+    import resource
+    peak, private = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, 0
 print(json.dumps({"text": "".join(output), "loadMs": round((loaded - started) * 1000, 2),
                   "translateMs": round((finished - loaded) * 1000, 2),
-                  "peakWorkingSet": memory.PeakWorkingSetSize,
-                  "privateBytes": memory.PrivateUsage}, ensure_ascii=False))
+                  "peakWorkingSet": peak,
+                  "privateBytes": private}, ensure_ascii=False))

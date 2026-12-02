@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,11 @@ func TestImageOCRIsOptIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := m.imageOCR
-	if state == nil || state.task != nil || state.installed || !session.HasText("下载后可离线识别简体中文和英文。") {
+	if runtime.GOOS == "darwin" {
+		if state == nil || !state.installed || state.progress != nil {
+			t.Fatal("system OCR must be available without a download")
+		}
+	} else if state == nil || state.task != nil || state.installed || !session.HasText("下载后可离线识别简体中文和英文。") {
 		t.Fatal("opening OCR before installation must only offer the download")
 	}
 	if _, err := os.Stat(filepath.Join(m.dataDirectory, imageOCRDirectory)); !errors.Is(err, os.ErrNotExist) {
@@ -31,6 +36,18 @@ func TestImageOCRIsOptIn(t *testing.T) {
 	}
 	if err := session.Keys("escape"); err != nil || m.imageOCR != nil {
 		t.Fatal("the OCR dialog did not dismiss", err)
+	}
+	if runtime.GOOS == "darwin" {
+		// Vision can still be unwinding its canceled request after the sheet closes.
+		if err := session.WaitFor(func(app.Snapshot) bool {
+			if !imageOCRComponentLock.TryLock() {
+				return false
+			}
+			imageOCRComponentLock.Unlock()
+			return true
+		}, 10*time.Second); err != nil {
+			t.Fatal("canceled Vision request retained its worker")
+		}
 	}
 }
 
@@ -77,6 +94,16 @@ func TestImageOCRNetworkInstallAndCopy(t *testing.T) {
 	}
 	must(session.ClickLabel("button:识别文字"))
 	state := m.imageOCR
+	if runtime.GOOS == "darwin" {
+		must(session.WaitFor(func(app.Snapshot) bool { return state.task == nil }, 90*time.Second))
+		compact := strings.Join(strings.Fields(state.output.Text()), "")
+		for _, word := range []string{"EDITORXOCR12345", "简体中文", "本地识别"} {
+			if !strings.Contains(compact, word) {
+				t.Fatalf("Vision result %q (error %q) does not contain %q", compact, state.problem, word)
+			}
+		}
+		return
+	}
 	bytes := imageOCRComponent.downloadBytes()
 	started := time.Now()
 	must(session.ClickLabel(fmt.Sprintf("button:下载并识别 · %.1f MiB", float64(bytes)/(1<<20))))

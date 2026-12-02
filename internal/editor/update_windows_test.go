@@ -1,0 +1,308 @@
+package editor
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vivaui/viva/app"
+)
+
+func TestUpdateUsesPublicAttachmentDigestAfterGitHub403(t *testing.T) {
+	checksum := sha256.Sum256([]byte("release fixture"))
+	const path = "/Yuands9/editorx/releases/download/v0.45.0/EditorX.exe"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api":
+			w.WriteHeader(http.StatusForbidden)
+		case "/releases/latest":
+			http.Redirect(w, r, "/releases/tag/v0.45.0", http.StatusFound)
+		case "/releases/expanded_assets/v0.45.0":
+			fmt.Fprintf(w, `<ul><li><a href="https://example.org%s">EditorX.exe</a>
+			<clipboard-copy value="sha256:%064d"></clipboard-copy></li>
+			<li><a href="%s">EditorX.exe</a>
+			<clipboard-copy value="sha256:%x"></clipboard-copy></li></ul>`, path, 0, path, checksum)
+		default:
+			t.Errorf("unexpected request: %v", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	var cache editorUpdateCache
+	release, err := checkEditorRelease(context.Background(), server.Client(), unavailableUpdateMirror(),
+		server.URL+"/api", server.URL+"/releases/latest", "0.43.0", &cache)
+	if err != nil || release.PageOnly || release.Size != 0 || release.Checksum != checksum ||
+		release.Download != "https://github.com"+path || release.comparison <= 0 {
+		t.Fatalf("expected downloadable update after HTTP 403: %+v, %v", release, err)
+	}
+	cache.Release = release
+	directory := t.TempDir()
+	if err := (&editorUpdateState{cache: cache}).save(directory); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := readEditorUpdateCache(directory, "0.43.0"); err != nil || saved.Release.Checksum != checksum {
+		t.Fatalf("verified public attachment was not cached: %+v, %v", saved.Release, err)
+	}
+}
+
+func TestUpdateDownloadsVerifiedExecutableAndPreservesPrevious(t *testing.T) {
+	binary, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	checksum := sha256.Sum256(binary)
+	record := githubEditorRelease{Tag: "v0.32.10", Assets: []githubReleaseAsset{{
+		Name: updateExecutable, Digest: "sha256:" + hex.EncodeToString(checksum[:]), State: "uploaded", Size: int64(len(binary)),
+		URL: editorRepositoryURL + "/releases/download/v0.32.10/EditorX.exe",
+	}}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/file" {
+			_, _ = w.Write(binary)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(record)
+	}))
+	defer server.Close()
+
+	release, err := fetchEditorRelease(context.Background(), server.Client(), server.URL, "0.32.9", &editorUpdateCache{})
+	if err != nil || release.comparison != 1 || release.Checksum != checksum {
+		t.Fatalf("release = %+v, %v", release, err)
+	}
+	release.Download, release.Size = server.URL+"/file", 0
+	directory := t.TempDir()
+	current := filepath.Join(directory, updateExecutable)
+	staged := filepath.Join(directory, "verified.exe")
+	for _, file := range []string{current, staged} {
+		if err := os.WriteFile(file, []byte("previous"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := downloadEditorUpdate(context.Background(), server.Client(), release, staged, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	update, err := replaceEditorExecutable(current, staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prior, err := os.ReadFile(update.backup); err != nil || string(prior) != "previous" {
+		t.Fatalf("update did not preserve the previous copy: %q, %v", prior, err)
+	}
+
+	invalid := filepath.Join(directory, "invalid.exe")
+	if err := os.WriteFile(invalid, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	release.Checksum[0] ^= 1
+	if err := downloadEditorUpdate(context.Background(), server.Client(), release, invalid, io.Discard); err == nil {
+		t.Fatal("download accepted a file with a different SHA-256")
+	}
+	if _, err := os.Stat(invalid); !os.IsNotExist(err) {
+		t.Fatalf("failed download left an executable behind: %v", err)
+	}
+	if _, err := replaceEditorExecutable(current, invalid); err == nil {
+		t.Fatal("replacing with a missing download should fail")
+	}
+	if restored, err := os.ReadFile(current); err != nil || sha256.Sum256(restored) != checksum {
+		t.Fatal("failed install did not restore the working binary")
+	}
+	if prior, err := os.ReadFile(update.backup); err != nil || string(prior) != "previous" {
+		t.Fatal("failed install removed the previous backup")
+	}
+	cleanupPreviousEditorExecutable(current)
+	if _, err := os.Stat(update.backup); !os.IsNotExist(err) {
+		t.Fatalf("a successful startup kept the previous executable: %v", err)
+	}
+	if currentData, err := os.ReadFile(current); err != nil || sha256.Sum256(currentData) != checksum {
+		t.Fatal("cleanup changed the current executable")
+	}
+}
+
+func TestUpdateDownloadContinuesAcrossWindowsAndCleansCancellation(t *testing.T) {
+	if hasWordEditor {
+		t.Skip("local Word build does not replace itself with the public binary")
+	}
+	binary, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	allow := make(chan struct{}, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(binary[:512<<10])
+		w.(http.Flusher).Flush()
+		select {
+		case <-allow:
+			_, _ = w.Write(binary[512<<10:])
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	previous := editorUpdateHTTP
+	editorUpdateHTTP = server.Client()
+	defer func() { editorUpdateHTTP = previous }()
+	store, err := openSessionStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	desktop := &editorDesktop{store: store, update: editorUpdateState{initialized: true, cache: editorUpdateCache{Release: testEditorRelease(t, 1)}}}
+	release := &desktop.update.cache.Release
+	release.Download, release.Size, release.Checksum = server.URL, int64(len(binary)), sha256.Sum256(binary)
+	desktop.update.cache.SkippedVersion = release.Version
+	first, second := newEditorApp(), newEditorApp()
+	for _, window := range []*editorApp{first, second} {
+		store.attach(window)
+		window.desktop = desktop
+	}
+	s := openTestSession(t, second)
+	defer desktop.update.close()
+	first.downloadEditorRelease()
+	if !desktop.update.available() {
+		t.Fatal("manual download of a skipped version has no progress entry")
+	}
+	path, job := desktop.update.staged, desktop.update.download
+	second.downloadEditorRelease()
+	if desktop.update.download != job {
+		t.Fatal("second window started a duplicate download")
+	}
+	if err := s.WaitFor(func(app.Snapshot) bool { return desktop.update.progress.received.Load() >= 512<<10 }, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	first.releaseWindowState()
+	if desktop.update.download != job {
+		t.Fatal("closing one window stopped the download")
+	}
+	allow <- struct{}{}
+	if err := s.WaitFor(func(app.Snapshot) bool { second.updateProgress(); return desktop.update.download == nil }, 4*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if desktop.update.problem != "" || desktop.update.staged != path {
+		t.Fatal("download not ready", desktop.update.problem)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || sha256.Sum256(data) != release.Checksum {
+		t.Fatal("staged file not verified", err)
+	}
+	second.update.open = true
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Locate("button:安装并重启"); err != nil {
+		t.Fatal(err)
+	}
+	if directory := os.Getenv("VIVA_PREVIEW_DIR"); directory != "" {
+		if err := s.Screenshot(filepath.Join(directory, "update-ready.png")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	second.cancelEditorDownload()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("discarding ready update left staged file", err)
+	}
+	second.downloadEditorRelease()
+	path = desktop.update.staged
+	if err := s.WaitFor(func(app.Snapshot) bool { return desktop.update.progress.received.Load() >= 512<<10 }, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	second.cancelEditorDownload()
+	if err := s.WaitFor(func(app.Snapshot) bool { _, err := os.Stat(path); return os.IsNotExist(err) }, 2*time.Second); err != nil {
+		t.Fatal("canceled download left a file", err)
+	}
+}
+
+func TestUpdateDefaultsToOfficialCNBWhenGitHubDownloadIsBlocked(t *testing.T) {
+	binary, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := testEditorRelease(t, 1)
+	release.Size, release.Checksum = 0, sha256.Sum256(binary)
+	github := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+		if request.URL.String() != release.Download {
+			t.Errorf("wrong GitHub download: %s", request.URL)
+		}
+		return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})}
+	mirror := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+		expected := officialCNBRepository + "/-/releases/download/v" + release.Version + "/EditorX.exe"
+		if request.URL.String() != expected {
+			t.Errorf("wrong official mirror download: %s", request.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(binary))}, nil
+	})}
+	file, err := os.CreateTemp(t.TempDir(), "*.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	progress := &dictionaryProgress{invalidate: func() {}}
+	if err := downloadPreferredEditorUpdate(context.Background(), github, mirror, "", release, file.Name(), progress); err != nil {
+		t.Fatal(err)
+	}
+	if progress.received.Load() != int64(len(binary)) {
+		t.Fatal("the official mirror did not supply the verified executable")
+	}
+}
+
+func TestEditorCNBMirrorVerificationAndFallback(t *testing.T) {
+	repository, err := normalizeCNBRepository(" https://cnb.cool/group/sub/repository.git/ ")
+	if err != nil || repository != "https://cnb.cool/group/sub/repository" {
+		t.Fatalf("CNB URL = %q, %v", repository, err)
+	}
+	for _, address := range []string{"http://cnb.cool/group/repo", "https://cnb.cool.example/group/repo", "https://other@cnb.cool/group/repo", "https://cnb.cool/group/../repo", "https://cnb.cool/group/repo?id=1"} {
+		if _, err := normalizeCNBRepository(address); err == nil {
+			t.Fatalf("accepted CNB URL %s", address)
+		}
+	}
+	binary, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := testEditorRelease(t, 1)
+	release.Size, release.Checksum = int64(len(binary)), sha256.Sum256(binary)
+	wantMirrorURL := repository + "/-/releases/download/v" + release.Version + "/EditorX.exe"
+	for _, corrupted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("corrupted=%t", corrupted), func(t *testing.T) {
+			var calls []string
+			clientFor := func(expected string, payload []byte) *http.Client {
+				return &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+					calls = append(calls, request.URL.String())
+					if request.URL.String() != expected {
+						return nil, fmt.Errorf("unexpected URL: %v", request.URL)
+					}
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(payload))}, nil
+				})}
+			}
+			payload := binary
+			if corrupted {
+				payload = []byte("invalid mirror file")
+			}
+			path := filepath.Join(t.TempDir(), "staged.exe")
+			if err := os.WriteFile(path, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			progress := &dictionaryProgress{invalidate: func() {}}
+			err := downloadPreferredEditorUpdate(context.Background(), clientFor(release.Download, binary),
+				clientFor(wantMirrorURL, payload), repository, release, path, progress)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(calls) != 1 && !corrupted || len(calls) != 2 && corrupted || calls[0] != wantMirrorURL {
+				t.Fatalf("unexpected source order: %v", calls)
+			}
+			if data, err := os.ReadFile(path); err != nil || sha256.Sum256(data) != release.Checksum ||
+				progress.received.Load() != release.Size {
+				t.Fatalf("staged update did not pass the intended verification: %v", err)
+			}
+		})
+	}
+}

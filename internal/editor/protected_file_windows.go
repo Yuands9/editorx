@@ -6,6 +6,8 @@ import (
 	"syscall"
 )
 
+func protectedPathID(path string) string { return editorPathKey(path) }
+
 func publishNewProtectedFile(temporary, target string) error {
 	from, err := syscall.UTF16PtrFromString(temporary)
 	if err != nil {

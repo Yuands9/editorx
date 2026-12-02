@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -165,7 +166,7 @@ func TestGitSelectedCommitPostCommitInterruption(t *testing.T) {
 	}
 	const hook = `#!/bin/sh
 markers=$(pwd)/.git
-# Git for Windows can terminate git.exe while the hook shell is still alive.
+# Git can terminate git.exe while the hook shell is still alive.
 # Leave the fixture directory before signaling that the hook has started.
 cd "${TMPDIR:-/tmp}" || exit 1
 : > "$markers/editorx-post-commit-started"
@@ -180,6 +181,10 @@ done
 	}
 	started := filepath.Join(root, ".git", "editorx-post-commit-started")
 	t.Cleanup(func() {
+		// Darwin cancels the entire group, including the hook.
+		if runtime.GOOS != "windows" {
+			return
+		}
 		if _, err := os.Stat(started); err != nil {
 			return
 		}
@@ -197,7 +202,7 @@ done
 		}
 		t.Error("post-commit hook did not exit after the fixture released it")
 	})
-	executable, err := exec.LookPath("git.exe")
+	executable, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		t.Fatal(err)
 	}

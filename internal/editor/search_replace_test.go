@@ -16,7 +16,7 @@ func TestSearchReplaceCurrentFileWithMultilineInput(t *testing.T) {
 	tab.source.replace(original)
 	session := openTestSession(t, m)
 	openSearchForTest(t, session, "old")
-	if err := session.Driver().Key(gfx.KeyEnter, gfx.ModifierControl); err != nil {
+	if err := session.Driver().Key(gfx.KeyEnter, testPrimary); err != nil {
 		t.Fatal(err)
 	}
 	if err := session.Type("line"); err != nil {
@@ -29,7 +29,7 @@ func TestSearchReplaceCurrentFileWithMultilineInput(t *testing.T) {
 		key       rune
 		replacing bool
 	}{{'r', true}, {'f', false}} {
-		if handled, err := session.Driver().ShortcutChord(gfx.ModifierControl, chord.key); err != nil || !handled || tab.search.replacing != chord.replacing || tab.search.query.String() != "old\nline" {
+		if handled, err := session.Driver().ShortcutChord(testPrimary, chord.key); err != nil || !handled || tab.search.replacing != chord.replacing || tab.search.query.String() != "old\nline" {
 			t.Fatalf("Ctrl+%c didn't switch modes and preserve the multiline query: %t, %v", chord.key, handled, err)
 		}
 	}
@@ -78,7 +78,7 @@ func TestSearchReplaceAllOpenWithEscapesAndMixedEndings(t *testing.T) {
 	readOnly.source.readOnly = true
 	m.activate(m.tabs[0])
 	session := openTestSession(t, m)
-	if handled, err := session.Driver().ShortcutChord(gfx.ModifierControl, 'r'); err != nil || !handled || !m.active.search.replacing {
+	if handled, err := session.Driver().ShortcutChord(testPrimary, 'r'); err != nil || !handled || !m.active.search.replacing {
 		t.Fatalf("Ctrl+R didn't open replace: %t, %v", handled, err)
 	}
 	if err := session.Type("old\\r\\nline"); err != nil {

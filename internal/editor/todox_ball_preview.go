@@ -152,7 +152,7 @@ func (d *editorDesktop) closeTodoXPreview() {
 }
 
 func (d *editorDesktop) todoXPreviewView(c ui.C, preview *todoXBallPreview) {
-	preview.scale = c.Canvas().PixelScale()
+	preview.scale = tododesktop.PreviewCoordinateScale(c.Canvas().PixelScale())
 	data := preview.snapshot
 	blocked := d.exiting || d.todoWorkbench.pending != nil
 	ui.Column(c).Fill().Pad(6).Radius(todoXPreviewRadius).Border(1, preview.theme.Border).Background(preview.theme.Card).Children(func() {

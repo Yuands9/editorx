@@ -38,6 +38,19 @@ func normalizeCNBRepository(value string) (string, error) {
 	return "https://cnb.cool" + path, nil
 }
 
+// manualPage follows the selected mirror only for opening a release in the browser.
+func (release editorRelease) manualPage(repository string) string {
+	if repository == "" && release.CNB {
+		repository = officialCNBRepository
+	}
+	repository, err := normalizeCNBRepository(repository)
+	tag, ok := strings.CutPrefix(release.Page, editorRepositoryURL+"/releases/tag/")
+	if _, tagErr := editorVersionParts(tag); err != nil || !ok || tagErr != nil || repository == "" {
+		return release.Page
+	}
+	return repository + "/-/releases/tag/" + tag
+}
+
 func cnbReleaseAsset(repository string, release editorRelease) string {
 	if repository == "" || release.Download == "" || release.PageOnly {
 		return ""
@@ -126,8 +139,12 @@ func (m *editorApp) updateMirrorSettings(c ui.C) {
 		settings.mirrorField.SetText(settings.mirrorSaved)
 	}
 	selected := settings.draft.updateSource()
+	detail := "选择优先下载源。下载或校验失败时自动尝试另一来源。"
+	if manualPlatformUpdates {
+		detail = "选择打开新版时使用的发布页。"
+	}
 	m.applicationSetting(c, uiText("更新下载源"),
-		uiText("选择优先下载源。下载或校验失败时自动尝试另一来源。"), func() {
+		uiText(detail), func() {
 			previous := selected
 			ui.Select(c.Part("source"), &selected, []string{updateSourceGitHub, updateSourceCNB}, func(source string) string {
 				if source == updateSourceCNB {

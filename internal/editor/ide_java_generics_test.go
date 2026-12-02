@@ -25,10 +25,10 @@ func TestJavaSourceGenericsInheritanceAndLombok(t *testing.T) {
 		"Custom.java":       "package sample; import lombok.*; @Data @Builder(builderClassName=\"Maker\", builderMethodName=\"newBuilder\", buildMethodName=\"create\", setterPrefix=\"with\") class Custom { User user; public static class Maker { public Maker withUser(User user) { return this; } } }",
 		"Foreign.java":      "package sample; import org.springframework.beans.factory.annotation.Value; @Value class Foreign { User user; }",
 	}
-	index := &javaSourceIndex{root: root, files: make(map[string]*javaSourceFile), types: make(map[string][]*javaSourceType)}
+	index := &javaSourceIndex{root: root, paths: projectPathModeFor(root), files: make(map[string]*javaSourceFile), types: make(map[string][]*javaSourceType)}
 	for name, source := range sources {
 		file := parseJavaSource(filepath.Join(root, name), source)
-		index.files[strings.ToLower(file.path)] = file
+		index.files[index.paths.key(file.path)] = file
 		for _, typ := range file.types {
 			index.types[typ.fullName] = append(index.types[typ.fullName], typ)
 		}
@@ -84,7 +84,7 @@ func TestJavaSourceGenericsInheritanceAndLombok(t *testing.T) {
 			source := prefix + tt.expression + "; } }"
 			path := filepath.Join(root, "Calls.java")
 			file := parseJavaSource(path, source)
-			index.files[strings.ToLower(path)] = file
+			index.files[index.paths.key(path)] = file
 			index.types["sample.Calls"] = file.types
 			at := len(prefix) + strings.Index(tt.expression, tt.token) + 1
 			if strings.Contains(tt.expression, ".getName()") && tt.targetFile == "User.java" {

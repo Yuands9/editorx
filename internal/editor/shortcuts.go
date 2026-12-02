@@ -72,63 +72,71 @@ const (
 	editorShortcutCount
 )
 
-var controlY = keymap.Chord{Modifiers: ui.Ctrl, Char: 'y'}
+func locationNavigationChord(key gfx.Key) keymap.Chord {
+	modifiers := ui.Alt
+	if keymap.Primary == gfx.ModifierMeta {
+		modifiers |= gfx.ModifierMeta
+	}
+	return keymap.Chord{Modifiers: modifiers, Key: key}
+}
+
+var controlY = keymap.Chord{Modifiers: keymap.Primary, Char: 'y'}
 
 var editorShortcutSpecs = [editorShortcutCount]struct {
 	id, label string
 	chord     keymap.Chord
 }{
 	shortcutComplete:           {"complete", "补全文档词 / 关键字", keymap.Chord{Modifiers: ui.Alt, Char: '/'}},
-	shortcutFoldAll:            {"foldAll", "折叠全部", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: '['}},
-	shortcutUnfoldAll:          {"unfoldAll", "展开全部", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: ']'}},
-	shortcutNavigateBack:       {"navigateBack", "返回上一个位置", keymap.Chord{Modifiers: ui.Alt, Key: gfx.KeyLeft}},
-	shortcutNavigateForward:    {"navigateForward", "前进到下一个位置", keymap.Chord{Modifiers: ui.Alt, Key: gfx.KeyRight}},
-	shortcutOrdinarySplit:      {"ordinarySplit", "打开 / 关闭普通分屏", keymap.Chord{Modifiers: ui.Ctrl, Char: '\\'}},
-	shortcutNewFile:            {"newFile", "新建文件", keymap.Chord{Modifiers: ui.Ctrl, Char: 'n'}},
-	shortcutNewWindow:          {"newWindow", "新建窗口", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'n'}},
-	shortcutOpenFile:           {"openFile", "打开文件", keymap.Chord{Modifiers: ui.Ctrl, Char: 'o'}},
-	shortcutOpenLink:           {"openLink", "打开链接文件", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'l'}},
-	shortcutOpenProject:        {"openProject", "添加项目", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'o'}},
-	shortcutSave:               {"save", "保存", keymap.Chord{Modifiers: ui.Ctrl, Char: 's'}},
-	shortcutSaveAs:             {"saveAs", "另存为", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 's'}},
-	shortcutCloseTab:           {"closeTab", "关闭当前标签", keymap.Chord{Modifiers: ui.Ctrl, Char: 'w'}},
+	shortcutFoldAll:            {"foldAll", "折叠全部", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: '['}},
+	shortcutUnfoldAll:          {"unfoldAll", "展开全部", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: ']'}},
+	shortcutNavigateBack:       {"navigateBack", "返回上一个位置", locationNavigationChord(gfx.KeyLeft)},
+	shortcutNavigateForward:    {"navigateForward", "前进到下一个位置", locationNavigationChord(gfx.KeyRight)},
+	shortcutOrdinarySplit:      {"ordinarySplit", "打开 / 关闭普通分屏", keymap.Chord{Modifiers: keymap.Primary, Char: '\\'}},
+	shortcutNewFile:            {"newFile", "新建文件", keymap.Chord{Modifiers: keymap.Primary, Char: 'n'}},
+	shortcutNewWindow:          {"newWindow", "新建窗口", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 'n'}},
+	shortcutOpenFile:           {"openFile", "打开文件", keymap.Chord{Modifiers: keymap.Primary, Char: 'o'}},
+	shortcutOpenLink:           {"openLink", "打开链接文件", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 'l'}},
+	shortcutOpenProject:        {"openProject", "添加项目", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 'o'}},
+	shortcutSave:               {"save", "保存", keymap.Chord{Modifiers: keymap.Primary, Char: 's'}},
+	shortcutSaveAs:             {"saveAs", "另存为", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 's'}},
+	shortcutCloseTab:           {"closeTab", "关闭当前标签", keymap.Chord{Modifiers: keymap.Primary, Char: 'w'}},
 	shortcutNextTab:            {"nextTab", "下一个标签", keymap.Chord{Modifiers: ui.Ctrl, Key: gfx.KeyTab}},
 	shortcutPreviousTab:        {"previousTab", "上一个标签", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Key: gfx.KeyTab}},
-	shortcutQuickOpen:          {"quickOpen", "快速打开文件", keymap.Chord{Modifiers: ui.Ctrl, Char: 'p'}},
-	shortcutCommandPalette:     {"commandPalette", "命令面板", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'p'}},
-	shortcutReopenTab:          {"reopenTab", "恢复关闭标签", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 't'}},
-	shortcutSaveAll:            {"saveAll", "全部保存", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Char: 's'}},
-	shortcutRecentFiles:        {"recentFiles", "最近打开", keymap.Chord{Modifiers: ui.Ctrl, Char: 'e'}},
-	shortcutDirectorySearch:    {"directorySearch", "在目录中查找", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'f'}},
-	shortcutDirectoryReplace:   {"directoryReplace", "在目录中替换", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'h'}},
-	shortcutSelectNext:         {"selectNext", "选择下一个相同内容", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Char: 'd'}},
-	shortcutSelectAllMatches:   {"selectAllMatches", "选择全部相同内容", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt | ui.Shift, Char: 'd'}},
-	shortcutSplitSelection:     {"splitSelection", "拆分为多行选区", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt | ui.Shift, Char: 'l'}},
-	shortcutCaretAbove:         {"caretAbove", "向上添加光标", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Key: gfx.KeyUp}},
-	shortcutCaretBelow:         {"caretBelow", "向下添加光标", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Key: gfx.KeyDown}},
-	shortcutFind:               {"find", "查找", keymap.Chord{Modifiers: ui.Ctrl, Char: 'f'}},
-	shortcutReplace:            {"replace", "替换", keymap.Chord{Modifiers: ui.Ctrl, Char: 'r'}},
+	shortcutQuickOpen:          {"quickOpen", "快速打开文件", keymap.Chord{Modifiers: keymap.Primary, Char: 'p'}},
+	shortcutCommandPalette:     {"commandPalette", "命令面板", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 'p'}},
+	shortcutReopenTab:          {"reopenTab", "恢复关闭标签", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 't'}},
+	shortcutSaveAll:            {"saveAll", "全部保存", keymap.Chord{Modifiers: keymap.Primary | ui.Alt, Char: 's'}},
+	shortcutRecentFiles:        {"recentFiles", "最近打开", keymap.Chord{Modifiers: keymap.Primary, Char: 'e'}},
+	shortcutDirectorySearch:    {"directorySearch", "在目录中查找", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 'f'}},
+	shortcutDirectoryReplace:   {"directoryReplace", "在目录中替换", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 'h'}},
+	shortcutSelectNext:         {"selectNext", "选择下一个相同内容", keymap.Chord{Modifiers: keymap.Primary | ui.Alt, Char: 'd'}},
+	shortcutSelectAllMatches:   {"selectAllMatches", "选择全部相同内容", keymap.Chord{Modifiers: keymap.Primary | ui.Alt | ui.Shift, Char: 'd'}},
+	shortcutSplitSelection:     {"splitSelection", "拆分为多行选区", keymap.Chord{Modifiers: keymap.Primary | ui.Alt | ui.Shift, Char: 'l'}},
+	shortcutCaretAbove:         {"caretAbove", "向上添加光标", keymap.Chord{Modifiers: keymap.Primary | ui.Alt, Key: gfx.KeyUp}},
+	shortcutCaretBelow:         {"caretBelow", "向下添加光标", keymap.Chord{Modifiers: keymap.Primary | ui.Alt, Key: gfx.KeyDown}},
+	shortcutFind:               {"find", "查找", keymap.Chord{Modifiers: keymap.Primary, Char: 'f'}},
+	shortcutReplace:            {"replace", "替换", keymap.Chord{Modifiers: keymap.Primary, Char: 'r'}},
 	shortcutFindNext:           {"findNext", "下一个匹配", keymap.Chord{Key: gfx.KeyF3}},
 	shortcutFindPrevious:       {"findPrevious", "上一个匹配", keymap.Chord{Modifiers: ui.Shift, Key: gfx.KeyF3}},
-	shortcutSearchNewline:      {"searchNewline", "查找框内输入换行", keymap.Chord{Modifiers: ui.Ctrl, Key: gfx.KeyEnter}},
+	shortcutSearchNewline:      {"searchNewline", "查找框内输入换行", keymap.Chord{Modifiers: keymap.Primary, Key: gfx.KeyEnter}},
 	shortcutWrap:               {"wrap", "自动折行", keymap.Chord{Modifiers: ui.Alt, Char: 'z'}},
-	shortcutGotoLine:           {"gotoLine", "转到行", keymap.Chord{Modifiers: ui.Ctrl, Char: 'g'}},
-	shortcutToggleBookmark:     {"toggleBookmark", "切换行书签", keymap.Chord{Modifiers: ui.Ctrl, Key: gfx.KeyF2}},
+	shortcutGotoLine:           {"gotoLine", "转到行", keymap.Chord{Modifiers: keymap.Primary, Char: 'g'}},
+	shortcutToggleBookmark:     {"toggleBookmark", "切换行书签", keymap.Chord{Modifiers: keymap.Primary, Key: gfx.KeyF2}},
 	shortcutNextBookmark:       {"nextBookmark", "下一个书签", keymap.Chord{Key: gfx.KeyF2}},
 	shortcutPreviousBookmark:   {"previousBookmark", "上一个书签", keymap.Chord{Modifiers: ui.Shift, Key: gfx.KeyF2}},
-	shortcutDuplicateLine:      {"duplicateLine", "复制当前行", keymap.Chord{Modifiers: ui.Ctrl, Char: 'd'}},
-	shortcutDuplicateLineAbove: {"duplicateLineAbove", "向上复制行", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'd'}},
-	shortcutDeleteLine:         {"deleteLine", "删除选中行", keymap.Chord{Modifiers: ui.Ctrl, Char: 'l'}},
-	shortcutFiles:              {"files", "文件栏", keymap.Chord{Modifiers: ui.Ctrl, Char: 'b'}},
-	shortcutRevealProjectFile:  {"revealProjectFile", "在项目中定位当前文件", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'e'}},
-	shortcutJavaSymbols:        {"javaSymbols", "搜索 Java 类和方法", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Char: 'n'}},
-	shortcutOutline:            {"outline", "文档大纲 / 文件结构", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Char: 'b'}},
-	shortcutGit:                {"git", "Git", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'g'}},
-	shortcutGitPush:            {"gitPush", "推送 Git 分支", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Char: 'k'}},
-	shortcutGitNewBranch:       {"gitNewBranch", "新建 Git 分支", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt | ui.Shift, Char: 'n'}},
-	shortcutGitCommit:          {"gitCommit", "打开 Git 提交面板", keymap.Chord{Modifiers: ui.Ctrl, Char: 'k'}},
-	shortcutTerminal:           {"terminal", "终端", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Char: 't'}},
-	shortcutOpenSettings:       {"settings", "设置", keymap.Chord{Modifiers: ui.Ctrl, Char: ','}},
+	shortcutDuplicateLine:      {"duplicateLine", "复制当前行", keymap.Chord{Modifiers: keymap.Primary, Char: 'd'}},
+	shortcutDuplicateLineAbove: {"duplicateLineAbove", "向上复制行", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 'd'}},
+	shortcutDeleteLine:         {"deleteLine", "删除选中行", keymap.Chord{Modifiers: keymap.Primary, Char: 'l'}},
+	shortcutFiles:              {"files", "文件栏", keymap.Chord{Modifiers: keymap.Primary, Char: 'b'}},
+	shortcutRevealProjectFile:  {"revealProjectFile", "在项目中定位当前文件", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 'e'}},
+	shortcutJavaSymbols:        {"javaSymbols", "搜索 Java 类和方法", keymap.Chord{Modifiers: keymap.Primary | ui.Alt, Char: 'n'}},
+	shortcutOutline:            {"outline", "文档大纲 / 文件结构", keymap.Chord{Modifiers: keymap.Primary | ui.Alt, Char: 'b'}},
+	shortcutGit:                {"git", "Git", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 'g'}},
+	shortcutGitPush:            {"gitPush", "推送 Git 分支", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 'k'}},
+	shortcutGitNewBranch:       {"gitNewBranch", "新建 Git 分支", keymap.Chord{Modifiers: keymap.Primary | ui.Alt | ui.Shift, Char: 'n'}},
+	shortcutGitCommit:          {"gitCommit", "打开 Git 提交面板", keymap.Chord{Modifiers: keymap.Primary, Char: 'k'}},
+	shortcutTerminal:           {"terminal", "终端", keymap.Chord{Modifiers: keymap.Primary | ui.Alt, Char: 't'}},
+	shortcutOpenSettings:       {"settings", "设置", keymap.Chord{Modifiers: keymap.Primary, Char: ','}},
 	shortcutNamingFormat:       {"namingFormat", "大小写与命名格式", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Char: 'u'}},
 	shortcutRenameProjectEntry: {"renameProjectEntry", "重命名项目文件或文件夹", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Char: 'r'}},
 	shortcutCalculateSelection: {"calculateSelection", "计算四则表达式", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Char: 'c'}},
@@ -168,13 +176,13 @@ func (bindings shortcutOverrides) actionFor(chord keymap.Chord) editorShortcut {
 }
 
 func assignableEditorShortcut(action editorShortcut, chord keymap.Chord) bool {
-	if !chord.Valid() || chord.Modifiers&gfx.ModifierMeta != 0 {
+	if !chord.Valid() || (keymap.Primary != gfx.ModifierMeta && chord.Modifiers&gfx.ModifierMeta != 0) {
 		return false
 	}
 	if chord == controlY {
 		return action == shortcutDeleteLine
 	}
-	if chord.Modifiers&(ui.Ctrl|ui.Alt) == 0 {
+	if chord.Modifiers&(keymap.Primary|ui.Ctrl|ui.Alt) == 0 {
 		return chord.Key >= gfx.KeyF1 && chord.Key <= gfx.KeyF12
 	}
 	// Windows owns window switching/closing. Focused text fields own standard editing chords.
@@ -183,15 +191,15 @@ func assignableEditorShortcut(action editorShortcut, chord keymap.Chord) bool {
 		case gfx.KeyTab, gfx.KeyF4, gfx.KeyEscape:
 			return false
 		}
-		return chord.Char != ' ' || chord.Modifiers&ui.Ctrl != 0
+		return chord.Char != ' ' || chord.Modifiers&keymap.Primary != 0
 	}
 	switch chord.Key {
 	case gfx.KeyEscape, gfx.KeyBackspace, gfx.KeyDelete, gfx.KeyLeft, gfx.KeyRight, gfx.KeyHome, gfx.KeyEnd:
 		return false
 	case gfx.KeyInsert:
-		return chord.Modifiers != ui.Ctrl
+		return chord.Modifiers != keymap.Primary
 	}
-	if chord.Modifiers == ui.Ctrl {
+	if chord.Modifiers == keymap.Primary {
 		return !strings.ContainsRune("acvxyz", rune(chord.Char))
 	}
 	return chord.Char != 'z'
@@ -229,7 +237,7 @@ func (m *editorApp) shortcutMenu(item ui.MenuItem, action editorShortcut) ui.Men
 }
 
 func (m *editorApp) alternateSearchShortcut(action editorShortcut) keymap.Chord {
-	chord := keymap.Chord{Modifiers: ui.Ctrl, Char: 'h'}
+	chord := keymap.Chord{Modifiers: keymap.Primary, Char: 'h'}
 	switch action {
 	case shortcutReplace:
 	case shortcutDirectoryReplace:
@@ -257,7 +265,7 @@ func (m *editorApp) editorShortcuts(c ui.C) {
 		}
 		if m.shortcutPressed(c, action) {
 			c.After(func() {
-				if action == shortcutQuickOpen && m.keyBindings.chord(action) == (keymap.Chord{Modifiers: ui.Ctrl, Char: 'p'}) &&
+				if action == shortcutQuickOpen && m.keyBindings.chord(action) == (keymap.Chord{Modifiers: keymap.Primary, Char: 'p'}) &&
 					m.javaTab(m.active) && m.active.source.focused && m.requestJavaParameters() {
 					return
 				}

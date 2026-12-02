@@ -30,9 +30,9 @@ func TestNativeOpenTiming(t *testing.T) {
 	}
 	directory := t.TempDir()
 	setNativeWebViewProfile(t, directory)
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
-		t.Skip("Git for Windows is required for startup timing")
+		t.Skip("Git is required for startup timing")
 	}
 	if _, err := runGitCommand(context.Background(), git, directory, "init", "-q"); err != nil {
 		t.Fatal(err)

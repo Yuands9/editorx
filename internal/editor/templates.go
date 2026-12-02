@@ -60,8 +60,8 @@ func validWindowsEntryName(name string) bool {
 }
 
 func validateTextFilename(name string) error {
-	if !validWindowsEntryName(name) {
-		return errors.New(uiText("请输入有效的 Windows 文件名"))
+	if !validProjectEntryName(name) {
+		return errors.New(uiText("请输入有效的文件名"))
 	}
 	if hasNonTextExtension(name) {
 		return errors.New(uiText("请选择可编辑的文本文件名"))
@@ -210,8 +210,8 @@ func (m *editorApp) createTextDraft(filename, body string, doc document) *editor
 }
 
 func (m *editorApp) createTextFile(directory, filename, body string, doc document) error {
-	if !validWindowsEntryName(filename) {
-		return errors.New(uiText("请输入有效的 Windows 文件名"))
+	if !validProjectEntryName(filename) {
+		return errors.New(uiText("请输入有效的文件名"))
 	}
 	path := filepath.Join(directory, filename)
 	if m.tabAtPath(path) != nil {

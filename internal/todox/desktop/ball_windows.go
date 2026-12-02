@@ -101,38 +101,6 @@ const (
 	ballSurfaceSize       = 54
 )
 
-type Point struct{ X, Y int32 }
-type Rect struct{ Left, Top, Right, Bottom int32 }
-
-type Placement struct {
-	X, Y     int32
-	Edge     string
-	Fraction float64
-	Monitor  string
-	Saved    bool
-}
-
-type Anchor struct {
-	Bounds Rect
-	Work   Rect
-	DPI    int32
-}
-
-type Action int
-
-const (
-	TogglePanel Action = iota + 1
-	NewTask
-	OpenWorkbench
-	ToggleFocus
-	HideBall
-	ClockChanged
-	PreviewBall
-	LeaveBall
-	DragBall
-	BallContextMenu
-)
-
 type Ball struct {
 	window                                      uintptr
 	closed                                      chan struct{}
@@ -531,10 +499,6 @@ func placementScreen(point Point, name string) monitorInfo {
 	return info
 }
 
-func clampPoint(point Point, work Rect, size int32) Point {
-	return Point{max(work.Left, min(point.X, work.Right-size)), max(work.Top, min(point.Y, work.Bottom-size))}
-}
-
 func (ball *Ball) move(point Point) {
 	ball.position = point
 	setWindowPos.Call(ball.window, 0, uintptr(point.X), uintptr(point.Y), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
@@ -548,24 +512,7 @@ func (ball *Ball) restorePosition() {
 	info := placementScreen(base, ball.placement.Monitor)
 	work := info.Work
 	ball.work, ball.screen = work, info.Monitor
-	target := clampPoint(base, work, ball.diameter)
-	fraction := max(0, min(1, ball.placement.Fraction))
-	switch ball.placement.Edge {
-	case "left", "right":
-		target.Y = work.Top + int32(float64(work.Bottom-work.Top-ball.diameter)*fraction)
-		if ball.placement.Edge == "left" {
-			target.X = work.Left
-		} else {
-			target.X = work.Right - ball.diameter
-		}
-	case "top", "bottom":
-		target.X = work.Left + int32(float64(work.Right-work.Left-ball.diameter)*fraction)
-		target.Y = work.Top
-		if ball.placement.Edge == "bottom" {
-			target.Y = work.Bottom - ball.diameter
-		}
-	}
-	ball.move(target)
+	ball.move(placedBallPoint(ball.placement, base, work, ball.diameter))
 }
 
 func (ball *Ball) resetPosition() {
@@ -579,23 +526,6 @@ func (ball *Ball) resetPosition() {
 	ball.updateDockVisibility(time.Now())
 	_ = ball.paint()
 	ball.onMove(ball.placement)
-}
-
-func (ball *Ball) drag(point Point) {
-	x, y := point.X-ball.pressPoint.X, point.Y-ball.pressPoint.Y
-	threshold := ball.scale(5)
-	if !ball.dragging && x*x+y*y < threshold*threshold {
-		return
-	}
-	if !ball.dragging {
-		ball.dragging = true
-		ball.onAction(DragBall, ball.anchor())
-		ball.animate(time.Now())
-	}
-	position := Point{ball.pressPosition.X + x, ball.pressPosition.Y + y}
-	if position != ball.position {
-		ball.move(position)
-	}
 }
 
 func (ball *Ball) release() {
@@ -615,24 +545,7 @@ func (ball *Ball) release() {
 	cursor := cursorPosition()
 	info := screenInfo(cursor)
 	work := info.Work
-	point := clampPoint(ball.position, work, ball.diameter)
-	placement := Placement{X: point.X, Y: point.Y, Saved: true, Monitor: windows.UTF16ToString(info.Device[:])}
-	edgeDistance := ball.scale(28)
-	switch {
-	case cursor.X-work.Left <= edgeDistance || point.X == work.Left:
-		placement.Edge = "left"
-	case work.Right-cursor.X <= edgeDistance || point.X == work.Right-ball.diameter:
-		placement.Edge = "right"
-	case cursor.Y-work.Top <= edgeDistance || point.Y == work.Top:
-		placement.Edge = "top"
-	case work.Bottom-cursor.Y <= edgeDistance || point.Y == work.Bottom-ball.diameter:
-		placement.Edge = "bottom"
-	}
-	if placement.Edge == "left" || placement.Edge == "right" {
-		placement.Fraction = float64(point.Y-work.Top) / float64(max(1, work.Bottom-work.Top-ball.diameter))
-	} else if placement.Edge == "top" || placement.Edge == "bottom" {
-		placement.Fraction = float64(point.X-work.Left) / float64(max(1, work.Right-work.Left-ball.diameter))
-	}
+	placement := dockBallPlacement(ball.position, cursor, work, ball.diameter, ball.scale(28), windows.UTF16ToString(info.Device[:]))
 	ball.placement = placement
 	ball.restorePosition()
 	if ball.dock.AutoHide && placement.Edge != "" {
@@ -720,17 +633,4 @@ func (ball *Ball) paint() error {
 		return fmt.Errorf("绘制浮球：%w", err)
 	}
 	return nil
-}
-
-func coverage(distance float64) uint32 {
-	return uint32(max(0, min(1, distance+.5))*255 + .5)
-}
-
-func blendRGB(base, top, alpha uint32) uint32 {
-	var mixed uint32
-	for _, shift := range [...]uint{0, 8, 16} {
-		from, to := (base>>shift)&255, (top>>shift)&255
-		mixed |= ((from*(255-alpha) + to*alpha + 127) / 255) << shift
-	}
-	return mixed
 }

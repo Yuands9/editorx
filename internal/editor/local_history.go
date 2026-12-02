@@ -103,7 +103,7 @@ func (s *localHistoryStore) noteProblem(err error) {
 }
 
 func localHistoryFileID(path string) string {
-	digest := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(path))))
+	digest := sha256.Sum256([]byte(editorPathKey(path)))
 	return hex.EncodeToString(digest[:])
 }
 
@@ -323,6 +323,45 @@ func (s *localHistoryStore) versionsFor(id string) ([]localHistoryVersion, error
 		return nil, nil
 	}
 	return versions, err
+}
+
+func (s *localHistoryStore) purgeForEncryption(path string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	root, err := s.openRoot()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return err
+	}
+	id, physical := localHistoryFileID(path), protectedPathID(path)
+	for _, entry := range entries {
+		name := entry.Name()
+		if _, valid := historyDigest(name); !entry.IsDir() || !valid {
+			continue
+		}
+		if name != id {
+			// Older history directories are keyed by the user's path spelling.
+			source, err := historyFilePath(root, name)
+			if err != nil || protectedPathID(source) != physical {
+				continue
+			}
+		}
+		versions, err := historyVersions(root, name)
+		if err != nil {
+			return err
+		}
+		if _, err := s.removeVersions(root, versions); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func historyFilePath(root *os.Root, id string) (string, error) {

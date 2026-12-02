@@ -90,6 +90,11 @@ func fetchCNBEditorRelease(ctx context.Context, client *http.Client, current str
 		if record.TagRef != "refs/tags/"+tag || record.IsDraft || record.IsPrerelease {
 			return editorRelease{}, errors.New(uiText("CNB 没有提供对应的公开稳定版本"))
 		}
+		if manualPlatformUpdates {
+			release.CNB, release.PageOnly = true, true
+			release.Notes = editorReleaseNotes(record.Body)
+			return release, nil
+		}
 		for _, asset := range record.Assets {
 			if asset.Name == updateExecutable && asset.Path == assetPrefix+tag+"/"+updateExecutable &&
 				asset.SizeInByte > 0 && release.setDownload(asset.HashAlgo+":"+asset.HashValue, asset.SizeInByte) {

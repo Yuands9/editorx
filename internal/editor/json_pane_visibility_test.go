@@ -3,8 +3,6 @@ package editor
 import (
 	"strings"
 	"testing"
-
-	"github.com/vivaui/viva/ui"
 )
 
 func TestJSONPaneVisibilityAndSession(t *testing.T) {
@@ -31,7 +29,7 @@ func TestJSONPaneVisibilityAndSession(t *testing.T) {
 	if !strings.Contains(tab.source.text.CommittedString(), `"value": 2`) {
 		t.Fatal("a result edit did not sync to the hidden source")
 	}
-	handled, err := s.Driver().ShortcutChord(ui.Ctrl, 'f')
+	handled, err := s.Driver().ShortcutChord(testPrimary, 'f')
 	check(err)
 	if !handled || !tab.search.open || tab.search.target != tab.result {
 		t.Fatal("find did not target the visible result")

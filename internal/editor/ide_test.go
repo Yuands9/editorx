@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -100,7 +101,7 @@ func TestIDEBuildDiscoversAndRunsMavenWrapper(t *testing.T) {
 	}
 	check(os.MkdirAll(worker, 0700))
 	check(os.WriteFile(filepath.Join(worker, "pom.xml"), []byte("<project/>"), 0600))
-	check(os.WriteFile(filepath.Join(worker, "mvnw.cmd"), []byte("@echo off\r\necho wrapper-goal %*\r\necho wrapper-from-%CD%\r\nexit /b 0\r\n"), 0600))
+	check(os.WriteFile(filepath.Join(worker, toolName("mvnw.cmd")), []byte(fixtureScript("@echo off\r\necho wrapper-goal %*\r\necho wrapper-from-%CD%\r\nexit /b 0\r\n", `echo "wrapper-goal $*"; echo "wrapper-from-$PWD"`)), 0700))
 	m := newIDEEditorApp()
 	m.addProjects(root)
 	s := openTestSession(t, m)
@@ -122,7 +123,7 @@ func TestIDEBuildDiscoversAndRunsMavenWrapper(t *testing.T) {
 	if output := os.Getenv("VIVA_PREVIEW_DIR"); output != "" {
 		check(s.Screenshot(filepath.Join(output, "ide-build-panel.png")))
 	}
-	check(os.WriteFile(filepath.Join(worker, "mvnw.cmd"), []byte("@echo off\r\necho slow-wrapper-started\r\nping -n 30 127.0.0.1 >nul\r\n"), 0600))
+	check(os.WriteFile(filepath.Join(worker, toolName("mvnw.cmd")), []byte(fixtureScript("@echo off\r\necho slow-wrapper-started\r\nping -n 30 127.0.0.1 >nul\r\n", "echo slow-wrapper-started; sleep 30")), 0700))
 	buildGesture := m.sidebarPrefs
 	buildGesture.BuildAction = "double"
 	m.applySidebarPreferences(buildGesture)
@@ -188,4 +189,11 @@ func TestIDEBuildBoundedOutputAndSeparatedSession(t *testing.T) {
 			t.Fatalf("unexpected restored session in %s", filename)
 		}
 	}
+}
+
+func fixtureScript(windows, unix string) string {
+	if runtime.GOOS == "windows" {
+		return windows
+	}
+	return "#!/bin/sh\n" + unix + "\n"
 }

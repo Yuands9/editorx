@@ -110,13 +110,13 @@ func TestImageViewerReadonlyZoomAndMixedSearch(t *testing.T) {
 	if m.saveTab(tab, false) || m.saveTab(tab, true) {
 		t.Fatal("image entered text save flow")
 	}
-	if _, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'f'); err != nil {
+	if _, err := s.Driver().ShortcutChord(testPrimary, 'f'); err != nil {
 		t.Fatal(err)
 	}
 	if tab.search.open {
 		t.Fatal("image search opened")
 	}
-	_, _ = s.Driver().ShortcutChord(gfx.ModifierControl, 's')
+	_, _ = s.Driver().ShortcutChord(testPrimary, 's')
 	_ = s.Type("不可写入图片")
 	if textTab.source.text.String() != "needle 中文" {
 		t.Fatal("typing into image altered hidden text tab")

@@ -81,6 +81,9 @@ func (m *editorApp) aiProfilePicker(c ui.C, blocked bool) {
 		label, tooltip, model = "选择模型", uiText("添加模型配置"), "选择模型"
 	}
 	button := m.aiPickerPill(c, label, tooltip, blocked).PadX(5).MinWidth(0).MaxWidth(218).Clip()
+	if profile.ID == 0 {
+		button.MinWidth(84).Shrink(0)
+	}
 	button.Children(func() {
 		if profile.ID != 0 {
 			m.aiProviderMark(c, profile.Provider, 16)

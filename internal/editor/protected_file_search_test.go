@@ -50,7 +50,7 @@ func TestProtectedFileSearchAndReplace(t *testing.T) {
 			s := openTestSession(t, m)
 			shortcut := func(key rune) {
 				t.Helper()
-				_, err := s.Driver().ShortcutChord(gfx.ModifierControl, key)
+				_, err := s.Driver().ShortcutChord(testPrimary, key)
 				check(err)
 			}
 			shortcut('f')

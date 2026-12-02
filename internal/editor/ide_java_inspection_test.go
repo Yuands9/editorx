@@ -95,11 +95,11 @@ func TestIDECompactSearchAndDiagnosticUnderline(t *testing.T) {
 	}
 	_, err := s.Locate("button:1 个错误")
 	check(err)
-	check(s.Keys("Ctrl+F"))
+	check(s.Keys(testPrimaryKeys("Ctrl+F")))
 	if _, err := s.Locate("textfield:搜索内容"); err != nil {
 		t.Fatal("Ctrl+F did not open Find", err)
 	}
-	check(s.Keys("Ctrl+H"))
+	check(s.Keys(testPrimaryKeys("Ctrl+H")))
 	find, err := s.Locate("textfield:搜索内容")
 	check(err)
 	replace, err := s.Locate("textfield:替换为")
@@ -111,7 +111,7 @@ func TestIDECompactSearchAndDiagnosticUnderline(t *testing.T) {
 		check(s.Screenshot(filepath.Join(preview, "ide-find-and-diagnostics.png")))
 	}
 	check(s.Keys("Escape"))
-	check(s.Keys("Ctrl+Shift+H"))
+	check(s.Keys(testPrimaryKeys("Ctrl+Shift+H")))
 	if m.directorySearch == nil || !m.directorySearch.open || !m.directorySearch.replaceMode {
 		t.Fatal("Ctrl+Shift+H did not open Replace in Files")
 	}
@@ -141,7 +141,7 @@ func TestIDEMyBatisMapperNavigation(t *testing.T) {
 			s := openTestSession(t, m)
 			caret := strings.Index(source, "cleanPhone") + 2
 			tab.source.text.MoveTo(tab.source.text.RuneIndex(caret), false)
-			if err := s.Keys("Ctrl+T"); err != nil {
+			if err := s.Keys(testPrimaryKeys("Ctrl+T")); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.WaitFor(func(app.Snapshot) bool { return m.active != nil && m.active.doc.path == xmlFile }, 6*time.Second); err != nil {

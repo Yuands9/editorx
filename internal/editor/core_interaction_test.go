@@ -43,7 +43,7 @@ func TestCoreColumnPointerAndClipboard(t *testing.T) {
 	if p.text.SelectionCount() != 3 {
 		t.Fatal("Alt drag failed", p.text.Selections())
 	}
-	_, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'c')
+	_, err := s.Driver().ShortcutChord(testPrimary, 'c')
 	check(err)
 	if got := s.Driver().Clipboard(); got != "bcd\n234\nBCD" {
 		t.Fatalf("clipboard=%q", got)
@@ -55,7 +55,7 @@ func TestCoreColumnPointerAndClipboard(t *testing.T) {
 	if p.text.String() != "aXe\n1X5\nAXE" {
 		t.Fatal(p.text.String())
 	}
-	_, err = s.Driver().ShortcutChord(gfx.ModifierControl, 'z')
+	_, err = s.Driver().ShortcutChord(testPrimary, 'z')
 	check(err)
 	if p.text.String() != "abcde\n12345\nABCDE" {
 		t.Fatal("column undo failed")
@@ -80,8 +80,8 @@ func TestCoreColumnPointerAndClipboard(t *testing.T) {
 	}
 	p.text.MoveTo(1, false)
 	check(s.Frame())
-	check(s.Driver().Key(gfx.KeyDown, gfx.ModifierControl|gfx.ModifierAlt))
-	check(s.Driver().Key(gfx.KeyDown, gfx.ModifierControl|gfx.ModifierAlt))
+	check(s.Driver().Key(gfx.KeyDown, testPrimary|gfx.ModifierAlt))
+	check(s.Driver().Key(gfx.KeyDown, testPrimary|gfx.ModifierAlt))
 	if p.text.SelectionCount() != 3 {
 		t.Fatal("keyboard carets failed", p.text.Selections())
 	}

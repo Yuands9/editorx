@@ -82,11 +82,11 @@ func TestIDESpringRunConfigurationAndLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, value := range map[string]string{
-		filepath.Join(root, "pom.xml"):   `<project><modules><module>service</module></modules></project>`,
-		filepath.Join(module, "pom.xml"): `<project/>`,
-		filepath.Join(root, "mvnw.cmd"):  "@echo off\r\necho %*\r\nexit /b 0\r\n",
+		filepath.Join(root, "pom.xml"):            `<project><modules><module>service</module></modules></project>`,
+		filepath.Join(module, "pom.xml"):          `<project/>`,
+		filepath.Join(root, toolName("mvnw.cmd")): fixtureScript("@echo off\r\necho %*\r\nexit /b 0\r\n", `echo "$*"`),
 	} {
-		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(value), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -153,10 +153,13 @@ func TestIDEMavenFailedTestActions(t *testing.T) {
 		filepath.Join(root, "new-report.xml"):    report,
 		filepath.Join(reports, "TEST-Stale.xml"): strings.ReplaceAll(report, "bad", "stale"),
 		source:                                   "package example;\nclass ServiceTest {\n  void bad(String arg) {\n    throw new AssertionError();\n  }\n}\n",
-		filepath.Join(root, "mvnw.cmd"): "@echo off\r\necho %*\r\necho %* | findstr /L /C:\"-Dtest=example.ServiceTest#bad\" >nul\r\n" +
-			"if %errorlevel% equ 0 exit /b 0\r\ncopy /Y new-report.xml target\\surefire-reports\\TEST-ServiceTest.xml >nul\r\nexit /b 1\r\n",
+		filepath.Join(root, toolName("mvnw.cmd")): fixtureScript("@echo off\r\necho %*\r\necho %* | findstr /L /C:\"-Dtest=example.ServiceTest#bad\" >nul\r\n"+
+			"if %errorlevel% equ 0 exit /b 0\r\ncopy /Y new-report.xml target\\surefire-reports\\TEST-ServiceTest.xml >nul\r\nexit /b 1\r\n", `echo "$*"
+for arg; do [ "$arg" = "-Dtest=example.ServiceTest#bad" ] && exit 0; done
+cp new-report.xml target/surefire-reports/TEST-ServiceTest.xml
+exit 1`),
 	} {
-		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(value), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}

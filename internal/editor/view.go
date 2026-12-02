@@ -422,8 +422,11 @@ func (m *editorApp) sideToolPanel(c ui.C, blocked bool) {
 func (m *editorApp) toolPanelDivider(c ui.C, split *ui.SplitterState, left bool) {
 	divider := ui.Splitter(c, split).SplitterThickness(workspaceInset).Label(uiText("调整侧栏宽度"))
 	panelMin := float32(300)
-	if m.ai.open && c.Bounds().Width >= 1040 {
-		panelMin = 350
+	if m.ai.open {
+		panelMin = 290
+		if c.Bounds().Width >= 1040 {
+			panelMin = 350
+		}
 	}
 	if left {
 		divider.Mins(panelMin, 230)

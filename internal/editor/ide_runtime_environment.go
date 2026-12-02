@@ -89,9 +89,9 @@ func (r ideRuntimeContext) buildTargets(ctx context.Context) []ideBuildTarget {
 
 func defaultProjectJavaPath() string {
 	if home := strings.TrimSpace(os.Getenv("JAVA_HOME")); home != "" {
-		return filepath.Join(strings.Trim(home, `"`), "bin", "java.exe")
+		return filepath.Join(strings.Trim(home, `"`), "bin", toolName("java.exe"))
 	}
-	return runtimeExecutable("java.exe")
+	return runtimeExecutable(toolName("java.exe"))
 }
 
 func runtimeExecutable(name string) string {
@@ -167,11 +167,13 @@ func resolveIDEJavaDefaults(target ideBuildTarget, tool, settings string) ideJav
 }
 
 func mavenInstallationHome(program string) string {
-	if program == "" || strings.EqualFold(filepath.Base(program), "mvnw.cmd") {
+	if program == "" || strings.EqualFold(filepath.Base(program), toolName("mvnw.cmd")) {
 		return ""
 	}
-	if resolved, err := filepath.EvalSymlinks(program); err == nil {
-		program = resolved
+	if info, err := os.Lstat(program); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if resolved, err := filepath.EvalSymlinks(program); err == nil {
+			program = resolved
+		}
 	}
 	installation := mavenInstallPath(program)
 	if installation == program {
@@ -355,7 +357,7 @@ func (m *editorApp) openIDERuntimeEnvironment() {
 					directory = filepath.Dir(runtime.file)
 				}
 				root := firstRuntimePath(runtime.root, directory)
-				add("Node.js", runtimeExecutable("node.exe"))
+				add("Node.js", runtimeExecutable(toolName("node.exe")))
 				if manifest, err := readIDENodePackage(directory); err == nil {
 					manager := ideNodePackageManager(directory, root, manifest)
 					path, _ := ideNodePackageExecutable(manager)

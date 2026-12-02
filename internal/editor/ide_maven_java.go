@@ -30,7 +30,7 @@ func nearestMavenModule(path, project string) ideBuildTarget {
 }
 
 func (index *javaSourceIndex) mavenJavaDefinition(ctx context.Context, target ideBuildTarget, prefs ideJavaSettings, path, source string, caret int) javaDependency {
-	file := index.files[strings.ToLower(path)]
+	file := index.files[index.paths.key(path)]
 	if file == nil {
 		return javaDependency{}
 	}

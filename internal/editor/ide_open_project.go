@@ -53,7 +53,7 @@ func (m *editorApp) addIDEProjectsHere(paths []string) {
 
 func matchingProjectPath(projects []string, path string) string {
 	for _, root := range projects {
-		if strings.EqualFold(filepath.Clean(path), root) {
+		if editorPathsEqual(filepath.Clean(path), root) {
 			return root
 		}
 	}

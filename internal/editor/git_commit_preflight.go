@@ -72,7 +72,7 @@ func (m *editorApp) startGitCommit(action gitAction, message string, paths []str
 }
 
 func checkGitCommit(ctx context.Context, attempt gitCommitAttempt, files []gitCommitFile, localOnly bool) (problem, warning string) {
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		return err.Error(), ""
 	}

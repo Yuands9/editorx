@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -33,19 +32,19 @@ func (m *editorApp) updateJavaIndexWarm(c ui.C) {
 	if m.javaTab(m.active) {
 		activeRoot = m.javaProject(m.active)
 	}
-	if s.index != nil && !strings.EqualFold(s.index.root, root) && !strings.EqualFold(s.index.root, activeRoot) {
+	if s.index != nil && !editorPathsEqual(s.index.root, root) && !editorPathsEqual(s.index.root, activeRoot) {
 		s.index = nil
 	}
 	if root == "" || m.dataDirectory == "" {
 		return
 	}
 	detected := m.ide.projectType
-	hasJava := detected.root == root && detected.found&ideProjectJava != 0 || strings.EqualFold(activeRoot, root)
-	reopen := s.index == nil && !s.indexIdleAt.IsZero() && strings.EqualFold(activeRoot, root)
+	hasJava := detected.root == root && detected.found&ideProjectJava != 0 || editorPathsEqual(activeRoot, root)
+	reopen := s.index == nil && !s.indexIdleAt.IsZero() && editorPathsEqual(activeRoot, root)
 	if (s.warmRoot == "" || reopen) && s.request == nil && hasJava {
 		s.warmRoot = root
 		s.indexIdleAt = time.Time{}
-		if s.index == nil || !strings.EqualFold(s.index.root, root) {
+		if s.index == nil || !editorPathsEqual(s.index.root, root) {
 			directory, invalidator := ideIndexCacheDirectory(m.dataDirectory), &m.invalidator
 			catalog := m.watchedProjectCatalog(root)
 			progress := &javaIndexProgress{}
@@ -104,7 +103,7 @@ func (m *editorApp) updateJavaIndexCache(c ui.C) {
 			return
 		}
 		s.cacheJob = nil
-		if err != nil && strings.EqualFold(root, s.root) {
+		if err != nil && editorPathsEqual(root, s.root) {
 			s.status += " · " + uiText("无法保存项目索引") + " · " + err.Error()
 		}
 		if err == nil && m.appSettings.section == settingsStorage && m.appSettings.history.overview.request == nil {

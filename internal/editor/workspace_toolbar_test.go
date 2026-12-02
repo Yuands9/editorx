@@ -310,7 +310,7 @@ func TestWorkspaceToolbarProjectTabsOverflow(t *testing.T) {
 }
 
 func TestGitWorkspaceToolbarCommonBranchesKeyboard(t *testing.T) {
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		t.Skip("Git not installed")
 	}
@@ -444,7 +444,7 @@ func TestWorkspaceToolbarCloneRevisionAndWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	git, _ := exec.LookPath("git.exe")
+	git, _ := exec.LookPath(toolName("git.exe"))
 	head, err := runGitCommand(ctx, git, worktree, "branch", "--show-current")
 	if err != nil || strings.TrimSpace(head) != "worktree-feature" {
 		t.Fatalf("worktree head=%q err=%v", head, err)

@@ -11,6 +11,7 @@ import (
 	"github.com/Yuands9/editorx/internal/todox/todo"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/keymap"
 	"github.com/vivaui/viva/ui"
 )
 
@@ -225,6 +226,11 @@ func parseTodoXShortcut(binding string) (app.GlobalShortcut, error) {
 		switch strings.TrimSpace(modifier) {
 		case "CTRL":
 			chord.Modifiers |= gfx.ModifierControl
+		case "CMD":
+			if keymap.Primary != gfx.ModifierMeta {
+				return app.GlobalShortcut{}, errors.New("TodoX 快捷键格式无效")
+			}
+			chord.Modifiers |= gfx.ModifierMeta
 		case "ALT":
 			chord.Modifiers |= gfx.ModifierAlt
 		case "SHIFT":

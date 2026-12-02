@@ -137,7 +137,7 @@ func (m *editorApp) savePDFCopy(t *editorTab, source io.ReaderAt, size int64) {
 	if filepath.Ext(path) == "" {
 		path += ".pdf"
 	}
-	if strings.EqualFold(filepath.Clean(path), t.doc.path) {
+	if editorPathsEqual(filepath.Clean(path), t.doc.path) {
 		m.status = uiText("PDF 已在原位置")
 		return
 	}

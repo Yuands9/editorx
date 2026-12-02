@@ -12,7 +12,7 @@ import (
 
 func openSearchForTest(t *testing.T, s *headless.Session, query string) {
 	t.Helper()
-	if handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'f'); err != nil || !handled {
+	if handled, err := s.Driver().ShortcutChord(testPrimary, 'f'); err != nil || !handled {
 		t.Fatalf("Ctrl+F: %v %v", handled, err)
 	}
 	if err := s.Type(query); err != nil {
@@ -237,7 +237,7 @@ func TestSearchMarkdownPreviewAndSelectedQuery(t *testing.T) {
 	if err := s.Frame(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'f'); err != nil {
+	if _, err := s.Driver().ShortcutChord(testPrimary, 'f'); err != nil {
 		t.Fatal(err)
 	}
 	if tab.search.query.String() != "标题" || len(tab.search.matches) != 1 {
@@ -340,7 +340,7 @@ func TestUnsavedDetectionKeepsEditingAndUndo(t *testing.T) {
 			if !strings.HasSuffix(tab.source.text.String(), "测试") {
 				t.Fatal("IME after detection failed")
 			}
-			if _, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'z'); err != nil {
+			if _, err := s.Driver().ShortcutChord(testPrimary, 'z'); err != nil {
 				t.Fatal(err)
 			}
 			if tab.source.text.String() != expected {
@@ -363,7 +363,7 @@ func TestUnsavedDetectionKeepsEditingAndUndo(t *testing.T) {
 			if err := s.Driver().QueueSaveFile(path, nil); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.Driver().ShortcutChord(gfx.ModifierControl, 's'); err != nil {
+			if _, err := s.Driver().ShortcutChord(testPrimary, 's'); err != nil {
 				t.Fatal(err)
 			}
 			if tab.doc.path != path || tab.format() != "Markdown" {

@@ -34,6 +34,10 @@ func (language menuLanguage) text(label string) string {
 
 // Keys are EditorX's Simplified Chinese captions. Only static UI labels use this catalog.
 var englishMenuLabels = map[string]string{
+	"此文件有多个硬链接。请另存为新文件，以保留已有链接。":       "This file has multiple hard links. Use Save As to keep the existing links intact.",
+	"此文件有多个硬链接。请复制到独立文件后再加密。":          "This file has multiple hard links. Make a separate copy before encrypting it.",
+	"此文件包含 macOS 资源分支。请将正文另存到新文件后再加密。": "This file has a macOS resource fork. Save the text to a new file before encrypting it.",
+
 	"任务操作":    "Task Actions",
 	"查看原图":    "View Full Image",
 	"无法预览此图片": "This image cannot be previewed",

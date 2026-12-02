@@ -27,7 +27,7 @@ func TestIDEProjectTreeShowsPathsAndRepositoryBranches(t *testing.T) {
 	check(os.MkdirAll(longPath, 0700))
 	git := func(path string, args ...string) {
 		t.Helper()
-		_, err := runGitCommand(t.Context(), "git.exe", path, args...)
+		_, err := runGitCommand(t.Context(), toolName("git.exe"), path, args...)
 		check(err)
 	}
 	git(root, "init", "--initial-branch=development")
@@ -96,7 +96,7 @@ func TestProjectCatalogShowsCheckedOutBranch(t *testing.T) {
 	check(s.Frame())
 	check(s.WaitFor(func(app.Snapshot) bool { return m.ide.java.request == nil }, 5*time.Second))
 	index := m.ide.java.index
-	if index == nil || index.files[strings.ToLower(mainFile)] != nil || len(index.types["Other"]) != 1 {
+	if index == nil || index.files[index.paths.key(mainFile)] != nil || len(index.types["Other"]) != 1 {
 		t.Fatal("Java did not see the checked-out branch")
 	}
 }

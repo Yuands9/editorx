@@ -109,7 +109,7 @@ func TestIDEMixedProjectToolMenusKeepWorkspace(t *testing.T) {
 	if !slices.Equal(labels, []string{"项目 JDK", "Maven 安装目录", "Maven settings.xml", "Maven 本地仓库", "Python 解释器", "Node.js", "npm"}) {
 		t.Fatalf("the runtime form displays unexpected fields: %v", labels)
 	}
-	if !slices.Contains(m.ide.runtime.paths, ideRuntimePath{"Node.js", runtimeExecutable("node.exe")}) ||
+	if !slices.Contains(m.ide.runtime.paths, ideRuntimePath{"Node.js", runtimeExecutable(toolName("node.exe"))}) ||
 		m.ide.java.cancel != nil || m.ide.frontend.cancel != nil || m.ide.python.cancel != nil {
 		t.Fatal("environment overview did not show Node.js or started tools")
 	}
@@ -126,8 +126,9 @@ func TestIDEMavenProfilesFromSettings(t *testing.T) {
 	root := t.TempDir()
 	home, project, install := filepath.Join(root, "home"), filepath.Join(root, "project"), filepath.Join(root, "maven")
 	repository := filepath.Join(root, "custom repository")
-	program := filepath.Join(install, "bin", "mvn.cmd")
+	program := filepath.Join(install, "bin", toolName("mvn.cmd"))
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -201,8 +202,8 @@ func TestIDEMavenSettingsFollowInstallationAndPreserveOverrides(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	firstInstall, secondInstall := filepath.Join(root, "Maven A"), filepath.Join(root, "Maven B")
-	firstProgram := filepath.Join(firstInstall, "bin", "mvn.cmd")
-	secondProgram := filepath.Join(secondInstall, "bin", "mvn.cmd")
+	firstProgram := filepath.Join(firstInstall, "bin", toolName("mvn.cmd"))
+	secondProgram := filepath.Join(secondInstall, "bin", toolName("mvn.cmd"))
 	firstSettings := filepath.Join(firstInstall, "conf", "settings.xml")
 	secondSettings := filepath.Join(secondInstall, "conf", "settings.xml")
 	firstRepo, secondRepo := filepath.Join(root, "cache A"), filepath.Join(secondInstall, "cache B")
@@ -210,6 +211,7 @@ func TestIDEMavenSettingsFollowInstallationAndPreserveOverrides(t *testing.T) {
 	customSettings := filepath.Join(root, "custom-settings.xml")
 	customRepo, manualRepo := filepath.Join(root, "cache XML"), filepath.Join(root, "manual cache")
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -304,13 +306,14 @@ func TestIDEJavaDefaultsMatchBuildAndMavenSettings(t *testing.T) {
 	jdk, home := filepath.Join(root, "jdk"), filepath.Join(root, "home")
 	project := filepath.Join(root, "project")
 	module := filepath.Join(project, "example")
-	wrapper := filepath.Join(module, "mvnw.cmd")
+	wrapper := filepath.Join(module, toolName("mvnw.cmd"))
 	userSettings := filepath.Join(home, ".m2", "settings.xml")
 	localRepo := filepath.Join(home, "development repo")
 	t.Setenv("JAVA_HOME", jdk)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
 	for path, content := range map[string]string{
-		filepath.Join(jdk, "bin", "java.exe"): "", wrapper: "@echo off",
+		filepath.Join(jdk, "bin", toolName("java.exe")): "", wrapper: "@echo off",
 		filepath.Join(module, "pom.xml"): "<project/>",
 		userSettings:                     `<settings><localRepository>${user.home}/development repo</localRepository></settings>`,
 	} {
@@ -330,12 +333,12 @@ func TestIDEJavaDefaultsMatchBuildAndMavenSettings(t *testing.T) {
 	}
 	target := ideBuildTarget{module, "Maven"}
 	defaults := resolveIDEJavaDefaults(target, "", "")
-	if defaults.maven != wrapper || defaultProjectJavaPath() != filepath.Join(jdk, "bin", "java.exe") ||
+	if defaults.maven != wrapper || defaultProjectJavaPath() != filepath.Join(jdk, "bin", toolName("java.exe")) ||
 		filepath.Clean(defaults.repository) != localRepo || defaults.settings != userSettings {
 		t.Fatalf("incorrect paths: %+v", defaults)
 	}
 	command, err := target.command(context.Background(), "package", ideJavaSettings{})
-	if err != nil || !slices.Contains(command.Env, "EDITORX_BUILD_EXE="+defaults.maven) {
+	if err != nil || command.Path != defaults.maven && !slices.Contains(command.Env, "EDITORX_BUILD_EXE="+defaults.maven) {
 		t.Fatalf("build and settings selected different tools: %v", err)
 	}
 	config := filepath.Join(project, ".mvn")

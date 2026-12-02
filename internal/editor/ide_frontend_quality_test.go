@@ -127,7 +127,7 @@ func TestIDEFrontendLiveQuality(t *testing.T) {
 			}
 			m.editorPrefs.FrontendFormatOnSave = true
 			tab.source.replace(sample.fixed + "\n")
-			check(s.Keys("Ctrl+S"))
+			check(s.Keys(testPrimaryKeys("Ctrl+S")))
 			check(s.WaitFor(func(app.Snapshot) bool { return tab.savingText == nil && !tab.modified() }, 10*time.Second))
 			gotDisk, err := os.ReadFile(path)
 			check(err)
@@ -148,7 +148,7 @@ func TestIDEFrontendLiveQuality(t *testing.T) {
 				invalid = "<template><div></span></template>\n"
 			}
 			tab.source.replace(invalid)
-			check(s.Keys("Ctrl+S"))
+			check(s.Keys(testPrimaryKeys("Ctrl+S")))
 			check(s.WaitFor(func(app.Snapshot) bool { return tab.savingText == nil && !tab.modified() }, 10*time.Second))
 			gotDisk, err = os.ReadFile(path)
 			check(err)

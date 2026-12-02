@@ -535,7 +535,7 @@ func TestTabOverflowAndKeyboardNavigation(t *testing.T) {
 	}
 	opened := 0
 	m.newWindow = func() { opened++ }
-	if _, err := s.Driver().ShortcutChord(gfx.ModifierControl|gfx.ModifierShift, 'n'); err != nil {
+	if _, err := s.Driver().ShortcutChord(testPrimary|gfx.ModifierShift, 'n'); err != nil {
 		t.Fatal(err)
 	}
 	if opened != 1 {
@@ -577,7 +577,7 @@ func TestSaveAsDoesNotOverwriteAnotherOpenTab(t *testing.T) {
 	if err := s.Driver().QueueSaveFile(path, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Driver().ShortcutChord(gfx.ModifierControl|gfx.ModifierShift, 's'); err != nil {
+	if _, err := s.Driver().ShortcutChord(testPrimary|gfx.ModifierShift, 's'); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
@@ -660,10 +660,10 @@ func TestEdgePanelsAndCompositionAfterResize(t *testing.T) {
 	if m.active != tab || !m.showFiles || !m.showOutline || !tab.source.text.Undo() || tab.source.text.String() != source {
 		t.Fatal("panel toggle changed tab state or undo history")
 	}
-	if _, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'b'); err != nil {
+	if _, err := s.Driver().ShortcutChord(testPrimary, 'b'); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Driver().ShortcutChord(gfx.ModifierControl|gfx.ModifierAlt, 'b'); err != nil {
+	if _, err := s.Driver().ShortcutChord(testPrimary|gfx.ModifierAlt, 'b'); err != nil {
 		t.Fatal(err)
 	}
 	if m.showFiles || m.showOutline {

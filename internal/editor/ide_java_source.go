@@ -82,6 +82,7 @@ type javaSourceFile struct {
 	change                 uint64
 }
 type javaSourceIndex struct {
+	paths           projectPathMode
 	root            string
 	files           map[string]*javaSourceFile
 	types           map[string][]*javaSourceType
@@ -665,7 +666,7 @@ func refreshJavaSourceIndex(ctx context.Context, root string, previous *javaSour
 }
 
 func refreshJavaSourceIndexFromFiles(ctx context.Context, root string, previous *javaSourceIndex, buffers map[string]string, progress func(int, int), files *projectFileSnapshot) (*javaSourceIndex, bool, error) {
-	if previous != nil && !strings.EqualFold(previous.root, root) {
+	if previous != nil && !editorPathsEqual(previous.root, root) {
 		previous = nil
 	}
 	var drafts map[string]javaIndexDraft
@@ -692,7 +693,7 @@ func refreshJavaSourceIndexFromFiles(ctx context.Context, root string, previous 
 		}
 	}
 	entries := files.javaFiles
-	index := &javaSourceIndex{root: root, files: make(map[string]*javaSourceFile, len(entries)),
+	index := &javaSourceIndex{root: root, paths: projectPathModeFor(root), files: make(map[string]*javaSourceFile, len(entries)),
 		types: make(map[string][]*javaSourceType), skipped: files.javaSkipped, catalogSnapshot: shared, drafts: drafts}
 	changed := previous == nil
 	if progress != nil {
@@ -709,7 +710,7 @@ func refreshJavaSourceIndexFromFiles(ctx context.Context, root string, previous 
 			index.skipped++
 			continue
 		}
-		key := strings.ToLower(entry.path)
+		key := index.paths.key(entry.path)
 		source, draft := buffers[key]
 		size := entry.size
 		var digest [32]byte
@@ -756,7 +757,7 @@ func refreshJavaSourceIndexFromFiles(ctx context.Context, root string, previous 
 		return &reused, false, nil
 	}
 	for _, entry := range entries {
-		if file := index.files[strings.ToLower(entry.path)]; file != nil {
+		if file := index.files[index.paths.key(entry.path)]; file != nil {
 			for _, typ := range file.types {
 				index.types[typ.fullName] = append(index.types[typ.fullName], typ)
 			}

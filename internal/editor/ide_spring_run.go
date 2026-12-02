@@ -23,7 +23,7 @@ type springRunConfig struct {
 	Arguments string `json:"arguments,omitempty"`
 }
 
-func springRunProjectKey(root string) string { return strings.ToLower(filepath.Clean(root)) }
+func springRunProjectKey(root string) string { return editorPathKey(root) }
 
 func (config springRunConfig) target(root string) (ideBuildTarget, error) {
 	if config.Name == "" || len(config.Name) > 80 {

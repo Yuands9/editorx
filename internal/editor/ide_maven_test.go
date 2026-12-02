@@ -59,11 +59,25 @@ func TestIDEMavenToolAndLocalDependencySources(t *testing.T) {
 		<dependencies><dependency><groupId>fixture</groupId><artifactId>library</artifactId></dependency></dependencies>
 		<profiles><profile><id>ci</id></profile></profiles>
 		<build><plugins><plugin><artifactId>maven-demo-plugin</artifactId><version>1</version></plugin></plugins></build></project>`)
-	write(filepath.Join(module, "mvnw.cmd"), "@echo off\r\necho reactor-phase %*\r\n"+
+	write(filepath.Join(module, toolName("mvnw.cmd")), fixtureScript("@echo off\r\necho reactor-phase %*\r\n"+
 		"for %%a in (%*) do if \"%%~a\"==\"demo:check\" goto failed\r\n"+
 		"echo [WARNING] fixture warning\r\necho [INFO] application ........ SUCCESS [  0.018 s]\r\n"+
 		"echo [INFO] BUILD SUCCESS\r\necho [INFO] Total time:  0.042 s\r\nexit /b 0\r\n"+
-		":failed\r\necho [ERROR] Main.java:[1,3] fixture diagnostic\r\necho [INFO] BUILD FAILURE\r\nexit /b 1\r\n")
+		":failed\r\necho [ERROR] Main.java:[1,3] fixture diagnostic\r\necho [INFO] BUILD FAILURE\r\nexit /b 1\r\n", `echo "reactor-phase $*"
+for arg; do
+  if [ "$arg" = demo:check ]; then
+    echo '[ERROR] Main.java:[1,3] fixture diagnostic'
+    echo '[INFO] BUILD FAILURE'
+    exit 1
+  fi
+done
+echo '[WARNING] fixture warning'
+echo '[INFO] application ........ SUCCESS [  0.018 s]'
+echo '[INFO] BUILD SUCCESS'
+echo '[INFO] Total time:  0.042 s'`))
+	if err := os.Chmod(filepath.Join(module, toolName("mvnw.cmd")), 0700); err != nil {
+		t.Fatal(err)
+	}
 	write(java, source)
 	base := filepath.Join(repository, "fixture", "library", "2", "library-2")
 	write(base+".pom", `<project><groupId>fixture</groupId><artifactId>library</artifactId><version>2</version>
@@ -245,7 +259,7 @@ func TestIDEMavenBatchSkipAndSingleClick(t *testing.T) {
 		name := filepath.Base(project)
 		check(os.MkdirAll(project, 0700))
 		check(os.WriteFile(mavenPomPath(project), []byte("<project><artifactId>"+name+"</artifactId></project>"), 0600))
-		check(os.WriteFile(filepath.Join(project, "mvnw.cmd"), []byte("@echo off\r\necho "+name+" %*\r\n"), 0600))
+		check(os.WriteFile(filepath.Join(project, toolName("mvnw.cmd")), []byte(fixtureScript("@echo off\r\necho "+name+" %*\r\n", "echo "+name+` "$*"`)), 0700))
 	}
 	m := newIDEEditorApp()
 	m.dataDirectory = t.TempDir()
@@ -343,7 +357,7 @@ func TestIDEMavenTreeRunsDifferentGoals(t *testing.T) {
 		if err := os.WriteFile(mavenPomPath(module), []byte("<project><artifactId>"+name+"</artifactId></project>"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(module, "mvnw.cmd"), []byte("@echo off\r\necho "+name+" %*\r\n"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(module, toolName("mvnw.cmd")), []byte(fixtureScript("@echo off\r\necho "+name+" %*\r\n", "echo "+name+` "$*"`)), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -403,8 +417,8 @@ func TestIDEMavenTreeRunsDifferentGoals(t *testing.T) {
 	check(s.ClickLabel("button:运行选中的 Maven 目标"))
 	check(s.WaitFor(func(app.Snapshot) bool {
 		output := m.ide.build.activeOutput().field.Text()
-		return m.ide.build.activeOutput().run == nil && strings.Contains(output, " clean package\r\n") &&
-			strings.Contains(output, " test\r\n") && strings.Contains(output, "[2/2]")
+		return m.ide.build.activeOutput().run == nil && strings.Contains(strings.ReplaceAll(output, "\r\n", "\n"), " clean package\n") &&
+			strings.Contains(strings.ReplaceAll(output, "\r\n", "\n"), " test\n") && strings.Contains(output, "[2/2]")
 	}, 8*time.Second))
 	if !slices.Equal(m.ide.build.mavenActive.tasks, want) {
 		t.Fatalf("unexpected Maven commands: %v", m.ide.build.mavenActive.tasks)
@@ -425,7 +439,7 @@ func TestIDEMavenRunsProjectsIndependently(t *testing.T) {
 		check(os.WriteFile(mavenPomPath(module), []byte("<project><artifactId>"+name+"</artifactId></project>"), 0600))
 		wrapper := "@echo off\r\necho " + name + "-started %*\r\n:wait\r\n" +
 			"if exist done.flag goto done\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n:done\r\necho " + name + "-done\r\n"
-		check(os.WriteFile(filepath.Join(module, "mvnw.cmd"), []byte(wrapper), 0600))
+		check(os.WriteFile(filepath.Join(module, toolName("mvnw.cmd")), []byte(fixtureScript(wrapper, "echo "+name+`-started "$*"; while [ ! -f done.flag ]; do sleep 0.1; done; echo `+name+"-done")), 0700))
 	}
 	m := newIDEEditorApp()
 	m.dataDirectory = t.TempDir()

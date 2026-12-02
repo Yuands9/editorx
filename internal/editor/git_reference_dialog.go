@@ -33,7 +33,7 @@ func createGitWorktree(ctx context.Context, root, parent, name, ref, branch stri
 	if err != nil {
 		return "", err
 	}
-	git, err := exec.LookPath("git.exe")
+	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		return "", err
 	}

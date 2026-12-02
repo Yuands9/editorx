@@ -101,7 +101,7 @@ func TestAIConversationFromTablessHome(t *testing.T) {
 		t.Fatal("composer did not attach the chosen open file")
 	}
 	click("移除附件 配置.json")
-	check(s.Keys("ctrl+w"))
+	check(s.Keys(testPrimaryKeys("ctrl+w")))
 	if m.active != nil || len(m.tabs) != 0 || !m.ai.open || len(m.ai.turns) != 1 {
 		t.Fatal("closing the last tab broke the open AI conversation")
 	}

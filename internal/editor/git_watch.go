@@ -46,7 +46,7 @@ func (m *editorApp) updateGitWatch(c ui.C) {
 		s.location = ui.NewEffect[string, int](func(ctx context.Context) (string, error) {
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
-			exe, err := exec.LookPath("git.exe")
+			exe, err := exec.LookPath(toolName("git.exe"))
 			if err != nil {
 				return "", err
 			}

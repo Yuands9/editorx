@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"github.com/vivaui/viva/keymap"
 	"math"
 	"strings"
 
@@ -267,7 +268,7 @@ func (m *editorApp) aiMessageText(c ui.C, body *aiMessageBody, label, value stri
 			Role: gfx.RoleGroup, Cursor: gfx.PointerCursorText, Disabled: blocked,
 		}).Draw(body.draw)
 		if !blocked && !body.selection.Empty() {
-			if control.Shortcut(ui.Ctrl, "c") {
+			if control.Shortcut(keymap.Primary, "c") {
 				c.After(func() { m.copyAIText("复制选中内容", body.selectedText()) })
 			}
 			ui.ContextMenu(c, control, func(menu *ui.MenuItems) {

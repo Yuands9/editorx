@@ -31,3 +31,7 @@ func configureCustomTool(command *exec.Cmd) {
 		return err
 	}
 }
+
+func startEditorTool(cmd *exec.Cmd) error { return cmd.Start() }
+func waitEditorTool(cmd *exec.Cmd) error  { return cmd.Wait() }
+func stopEditorTools()                    {}

@@ -33,7 +33,7 @@ func validMavenGoals(value string) bool {
 }
 
 func (prefs ideJavaSettings) mavenGoalSkipped(target ideBuildTarget, goal string) bool {
-	return slices.Contains(prefs.MavenSkippedGoals[strings.ToLower(filepath.Clean(target.directory))], goal)
+	return slices.Contains(prefs.MavenSkippedGoals[editorPathKey(target.directory)], goal)
 }
 
 func (prefs ideJavaSettings) enabledMavenGoals(target ideBuildTarget, action string) string {
@@ -59,7 +59,7 @@ func (m *editorApp) toggleMavenGoalSkip(task mavenTask) {
 	if prefs.MavenSkippedGoals == nil {
 		prefs.MavenSkippedGoals = make(map[string][]string)
 	}
-	key := strings.ToLower(filepath.Clean(task.target.directory))
+	key := editorPathKey(task.target.directory)
 	goals := slices.Clone(prefs.MavenSkippedGoals[key])
 	if index := slices.Index(goals, task.goals); index >= 0 {
 		goals = slices.Delete(goals, index, index+1)

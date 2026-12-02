@@ -130,7 +130,7 @@ func javaSyntaxProblems(file *javaSourceFile, source string, tokens []javaSource
 }
 
 func (index *javaSourceIndex) unresolvedJavaMethods(ctx context.Context, path, source string, priorIndex *javaSourceIndex) []javaInspectionProblem {
-	file := index.files[strings.ToLower(path)]
+	file := index.files[index.paths.key(path)]
 	if file == nil {
 		return nil
 	}
@@ -257,7 +257,7 @@ func (m *editorApp) updateJavaInspections(c ui.C) {
 	s := &m.ide.java.inspection
 	root := m.javaSymbolRoot()
 	index := m.ide.java.index
-	if root == "" || index == nil || !strings.EqualFold(index.root, root) {
+	if root == "" || index == nil || !editorPathsEqual(index.root, root) {
 		s.job, s.docs, s.result = nil, nil, javaInspectionResult{}
 		s.index, s.catalog = nil, nil
 		return

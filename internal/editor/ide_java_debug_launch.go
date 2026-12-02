@@ -104,7 +104,7 @@ func (m *editorApp) javaDebuggerSettings() (ideJavaSettings, error) {
 	if info, err := os.Stat(prefs.DebugBundle); err != nil || !info.Mode().IsRegular() {
 		return prefs, errors.New(uiText("请先在调试工具中配置 Java 调试 JAR"))
 	}
-	if info, err := os.Stat(filepath.Join(prefs.LanguageServer, "config_win")); err != nil || !info.IsDir() {
+	if info, err := os.Stat(filepath.Join(prefs.LanguageServer, jdtConfiguration())); err != nil || !info.IsDir() {
 		return prefs, errors.New(uiText("未找到已解压的 Eclipse JDT LS 目录"))
 	}
 	return prefs, nil

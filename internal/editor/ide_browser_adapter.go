@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -33,14 +34,21 @@ func browserAdapterPath(data string) string {
 }
 
 func browserRuntime(preferred string) (string, string) {
-	for _, folder := range []string{os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)"), os.Getenv("LOCALAPPDATA")} {
+	type browser struct{ relative, adapter string }
+	folders := []string{os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)"), os.Getenv("LOCALAPPDATA")}
+	browsers := []browser{{"Google/Chrome/Application/chrome.exe", "pwa-chrome"}, {"Microsoft/Edge/Application/msedge.exe", "pwa-msedge"}}
+	if runtime.GOOS == "darwin" {
+		folders = []string{"/Applications"}
+		if home, err := os.UserHomeDir(); err == nil {
+			folders = append(folders, filepath.Join(home, "Applications"))
+		}
+		browsers = []browser{{"Google Chrome.app/Contents/MacOS/Google Chrome", "pwa-chrome"}, {"Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "pwa-msedge"}}
+	}
+	for _, folder := range folders {
 		if folder == "" {
 			continue
 		}
-		for _, item := range []struct{ relative, adapter string }{
-			{"Google/Chrome/Application/chrome.exe", "pwa-chrome"},
-			{"Microsoft/Edge/Application/msedge.exe", "pwa-msedge"},
-		} {
+		for _, item := range browsers {
 			if preferred != "" && item.adapter != preferred {
 				continue
 			}
@@ -218,7 +226,7 @@ func launchBrowserDebug(ctx, process context.Context, stop context.CancelFunc, a
 	if len(preferredNodes) != 0 {
 		preferred = preferredNodes[0]
 	}
-	node, err := lookupIDERuntime("node.exe", preferred)
+	node, err := lookupIDERuntime(toolName("node.exe"), preferred)
 	if err != nil {
 		return nil, errors.New(uiText("未找到 Node.js，无法启动前端语言服务。"))
 	}
@@ -237,7 +245,7 @@ func launchBrowserDebug(ctx, process context.Context, stop context.CancelFunc, a
 	if err != nil {
 		return nil, err
 	}
-	if err := command.Start(); err != nil {
+	if err := startEditorTool(command); err != nil {
 		output.Close()
 		return nil, err
 	}
@@ -253,7 +261,7 @@ func launchBrowserDebug(ctx, process context.Context, stop context.CancelFunc, a
 				}
 			}
 		}
-		_ = command.Wait()
+		_ = waitEditorTool(command)
 	}()
 	var parent, child browserDAPConnection
 	complete := false

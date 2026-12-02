@@ -73,7 +73,7 @@ func launchPythonDebugger(ctx, process context.Context, cancelProcess context.Ca
 		_ = in.Close()
 		return nil, err
 	}
-	if err := command.Start(); err != nil {
+	if err := startEditorTool(command); err != nil {
 		return nil, err
 	}
 	session := &ideDebugSession{rpc: newIDEProtocol(out, in, true), events: make(chan ideDebugEvent, 64), dispose: func() {
@@ -111,7 +111,7 @@ func launchPythonDebugger(ctx, process context.Context, cancelProcess context.Ca
 	go func() {
 		session.rpc.read()
 		_ = in.Close()
-		_ = command.Wait()
+		_ = waitEditorTool(command)
 		if wake != nil {
 			wake()
 		}

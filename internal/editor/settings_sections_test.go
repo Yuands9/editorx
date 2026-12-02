@@ -38,7 +38,7 @@ func TestSettingsSectionsSearchAndUpdateDialog(t *testing.T) {
 		t.Fatal(err)
 	}
 	click("打开 快捷键")
-	if m.appSettings.section != settingsShortcuts || !s.HasText("Ctrl+R") {
+	if m.appSettings.section != settingsShortcuts || !s.HasText(testPrimaryKeys("Ctrl+R")) {
 		t.Fatal("settings search did not open the shortcut reference")
 	}
 	click("编辑器")
@@ -49,7 +49,11 @@ func TestSettingsSectionsSearchAndUpdateDialog(t *testing.T) {
 		t.Fatal("the removed Backup section is still visible")
 	}
 	click("关于")
-	for _, value := range []string{"版本信息", "v" + version.Number, "运行平台", "Windows · ", "构建", "运行时", runtime.Version()} {
+	platform := "Windows"
+	if runtime.GOOS == "darwin" {
+		platform = "macOS"
+	}
+	for _, value := range []string{"版本信息", "v" + version.Number, "运行平台", platform + " · ", "构建", "运行时", runtime.Version()} {
 		if !s.HasText(value) {
 			t.Fatalf("About does not display %q", value)
 		}
@@ -57,7 +61,7 @@ func TestSettingsSectionsSearchAndUpdateDialog(t *testing.T) {
 	click("复制版本信息")
 	report := s.Driver().Clipboard()
 	if !strings.HasPrefix(report, "EditorX\n版本 v"+version.Number) ||
-		!strings.Contains(report, "\n运行平台 Windows · ") || !strings.Contains(report, "\n构建 "+version.Build()) ||
+		!strings.Contains(report, "\n运行平台 "+platform+" · ") || !strings.Contains(report, "\n构建 "+version.Build()) ||
 		!strings.HasSuffix(report, "\n运行时 "+runtime.Version()) || !s.HasText("已复制") {
 		t.Fatalf("About did not copy the displayed version information: %q", report)
 	}
@@ -76,6 +80,10 @@ func TestSettingsSectionsSearchAndUpdateDialog(t *testing.T) {
 		t.Fatal("Updates does not state the automatic check schedule")
 	}
 	offered := testEditorRelease(t, 1)
+	if runtime.GOOS == "darwin" {
+		offered.PageOnly = true
+		offered.Download = ""
+	}
 	offered.Notes = "新增更新设置。"
 	m.update = editorUpdateState{
 		open: true, initialized: true,
@@ -90,6 +98,9 @@ func TestSettingsSectionsSearchAndUpdateDialog(t *testing.T) {
 	action := "下载更新"
 	if hasWordEditor {
 		action = "下载公开版"
+	}
+	if runtime.GOOS == "darwin" {
+		action = "打开发布页"
 	}
 	if _, err := s.Locate("button:" + action); err != nil {
 		t.Fatal(err)

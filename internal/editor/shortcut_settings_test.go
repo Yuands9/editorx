@@ -44,19 +44,19 @@ func TestEditorShortcutRebinding(t *testing.T) {
 	click("button:设置")
 	click("button:快捷键")
 	check(s.Scroll(gfx.ScrollEvent{X: 900, Y: 550, DeltaY: 600, Precise: true}))
-	click("button:Ctrl+R")
+	click(testPrimaryKeys("button:Ctrl+R"))
 	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
 		check(s.Screenshot(filepath.Join(preview, "shortcut-capture.png")))
 	}
-	chord(gfx.ModifierControl, 'f')
-	if !s.HasText("Ctrl+F 已用于「查找」。") {
+	chord(testPrimary, 'f')
+	if !s.HasText(testPrimaryKeys("Ctrl+F 已用于「查找」。")) {
 		t.Fatal("duplicate shortcut did not show a conflict")
 	}
-	chord(gfx.ModifierControl, 'h')
-	if !s.HasText("Ctrl+H") || m.appSettings.shortcutEdit.action != shortcutNone {
+	chord(testPrimary, 'h')
+	if !s.HasText(testPrimaryKeys("Ctrl+H")) || m.appSettings.shortcutEdit.action != shortcutNone {
 		t.Fatal("new replacement shortcut was not displayed")
 	}
-	wantReplace := keymap.Chord{Modifiers: gfx.ModifierControl, Char: 'h'}
+	wantReplace := keymap.Chord{Modifiers: testPrimary, Char: 'h'}
 	saved, err := readApplicationPreferences(store.directory)
 	check(err)
 	if saved.Shortcuts.chord(shortcutReplace) != wantReplace || another.keyBindings.chord(shortcutReplace) != wantReplace {
@@ -67,14 +67,14 @@ func TestEditorShortcutRebinding(t *testing.T) {
 	if m.keyBindings.chord(shortcutFindNext).Key != gfx.KeyF8 {
 		t.Fatal("unmodified function key was not recorded")
 	}
-	click("button:Ctrl+Enter")
+	click(testPrimaryKeys("button:Ctrl+Enter"))
 	check(s.Driver().Key(gfx.KeyF9, 0))
 	click("button:关闭设置")
-	chord(gfx.ModifierControl, 'r')
+	chord(testPrimary, 'r')
 	if tab.search.open {
 		t.Fatal("old replacement shortcut remained active")
 	}
-	chord(gfx.ModifierControl, 'h')
+	chord(testPrimary, 'h')
 	if !tab.search.open || !tab.search.replacing {
 		t.Fatal("new replacement shortcut did not open the dialog")
 	}
@@ -101,7 +101,7 @@ func TestEditorShortcutRebinding(t *testing.T) {
 	click("恢复默认快捷键")
 	saved, err = readApplicationPreferences(store.directory)
 	check(err)
-	if len(saved.Shortcuts) != 0 || another.keyBindings.chord(shortcutReplace).Label() != "Ctrl+R" {
+	if len(saved.Shortcuts) != 0 || another.keyBindings.chord(shortcutReplace).Label() != testPrimaryKeys("Ctrl+R") {
 		t.Fatal("restoring defaults did not restore previous bindings")
 	}
 }

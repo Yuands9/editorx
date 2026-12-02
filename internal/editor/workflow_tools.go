@@ -178,9 +178,16 @@ func runCustomTool(ctx context.Context, tool customEditorTool, values toolContex
 	}
 	capture := &toolCapture{}
 	command.Stdout, command.Stderr = capture, capture
-	err = command.Run()
+	err = runEditorTool(command)
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
 	return toolRunResult{output: strings.ToValidUTF8(capture.buffer.String(), "�"), truncated: capture.truncated}, err
+}
+
+func runEditorTool(cmd *exec.Cmd) error {
+	if err := startEditorTool(cmd); err != nil {
+		return err
+	}
+	return waitEditorTool(cmd)
 }

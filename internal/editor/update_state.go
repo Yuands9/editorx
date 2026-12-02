@@ -100,8 +100,13 @@ func readEditorUpdateCache(directory, current string) (editorUpdateCache, error)
 	if !valid || strings.TrimPrefix(tag, "v") != release.Version {
 		return editorUpdateCache{}, errors.New(uiText("更新缓存的版本地址无效"))
 	}
+	if manualPlatformUpdates {
+		release.PageOnly = true
+	}
 	if release.PageOnly {
-		cache.ETag = ""
+		if !manualPlatformUpdates {
+			cache.ETag = ""
+		}
 		release.Download, release.Size, release.Checksum = "", 0, [sha256.Size]byte{}
 	} else if release.comparison > 0 && (release.Download != editorRepositoryURL+"/releases/download/"+tag+"/"+updateExecutable || release.Size < 0 || release.Size > maxUpdateBytes || release.Checksum == [sha256.Size]byte{}) {
 		return editorUpdateCache{}, errors.New(uiText("更新缓存的下载信息无效"))
@@ -198,7 +203,7 @@ func (d *editorDesktop) checkEditorUpdates(now time.Time) {
 
 func (m *editorApp) downloadEditorRelease() {
 	state := m.editorUpdates()
-	if state.download != nil || state.staged != "" || state.cache.Release.comparison <= 0 || state.cache.Release.PageOnly || hasWordEditor {
+	if manualPlatformUpdates || state.download != nil || state.staged != "" || state.cache.Release.comparison <= 0 || state.cache.Release.PageOnly || hasWordEditor {
 		return
 	}
 	executable, err := os.Executable()

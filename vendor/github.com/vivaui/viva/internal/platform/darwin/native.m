@@ -1,3 +1,4 @@
+// Modified for EditorX: native input and notification windows.
 #import <Cocoa/Cocoa.h>
 #include <dlfcn.h>
 #import <CoreText/CoreText.h>
@@ -67,6 +68,7 @@ enum {
     VIVA_WINDOW_CUSTOM_TITLEBAR = 2,
     VIVA_WINDOW_PANEL = 3,
     VIVA_WINDOW_PREVIEW = 4,
+    VIVA_WINDOW_NOTIFICATION = 5,
 };
 
 /* How far from the status item a panel opens, the margin it keeps from the edge
@@ -1065,7 +1067,7 @@ static int viva_key_code(unichar key) {
     }
 }
 
-static int viva_modifier_flags(NSEventModifierFlags flags) {
+int viva_modifier_flags(NSEventModifierFlags flags) {
     int modifiers = 0;
     if ((flags & NSEventModifierFlagShift) != 0) {
         modifiers |= VIVA_MODIFIER_SHIFT;
@@ -4175,7 +4177,7 @@ static int viva_navigation_command(SEL selector) {
         _metalLayer.framebufferOnly = YES;
         /* A transparent clear color must reach the desktop through a frameless
          * surface. Opaque titled windows keep the normal fast path. */
-        _metalLayer.opaque = clearColor.alpha >= 1.0 && windowMode != VIVA_WINDOW_PANEL && windowMode != VIVA_WINDOW_PREVIEW;
+        _metalLayer.opaque = clearColor.alpha >= 1.0 && windowMode != VIVA_WINDOW_PANEL && windowMode != VIVA_WINDOW_PREVIEW && windowMode != VIVA_WINDOW_NOTIFICATION;
         _metalLayer.maximumDrawableCount = 2;
         _metalLayer.allowsNextDrawableTimeout = YES;
 
@@ -4188,7 +4190,7 @@ static int viva_navigation_command(SEL selector) {
         [self updateDrawableSize];
         /* A panel opens while the application is not the active one, and its
          * rows still react to the pointer. */
-        NSTrackingAreaOptions activeness = windowMode == VIVA_WINDOW_PANEL ? NSTrackingActiveAlways : NSTrackingActiveInActiveApp;
+        NSTrackingAreaOptions activeness = (windowMode == VIVA_WINDOW_PANEL || windowMode == VIVA_WINDOW_NOTIFICATION) ? NSTrackingActiveAlways : NSTrackingActiveInActiveApp;
         NSTrackingArea *tracking = [[NSTrackingArea alloc]
             initWithRect:self.bounds
                  options:NSTrackingMouseMoved |
@@ -4327,7 +4329,7 @@ static int viva_navigation_command(SEL selector) {
 }
 
 - (BOOL)isOpaque {
-    return _windowMode != VIVA_WINDOW_PANEL && _windowMode != VIVA_WINDOW_PREVIEW;
+    return _windowMode != VIVA_WINDOW_PANEL && _windowMode != VIVA_WINDOW_PREVIEW && _windowMode != VIVA_WINDOW_NOTIFICATION;
 }
 
 - (BOOL)acceptsFirstResponder {
@@ -4886,6 +4888,10 @@ static int viva_navigation_command(SEL selector) {
 }
 
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
+    NSResponder *focus = self.window.firstResponder;
+    if (focus != self && [focus isKindOfClass:[NSView class]] && [(NSView *)focus isDescendantOf:self]) {
+        return [super performKeyEquivalent:event];
+    }
     NSEventModifierFlags modifiers = event.modifierFlags &
         (NSEventModifierFlagCommand | NSEventModifierFlagControl |
          NSEventModifierFlagOption | NSEventModifierFlagShift);
@@ -4934,6 +4940,17 @@ static int viva_navigation_command(SEL selector) {
                  selectedRange:NSMakeRange(0, 0)
                replacementRange:NSMakeRange(NSNotFound, 0)
                        command:VIVA_TEXT_UNDO];
+            return YES;
+        }
+        if (!_hasMarkedText && [characters.lowercaseString isEqualToString:@"y"]) {
+            if (_textPlaced && _keyEventsEnabled && _callbackHandle != 0 &&
+                vivaShortcutEvent(_callbackHandle, self, 0, VIVA_MODIFIER_META, event.isARepeat ? 1 : 0,
+                                  (const unsigned char *)"y", 1)) {
+                return YES;
+            }
+            [self emitTextKind:VIVA_TEXT_COMMAND_EVENT text:@""
+                 selectedRange:NSMakeRange(0, 0) replacementRange:NSMakeRange(NSNotFound, 0)
+                       command:VIVA_TEXT_REDO];
             return YES;
         }
     }
@@ -6142,13 +6159,20 @@ static void viva_set_secure_event_input(BOOL on) {
     return copied;
 }
 
+// Offer both keyboard and responder-menu invocations to the focused field
+// before writing any selection to the general pasteboard.
+- (BOOL)handleClipboardShortcut:(unsigned char)letter {
+    return _textInputEnabled && _keyEventsEnabled && _callbackHandle != 0 &&
+        vivaShortcutEvent(_callbackHandle, self, 0, VIVA_MODIFIER_META, 0, &letter, 1);
+}
+
 - (void)copy:(id)sender {
-    [self copyToPasteboard];
+    if (![self handleClipboardShortcut:'c']) [self copyToPasteboard];
 }
 
 // cut: copies, then asks the application to remove its selection.
 - (void)cut:(id)sender {
-    if (![self copyToPasteboard]) {
+    if ([self handleClipboardShortcut:'x'] || ![self copyToPasteboard]) {
         return;
     }
     [self emitTextKind:VIVA_TEXT_PASTE
@@ -6516,14 +6540,14 @@ static void viva_set_secure_event_input(BOOL on) {
                               NSWindowStyleMaskResizable;
     if (_windowMode == VIVA_WINDOW_FRAMELESS) {
         style = NSWindowStyleMaskBorderless;
-    } else if (_windowMode == VIVA_WINDOW_PANEL || _windowMode == VIVA_WINDOW_PREVIEW) {
+    } else if (_windowMode == VIVA_WINDOW_PANEL || _windowMode == VIVA_WINDOW_PREVIEW || _windowMode == VIVA_WINDOW_NOTIFICATION) {
         style = NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel;
     } else if (_windowMode == VIVA_WINDOW_CUSTOM_TITLEBAR) {
         style |= NSWindowStyleMaskFullSizeContentView;
     }
 
     Class windowClass = _windowMode == VIVA_WINDOW_PANEL ? [VivaPanel class] : [NSWindow class];
-    if (_windowMode == VIVA_WINDOW_PREVIEW) {
+    if (_windowMode == VIVA_WINDOW_PREVIEW || _windowMode == VIVA_WINDOW_NOTIFICATION) {
         windowClass = [VivaPreview class];
     }
     if (_windowMode == VIVA_WINDOW_FRAMELESS) {
@@ -6538,7 +6562,7 @@ static void viva_set_secure_event_input(BOOL on) {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(screenParametersChanged:)
                                                  name:NSApplicationDidChangeScreenParametersNotification object:nil];
     _window.releasedWhenClosed = NO;
-    if (_windowMode != VIVA_WINDOW_PANEL && _windowMode != VIVA_WINDOW_PREVIEW) {
+    if (_windowMode != VIVA_WINDOW_PANEL && _windowMode != VIVA_WINDOW_PREVIEW && _windowMode != VIVA_WINDOW_NOTIFICATION) {
         _window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
     }
     if (_windowMode == VIVA_WINDOW_PREVIEW) {
@@ -6556,7 +6580,7 @@ static void viva_set_secure_event_input(BOOL on) {
                                      NSWindowCollectionBehaviorTransient |
                                      NSWindowCollectionBehaviorIgnoresCycle;
         ((NSPanel *)_window).hidesOnDeactivate = NO;
-    } else if (_windowMode == VIVA_WINDOW_PANEL) {
+    } else if (_windowMode == VIVA_WINDOW_PANEL || _windowMode == VIVA_WINDOW_NOTIFICATION) {
         _window.minSize = NSMakeSize(1, 1);
         _window.backgroundColor = [NSColor clearColor];
         _window.opaque = NO;
@@ -6642,7 +6666,7 @@ static void viva_set_secure_event_input(BOOL on) {
             [_window setFrame:[_window constrainFrameRect:fitted toScreen:screen] display:NO];
         }
     }
-    if (_windowMode == VIVA_WINDOW_PREVIEW) {
+    if (_windowMode == VIVA_WINDOW_PREVIEW || _windowMode == VIVA_WINDOW_NOTIFICATION) {
         /* It appears without taking the key or bringing the application forward. */
         [_window orderFrontRegardless];
     } else {
@@ -7067,7 +7091,7 @@ static void viva_set_secure_event_input(BOOL on) {
 /* Whether this window is one the application's ordinary window handling
  * leaves alone: no Dock reopen, no full screen. */
 - (BOOL)isPanel {
-    return _windowMode == VIVA_WINDOW_PANEL || _windowMode == VIVA_WINDOW_PREVIEW;
+    return _windowMode == VIVA_WINDOW_PANEL || _windowMode == VIVA_WINDOW_PREVIEW || _windowMode == VIVA_WINDOW_NOTIFICATION;
 }
 
 - (BOOL)isHidden {
@@ -7084,6 +7108,10 @@ static void viva_set_secure_event_input(BOOL on) {
 
 - (void)showWindow {
     if (_window == nil || !_running) {
+        return;
+    }
+    if (_windowMode == VIVA_WINDOW_NOTIFICATION) {
+        [_window orderFrontRegardless];
         return;
     }
     if (_window.isMiniaturized) {
@@ -7297,13 +7325,16 @@ static void viva_reset_profile_counters(void) {
     return NO;
 }
 
-/* A link the system opened this application with (a registered URL scheme). */
+/* Launch Services delivers Finder documents and registered URL schemes here. */
 - (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
     (void)application;
     for (NSURL *url in urls) {
-        const char *text = url.absoluteString.UTF8String;
-        if (text != NULL) {
-            vivaOpenURL(text);
+        if (url.isFileURL) {
+            const char *path = url.fileSystemRepresentation;
+            if (path != NULL) vivaOpenFile(path);
+        } else {
+            const char *text = url.absoluteString.UTF8String;
+            if (text != NULL) vivaOpenURL(text);
         }
     }
 }

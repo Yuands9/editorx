@@ -13,8 +13,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 const schemaVersion = 3
@@ -90,8 +88,8 @@ func openDatabase(path, mode string) (*sql.DB, error) {
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
-	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=" + mode + "&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"}
-	db, err := sql.Open("sqlite", uri.String())
+	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=" + mode + sqliteOptions}
+	db, err := sql.Open(sqliteDriver, uri.String())
 	if err != nil {
 		return nil, err
 	}

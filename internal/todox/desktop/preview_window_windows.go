@@ -90,3 +90,5 @@ func RoundCurrentThreadPreview(title string, radius int) {
 		}
 	}
 }
+
+func PreviewCoordinateScale(pixelScale float32) float32 { return pixelScale }

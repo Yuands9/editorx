@@ -17,7 +17,7 @@ func TestIDEJavaSymbolAndStructureUI(t *testing.T) {
 	m.addProjects(root)
 	m.load(filepath.Join(root, "web", "Controller.java"))
 	s := openTestSession(t, m)
-	if handled, err := s.Driver().ShortcutChord(gfx.ModifierControl|gfx.ModifierAlt, 'n'); err != nil || !handled {
+	if handled, err := s.Driver().ShortcutChord(testPrimary|gfx.ModifierAlt, 'n'); err != nil || !handled {
 		t.Fatalf("symbol shortcut: %t %v", handled, err)
 	}
 	if m.palette == nil || m.palette.java == nil {

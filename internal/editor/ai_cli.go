@@ -10,10 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -31,44 +29,6 @@ func (settings aiSettings) modelLabel(model string) string {
 		return "CLI 默认模型"
 	}
 	return model
-}
-
-func (settings aiSettings) cliExecutable() (string, error) {
-	if settings.CLIPath != "" {
-		path := settings.CLIPath
-		extension := strings.ToLower(filepath.Ext(path))
-		canUseScript := len(otherCLIPrograms[settings.Provider]) != 0
-		if !filepath.IsAbs(path) || extension != ".exe" && !(canUseScript && (extension == ".js" || extension == ".mjs")) {
-			return "", errors.New(uiText("请填写 CLI 的完整可执行文件路径"))
-		}
-		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-			return "", errors.New(uiText("找不到指定的 CLI 可执行文件"))
-		}
-		return path, nil
-	}
-
-	if len(otherCLIPrograms[settings.Provider]) != 0 {
-		return settings.findOtherCLI()
-	}
-	name, arch, target := "codex", "x64", "x86_64-pc-windows-msvc"
-	if runtime.GOARCH == "arm64" {
-		arch, target = "arm64", "aarch64-pc-windows-msvc"
-	}
-	modules := filepath.Join(os.Getenv("APPDATA"), "npm", "node_modules")
-	npmPath := filepath.Join(modules, "@openai", "codex", "node_modules", "@openai", "codex-win32-"+arch, "vendor", target, "bin", "codex.exe")
-	if settings.Provider == aiClaudeCLI {
-		name = "claude"
-		npmPath = filepath.Join(modules, "@anthropic-ai", "claude-code", "bin", "claude.exe")
-	}
-	if filepath.IsAbs(npmPath) {
-		if info, err := os.Stat(npmPath); err == nil && info.Mode().IsRegular() {
-			return npmPath, nil
-		}
-	}
-	if path, err := exec.LookPath(name + ".exe"); err == nil {
-		return path, nil
-	}
-	return "", fmt.Errorf(uiText("未找到 %s，请安装后填写可执行文件路径"), aiProviderLabel(settings.Provider))
 }
 
 func (settings aiSettings) cliArguments(replyFile string, effort aiReasoning) []string {
@@ -157,9 +117,9 @@ func (settings aiSettings) runCLI(ctx context.Context, system string, messages [
 	}
 	cmd := exec.CommandContext(ctx, executable, args...)
 	cmd.Dir = job
-	cmd.Env = append(cmd.Environ(), "TEMP="+job, "TMP="+job)
+	cmd.Env = append(cmd.Environ(), "TEMP="+job, "TMP="+job, "TMPDIR="+job)
 	cmd.Stdin = strings.NewReader(prompt)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	configureBackgroundCommand(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	stderr := aiCLICapture{limit: 8192}
 	stdout := aiCLICapture{limit: aiResponseLimit}
@@ -167,7 +127,7 @@ func (settings aiSettings) runCLI(ctx context.Context, system string, messages [
 	if settings.Provider == aiClaudeCLI {
 		cmd.Stdout = &stdout
 	}
-	if err := cmd.Run(); err != nil {
+	if err := runEditorTool(cmd); err != nil {
 		if ctx.Err() != nil {
 			return aiCompletion{}, ctx.Err()
 		}

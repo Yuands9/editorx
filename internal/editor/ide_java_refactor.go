@@ -121,7 +121,7 @@ func (m *editorApp) previewJavaRefactor(dialog *javaRefactorDialog) {
 }
 
 func (index *javaSourceIndex) planJavaRefactor(ctx context.Context, path, source, name, action, parameterType string, caret, from, to int, drafts map[string]string) ([]javaRefactorFile, error) {
-	file := index.files[strings.ToLower(path)]
+	file := index.files[index.paths.key(path)]
 	if file == nil {
 		return nil, errors.New(uiText("没有找到 Java 源文件"))
 	}
@@ -154,7 +154,7 @@ func (index *javaSourceIndex) planJavaRefactor(ctx context.Context, path, source
 		}
 	}
 	var changes []javaRefactorFile
-	for key, other := range index.files {
+	for _, other := range index.files {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -162,8 +162,8 @@ func (index *javaSourceIndex) planJavaRefactor(ctx context.Context, path, source
 			continue
 		}
 		value := source
-		if key != strings.ToLower(path) {
-			value = javaIndexedText(other, drafts)
+		if other != file {
+			value = index.javaIndexedText(other, drafts)
 		}
 		if !strings.Contains(value, method.name) {
 			continue
