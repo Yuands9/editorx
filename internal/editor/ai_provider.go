@@ -270,13 +270,19 @@ func (settings aiSettings) models(ctx context.Context) ([]string, error) {
 	return slices.Compact(models), nil
 }
 
+type aiCompletionError string
+
+func (e aiCompletionError) Error() string { return uiText(string(e)) }
+
+const errAICompletionTruncated aiCompletionError = "模型输出未完成，请缩小修改范围"
+
 func (settings aiSettings) complete(ctx context.Context, system string, messages []aiMessage, effort aiReasoning, onDelta func(string)) (string, error) {
 	reply, err := settings.infer(ctx, system, messages, effort, 0, onDelta)
 	if err != nil {
 		return "", err
 	}
 	if reply.Truncated {
-		return "", errors.New(uiText("模型输出未完成，请缩小修改范围"))
+		return "", errAICompletionTruncated
 	}
 	if strings.TrimSpace(reply.Text) == "" {
 		return "", errors.New(uiText("模型没有返回文本，请检查模型能力或修改指令"))
@@ -304,6 +310,12 @@ func (settings aiSettings) infer(ctx context.Context, system string, messages []
 	protocol := settings.Protocol
 	if protocol == "" {
 		protocol = aiChat
+	}
+	// Some Qwen deployments require streaming even for an internal planning step.
+	// Accumulate the final content without showing its protocol JSON in the chat.
+	model := strings.ToLower(settings.Model)
+	if protocol == aiChat && onDelta == nil && (settings.Provider == "qwen" || strings.HasPrefix(model, "qwen") || strings.Contains(model, "/qwen")) {
+		onDelta = func(string) {}
 	}
 	var outputConfig *aiEffortConfig
 	var thinking *aiThinkingConfig

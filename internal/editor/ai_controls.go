@@ -125,6 +125,8 @@ func (m *editorApp) aiModePicker(c ui.C, blocked bool) {
 
 func aiModeIcon(mode int) gfx.Icon {
 	switch mode {
+	case aiProject:
+		return folderIcon
 	case aiAgentAuto:
 		return aiAutoIcon
 	case aiExplain:

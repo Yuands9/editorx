@@ -152,6 +152,11 @@ func (m *editorApp) aiTurnView(c ui.C, turn *aiTurn, blocked bool) {
 			if answer != "" {
 				m.aiMessageText(c, &turn.answerBody, "回复正文", answer, fontSize, turn.request == nil, blocked)
 			}
+			if turn.projectDirectory != "" {
+				if ui.Button(c.Part("open-project"), uiText("打开项目")).Icon(folderIcon).Outline().Height(28).Disabled(blocked).Clicked() {
+					c.After(func() { m.chooseProjectWindow(turn.projectDirectory) })
+				}
+			}
 			a := &m.ai
 			if (turn.failed || turn.stopped) && !a.responding() && a.prompt.Text() == "" && len(a.clipboardImage) == 0 {
 				if ui.Button(c.Part("edit-question"), uiText("重新编辑问题")).Ghost().Height(26).FontSize(12).Disabled(blocked).Clicked() {
@@ -207,6 +212,8 @@ func (m *editorApp) aiComposer(c ui.C, blocked bool) {
 		switch a.mode {
 		case aiAgentAuto:
 			hint = uiText("描述任务，或输入问题…")
+		case aiProject:
+			hint = uiText("描述要创建的项目和保存位置…")
 		case aiEdit:
 			hint = uiText("说明要怎么修改选区或附件")
 		case aiDraft:

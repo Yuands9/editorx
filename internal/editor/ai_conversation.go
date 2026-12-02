@@ -9,13 +9,14 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-var aiAgentModes = []int{aiAgentAuto, aiEdit, aiDraft}
+var aiAgentModes = []int{aiAgentAuto, aiProject, aiEdit, aiDraft}
 var aiAskModes = []int{aiAsk, aiExplain, aiSummarize, aiInspect}
 var aiModes = slices.Concat(aiAgentModes, aiAskModes)
 var aiFontSizes = []int{12, 14, 16, 18, 20}
 
 type aiTurn struct {
 	prompt, provider, model, reply, notice string
+	projectDirectory                       string
 	failed, stopped                        bool
 	approval                               aiApprovalMode
 	originTab                              int
@@ -67,6 +68,8 @@ func aiModeLabel(mode int) string {
 		return "新建草稿"
 	case aiAgentAuto:
 		return "自动"
+	case aiProject:
+		return "创建项目"
 	case aiExplain:
 		return "解释内容"
 	case aiSummarize:

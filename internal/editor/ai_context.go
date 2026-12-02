@@ -15,9 +15,10 @@ type aiAttachment struct {
 }
 
 type aiRequestContext struct {
-	files   []aiTarget
-	folders []string
-	drafts  map[string]aiTarget
+	reviewOnly bool
+	files      []aiTarget
+	folders    []string
+	drafts     map[string]aiTarget
 }
 
 var errAINonTextFile = errors.New("AI 助手支持 UTF-8 文本文件")

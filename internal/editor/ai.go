@@ -28,6 +28,7 @@ const (
 	aiExplain
 	aiSummarize
 	aiInspect
+	aiProject
 )
 
 type aiAssistant struct {
@@ -75,9 +76,10 @@ type aiChange struct {
 }
 
 type aiResult struct {
-	answer         string
-	changes        []aiChange
-	historyTrimmed bool
+	answer           string
+	projectDirectory string
+	changes          []aiChange
+	historyTrimmed   bool
 }
 
 func (m *editorApp) aiTab(id int) *editorTab {
@@ -122,6 +124,7 @@ func (m *editorApp) startAI() {
 		a.message = err.Error()
 		return
 	}
+	snapshot.reviewOnly = a.approval != aiApprovalAssist
 	if mode == aiEdit && len(snapshot.files) == 0 && len(snapshot.folders) == 0 {
 		a.message = uiText("请添加要修改的文件或文件夹")
 		return
@@ -322,7 +325,7 @@ func (m *editorApp) aiUpdate(c ui.C) {
 				turn.partial, a.scrollStream = partial, true
 			}
 		}
-		if m.updateAIRequest(c, turn, true) {
+		if m.updateAIRequest(c, turn, &a.aiConversation) {
 			a.scrollStream = true
 			if turn.failed && a.prompt.Text() == "" {
 				a.prompt.SetText(turn.prompt)
@@ -331,13 +334,13 @@ func (m *editorApp) aiUpdate(c ui.C) {
 	}
 	for i := range a.history {
 		record := &a.history[i]
-		if turn := aiPendingTurn(record.turns); turn != nil && m.updateAIRequest(c, turn, false) && turn.failed && record.draft == "" {
+		if turn := aiPendingTurn(record.turns); turn != nil && m.updateAIRequest(c, turn, record) && turn.failed && record.draft == "" {
 			record.draft = turn.prompt
 		}
 	}
 }
 
-func (m *editorApp) updateAIRequest(c ui.C, turn *aiTurn, current bool) bool {
+func (m *editorApp) updateAIRequest(c ui.C, turn *aiTurn, conversation *aiConversation) bool {
 	ui.Effect(c, turn.request, 0)
 	result, err, done := turn.request.Take()
 	if !done {
@@ -354,8 +357,14 @@ func (m *editorApp) updateAIRequest(c ui.C, turn *aiTurn, current bool) bool {
 	}
 	turn.stream, turn.partial = nil, ""
 	turn.reply, turn.changes = result.answer, result.changes
+	turn.projectDirectory = result.projectDirectory
+	if result.projectDirectory != "" && !slices.ContainsFunc(conversation.attachments, func(item aiAttachment) bool {
+		return item.directory && strings.EqualFold(item.path, result.projectDirectory)
+	}) {
+		conversation.attachments = append(conversation.attachments, aiAttachment{path: result.projectDirectory, directory: true})
+	}
 	if turn.reply == "" {
-		if current && m.autoApplyAIChange(turn) {
+		if conversation == &m.ai.aiConversation && m.autoApplyAIChange(turn) {
 			turn.changes = nil
 		} else if len(turn.changes) == 0 {
 			turn.notice = uiText("模型没有提出内容修改")
