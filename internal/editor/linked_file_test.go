@@ -153,12 +153,14 @@ func TestLinkedFileShortcutOpensTemporaryTabAndSavesOnRequest(t *testing.T) {
 	if preferences.Shortcuts.chord(shortcutOpenLink).Label() != "Ctrl+Alt+L" {
 		t.Fatal("custom link shortcut did not persist")
 	}
+	m.newDocument()
+	blank := m.active
 	chord(gfx.ModifierControl|gfx.ModifierAlt, 'l')
 	check(s.ClickLabel("文件链接"))
 	check(s.Type(server.URL + "/说明.md"))
 	check(s.Driver().Key(gfx.KeyEnter, 0))
-	check(s.WaitFor(func(app.Snapshot) bool { return m.active != nil || m.linkedFile.problem != "" }, 5*time.Second))
-	if m.active == nil || m.linkedFile.open || m.active.format() != "Markdown" {
+	check(s.WaitFor(func(app.Snapshot) bool { return !m.linkedFile.open || m.linkedFile.problem != "" }, 5*time.Second))
+	if m.active != blank || len(m.tabs) != 1 || m.linkedFile.open || blank.format() != "Markdown" {
 		t.Fatalf("the link did not open an editable Markdown tab: %q", m.linkedFile.problem)
 	}
 	tab := m.active

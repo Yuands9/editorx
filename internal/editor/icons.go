@@ -206,6 +206,16 @@ var refreshIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gf
 		gfx.MoveTo(20, 5), gfx.LineTo(20, 10), gfx.LineTo(15, 10),
 	},
 }
+var syncScrollIcon = gfx.Icon{ViewBox: 24, Stroke: 1.55, Cap: gfx.CapRound, Join: gfx.JoinRound,
+	Commands: []gfx.PathCommand{
+		gfx.MoveTo(3, 7), gfx.LineTo(7, 7), gfx.MoveTo(3, 12), gfx.LineTo(7, 12), gfx.MoveTo(3, 17), gfx.LineTo(7, 17),
+		gfx.MoveTo(17, 7), gfx.LineTo(21, 7), gfx.MoveTo(17, 12), gfx.LineTo(21, 12), gfx.MoveTo(17, 17), gfx.LineTo(21, 17),
+		gfx.MoveTo(9.5, 7), gfx.LineTo(12, 4.5), gfx.LineTo(14.5, 7),
+		gfx.MoveTo(12, 4.5), gfx.LineTo(12, 19.5),
+		gfx.MoveTo(9.5, 17), gfx.LineTo(12, 19.5), gfx.LineTo(14.5, 17),
+	},
+}
+
 var wrapIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound,
 	Commands: []gfx.PathCommand{gfx.MoveTo(4, 5), gfx.LineTo(20, 5), gfx.MoveTo(4, 10), gfx.LineTo(17, 10), gfx.LineTo(20, 12), gfx.LineTo(20, 15), gfx.LineTo(17, 17), gfx.LineTo(10, 17), gfx.MoveTo(13, 14), gfx.LineTo(10, 17), gfx.LineTo(13, 20), gfx.MoveTo(4, 17), gfx.LineTo(6, 17)},
 }

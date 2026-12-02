@@ -285,17 +285,21 @@ func TestIDEJavaDiskIndexLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy, err := unpackEditorAsset(initial)
+	uncompressed, err := unpackEditorAsset(initial)
 	if err != nil {
 		t.Fatal("new Java cache should be gzip-compressed", err)
 	}
-	if err := os.WriteFile(cachePath, legacy, 0600); err != nil {
+	if err := os.WriteFile(cachePath, uncompressed, 0600); err != nil {
 		t.Fatal(err)
 	}
+	if index := loadJavaDiskIndex(ctx, cachePath, root); index != nil {
+		t.Fatal("accepted an obsolete uncompressed Java cache")
+	}
+	build(nil, nil)
 	warm := build(nil, nil)
 	initial, err = os.ReadFile(cachePath)
 	if err != nil || !bytes.HasPrefix(initial, []byte{0x1f, 0x8b}) {
-		t.Fatal("legacy cache was not migrated after reopening", err)
+		t.Fatal("obsolete cache was not rebuilt after reopening", err)
 	}
 	for _, index := range []*javaSourceIndex{cold, warm} {
 		locations, err := index.navigate(ctx, path, source, caret, "implementation", nil)
@@ -329,7 +333,7 @@ func TestIDEJavaDiskIndexLifecycle(t *testing.T) {
 	if err := os.WriteFile(cachePath, damaged, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if index, _ := loadJavaDiskIndex(ctx, cachePath, root); index != nil {
+	if index := loadJavaDiskIndex(ctx, cachePath, root); index != nil {
 		t.Fatal("accepted Java cache with a damaged gzip trailer")
 	}
 	if index := build(nil, nil); len(index.types["web.Added"]) != 1 {

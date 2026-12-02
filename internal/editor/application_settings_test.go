@@ -21,13 +21,10 @@ func TestTodoXDesktopPreferencesDefaultOffAndPreserveOptions(t *testing.T) {
 			t.Fatal("sidebar buttons should be present on a fresh install", ide)
 		}
 	}
-	legacyDefaults, err := decodeApplicationPreferences([]byte(`{"sidebar":{},"ide":{"sidebar":{}}}`))
-	if err != nil || legacyDefaults.TodoXEnabled || !legacyDefaults.Sidebar.ShowTodoX || !legacyDefaults.IDE.Sidebar.ShowTodoX {
-		t.Fatalf("missing old preferences must show the button without enabling TodoX: %+v %v", legacyDefaults, err)
-	}
 	preferences, err = decodeApplicationPreferences([]byte(`{"todoxBackground":false,"ide":{"sidebar":{"showTodoX":true}}}`))
-	if err != nil || !preferences.TodoXEnabled || preferences.TodoXBackground || !preferences.TodoXFloatingBall {
-		t.Fatalf("legacy preferences: %+v, %v", preferences, err)
+	if err != nil || preferences.TodoXEnabled || preferences.TodoXBackground || !preferences.TodoXFloatingBall ||
+		!preferences.Sidebar.ShowTodoX || !preferences.IDE.Sidebar.ShowTodoX {
+		t.Fatalf("visible buttons must not enable TodoX: %+v, %v", preferences, err)
 	}
 	preferences.TodoXEnabled = false
 	preferences.TodoXFloatingBall = false

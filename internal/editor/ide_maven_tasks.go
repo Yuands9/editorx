@@ -153,6 +153,9 @@ func (tab *mavenRunTab) title() string {
 		}
 		return tab.options.spring.Name
 	}
+	if tab.options.testDebug {
+		return uiText("调试测试") + " · " + tab.options.test.class + "#" + tab.options.test.method
+	}
 	if tab.options.testExplorer {
 		return uiText("测试运行")
 	}
@@ -193,7 +196,7 @@ func (m *editorApp) runMavenInvocations(tasks []mavenTask, options ideBuildOptio
 	build := &m.ide.build
 	var tab *mavenRunTab
 	for _, prior := range build.mavenTabs {
-		if prior.options.testExplorer == options.testExplorer && prior.options.springDebug == options.springDebug && prior.options.spring == options.spring && prior.options.test == options.test && slices.Equal(prior.options.testBatch, options.testBatch) && slices.Equal(prior.tasks, tasks) {
+		if prior.options.testExplorer == options.testExplorer && prior.options.springDebug == options.springDebug && prior.options.testDebug == options.testDebug && prior.options.spring == options.spring && prior.options.test == options.test && slices.Equal(prior.options.testBatch, options.testBatch) && slices.Equal(prior.tasks, tasks) {
 			tab = prior
 			if prior.run != nil {
 				m.showMavenRun(prior)
@@ -422,6 +425,10 @@ func (m *editorApp) mavenConsolePanel(c ui.C, blocked bool) {
 				c.After(func() {
 					if tab.options.springDebug {
 						m.debugSpringBoot(m.projectRoot(tab.commands[0].target.directory), tab.options.spring)
+						return
+					}
+					if tab.options.testDebug {
+						m.debugMavenTest(tab.options.test)
 						return
 					}
 					m.runMavenInvocations(tab.tasks, tab.options)

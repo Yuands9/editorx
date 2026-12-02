@@ -279,7 +279,7 @@ func (query *javaSourceQuery) lambdaInputs(lambda *javaSourceLambda) []string {
 			break
 		}
 		if query.tokens[i].value == "=" && query.tokens[i-1].identifier {
-			value, _ := query.index.sourceVariable(query.self(), query.tokens[i-1].value, query.tokens[lambda.first].start, false, make(map[string]bool))
+			value, _, _ := query.index.sourceVariable(query.self(), query.tokens[i-1].value, query.tokens[lambda.first].start, false, make(map[string]bool))
 			lambda.types = query.functionalInputs(value)
 			return lambda.types
 		}

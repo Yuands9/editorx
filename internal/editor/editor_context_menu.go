@@ -114,6 +114,8 @@ func (m *editorApp) editorContextMenu(c ui.C, box ui.Box, tab *editorTab, pane *
 			}
 		}
 		if !pane.readOnly && tab.largeText == nil {
+			menu.Separator()
+			m.documentToolsMenu(c, menu, pane, composing)
 			if m.shortcutMenu(menu.Item(m.menuText("补全文档词 / 关键字")).Icon(blankMenuIcon), shortcutComplete).Clicked() {
 				c.After(pane.openCompletion)
 			}
@@ -136,7 +138,7 @@ func (m *editorApp) editorContextMenu(c ui.C, box ui.Box, tab *editorTab, pane *
 					c.After(func() { pane.splitSelectionLines(); pane.focus = true })
 				}
 				items.Separator()
-				items.Label(m.menuText("Alt+单击添加光标 · Alt+拖动列选择"))
+				items.Label(m.menuText("Alt+单击添加光标 · Alt 或 Alt+Shift 拖动列选择"))
 			}).Icon(blankMenuIcon)
 		}
 		if !source {

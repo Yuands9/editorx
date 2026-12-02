@@ -70,41 +70,10 @@ func readApplicationPreferences(directory string) (applicationPreferences, error
 func decodeApplicationPreferences(data []byte) (applicationPreferences, error) {
 	defaults := defaultApplicationPreferences()
 	preferences := defaults
-	// 缺少新字段时，让旧版折行选项参与迁移。
-	preferences.Editor.WrapFileTypes = nil
-	type preferenceFields applicationPreferences
-	stored := struct {
-		*preferenceFields
-		TodoXEnabled *bool            `json:"todoxEnabled"`
-		IDE          *json.RawMessage `json:"ide"`
-	}{preferenceFields: (*preferenceFields)(&preferences)}
-	if err := json.Unmarshal(data, &stored); err != nil {
+	ide := defaultIDEModePreferences()
+	preferences.IDE = &ide
+	if err := json.Unmarshal(data, &preferences); err != nil {
 		return defaults, err
-	}
-	if stored.TodoXEnabled != nil {
-		preferences.TodoXEnabled = *stored.TodoXEnabled
-	} else {
-		// Only an explicitly visible TodoX in a pre-master-switch file meant enabled.
-		type legacySidebar struct {
-			Sidebar struct {
-				ShowTodoX bool `json:"showTodoX"`
-			} `json:"sidebar"`
-		}
-		var legacy struct {
-			legacySidebar
-			IDE legacySidebar `json:"ide"`
-		}
-		if err := json.Unmarshal(data, &legacy); err != nil {
-			return defaults, err
-		}
-		preferences.TodoXEnabled = legacy.Sidebar.ShowTodoX || legacy.IDE.Sidebar.ShowTodoX
-	}
-	if stored.IDE != nil {
-		ide := modePreferences{Sidebar: defaultSidebarPreferences(), TranslationEnabled: true}
-		if err := json.Unmarshal(*stored.IDE, &ide); err != nil {
-			return defaults, err
-		}
-		preferences.IDE = &ide
 	}
 	if preferences.Theme != themeSystem && preferences.Theme != themeDark && preferences.Theme != themeLight {
 		preferences.Theme = themeSystem
@@ -122,12 +91,11 @@ func decodeApplicationPreferences(data []byte) (applicationPreferences, error) {
 	preferences.CNBRepository = repository
 	preferences.applyModeSettings(preferences.modeSettings().normalized())
 	if preferences.IDE == nil {
-		legacy := preferences.modeSettings()
-		preferences.IDE = &legacy
+		ide = defaultIDEModePreferences()
 	} else {
-		ide := preferences.IDE.normalized()
-		preferences.IDE = &ide
+		ide = preferences.IDE.normalized()
 	}
+	preferences.IDE = &ide
 	return preferences, nil
 }
 

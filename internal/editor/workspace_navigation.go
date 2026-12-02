@@ -52,11 +52,13 @@ func (m *editorApp) revealProjectFile(path string) {
 func (m *editorApp) previewProjectFile(path string) {
 	now := time.Now()
 	if tab := m.tabAtPath(path); tab != nil {
-		if strings.EqualFold(path, m.lastPreviewPath) && now.Sub(m.lastPreviewAt) < 500*time.Millisecond {
+		confirmed := strings.EqualFold(path, m.lastPreviewPath) && now.Sub(m.lastPreviewAt) < 500*time.Millisecond
+		if confirmed {
 			tab.projectPreview = false
 		}
 		m.lastPreviewPath, m.lastPreviewAt = path, now
 		m.activate(tab)
+		tab.source.focus = tab.source.focus && confirmed
 		return
 	}
 	m.lastPreviewPath, m.lastPreviewAt = path, now
@@ -74,6 +76,7 @@ func (m *editorApp) previewProjectFile(path string) {
 				m.removeTab(old)
 			}
 		}
+		tab.source.focus = false
 		tab.projectPreview = !tab.modified() && !tab.pinned
 	})
 }

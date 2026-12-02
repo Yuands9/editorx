@@ -26,16 +26,21 @@ const (
 	tabStripCountSize     = float32(11)
 	tabStripMaxTabWidth   = float32(260)
 	tabStripMaxGroupWidth = float32(230)
+	tabActionSize         = float32(30)
+	tabNewMargin          = float32(5)
+	tabFormatActionWidth  = float32(24)
+	tabIDEActionWidth     = float32(52)
 )
 
-func (m *editorApp) tabStrip(c ui.C, scroll ui.Box, blocked bool) {
+func (m *editorApp) tabStrip(c ui.C, scroll ui.Box, blocked bool) float32 {
 	state := scroll.ScrollState()
 	dragged := tabDragSource{first: -1}
 	drop := tabDropPosition{index: -1}
 	dropSlot := -1
 	var dragWidth, dropX float32
 	drawDropLine := false
-	if m.tabDrag.Dragging() && !blocked {
+	dragging := m.tabDrag.Dragging() && !blocked
+	if dragging {
 		dragged = m.tabDragSource(m.tabDrag.Source())
 		drop = m.tabDropDestination(dragged, m.tabDrag.Target())
 		if tabDropChangesOrder(dragged, drop, m.tabs) {
@@ -59,21 +64,13 @@ func (m *editorApp) tabStrip(c ui.C, scroll ui.Box, blocked bool) {
 				m.tabGrabX = min(dragWidth-8, max(8, m.tabDrag.GetStart().X-tab.tabBounds.X))
 			}
 		}
-		scroll.DrawOver(func(d *ui.DrawContext) {
-			m.paintTabGhost(d, dragWidth, dragged.end-dragged.first)
-			if drawDropLine && dropX >= d.Rect.X && dropX < d.Rect.X+d.Rect.Width {
-				marker := gfx.Rect{X: dropX - 1.5, Y: d.Rect.Y + 6, Width: 3, Height: tabStripItemSize + 1}
-				d.Canvas.Rounded(marker, 1.5, m.theme.Ring)
-			}
-			m.scrollTabDrag(d, state)
-		})
 	} else {
 		m.tabGhost, m.groupGhost = nil, nil
 		m.tabScrollAt = 0
 	}
 
 	accept, commit := m.acceptTabDrop, m.dropTab
-	var activeLeft, activeRight float32
+	var activeLeft, activeRight, usedWidth float32
 	scroll.Children(func() {
 		ui.Row(c).FillWidth().Height(tabStripHeight).Children(func() {
 			var left float32
@@ -184,7 +181,11 @@ func (m *editorApp) tabStrip(c ui.C, scroll ui.Box, blocked bool) {
 				groupWidth = left - groupLeft
 				index = end
 			}
-			blank := ui.Slot(c).Grow(1).MinWidth(44).FillHeight()
+			usedWidth = left
+			blank := ui.Slot(c).Grow(1).MinWidth(0).FillHeight()
+			if m.tabDrag.Dragging() {
+				blank.MinWidth(44)
+			}
 			m.tabEndHit = ui.ID(c)
 			blank.HitWith(m.tabEndHit, uiText("双击新建"), gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked})
 			blank.DrawOver(func(d *ui.DrawContext) {
@@ -200,14 +201,41 @@ func (m *editorApp) tabStrip(c ui.C, scroll ui.Box, blocked bool) {
 			}
 		})
 	})
-	if m.tabReveal && activeRight > activeLeft {
-		if state.ViewportWidth == 0 || activeLeft < state.OffsetX {
-			state.ScrollToX(activeLeft)
-		} else if activeRight > state.OffsetX+state.ViewportWidth {
-			state.ScrollToX(activeRight - state.ViewportWidth)
-		}
-	}
+	reveal, previousWidth := m.tabReveal, state.ViewportWidth
 	m.tabReveal = false
+	if reveal && !dragging && activeRight > activeLeft {
+		state.ScrollToX(tabRevealOffset(activeLeft, activeRight, state.OffsetX, previousWidth))
+	}
+	scroll.DrawOver(func(d *ui.DrawContext) {
+		if dragging {
+			m.paintTabGhost(d, dragWidth, dragged.end-dragged.first)
+			if drawDropLine && dropX >= d.Rect.X && dropX < d.Rect.X+d.Rect.Width {
+				marker := gfx.Rect{X: dropX - 1.5, Y: d.Rect.Y + 6, Width: 3, Height: tabStripItemSize + 1}
+				d.Canvas.Rounded(marker, 1.5, m.theme.Ring)
+			}
+			m.scrollTabDrag(d, state)
+			return
+		}
+		width := state.ViewportWidth
+		if activeRight <= activeLeft || width <= 0 || !reveal && width == previousWidth {
+			return
+		}
+		if offset := tabRevealOffset(activeLeft, activeRight, state.OffsetX, width); offset != state.OffsetX {
+			state.ScrollToX(offset)
+			d.Canvas.RequestFrame()
+		}
+	})
+	return usedWidth
+}
+
+func tabRevealOffset(left, right, offset, width float32) float32 {
+	if left < offset || right-left > width {
+		return left
+	}
+	if right > offset+width {
+		return right - width
+	}
+	return offset
 }
 
 func tabSlide(c ui.C, id gfx.ID, source tabDragSource, to, slot int, width float32) float32 {

@@ -275,21 +275,8 @@ func decodeJavaIndexHeader(decoder *gob.Decoder) (javaDiskHeader, error) {
 	return header, err
 }
 
-func openJavaIndex(input io.Reader) (io.ReadCloser, bool, error) {
-	buffer := bufio.NewReader(input)
-	signature, err := buffer.Peek(2)
-	if err != nil {
-		return nil, false, err
-	}
-	if signature[0] == 0x1f && signature[1] == 0x8b {
-		reader, err := gzip.NewReader(buffer)
-		return reader, false, err
-	}
-	return io.NopCloser(buffer), true, nil
-}
-
 func readJavaIndexHeader(input io.Reader) (javaDiskHeader, error) {
-	reader, _, err := openJavaIndex(input)
+	reader, err := gzip.NewReader(input)
 	if err != nil {
 		return javaDiskHeader{}, err
 	}
@@ -297,47 +284,47 @@ func readJavaIndexHeader(input io.Reader) (javaDiskHeader, error) {
 	return decodeJavaIndexHeader(gob.NewDecoder(io.LimitReader(reader, 64<<10)))
 }
 
-func loadJavaDiskIndex(ctx context.Context, path, root string) (*javaSourceIndex, bool) {
+func loadJavaDiskIndex(ctx context.Context, path, root string) *javaSourceIndex {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxJavaIndexDiskBytes {
-		return nil, false
+		return nil
 	}
 	input, err := os.Open(path)
 	if err != nil {
-		return nil, false
+		return nil
 	}
 	defer input.Close()
-	reader, legacy, err := openJavaIndex(input)
+	reader, err := gzip.NewReader(input)
 	if err != nil {
-		return nil, false
+		return nil
 	}
 	defer reader.Close()
 	limited := &io.LimitedReader{R: reader, N: maxJavaIndexDiskBytes + 1}
 	decoder := gob.NewDecoder(bufio.NewReaderSize(limited, 64<<10))
 	header, err := decodeJavaIndexHeader(decoder)
 	if err != nil || header.Version != javaIndexVersion || !strings.EqualFold(header.Root, root) {
-		return nil, false
+		return nil
 	}
 	index := &javaSourceIndex{root: root, files: make(map[string]*javaSourceFile, header.Files)}
 	for range header.Files {
 		if ctx.Err() != nil {
-			return nil, false
+			return nil
 		}
 		var record javaDiskFile
 		if decoder.Decode(&record) != nil {
-			return nil, false
+			return nil
 		}
 		file, err := record.source(root)
 		if err != nil {
-			return nil, false
+			return nil
 		}
 		index.files[strings.ToLower(file.path)] = file
 	}
 	// Read through the gzip trailer and reject extra records or outsize data.
 	if len(index.files) != header.Files || decoder.Decode(nil) != io.EOF || limited.N == 0 {
-		return nil, false
+		return nil
 	}
-	return index, legacy
+	return index
 }
 
 func (pending *javaIndexCacheWrite) save(ctx context.Context) error {
@@ -397,7 +384,6 @@ func refreshIDEJavaProjectIndex(ctx context.Context, directory, root string, pre
 
 func prepareIDEJavaProjectIndex(ctx context.Context, directory, root string, previous *javaSourceIndex, buffers map[string]string, progress func(int, int), catalog *projectFileCatalog) (*javaSourceIndex, *javaIndexCacheWrite, error) {
 	var pending *javaIndexCacheWrite
-	var legacy bool
 	if directory != "" {
 		path := javaIndexCachePath(directory, root)
 		javaDiskCache.Lock()
@@ -405,7 +391,7 @@ func prepareIDEJavaProjectIndex(ctx context.Context, directory, root string, pre
 		pending = &javaIndexCacheWrite{path: path, epoch: javaDiskCache.epochs[path], ticket: javaDiskCache.ticket}
 		javaDiskCache.Unlock()
 		if previous == nil || !strings.EqualFold(previous.root, root) {
-			previous, legacy = loadJavaDiskIndex(ctx, path, root)
+			previous = loadJavaDiskIndex(ctx, path, root)
 		}
 	}
 	var files *projectFileSnapshot
@@ -419,7 +405,7 @@ func prepareIDEJavaProjectIndex(ctx context.Context, directory, root string, pre
 		}
 	}
 	index, changed, err := refreshJavaSourceIndexFromFiles(ctx, root, previous, buffers, progress, files)
-	if err != nil || !(changed || legacy) || pending == nil || len(buffers) != 0 || len(index.files) == 0 && previous == nil {
+	if err != nil || !changed || pending == nil || len(buffers) != 0 || len(index.files) == 0 && previous == nil {
 		return index, nil, err
 	}
 	pending.index = index

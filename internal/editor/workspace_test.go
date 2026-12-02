@@ -178,7 +178,7 @@ func TestMultipleProjectsThroughUIAndSession(t *testing.T) {
 	check(err)
 }
 
-func TestLegacyFolderSessionMigrationAndPartialProjectAdd(t *testing.T) {
+func TestProjectSessionRestoresFoldersAndPartialProjectAdd(t *testing.T) {
 	directory := t.TempDir()
 	legacyRoot := filepath.Join(directory, "旧项目")
 	legacyChild := filepath.Join(legacyRoot, "配置")
@@ -189,22 +189,10 @@ func TestLegacyFolderSessionMigrationAndPartialProjectAdd(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	legacy := struct {
-		Version int
-		Windows []struct {
-			Active          int
-			ShowFiles       bool
-			Workspace       string
-			ExpandedFolders []string
-		}
-	}{Version: 1}
-	legacy.Windows = append(legacy.Windows, struct {
-		Active          int
-		ShowFiles       bool
-		Workspace       string
-		ExpandedFolders []string
-	}{Active: -1, ShowFiles: true, Workspace: legacyRoot, ExpandedFolders: []string{legacyRoot, legacyChild}})
-	saved, err := json.Marshal(legacy)
+	state := savedSession{Version: editorSessionVersion, Windows: []windowSession{{
+		Active: -1, ShowFiles: true, Projects: []projectSession{{Path: legacyRoot, ExpandedFolders: []string{legacyRoot, legacyChild}}},
+	}}}
+	saved, err := json.Marshal(state)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +208,7 @@ func TestLegacyFolderSessionMigrationAndPartialProjectAdd(t *testing.T) {
 	loadProjectFixture(t, m)
 	if m.workspace == nil || len(m.workspace.roots) != 1 || m.workspace.roots[0].path != legacyRoot ||
 		!m.workspace.roots[0].children[0].expanded || !m.showFiles {
-		t.Fatal("legacy workspace did not migrate with its expanded branches")
+		t.Fatal("workspace did not restore its expanded branches")
 	}
 	m.addProjects(legacyRoot, filepath.Join(directory, "不存在"), newRoot)
 	loadProjectFixture(t, m)

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/keymap"
 	"github.com/vivaui/viva/ui"
 )
 
@@ -30,6 +32,7 @@ type passwordVaultView struct {
 	groupTree                                        ui.TreeState
 	closedGroups                                     map[int]bool
 	group, selected                                  int
+	checked                                          map[int]bool
 	collapsed                                        map[string]bool
 	message, problem, backupSource, pendingSource    string
 	lastUse                                          time.Time
@@ -54,6 +57,8 @@ type passwordEntrySearch struct {
 const (
 	passwordDeleteEntryMode    = "delete-entry"
 	passwordDeleteGroupMode    = "delete-group"
+	passwordBatchDeleteMode    = "batch-delete"
+	passwordPurgeMode          = "purge-trash"
 	passwordBackupExportMode   = "export-backup"
 	passwordArchiveResetMode   = "archive-reset"
 	passwordArchiveRestoreMode = "archive-restore"
@@ -63,6 +68,8 @@ type passwordVaultDialog struct {
 	open, confirmDelete, useMaster  bool
 	master, masterConfirmation      ui.Field
 	returnToSettings, returnToEntry *passwordVaultDialog
+	returnToReview                  *passwordVaultDialog
+	deleteIDs                       []int
 	archive                         passwordVaultArchive
 	mergeCurrent                    bool
 	currentMaster                   ui.Field
@@ -75,13 +82,25 @@ type passwordVaultDialog struct {
 	name, account, site, secret, note, tags, source ui.Field
 	importText                                      string
 	importRows                                      []passwordImportDraft
+	health                                          []passwordHealthItem
+	reviewList                                      ui.ListState
+	csv                                             *passwordCSV
+	customFields                                    []*passwordCustomDraft
+	generatorOpen                                   bool
+	generatorLength                                 ui.Field
+	generatorSets                                   [4]bool
 }
 
 type passwordImportDraft struct {
 	name, site, account, secret ui.Field
 	note                        *ui.Field
+	fields                      []passwordCustomField
 	source                      string
 	included                    bool
+	conflict                    passwordImportIdentity
+	duplicate                   bool
+	existingID                  int
+	decision                    string
 }
 
 func (m *editorApp) vaultActive() bool { return m.passwordVault != nil && m.passwordVault.active }
@@ -179,6 +198,7 @@ func (v *passwordVaultView) lock() {
 	v.dialog = nil
 	v.revealed, v.focusSearch = false, false
 	v.detailOpen, v.groupsOpen = false, false
+	v.checked = nil
 }
 
 func (m *editorApp) vaultTouch() {
@@ -522,13 +542,59 @@ func (v *passwordVaultView) releaseClipboard() {
 	}
 }
 
-func (m *editorApp) copyPasswordField(value, label string) {
+func (m *editorApp) passwordClipboardShortcut(event gfx.KeyEvent) gfx.EventResult {
+	if !m.vaultActive() || m.passwordVault.store == nil || event.Release || event.Target.IsZero() ||
+		event.Modifiers != gfx.ModifierControl {
+		return gfx.EventResult{}
+	}
+	chord, _ := keymap.FromEvent(event)
+	if chord.Char != 'c' && chord.Char != 'x' {
+		return gfx.EventResult{}
+	}
+	d := m.passwordVault.dialog
+	if d == nil {
+		return gfx.EventResult{}
+	}
+	field, label := &d.secret, "密码"
+	if d.kind == vaultKey {
+		label = "密钥"
+	}
+	switch d.mode {
+	case "entry":
+	case "import":
+		field, label = &d.source, "原文"
+		if event.Target != field.ID && len(d.importRows) > 0 {
+			field, label = &d.importRows[d.id].secret, "密码"
+		}
+	default:
+		return gfx.EventResult{}
+	}
+	if event.Target != field.ID {
+		return gfx.EventResult{}
+	}
+	result := gfx.EventResult{Handled: true, Repaint: true}
+	editor := field.GetEditor()
+	selection := editor.Selection()
+	if field.Secure || editor.CompositionActive() || selection.Start == selection.End {
+		return result
+	}
+	value := editor.String()[editor.ByteOffset(selection.Start):editor.ByteOffset(selection.End)]
+	if m.copyPasswordField(value, label) && chord.Char == 'x' {
+		editor.DeleteBackward()
+	}
+	return result
+}
+
+func (m *editorApp) copyPasswordField(value, label string) bool {
 	v := m.passwordVault
 	v.releaseClipboard()
 	clearClipboard, err := setPasswordClipboard(value, m.nativeWindow != nil)
 	if err != nil {
 		v.problem = err.Error()
-		return
+		if v.dialog != nil {
+			v.dialog.problem = err.Error()
+		}
+		return false
 	}
 	v.copiedField, v.copiedEntry = label, v.selected
 	v.copyFeedbackUntil = time.Now().Add(1800 * time.Millisecond)
@@ -543,6 +609,7 @@ func (m *editorApp) copyPasswordField(value, label string) {
 		v.message = fmt.Sprintf(uiText("已复制%s，%d 秒后清理剪贴板"), uiText(label), seconds)
 	}
 	m.vaultTouch()
+	return true
 }
 
 func (v *passwordVaultView) matchingEntries(query string) []int {
@@ -580,6 +647,12 @@ func (m *editorApp) openPasswordEntry(entry passwordEntry) {
 	d.secret.SetText(entry.Secret)
 	d.note.SetText(entry.Note)
 	d.tags.SetText(strings.Join(entry.Tags, "，"))
+	for _, field := range entry.Fields {
+		draft := &passwordCustomDraft{}
+		draft.name.SetText(field.Name)
+		draft.value.SetText(field.Value)
+		d.customFields = append(d.customFields, draft)
+	}
 	v.revealed, v.dialog = false, d
 	m.vaultTouch()
 }
@@ -606,6 +679,15 @@ func (m *editorApp) savePasswordEntry() {
 			entry.Tags = append(entry.Tags, tag)
 		}
 	}
+	for _, field := range d.customFields {
+		if passwordComposing(&field.name, &field.value) {
+			return
+		}
+		name, value := strings.TrimSpace(field.name.Text()), field.value.Text()
+		if name != "" || value != "" {
+			entry.Fields = append(entry.Fields, passwordCustomField{name, value})
+		}
+	}
 	if err := validatePasswordEntry(entry); err != nil {
 		d.problem = err.Error()
 		return
@@ -618,6 +700,7 @@ func (m *editorApp) savePasswordEntry() {
 	} else {
 		for i, item := range data.Entries {
 			if item.ID == entry.ID {
+				data.rememberPassword(item, entry)
 				data.Entries[i] = entry
 				break
 			}
@@ -630,6 +713,7 @@ func (m *editorApp) savePasswordEntry() {
 }
 
 func (v *passwordVaultView) selectSaved(entry passwordEntry) {
+	v.checked = nil
 	v.selected, v.revealed, v.favorites = entry.ID, false, false
 	if v.group != passwordVaultAllGroups {
 		v.selectGroup(entry.Group)
@@ -653,10 +737,24 @@ func (m *editorApp) deletePasswordEntry() {
 	v := m.passwordVault
 	d := v.dialog
 	data := v.store.data.clone()
-	data.Entries = slices.DeleteFunc(data.Entries, func(entry passwordEntry) bool { return entry.ID == d.id })
-	if m.savePasswordData(data) {
+	ids := make(map[int]bool)
+	if d.mode == passwordBatchDeleteMode {
+		for _, id := range d.deleteIDs {
+			ids[id] = true
+		}
+	} else {
+		ids[d.id] = true
+	}
+	count, err := data.trashPasswordEntries(ids)
+	if err != nil {
+		d.problem = err.Error()
+		return
+	}
+	if count > 0 && m.savePasswordData(data) {
 		v.revealed, v.detailOpen = false, false
-		v.dialog = nil
+		v.checked, v.dialog = nil, nil
+		v.releaseClipboard()
+		v.message = fmt.Sprintf(uiText("已移到最近删除 · %d 条"), count)
 	}
 }
 
@@ -694,6 +792,9 @@ func (v *passwordVaultView) entryGroup() int {
 }
 
 func (v *passwordVaultView) selectGroup(id int) {
+	if v.group != id {
+		clear(v.checked)
+	}
 	v.group, v.revealed, v.detailOpen = id, false, false
 	for parent := v.store.data.group(id).Parent; parent != 0; parent = v.store.data.group(parent).Parent {
 		delete(v.closedGroups, parent)
@@ -757,6 +858,9 @@ func (m *editorApp) openPasswordImport(source string) {
 }
 
 func (d *passwordVaultDialog) parsePasswordImport() {
+	if d.csv != nil {
+		return
+	}
 	source := d.source.GetEditor().CommittedString()
 	if d.importText == source {
 		return
@@ -773,9 +877,19 @@ func (d *passwordVaultDialog) parsePasswordImport() {
 		d.problem = fmt.Sprintf(uiText("一次最多识别 %d 条，请分批粘贴"), passwordImportRows)
 		return
 	}
+	d.setPasswordImportRows(candidates)
+}
+
+type passwordCustomDraft struct {
+	name, value ui.Field
+}
+
+func (d *passwordVaultDialog) setPasswordImportRows(candidates []passwordImportCandidate) {
+	d.id, d.importRows = 0, nil
+	d.problem = ""
 	for _, candidate := range candidates {
 		entry := candidate.entry
-		row := passwordImportDraft{source: candidate.source, included: validatePasswordEntry(entry) == nil, secret: ui.Field{Secure: true}}
+		row := passwordImportDraft{source: candidate.source, included: validatePasswordEntry(entry) == nil, secret: ui.Field{Secure: true}, fields: entry.Fields}
 		row.name.SetText(entry.Name)
 		row.site.SetText(entry.Site)
 		row.account.SetText(entry.Account)
@@ -790,7 +904,7 @@ func (d *passwordVaultDialog) parsePasswordImport() {
 
 func (row *passwordImportDraft) entry(group int) passwordEntry {
 	entry := passwordEntry{Group: group, Kind: vaultLogin, Name: strings.TrimSpace(row.name.Text()),
-		Account: strings.TrimSpace(row.account.Text()), Site: strings.TrimSpace(row.site.Text()), Secret: row.secret.Text()}
+		Account: strings.TrimSpace(row.account.Text()), Site: strings.TrimSpace(row.site.Text()), Secret: row.secret.Text(), Fields: row.fields}
 	if row.note != nil {
 		entry.Note = row.note.Text()
 	}
@@ -801,11 +915,13 @@ func (m *editorApp) savePasswordImport() {
 	v := m.passwordVault
 	d := v.dialog
 	d.parsePasswordImport()
+	d.reviewPasswordImport(v.store.data)
 	data := v.store.data.clone()
 	var imported []passwordEntry
+	var selected passwordEntry
 	for i := range d.importRows {
 		row := &d.importRows[i]
-		if !row.included {
+		if !row.willImport() {
 			continue
 		}
 		if passwordComposing(&row.name, &row.site, &row.account, &row.secret) || row.note != nil && passwordComposing(row.note) {
@@ -817,32 +933,98 @@ func (m *editorApp) savePasswordImport() {
 			d.problem = err.Error()
 			return
 		}
-		data.Next++
-		entry.ID = data.Next
-		imported = append(imported, entry)
+		if row.duplicate && row.decision == "更新已有" {
+			for index, existing := range data.Entries {
+				if existing.ID != row.existingID {
+					continue
+				}
+				next := existing
+				next.Secret = entry.Secret
+				if next.Note == "" {
+					next.Note = entry.Note
+				}
+				next.Fields = slices.Clone(next.Fields)
+				for _, field := range entry.Fields {
+					index := slices.IndexFunc(next.Fields, func(prior passwordCustomField) bool { return strings.EqualFold(prior.Name, field.Name) })
+					if index >= 0 {
+						next.Fields[index] = field
+					} else {
+						next.Fields = append(next.Fields, field)
+					}
+				}
+				data.rememberPassword(existing, next)
+				existing = next
+				data.Entries[index] = existing
+				entry = existing
+				break
+			}
+		} else {
+			data.Next++
+			entry.ID = data.Next
+			imported = append(imported, entry)
+		}
+		if selected.ID == 0 {
+			selected = entry
+		}
 	}
-	if len(imported) == 0 {
+	if selected.ID == 0 {
 		return
 	}
 	data.Entries = append(imported, data.Entries...)
 	if m.savePasswordData(data) {
-		v.selectSaved(imported[0])
+		v.selectSaved(selected)
 		v.detailOpen = false
 		v.dialog = nil
 	}
 }
 
-func generatePassword() (string, error) {
-	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!#$%&*+-=?"
-	size := big.NewInt(int64(len(alphabet)))
-	var output [24]byte
-	defer clear(output[:])
-	for i := range output {
-		index, err := rand.Int(rand.Reader, size)
+func generatePassword(length int, enabled [4]bool) (string, error) {
+	if length < 8 || length > 128 {
+		return "", errors.New(uiText("密码长度须为 8 至 128 个字符"))
+	}
+	var alphabet string
+	for i, set := range []string{"ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnopqrstuvwxyz", "23456789", "!#$%&*+-=?"} {
+		if enabled[i] {
+			alphabet += set
+		}
+	}
+	if alphabet == "" {
+		return "", errors.New(uiText("至少选择一种字符"))
+	}
+	random := func(n int) (int, error) {
+		value, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
+		if err != nil {
+			return 0, errors.New(uiText("无法生成随机密码"))
+		}
+		return int(value.Int64()), nil
+	}
+	output := make([]byte, length)
+	defer clear(output)
+	cursor := 0
+	for i, set := range []string{"ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnopqrstuvwxyz", "23456789", "!#$%&*+-=?"} {
+		if !enabled[i] {
+			continue
+		}
+		index, err := random(len(set))
 		if err != nil {
 			return "", err
 		}
-		output[i] = alphabet[index.Int64()]
+		output[cursor] = set[index]
+		cursor++
 	}
-	return string(output[:]), nil
+	for i := cursor; i < length; i++ {
+		index, err := random(len(alphabet))
+		if err != nil {
+			return "", err
+		}
+		output[i] = alphabet[index]
+	}
+	for i := len(output) - 1; i > 0; i-- {
+		index, err := random(i + 1)
+		if err != nil {
+			return "", err
+		}
+		output[i], output[index] = output[index], output[i]
+	}
+	return string(output), nil
 }

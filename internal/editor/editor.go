@@ -40,6 +40,9 @@ type editorTab struct {
 	suggestedFormat   string
 	formatPromptOpen  bool
 	doc               document
+	projectConfig     editorConfig
+	projectConfigPath string
+	eolOverride       bool
 	linked            bool
 	picture           *imageDocument
 	preview           *documentPreview
@@ -58,6 +61,9 @@ type editorTab struct {
 	jsonAction        string
 	jsonIndent        int
 	jsonMenu          bool
+	jsonPane          jsonPaneView
+	jsonStacked       bool
+	jsonStackedSplit  ui.SplitterState
 	jsonCompare       bool
 	comparison        *editorPane
 	diffMenus         [2]bool
@@ -264,6 +270,7 @@ type editorApp struct {
 	workspace          *folderTree
 	showFiles          bool
 	showOutline        bool
+	outlinePopup       bool
 	filesSplit         ui.SplitterState
 	outlineSplit       ui.SplitterState
 	aiEditorSplit      ui.SplitterState
@@ -273,6 +280,7 @@ type editorApp struct {
 	newWindow          func()
 	ide                *ideWindowState
 	tabReveal          bool
+	tabActionsCompact  bool
 	tabDrag            ui.DragState
 	tabScrollAt        time.Duration
 	tabEndHit          gfx.ID
@@ -287,6 +295,8 @@ type editorApp struct {
 	templateDialog     *templateDialogState
 	projectFolder      *projectFolderDialog
 	projectRename      *projectRenameDialog
+	docTool            *documentToolDialog
+	caseCycle          *namingCycle
 	projectDelete      *projectDeleteDialog
 	projectRemoval     *fileNode
 
@@ -363,6 +373,7 @@ func (m *editorApp) initializeTab(t *editorTab, doc document, name string, id in
 		markdownMode: "分屏", htmlMode: "分屏", outlineCollapsed: map[int]bool{}, previewJump: -1,
 	}
 	t.source.light, t.result.light, t.comparison.light = m.light, m.light, m.light
+	t.projectConfig, t.projectConfigPath = readEditorConfig(doc.path), doc.path
 	t.applyEditorPreferences(m.editorPrefs)
 	t.result.placeholder = "在此粘贴 JSON 或编辑结果"
 	formatPaste := func(value string) string {
@@ -378,6 +389,9 @@ func (m *editorApp) initializeTab(t *editorTab, doc document, name string, id in
 	t.scroll.enabled = true
 	t.markdown.Style = uimarkdown.Style{Size: 16, LineHeight: 27}
 	t.markdown.WikiHeadingLinks = true
+	t.markdown.LocalLink = func(destination string) bool {
+		return strings.HasPrefix(destination, "#") || markdownRelativeLink(destination) != nil
+	}
 	t.markdownInput.link = func(event gfx.PointerEvent) gfx.EventResult { return m.followMarkdownHeadingLink(t, event) }
 	t.markdown.Scroll = func(event gfx.ScrollEvent) gfx.EventResult {
 		t.markdown.Offset = max(0, min(t.markdown.Offset+event.StepY(48), max(0, t.markdown.Height()-t.previewHeight)))
@@ -444,7 +458,11 @@ func (m *editorApp) activate(t *editorTab) {
 	previous := m.active
 	m.active = t
 	if previous != t {
-		m.openingMore = false
+		m.caseCycle = nil
+		m.openingMore, m.outlinePopup, m.newFileMenu = false, false, false
+		if previous != nil {
+			previous.refreshMenu = false
+		}
 		m.trackBackgroundPreview(previous)
 	}
 	if t != nil {
@@ -845,11 +863,44 @@ func readEditorFile(path string, enc textEncoding) (openedEditorFile, error) {
 }
 
 func (m *editorApp) openLoadedFile(file openedEditorFile) *editorTab {
+	return m.openLoadedFileInTab(file, nil)
+}
+
+func (m *editorApp) reusableBlankTab() *editorTab {
+	tab := m.active
+	if tab == nil || tab.isPinned() || m.editorSplit != nil || tab.doc.path != "" || tab.linked || tab.protection != nil ||
+		tab.office != nil || tab.readOnlyPreview() || tab.savingText != nil || tab.documentTranslation != nil {
+		return nil
+	}
+	editor := tab.source.text
+	if editor.RuneCount() != 0 || editor.CompositionActive() || editor.CanUndo() || editor.CanRedo() ||
+		tab.format() != "纯文本" || tab.modified() || tab.hasResultDraft() {
+		return nil
+	}
+	return tab
+}
+
+func (m *editorApp) openLoadedFileInTab(file openedEditorFile, reuse *editorTab) *editorTab {
 	path, name := file.doc.path, file.name
 	if path != "" {
 		name = filepath.Base(path)
 	}
-	tab := m.addTab(file.doc, name)
+	tab := reuse
+	if tab != nil && tab == m.reusableBlankTab() {
+		group, pinned := tab.group, tab.pinned
+		m.results.removeTab(tab)
+		if m.searchBatch != nil && m.searchBatch.origin == tab {
+			m.searchBatch = nil
+		}
+		m.ai.attachments = slices.DeleteFunc(m.ai.attachments, func(item aiAttachment) bool { return item.tabID == tab.id })
+		m.nextID++
+		m.initializeTab(tab, file.doc, name, m.nextID)
+		tab.group, tab.pinned = group, pinned
+		m.openingMore = false
+		m.activate(tab)
+	} else {
+		tab = m.addTab(file.doc, name)
+	}
 	if file.protected {
 		m.installProtectedTab(tab, file.doc)
 	}
@@ -1240,7 +1291,7 @@ func (m *editorApp) otherInteractionsBlocked() bool {
 		return true
 	}
 	return m.todoX.open || m.todoXEnablePrompt != nil || m.todoXDownload.open || m.protectedDialog != nil || m.ide != nil && (m.ide.restore != nil || m.ide.java.config != nil || m.ide.java.debugTools != nil || m.ide.java.debug.conditionDialog != nil || m.ide.mavenConfig != nil || m.ide.maven.batch != nil || m.ide.build.pythonConfig != nil || m.ide.runtime != nil || m.ide.java.assistance != nil || m.ide.java.refactor != nil || m.ide.maven.goalInput != nil || len(m.ide.openProjects) > 0 || m.ide.recentOpen) || m.comparePicker != nil || m.workflow != nil || m.directorySearch != nil && m.directorySearch.open || m.palette != nil || m.savingAll || m.windowClosed || m.windowClosePending || m.linkedFile.open || m.imageOCR != nil || m.imageAI != nil || m.confirm || m.showError || m.saveConflict != nil || m.showHistory || m.rename.open || m.gotoLine.open || m.update.open ||
-		m.templateDialog != nil || m.projectFolder != nil || m.projectRename != nil || m.projectDelete != nil || m.projectRemoval != nil || m.workspaceToolbar.clone != nil || m.workspaceToolbar.git.task != nil || (m.passwordVault != nil && m.passwordVault.dialog != nil) ||
+		m.templateDialog != nil || m.projectFolder != nil || m.docTool != nil || m.projectRename != nil || m.projectDelete != nil || m.projectRemoval != nil || m.workspaceToolbar.clone != nil || m.workspaceToolbar.git.task != nil || (m.passwordVault != nil && m.passwordVault.dialog != nil) ||
 		m.tools.git.review != nil || m.tools.git.commitAttempt != nil && m.tools.git.commitAttempt.open || m.tools.git.branches.creating || m.tools.git.branches.switching || m.tools.git.stashConfirm ||
 		m.ai.reviewOpen || m.ai.conversationEdit.open || m.ai.settings.discardPending ||
 		(m.desktop != nil && m.desktop.exiting)

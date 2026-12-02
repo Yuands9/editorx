@@ -259,27 +259,85 @@ func mergePasswordVaults(older, current passwordVaultData) passwordVaultData {
 	type entryKey struct {
 		group, tagCount                         int
 		name, kind, site, account, secret, note string
-		tags                                    string
+		tags, fields                            string
 	}
 	keyFor := func(entry passwordEntry) entryKey {
-		return entryKey{entry.Group, len(entry.Tags), entry.Name, entry.Kind, entry.Site, entry.Account, entry.Secret, entry.Note, strings.Join(entry.Tags, "\x00")}
+		var fields strings.Builder
+		for _, field := range entry.Fields {
+			fields.WriteString(field.Name)
+			fields.WriteByte(0)
+			fields.WriteString(field.Value)
+			fields.WriteByte(0)
+		}
+		return entryKey{entry.Group, len(entry.Tags), entry.Name, entry.Kind, entry.Site, entry.Account, entry.Secret, entry.Note, strings.Join(entry.Tags, "\x00"), fields.String()}
 	}
 	existing := make(map[entryKey]int, len(older.Entries)+len(current.Entries))
 	for index, entry := range merged.Entries {
 		existing[keyFor(entry)] = index
 	}
+	entryIDs := make(map[int]int, len(current.Entries)+len(current.Deleted))
 	for _, entry := range current.Entries {
+		oldID := entry.ID
 		entry.Group = groupIDs[entry.Group]
 		key := keyFor(entry)
 		index, duplicate := existing[key]
 		if duplicate {
 			merged.Entries[index].Favorite = merged.Entries[index].Favorite || entry.Favorite
+			entryIDs[oldID] = merged.Entries[index].ID
 			continue
 		}
 		merged.Next++
 		entry.ID = merged.Next
+		entryIDs[oldID] = entry.ID
 		existing[key] = len(merged.Entries)
 		merged.Entries = append(merged.Entries, entry)
+	}
+	for _, item := range current.Deleted {
+		oldID := item.Entry.ID
+		item.Entry.Group = groupIDs[item.Entry.Group]
+		duplicate := slices.IndexFunc(merged.Deleted, func(other deletedPasswordEntry) bool {
+			return other.At.Equal(item.At) && keyFor(other.Entry) == keyFor(item.Entry)
+		})
+		if duplicate >= 0 {
+			entryIDs[oldID] = merged.Deleted[duplicate].Entry.ID
+			continue
+		}
+		merged.Next++
+		item.Entry.ID = merged.Next
+		entryIDs[oldID] = item.Entry.ID
+		merged.Deleted = append(merged.Deleted, item)
+	}
+	slices.SortStableFunc(merged.Deleted, func(a, b deletedPasswordEntry) int { return b.At.Compare(a.At) })
+	if len(merged.Deleted) > passwordTrashLimit {
+		clear(merged.Deleted[passwordTrashLimit:])
+		merged.Deleted = merged.Deleted[:passwordTrashLimit]
+	}
+	for _, revision := range current.History {
+		revision.EntryID = entryIDs[revision.EntryID]
+		if revision.EntryID != 0 {
+			merged.History = append(merged.History, revision)
+		}
+	}
+	validIDs, counts := make(map[int]bool), make(map[int]int)
+	for _, entry := range merged.Entries {
+		validIDs[entry.ID] = true
+	}
+	for _, item := range merged.Deleted {
+		validIDs[item.Entry.ID] = true
+	}
+	slices.SortStableFunc(merged.History, func(a, b passwordRevision) int { return b.At.Compare(a.At) })
+	seen := make(map[passwordRevision]bool)
+	merged.History = slices.DeleteFunc(merged.History, func(item passwordRevision) bool {
+		if !validIDs[item.EntryID] || seen[item] || counts[item.EntryID] == passwordRevisionLimit {
+			return true
+		}
+		seen[item] = true
+		counts[item.EntryID]++
+		return false
+	})
+	if len(merged.History) > passwordRecoveryLimit {
+		clear(merged.History[passwordRecoveryLimit:])
+		merged.History = merged.History[:passwordRecoveryLimit]
 	}
 	return merged
 }

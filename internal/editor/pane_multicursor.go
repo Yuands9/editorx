@@ -182,14 +182,18 @@ func (p *editorPane) multiPointer(event gfx.PointerEvent) gfx.EventResult {
 	if _, composing := p.text.Composition(); composing {
 		return gfx.EventResult{}
 	}
-	if event.Kind == gfx.PointerDown && event.Button == gfx.PointerButtonPrimary && event.Modifiers == ui.Alt {
+	altDrag := event.Modifiers == ui.Alt
+	rectangleDrag := event.Modifiers == ui.Alt|ui.Shift
+	if event.Kind == gfx.PointerDown && event.Button == gfx.PointerButtonPrimary && (altDrag || rectangleDrag) {
 		offset, ok := p.view.Code.OffsetAt(gfx.Point{X: event.X, Y: event.Y})
 		if !ok {
 			return gfx.EventResult{}
 		}
-		p.columnAnchor, p.columnDragging = offset, true
+		p.columnAnchor, p.columnCaret, p.columnDragging, p.keyboardColumn = offset, offset, true, false
 		caret := p.text.RuneIndex(offset)
-		if p.text.SelectionCount() < maxEditorSelections {
+		if rectangleDrag {
+			p.text.MoveTo(caret, false)
+		} else if p.text.SelectionCount() < maxEditorSelections {
 			p.text.AddSelection(text.Range{Start: caret, End: caret})
 		}
 		return gfx.EventResult{Focus: event.Target, Handled: true, Repaint: true}
@@ -203,9 +207,14 @@ func (p *editorPane) multiPointer(event gfx.PointerEvent) gfx.EventResult {
 	}
 	if event.Kind == gfx.PointerMove || event.Kind == gfx.PointerUp {
 		offset, ok := p.view.Code.OffsetAt(gfx.Point{X: event.X, Y: event.Y})
-		if ok && offset != p.columnAnchor {
+		if ok && offset != p.columnCaret {
 			ranges := columnSelections(p.text.String(), p.columnAnchor, offset, p.view.Snapshot.TabWidth)
-			p.text.SetSelections(ranges, len(ranges)-1)
+			primary := len(ranges) - 1
+			if offset < p.columnAnchor {
+				primary = 0
+			}
+			p.text.SetSelections(ranges, primary)
+			p.columnCaret = offset
 		}
 		if event.Kind == gfx.PointerUp {
 			p.columnDragging = false

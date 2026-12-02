@@ -31,7 +31,6 @@ type editorPreferences struct {
 	TabWidth                   int      `json:"tabWidth"`
 	HardTabs                   bool     `json:"hardTabs,omitempty"`
 	WrapFileTypes              []string `json:"wrapFileTypes"`
-	LegacyWrap                 string   `json:"wrap,omitempty"`
 	JSONIndent                 int      `json:"jsonIndent"`
 	AutoSaveText               bool     `json:"autoSaveText,omitempty"`
 	DisableIDEAutoSave         bool     `json:"disableIDEAutoSave,omitempty"`
@@ -60,16 +59,8 @@ func (p editorPreferences) normalized() editorPreferences {
 		p.TabWidth = defaults.TabWidth
 	}
 	if p.WrapFileTypes == nil {
-		switch p.LegacyWrap {
-		case "on":
-			p.WrapFileTypes = slices.Clone(editorWrapLanguages)
-		case "off":
-			p.WrapFileTypes = []string{}
-		default:
-			p.WrapFileTypes = defaults.WrapFileTypes
-		}
+		p.WrapFileTypes = defaults.WrapFileTypes
 	}
-	p.LegacyWrap = ""
 	selected := make([]string, 0, len(p.WrapFileTypes))
 	for _, language := range editorWrapLanguages {
 		if p.wraps(language) {
@@ -164,9 +155,21 @@ func (m *editorApp) applyEditorPreferences(preferences editorPreferences) {
 }
 
 func (t *editorTab) applyEditorPreferences(preferences editorPreferences) {
-	for _, pane := range []*editorPane{t.source, t.result, t.comparison} {
+	for _, pane := range []*editorPane{t.result, t.comparison} {
 		pane.applyEditorPreferences(preferences)
 	}
+	sourcePreferences := preferences
+	rules := t.projectConfig
+	if rules.indentStyle == "tab" || rules.indentStyle == "space" {
+		sourcePreferences.HardTabs = rules.indentStyle == "tab"
+	}
+	if rules.indentSize > 0 {
+		sourcePreferences.TabWidth = rules.indentSize
+	}
+	if rules.tabWidth > 0 && (sourcePreferences.HardTabs || rules.indentSize == 0) {
+		sourcePreferences.TabWidth = rules.tabWidth
+	}
+	t.source.applyEditorPreferences(sourcePreferences)
 	if !t.indentOverride {
 		t.setJSONIndent(preferences.JSONIndent)
 	}

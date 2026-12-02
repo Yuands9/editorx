@@ -56,6 +56,7 @@ type passwordEntry struct {
 	ID, Group                               int
 	Name, Kind, Site, Account, Secret, Note string
 	Tags                                    []string
+	Fields                                  []passwordCustomField `json:",omitempty"`
 	Favorite                                bool
 }
 
@@ -64,6 +65,8 @@ type passwordVaultData struct {
 	DefaultGroup                  int `json:",omitempty"`
 	Groups                        []passwordGroup
 	Entries                       []passwordEntry
+	Deleted                       []deletedPasswordEntry `json:",omitempty"`
+	History                       []passwordRevision     `json:",omitempty"`
 	IdleMinutes, ClipboardSeconds int
 	DisableIdleLock               bool `json:",omitempty"`
 	DisableClipboardCleanup       bool `json:",omitempty"`
@@ -86,6 +89,8 @@ func newPasswordVaultData() passwordVaultData {
 func (data passwordVaultData) clone() passwordVaultData {
 	data.Groups = slices.Clone(data.Groups)
 	data.Entries = slices.Clone(data.Entries)
+	data.Deleted = slices.Clone(data.Deleted)
+	data.History = slices.Clone(data.History)
 	return data
 }
 
@@ -188,12 +193,25 @@ func validatePasswordEntry(entry passwordEntry) error {
 			return errors.New(uiText("条目含有无效字符"))
 		}
 	}
+	if len(entry.Fields) > 12 {
+		return errors.New(uiText("最多可添加 12 个自定义字段"))
+	}
+	for _, field := range entry.Fields {
+		if strings.TrimSpace(field.Name) == "" || utf8.RuneCountInString(field.Name) > 40 || len(field.Value) > 2048 ||
+			!utf8.ValidString(field.Name) || !utf8.ValidString(field.Value) || strings.ContainsRune(field.Name, 0) || strings.ContainsRune(field.Value, 0) {
+			return errors.New(uiText("自定义字段名称或内容无效"))
+		}
+	}
 	for _, tag := range entry.Tags {
 		if !utf8.ValidString(tag) || strings.ContainsRune(tag, 0) || utf8.RuneCountInString(tag) > 32 {
 			return errors.New(uiText("标签含有无效字符或超过 32 个字符"))
 		}
 	}
 	return nil
+}
+
+type passwordCustomField struct {
+	Name, Value string
 }
 
 func validPasswordVaultDuration(value int, unit time.Duration) bool {
@@ -247,6 +265,28 @@ func validatePasswordVault(data passwordVaultData) error {
 			return err
 		}
 		ids[entry.ID] = true
+	}
+	if len(data.Deleted) > passwordTrashLimit || len(data.History) > passwordRecoveryLimit {
+		return errors.New(uiText("密码本历史记录无效"))
+	}
+	entryIDs := make(map[int]bool, len(data.Entries)+len(data.Deleted))
+	for _, entry := range data.Entries {
+		entryIDs[entry.ID] = true
+	}
+	for _, item := range data.Deleted {
+		if item.Entry.ID <= 0 || item.Entry.ID > data.Next || ids[item.Entry.ID] || item.At.IsZero() {
+			return errors.New(uiText("密码本历史记录无效"))
+		}
+		if err := validatePasswordEntry(item.Entry); err != nil {
+			return err
+		}
+		ids[item.Entry.ID], entryIDs[item.Entry.ID] = true, true
+	}
+	for _, item := range data.History {
+		if !entryIDs[item.EntryID] || item.Secret == "" || len(item.Secret) > 4096 ||
+			!utf8.ValidString(item.Secret) || strings.ContainsRune(item.Secret, 0) || item.At.IsZero() {
+			return errors.New(uiText("密码本历史记录无效"))
+		}
 	}
 	return nil
 }
@@ -362,6 +402,8 @@ func createWindowsPasswordVault() (*unlockedPasswordVault, error) {
 func (vault *unlockedPasswordVault) clear() {
 	clear(vault.key)
 	clear(vault.data.Entries)
+	clear(vault.data.Deleted)
+	clear(vault.data.History)
 	*vault = unlockedPasswordVault{}
 }
 

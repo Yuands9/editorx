@@ -136,6 +136,9 @@ func (m *editorApp) refreshFileFromDisk(tab *editorTab, manual bool) {
 	} else if manual {
 		action = "reload"
 	}
+	if manual && tab.refreshSeconds > 0 {
+		tab.diskChange.refreshAt = time.Now().Add(time.Duration(tab.refreshSeconds) * time.Second)
+	}
 	m.startDiskRead(tab, action)
 }
 
@@ -143,35 +146,66 @@ func (m *editorApp) fileRefreshControls(c ui.C, tab *editorTab, blocked bool) {
 	if !watchedTextTab(tab) || tab.largeText != nil && tab.largeText.editing != nil {
 		return
 	}
-	if ui.Button(c.Part("refresh"), uiText("刷新文件")).Icon(refreshIcon).IconOnly().Ghost().Size(28, 28).
-		Tooltip(uiText("从磁盘刷新文件")).Disabled(blocked || tab.diskChange != nil && tab.diskChange.request != nil).Clicked() {
-		c.After(func() { m.refreshFileFromDisk(tab, true) })
+	if blocked {
+		tab.refreshMenu = false
 	}
-	label := uiText("自动刷新")
-	if tab.refreshSeconds > 0 {
-		label = fmt.Sprintf(uiText("%d 秒"), tab.refreshSeconds)
-	}
-	menu := ui.Button(c.Part("interval"), label).Icon(chevronDownIcon).Ghost().Height(28).FontSize(11).
-		Tooltip(uiText("设置当前文件的自动刷新")).Disabled(blocked)
-	if menu.Clicked() {
-		tab.refreshMenu = !tab.refreshMenu
-	}
-	ui.Menu(c, menu, &tab.refreshMenu, func(items *ui.MenuItems) {
-		for _, seconds := range fileRefreshIntervals {
-			text := uiText("关闭自动刷新")
-			if seconds > 0 {
-				text = fmt.Sprintf(uiText("每 %d 秒刷新"), seconds)
-			}
-			if items.Item(text).Checked(tab.refreshSeconds == seconds).Clicked() {
-				c.After(func() {
-					tab.refreshSeconds = seconds
-					if tab.diskChange != nil {
-						tab.diskChange.refreshAt = time.Now().Add(time.Duration(seconds) * time.Second)
-					}
-					m.invalidator.Invalidate()
-				})
+	state := tab.diskChange
+	ui.Row(c).Shrink(0).Gap(1).Items(ui.Center).Children(func() {
+		if ui.Button(c.Part("refresh"), uiText("刷新文件")).Icon(refreshIcon).IconOnly().Ghost().Size(24, 24).
+			Tooltip(uiText("从磁盘刷新文件")).Disabled(blocked).Clicked() {
+			c.After(func() {
+				if state := tab.diskChange; state != nil && state.request != nil {
+					m.status = uiText("正在读取文件…")
+					return
+				}
+				m.refreshFileFromDisk(tab, true)
+			})
+		}
+		label, hint := uiText("自动刷新"), uiText("设置当前文件的自动刷新")
+		on := tab.refreshSeconds > 0
+		if on {
+			hint = fmt.Sprintf(uiText("自动刷新间隔为 %d 秒"), tab.refreshSeconds)
+			if tab.modified() || tab.hasResultDraft() {
+				label, hint = uiText("暂停"), uiText("刷新已暂停")
+			} else {
+				remaining := time.Duration(tab.refreshSeconds) * time.Second
+				if state != nil && !state.refreshAt.IsZero() {
+					remaining = max(time.Millisecond, time.Until(state.refreshAt))
+				}
+				seconds := int((remaining-1)/time.Second) + 1
+				label = fmt.Sprintf(uiText("%d 秒"), seconds)
+				if canvas := c.Canvas(); canvas != nil {
+					canvas.RequestFrameIn(max(time.Millisecond, remaining-time.Duration(seconds-1)*time.Second))
+				}
 			}
 		}
+		menu := ui.Button(c.Part("interval"), label).Icon(chevronDownIcon).Ghost().Height(24).FontSize(11).
+			Tooltip(hint).Disabled(blocked)
+		if on {
+			menu.Secondary().Width(72).PadX(6)
+		} else {
+			menu.IconOnly().Size(19, 24)
+		}
+		if menu.Clicked() {
+			tab.refreshMenu = !tab.refreshMenu
+		}
+		ui.Menu(c, menu, &tab.refreshMenu, func(items *ui.MenuItems) {
+			for _, seconds := range fileRefreshIntervals {
+				text := uiText("关闭自动刷新")
+				if seconds > 0 {
+					text = fmt.Sprintf(uiText("每 %d 秒刷新"), seconds)
+				}
+				if items.Item(text).Checked(tab.refreshSeconds == seconds).Clicked() {
+					c.After(func() {
+						tab.refreshSeconds = seconds
+						if tab.diskChange != nil {
+							tab.diskChange.refreshAt = time.Now().Add(time.Duration(seconds) * time.Second)
+						}
+						m.invalidator.Invalidate()
+					})
+				}
+			}
+		})
 	})
 }
 
@@ -206,6 +240,9 @@ func (m *editorApp) collectFileWatchChanges() {
 			continue
 		}
 		changes := watch.Changes(nil)
+		if !changes.Resync && len(changes.Names) == 0 {
+			continue
+		}
 		for _, tab := range m.tabs {
 			if tab.diskChange == nil || filepath.Dir(tab.doc.path) != directory {
 				continue
@@ -537,7 +574,7 @@ func (m *editorApp) fileChangeBar(c ui.C, tab *editorTab, blocked bool) {
 			ui.Icon(c, diskWarningIcon).Size(17, 17).Shrink(0).Color(ink)
 			ui.Wrap(c, uiText(message)).FontSize(13).Bold().Color(ink).Grow(1).MinWidth(0)
 		})
-		ui.Row(c).FillWidth().Gap(5).Items(ui.Center).Justify(ui.End).Children(func() {
+		ui.Flow(c).FillWidth().Gap(5).LineGap(4).Items(ui.Center).Justify(ui.End).Children(func() {
 			busy := blocked || s.request != nil || tab.source.text.CompositionActive() || m.macro != nil
 			if ui.Button(c, uiText("比对磁盘内容")).Ghost().FontSize(12).Height(28).Disabled(busy || s.missing || !historyEditableTab(tab)).Clicked() {
 				c.After(func() { m.startDiskRead(tab, "compare") })

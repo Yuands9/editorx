@@ -148,9 +148,10 @@ func TestTablessHomeThroughUI(t *testing.T) {
 	setUILanguage(menuChinese)
 	m.menuLanguage = menuChinese
 	check(s.Frame())
+	blank := m.active
 	check(s.ClickLabel("最近文件 " + latest))
-	if len(m.tabs) != 2 || m.active.doc.path != latest {
-		t.Fatal("opening a recent file replaced an explicitly created untitled tab")
+	if len(m.tabs) != 1 || m.active != blank || m.active.doc.path != latest {
+		t.Fatal("opening a recent file did not reuse the current blank page")
 	}
 	check(s.RightClickLabel(filepath.Base(latest)))
 	check(s.ClickLabel("关闭全部标签页"))
@@ -174,6 +175,58 @@ func TestTablessHomeThroughUI(t *testing.T) {
 	m = reopened.windows[0]
 	s = openTestSession(t, m)
 	expectHome()
+}
+
+func TestOpenFilesReusesBlankOnceAndPreservesDraft(t *testing.T) {
+	m := newTestEditorWithDocument()
+	blank := m.active
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := t.TempDir()
+	first, second, third := filepath.Join(root, "first.txt"), filepath.Join(root, "second.txt"), filepath.Join(root, "third.txt")
+	for _, path := range []string{first, second, third} {
+		check(os.WriteFile(path, []byte("文件正文"), 0600))
+	}
+	check(s.Driver().QueueOpenFiles([]string{first, second}, nil))
+	check(s.Keys("ctrl+o"))
+	if len(m.tabs) != 2 || m.tabs[0] != blank || blank.doc.path != first || m.active.doc.path != second {
+		t.Fatal("opening multiple files did not use the blank page exactly once")
+	}
+	check(s.Keys("ctrl+n"))
+	draft := m.active
+	check(s.Type("保留这份草稿"))
+	check(s.Driver().QueueOpenFiles([]string{third}, nil))
+	check(s.Keys("ctrl+o"))
+	if len(m.tabs) != 4 || m.active.doc.path != third || draft.doc.path != "" || draft.source.text.String() != "保留这份草稿" {
+		t.Fatal("opening another file replaced the active draft")
+	}
+}
+
+func TestOpenBackgroundFilePreservesAnotherBlankTab(t *testing.T) {
+	m := newTestEditorWithDocument()
+	original := m.active
+	path := filepath.Join(t.TempDir(), "large.txt")
+	if err := os.WriteFile(path, []byte(strings.Repeat("x\n", backgroundTextBytes/2)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := openTestSession(t, m)
+	m.load(path)
+	if len(m.textOpens) != 1 {
+		t.Fatal("expected a background open")
+	}
+	m.newDocument()
+	other := m.active
+	if err := s.WaitFor(func(app.Snapshot) bool { return m.tabAtPath(path) != nil }, 8*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.tabs) != 3 || m.tabs[0] != original || m.tabs[1] != other || original.doc.path != "" || other.doc.path != "" {
+		t.Fatal("background open replaced a blank after the user switched tabs")
+	}
 }
 
 func TestIDEWelcomeOpensRecentProjectFromRow(t *testing.T) {

@@ -105,6 +105,10 @@ func (m *editorApp) page(c ui.C) {
 	m.updateSearchBatch(c.Part("search-batch"))
 	m.updateHistoryWindow(c.Part("history-window"))
 	blocked := m.interactionBlocked()
+	if blocked || m.appSettings.open || m.active == nil || m.active.format() != "Markdown" ||
+		m.editorSplit != nil || !m.markdownOutlineFloating(m.active) {
+		m.outlinePopup = false
+	}
 	if !blocked && !m.appSettings.shortcutEdit.recording() && m.shortcutPressed(c, shortcutOpenSettings) {
 		c.After(m.toggleApplicationSettings)
 	}
@@ -192,6 +196,10 @@ func (m *editorApp) page(c ui.C) {
 		m.ideRecentProjectsDialog(c.Part("ide-recent-projects"))
 	}
 	m.showProjectRenameDialog(c.Part("project-rename-dialog"))
+	if cycle := m.caseCycle; cycle != nil && cycle.editor.TrackEdits() != cycle.revision {
+		m.caseCycle = nil
+	}
+	m.showDocumentTool(c.Part("document-tool-dialog"))
 	m.showProjectDeleteDialog(c.Part("project-delete-dialog"))
 	m.projectRemovalDialog(c.Part("project-removal-dialog"))
 	m.gitBranchDialog(c.Part("git-branch-dialog"))
@@ -440,7 +448,7 @@ func (m *editorApp) documentPanes(c ui.C, t *editorTab, blocked bool) {
 	ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		showOutline := !m.ai.open && m.activeAssetSplit() == nil
 		javaStructure := showOutline && m.ide != nil && m.ide.java.structureOpen && m.javaTab(t) && m.editorSplit == nil
-		if showOutline && t.format() == "Markdown" && m.showOutline && !t.showingDocumentTranslation() {
+		if t.format() == "Markdown" && m.showOutline && !m.markdownOutlineFloating(t) {
 			ui.Column(c.Part("outline")).Width(m.outlineSplit.Pos).Shrink(0).FillHeight().Clip().
 				Children(func() { m.outlinePanel(c, t) })
 			workspaceSplitter(ui.Splitter(c, &m.outlineSplit).Mins(160, 420).SplitterThickness(workspaceInset).
@@ -810,7 +818,8 @@ func (m *editorApp) tabBar(c ui.C, blocked bool) {
 	if !blocked {
 		blocked = m.handleGroupDoubleClick(c)
 	}
-	ui.Row(c).FillWidth().Height(tabStripHeight + 4).PadX(4).Items(ui.Center).Children(func() {
+	bar := ui.Row(c).FillWidth().Height(tabStripHeight + 4).PadX(4).Items(ui.Center)
+	bar.Children(func() {
 		if !m.showFiles && m.ide == nil {
 			m.mainMenu(c, m.active, blocked)
 			if ui.Button(c, m.menuText("展开文件栏")).Icon(leftPanelIcon).IconOnly().Ghost().Width(32).Height(32).Tooltip(m.shortcutHint(uiText("展开文件栏"), shortcutFiles)).Disabled(blocked).Clicked() {
@@ -831,22 +840,66 @@ func (m *editorApp) tabBar(c ui.C, blocked bool) {
 		}
 		m.fileTabScopePicker(c.Part("file-tab-scope"), blocked)
 		scroll := ui.Scroll(c).Sideways().Scrollbars().Grow(1).MinWidth(0).FillHeight()
-		m.tabStrip(c, scroll, blocked)
-		m.fileRefreshControls(c.Part("file-refresh"), m.active, blocked)
-		if ui.Button(c, m.menuText("新建标签")).Icon(plusIcon).IconOnly().Ghost().Size(30, 30).MarginX(5).
-			Shrink(0).Radius(10).Tooltip(m.shortcutHint(uiText("新建标签"), shortcutNewFile)).Disabled(blocked).Clicked() {
-			c.After(m.newDocument)
+		usedWidth := m.tabStrip(c, scroll, blocked)
+		showIDE := m.ide == nil && m.desktop != nil
+		fullActionsWidth := tabActionSize + 2*tabNewMargin + tabFormatActionWidth
+		if showIDE {
+			fullActionsWidth += tabIDEActionWidth
 		}
-		options := ui.Button(c.Part("new-options"), m.menuText("新建选项")).Icon(chevronDownIcon).IconOnly().Ghost().Size(24, 30).
-			Shrink(0).Tooltip(m.menuText("新建格式与模板")).Disabled(blocked)
-		if options.Clicked() {
+		compact := m.tabActionsCompact
+		currentActionsWidth := fullActionsWidth
+		if compact {
+			currentActionsWidth = tabActionSize
+		}
+		bar.DrawOver(func(d *ui.DrawContext) {
+			fullViewport := scroll.Rect().Width + currentActionsWidth - fullActionsWidth
+			if next := usedWidth > max(0, fullViewport)+0.5; next != compact {
+				m.tabActionsCompact, m.newFileMenu, m.tabReveal = next, false, true
+				d.Canvas.RequestFrame()
+			}
+		})
+		m.tabBarActions(c.Part("tab-actions"), compact, showIDE, blocked)
+	})
+}
+
+func (m *editorApp) tabBarActions(c ui.C, compact, showIDE, blocked bool) {
+	if blocked {
+		m.newFileMenu = false
+	}
+	if compact {
+		label := uiText("更多标签操作")
+		button := ui.Button(c.Part("overflow"), label).Icon(projectActionsIcon).IconOnly().Ghost().Size(tabActionSize, tabActionSize).
+			Shrink(0).Tooltip(label).Disabled(blocked)
+		if button.Clicked() {
 			m.newFileMenu = !m.newFileMenu
 		}
-		ui.Menu(c, options, &m.newFileMenu, func(menu *ui.MenuItems) { m.newFileOptions(c, menu) })
-		if m.ide == nil && m.desktop != nil {
-			m.windowModeButton(c.Part("open-ide"), blocked)
-		}
-	})
+		ui.Menu(c, button, &m.newFileMenu, func(menu *ui.MenuItems) {
+			if m.shortcutMenu(menu.Item(m.menuText("新建标签")).Icon(plusIcon), shortcutNewFile).Clicked() {
+				c.After(m.newDocument)
+			}
+			menu.Sub(m.menuText("新建格式与模板"), func(items *ui.MenuItems) { m.newFileOptions(c, items) }).Icon(fileIcon)
+			if showIDE {
+				label, icon, open := m.windowModeAction()
+				if menu.Item(label).Icon(icon).Clicked() {
+					c.After(open)
+				}
+			}
+		})
+		return
+	}
+	if ui.Button(c.Part("new-tab"), m.menuText("新建标签")).Icon(plusIcon).IconOnly().Ghost().Size(tabActionSize, tabActionSize).MarginX(tabNewMargin).
+		Shrink(0).Radius(10).Tooltip(m.shortcutHint(uiText("新建标签"), shortcutNewFile)).Disabled(blocked).Clicked() {
+		c.After(m.newDocument)
+	}
+	options := ui.Button(c.Part("new-options"), m.menuText("新建选项")).Icon(chevronDownIcon).IconOnly().Ghost().Size(tabFormatActionWidth, tabActionSize).
+		Shrink(0).Tooltip(m.menuText("新建格式与模板")).Disabled(blocked)
+	if options.Clicked() {
+		m.newFileMenu = !m.newFileMenu
+	}
+	ui.Menu(c, options, &m.newFileMenu, func(menu *ui.MenuItems) { m.newFileOptions(c, menu) })
+	if showIDE {
+		m.windowModeButton(c.Part("open-ide"), blocked)
+	}
 }
 
 func (m *editorApp) documentHeader(c ui.C, t *editorTab, blocked bool) {
@@ -893,20 +946,9 @@ func (m *editorApp) documentHeader(c ui.C, t *editorTab, blocked bool) {
 		}
 		return
 	}
-	ui.Row(c).FillWidth().Height(34).PadX(10).Gap(4).Items(ui.Center).Children(func() {
-		if format == "Markdown" && !showTranslation && !m.ai.open && m.activeAssetSplit() == nil {
-			label := "展开大纲"
-			if m.showOutline {
-				label = "收起大纲"
-			}
-			toggle := ui.Button(c.Part("outline-toggle"), label).Icon(leftPanelIcon).Ghost().Height(28).FontSize(12).
-				Disabled(blocked || m.ai.open || m.translation != nil || m.templatePanel != nil).Tooltip(m.shortcutHint(label, shortcutOutline))
-			if m.showOutline {
-				toggle.Secondary()
-			}
-			if toggle.Clicked() {
-				c.After(m.toggleMarkdownOutline)
-			}
+	ui.Flow(c).FillWidth().MinHeight(34).PadX(10).Gap(4).LineGap(3).Items(ui.Center).Children(func() {
+		if format == "Markdown" && t.protection == nil && t.largeText == nil {
+			m.markdownOutlineControl(c.Part("outline-toggle"), t, blocked)
 		}
 		ui.Slot(c).Grow(1)
 		if t.format() == "HTML" {
@@ -1085,6 +1127,7 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 				ui.Text(c, fmt.Sprintf(uiText("行 %d · 共 %d 行"), line, total)).Muted().FontSize(12)
 			}
 			ui.Text(c, fmt.Sprintf(uiText("只读 · %.1f MiB"), float64(state.size)/(1<<20))).Muted().FontSize(12)
+			m.fileRefreshControls(c.Part("file-refresh"), t, blocked)
 			m.encodingPicker(c, t, blocked)
 		})
 		return
@@ -1150,6 +1193,7 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 		if len(m.tabs) == 1 && englishInterface.Load() {
 			files = "1 file"
 		}
+		m.fileRefreshControls(c.Part("file-refresh"), t, blocked)
 		ui.Text(c, files).Muted().FontSize(12)
 		ui.Text(c, position).Muted().FontSize(12)
 		m.encodingPicker(c, t, blocked)

@@ -8,12 +8,22 @@ import (
 	"github.com/vivaui/viva/keymap"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/text/find"
+	"github.com/vivaui/viva/ui"
 )
 
 func (m *editorApp) windowShortcut(event gfx.KeyEvent) gfx.EventResult {
 	defer m.useWindowLanguage()()
+	if result := m.passwordClipboardShortcut(event); result.Handled {
+		return result
+	}
 	if m.todoXPasteShortcut(event) {
 		return gfx.EventResult{Handled: true, Repaint: true}
+	}
+	if !event.Release && !m.appSettings.open && event.Modifiers&(ui.Alt|ui.Ctrl) != 0 {
+		chord, _ := keymap.FromEvent(event)
+		if m.runFocusedDocumentShortcut(m.keyBindings.actionFor(chord), event) {
+			return gfx.EventResult{Handled: true, Repaint: true}
+		}
 	}
 	if !m.interactionBlocked() && !m.appSettings.open && !event.Release {
 		if m.ide != nil && event.Modifiers == gfx.ModifierAlt {

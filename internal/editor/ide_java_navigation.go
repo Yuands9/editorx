@@ -273,6 +273,51 @@ func (index *javaSourceIndex) sameReferenceTarget(a, b javaSourceTarget) bool {
 	return true
 }
 
+func (index *javaSourceIndex) variableDefinitions(file *javaSourceFile, tokens []javaSourceToken, at int, source string) []lspLocation {
+	if at+1 < len(tokens) && tokens[at+1].value == "(" ||
+		at >= 2 && tokens[at-1].value == ":" && tokens[at-2].value == ":" ||
+		javaConstructorStart(tokens, at) >= 0 {
+		return nil
+	}
+	token := tokens[at]
+	query := index.sourceQuery(file, tokens, token.start)
+	if query.owner == nil {
+		return nil
+	}
+	if at >= 2 && tokens[at-1].value == "." {
+		var targets []javaSourceTarget
+		for _, receiver := range query.expression(at - 2) {
+			if _, variable, declaration := index.sourceVariable(receiver, token.value, token.start, true, make(map[string]bool)); variable != nil {
+				targets = append(targets, javaSourceTarget{location: variable.location.in(declaration)})
+			}
+		}
+		return javaUniqueLocations(targets)
+	}
+	query.scanLambdas()
+	for i := len(query.lambdas) - 1; i >= 0; i-- {
+		lambda := query.lambdas[i]
+		if at < lambda.first || at > lambda.end {
+			continue
+		}
+		for _, parameter := range lambda.parameters {
+			if parameter.name == token.value && (at >= lambda.body || at == parameter.token) {
+				return []lspLocation{javaSourceSpanAt(source, tokens[parameter.token]).in(file)}
+			}
+		}
+	}
+	_, variable, declaration := index.sourceVariable(query.self(), token.value, token.start, false, make(map[string]bool))
+	if variable == nil {
+		return nil
+	}
+	// The index keeps byte offsets for locals and parameters. Only fields
+	// store a compressed source span because they can be in another file.
+	if variable.offset >= 0 {
+		span := javaSourceSpanAt(source, javaSourceToken{start: variable.offset, value: variable.name})
+		return []lspLocation{span.in(file)}
+	}
+	return []lspLocation{variable.location.in(declaration)}
+}
+
 func (index *javaSourceIndex) navigate(ctx context.Context, path, source string, caret int, action string, buffers map[string]string) ([]lspLocation, error) {
 	file := index.files[strings.ToLower(path)]
 	if file == nil {
@@ -280,6 +325,11 @@ func (index *javaSourceIndex) navigate(ctx context.Context, path, source string,
 	}
 	tokens := javaSourceTokens(source)
 	at := javaTokenAt(tokens, caret)
+	if action == "definition" && at >= 0 && tokens[at].identifier {
+		if locations := index.variableDefinitions(file, tokens, at, source); len(locations) != 0 {
+			return locations, nil
+		}
+	}
 	targets := index.queryTargets(file, tokens, at)
 	if action == "implementation" {
 		return javaUniqueLocations(index.implementations(targets)), nil

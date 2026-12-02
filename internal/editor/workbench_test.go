@@ -380,6 +380,89 @@ func TestMarkdownPreviewWikiHeadingLinks(t *testing.T) {
 	}
 }
 
+func TestMarkdownOutlinePopupKeepsToolPanelOpen(t *testing.T) {
+	m := newEditorApp()
+	m.showFiles = false
+	source := "# 首页\n\n" + strings.Repeat("用于滚动的段落。\n\n", 35) + "## 定位章节\n\n后续内容\n"
+	tab := m.addTab(document{saved: source, eol: "LF"}, "outline.md")
+	tab.markdownMode = "预览"
+	m.ai.open = true
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(s.Resize(900, 560))
+	if _, err := s.Locate("button:定位章节"); err == nil {
+		t.Fatal("outline consumes inline width while the tool panel is open")
+	}
+	check(s.ClickLabel("button:文档大纲"))
+	check(s.ClickLabel("button:定位章节"))
+	if !m.ai.open || !m.showOutline || m.outlinePopup ||
+		tab.source.text.ByteOffset(tab.source.text.Caret()) != strings.Index(source, "## 定位章节") {
+		t.Fatal("floating outline did not jump or disturbed the persistent panels")
+	}
+	check(s.Keys("ctrl+alt+b"))
+	_, err := s.Locate("button:定位章节")
+	check(err)
+	check(s.Keys("escape"))
+	if m.outlinePopup {
+		t.Fatal("Escape did not close the outline popover")
+	}
+	check(s.ClickLabel("button:收起 AI 助手"))
+	_, err = s.Locate("button:定位章节")
+	check(err)
+}
+
+func TestNarrowDocumentToolbarsKeepActionsReachable(t *testing.T) {
+	m := newEditorApp()
+	m.ai.open = true
+	tab := m.addTab(document{saved: "{\"sample\":1}", eol: "LF"}, "narrow.json")
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(s.Resize(900, 560))
+	check(s.Frame())
+	source, err := s.Locate("textfield:代码编辑区")
+	check(err)
+	result, err := s.Locate("textfield:JSON 处理结果")
+	check(err)
+	if result.Bounds.Y <= source.Bounds.Y || result.Bounds.X != source.Bounds.X {
+		t.Fatal("the source and result are not stacked at the narrow width")
+	}
+	check(s.ClickLabel("button:2 空格"))
+	if tab.jsonIndent != 2 {
+		t.Fatal("indentation control was clipped by the tool panel")
+	}
+	before := tab.scroll.enabled
+	check(s.ClickLabel("button:同步滚动"))
+	if tab.scroll.enabled == before {
+		t.Fatal("scroll sync was clipped by the tool panel")
+	}
+	check(s.Resize(1600, 800))
+	check(s.Frame())
+	source, err = s.Locate("textfield:代码编辑区")
+	check(err)
+	result, err = s.Locate("textfield:JSON 处理结果")
+	check(err)
+	if result.Bounds.X <= source.Bounds.X || result.Bounds.Y != source.Bounds.Y || tab.jsonIndent != 2 {
+		t.Fatal("wide layout did not restore the side-by-side editors")
+	}
+	m.addTab(document{saved: "<main>Demo</main>", eol: "LF"}, "narrow.html")
+	check(s.Resize(900, 560))
+	check(s.Frame())
+	_, err = s.Locate("button:刷新预览")
+	check(err)
+	_, err = s.Locate("button:保存并在浏览器打开")
+	check(err)
+}
+
 func TestMarkdownPreviewSelectsAndCopiesRenderedText(t *testing.T) {
 	const source = "# 示例\n\n正文 **粗体文字**\n\n下一段\n"
 	for _, mode := range []string{"预览", "分屏"} {

@@ -129,7 +129,7 @@ func (m *editorApp) attachLocalJava() {
 		d.status = err.Error()
 		return
 	}
-	m.beginJavaDebug(root, settings, port, nil)
+	m.beginJavaDebug(root, settings, port, nil, "")
 }
 
 func (m *editorApp) debugSpringBoot(root string, config springRunConfig) {
@@ -172,7 +172,46 @@ func (m *editorApp) debugSpringBoot(root string, config springRunConfig) {
 		m.workspaceToolbar.springRuns = make(map[string]string)
 	}
 	m.workspaceToolbar.springRuns[springRunProjectKey(root)] = config.Name
-	m.beginJavaDebug(root, settings, 0, tab.run)
+	m.beginJavaDebug(root, settings, 0, tab.run, "")
+}
+
+func mavenTestDebugArguments(integration bool) []string {
+	property := "-Dmaven.surefire.debug="
+	if integration {
+		property = "-Dmaven.failsafe.debug="
+	}
+	return []string{"-DforkCount=1", property + "-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:0"}
+}
+
+func (m *editorApp) debugMavenTest(test mavenTestCase) {
+	d := &m.ide.java.debug
+	m.showJavaDebug()
+	if d.starting != nil || d.session != nil {
+		d.status = uiText("请先结束当前 Java 调试")
+		return
+	}
+	task, _ := test.invocation()
+	root := m.projectRoot(task.target.directory)
+	if root == "" || !test.mavenDebuggable() {
+		d.status = uiText("请选择项目中的 Maven Java 测试方法")
+		return
+	}
+	settings, err := m.javaDebuggerSettings()
+	if err != nil {
+		d.status = err.Error()
+		return
+	}
+	tab := m.runMavenInvocations([]mavenTask{task}, ideBuildOptions{test: test, testDebug: true})
+	if tab == nil {
+		d.status = m.status
+		return
+	}
+	if tab.run == nil {
+		d.status = tab.status
+		return
+	}
+	m.beginJavaDebug(root, settings, 0, tab.run, test.source)
+	m.showJavaDebug()
 }
 
 func javaDebugProjectName(ctx context.Context, server *ideLanguageServer, module, sourcePath string) string {
@@ -213,20 +252,21 @@ func javaDebugProjectName(ctx context.Context, server *ideLanguageServer, module
 	return projectName
 }
 
-func (m *editorApp) beginJavaDebug(root string, prefs ideJavaSettings, port int, spring *ideBuildRun) {
+func (m *editorApp) beginJavaDebug(root string, prefs ideJavaSettings, port int, run *ideBuildRun, sourcePath string) {
 	d := &m.ide.java.debug
 	runtimeContext, cancelRuntime := context.WithCancel(context.Background())
-	d.cancelStart, d.spring = cancelRuntime, spring
+	d.cancelStart, d.spring = cancelRuntime, run
 	d.status = uiText("正在连接 Java 调试器…")
 	directory := m.dataDirectory
 	m.syncOpenDebugBreakpoints(d)
 	d.staleSources = nil
 	breakpoints := cloneIDEBreakpoints(d.breakpoints)
 	conditions := cloneIDEBreakpointConditions(d.breakpointConditions)
-	module, sourcePath := root, ""
-	if spring != nil {
-		module = spring.directory
-	} else if m.javaTab(m.active) && gitPathWithin(root, m.active.doc.path) {
+	module := root
+	if run != nil {
+		module = run.directory
+	}
+	if sourcePath == "" && m.javaTab(m.active) && gitPathWithin(module, m.active.doc.path) {
 		sourcePath = m.active.doc.path
 	}
 	d.starting = ui.NewEffect[*ideDebugSession, int](func(ctx context.Context) (*ideDebugSession, error) {
@@ -235,12 +275,12 @@ func (m *editorApp) beginJavaDebug(root string, prefs ideJavaSettings, port int,
 		wait, cancel := context.WithTimeout(runtimeContext, 120*time.Second)
 		defer cancel()
 		selectedPort := port
-		if spring != nil {
+		if run != nil {
 			select {
-			case selectedPort = <-spring.debugPort:
-			case <-spring.debugFinished:
+			case selectedPort = <-run.debugPort:
+			case <-run.debugFinished:
 				cancelRuntime()
-				return nil, errors.New(uiText("Spring Boot 未启动调试端口，请查看运行输出"))
+				return nil, errors.New(uiText("任务未启动 Java 调试端口，请查看运行输出"))
 			case <-wait.Done():
 				cancelRuntime()
 				return nil, wait.Err()

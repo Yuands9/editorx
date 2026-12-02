@@ -67,6 +67,7 @@ var linkIcon = gfx.Icon{ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.J
 type linkedFileState struct {
 	open, focus, save bool
 	address           ui.Field
+	reuse             *editorTab
 	request           *ui.EffectState[linkedFileResult, int]
 	problem           string
 }
@@ -102,7 +103,7 @@ func (m *editorApp) openLinkWebShortcut(letter rune, modifiers gfx.Modifiers) fu
 }
 
 func (m *editorApp) openLinkedFileDialog() {
-	m.linkedFile = linkedFileState{open: true, focus: true}
+	m.linkedFile = linkedFileState{open: true, focus: true, reuse: m.reusableBlankTab()}
 	if clipboard, err := app.ClipboardText(); err == nil {
 		if _, err := linkedFileURL(clipboard); err == nil {
 			m.linkedFile.address.SetText(strings.TrimSpace(clipboard))
@@ -198,8 +199,9 @@ func (m *editorApp) updateLinkedFile(c ui.C) {
 			m.saveLinkedFile(result)
 			return
 		}
+		reuse := state.reuse
 		m.closeLinkedFileDialog()
-		tab := m.openLoadedFile(result.file)
+		tab := m.openLoadedFileInTab(result.file, reuse)
 		if tab.format() == "HTML" {
 			tab.htmlMode = "编辑"
 		}

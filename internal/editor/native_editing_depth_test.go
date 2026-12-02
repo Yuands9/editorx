@@ -80,7 +80,7 @@ func TestNativeEditingDepth(t *testing.T) {
 							finish(fmt.Errorf("native editing timed out at step %d", step))
 							return
 						}
-						if !tab.source.focused {
+						if !tab.source.focused && step < 17 {
 							tab.source.focus = true
 							m.invalidator.Invalidate()
 							return
@@ -214,6 +214,28 @@ func TestNativeEditingDepth(t *testing.T) {
 						case 15:
 							if m.tools.terminalOpen {
 								finish(fmt.Errorf("native VS Code terminal toggle failed"))
+								return
+							}
+							tab.source.replace("sampleName")
+							tab.source.text.MoveTo(3, false)
+							m.invalidator.Invalidate()
+						case 16:
+							if !postChord(0x104, 'U', 0x12, 0x10) {
+								finish(fmt.Errorf("posting native Alt+Shift+U failed"))
+								return
+							}
+						case 17:
+							if m.docTool != nil || tab.source.text.String() != "SAMPLENAME" {
+								finish(fmt.Errorf("native Alt+Shift+U did not convert inline: %q", tab.source.text.String()))
+								return
+							}
+							if !postChord(0x104, 'U', 0x12, 0x10) {
+								finish(fmt.Errorf("posting native Alt+Shift+U again failed"))
+								return
+							}
+						case 18:
+							if m.docTool != nil || tab.source.text.String() != "samplename" {
+								finish(fmt.Errorf("repeated Alt+Shift+U did not cycle inline: %q", tab.source.text.String()))
 								return
 							}
 							finish(nil)

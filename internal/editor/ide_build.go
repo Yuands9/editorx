@@ -38,6 +38,7 @@ type ideBuildOptions struct {
 	test         mavenTestCase
 	testBatch    []mavenTestInvocation
 	springDebug  bool
+	testDebug    bool
 	testExplorer bool
 }
 
@@ -598,7 +599,7 @@ func (m *editorApp) startIDEBuild(build *ideBuildOutput, commands []mavenTask, o
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	task := &ideBuildRun{cancel: cancel, done: make(chan error, 1), python: python, directory: target.directory, selectedTests: options.test.class != "" || len(options.testBatch) != 0}
-	if options.springDebug {
+	if options.springDebug || options.testDebug {
 		task.debugPort, task.debugFinished = make(chan int, 1), make(chan struct{})
 	}
 	build.diagnostics, build.problemList, build.problemScroll, build.showProblems = nil, ui.ListState{}, 0, false
@@ -681,6 +682,9 @@ func (m *editorApp) startIDEBuild(build *ideBuildOutput, commands []mavenTask, o
 						config.JVMArgs = strings.TrimSpace(config.JVMArgs + " -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:0")
 					}
 					extra = config.mavenArguments(target.directory)
+				}
+				if options.testDebug {
+					extra = append(extra, mavenTestDebugArguments(options.test.integration)...)
 				}
 				executor := target
 				if selection != "" && target.tool == "Gradle" {

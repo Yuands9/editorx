@@ -460,6 +460,75 @@ func TestDragTabsKeepsOrderStateAndPinnedGroup(t *testing.T) {
 	}
 }
 
+func TestTabActionsReleaseSpaceWhenCrowded(t *testing.T) {
+	m := newEditorApp()
+	m.desktop = &editorDesktop{}
+	m.showFiles = false
+	for _, name := range []string{"release-notes.txt", "app-settings.txt", "api-document.txt", "main-layout.txt", "editor-preview.txt", "last-tab.txt"} {
+		m.addTab(document{eol: "LF"}, name)
+	}
+	last := m.active
+	m.activate(m.tabs[0])
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const wideWidth = 1800
+	check(s.Resize(wideWidth, 900))
+	check(s.Frame())
+	add, err := s.Locate("button:新建标签")
+	check(err)
+	_, err = s.Locate("button:" + last.title())
+	check(err)
+	_, err = s.Locate("button:打开 EditorX IDE")
+	check(err)
+	// The last tab fits only when the dedicated actions fold away.
+	width := wideWidth - int(add.Bounds.X-tabNewMargin-last.tabBounds.X-last.tabBounds.Width) - 36
+	check(s.Resize(width, 560))
+	check(s.Frame())
+	more, err := s.Locate("button:更多标签操作")
+	check(err)
+	if _, err := s.Locate("button:新建标签"); err == nil {
+		t.Fatal("individual actions still consume tab strip width")
+	}
+	_, err = s.Locate("button:" + last.title())
+	check(err)
+	if last.tabBounds.X+last.tabBounds.Width > more.Bounds.X+1 {
+		t.Fatal("overflow controls did not free enough space to show the last tab")
+	}
+	check(s.ClickLabel("button:更多标签操作"))
+	_, err = s.Locate("menuitem:打开 EditorX IDE")
+	check(err)
+	_, err = s.Locate("menuitem:新建格式与模板")
+	check(err)
+	check(s.ClickLabel("menuitem:新建标签"))
+	if len(m.tabs) != 7 || m.active.doc.path != "" || m.active == last {
+		t.Fatal("could not create a blank tab from the overflow menu")
+	}
+	m.removeTab(m.active)
+	check(s.Resize(wideWidth, 900))
+	check(s.Frame())
+	_, err = s.Locate("button:新建标签")
+	check(err)
+	if _, err := s.Locate("button:更多标签操作"); err == nil {
+		t.Fatal("overflow menu persisted with room for dedicated controls")
+	}
+	m.activate(last)
+	check(s.Resize(900, 560))
+	check(s.Frame())
+	check(s.Frame())
+	more, err = s.Locate("button:更多标签操作")
+	check(err)
+	lastTab, err := s.Locate("button:" + last.title())
+	check(err)
+	if lastTab.Bounds.Width < last.tabBounds.Width-8 || last.tabBounds.X+last.tabBounds.Width > more.Bounds.X+1 {
+		t.Fatal("active tab is clipped after resizing")
+	}
+}
+
 func TestTabDragScrollsToOffscreenTarget(t *testing.T) {
 	m := newTestEditorWithDocument()
 	first := m.active
@@ -478,7 +547,7 @@ func TestTabDragScrollsToOffscreenTarget(t *testing.T) {
 	check(s.Resize(900, 560))
 	start, err := s.Locate(first.title())
 	check(err)
-	newTab, err := s.Locate("新建标签")
+	newTab, err := s.Locate("更多标签操作")
 	check(err)
 	if _, err = s.Locate(last.title()); err == nil {
 		t.Fatal("test target must start offscreen")

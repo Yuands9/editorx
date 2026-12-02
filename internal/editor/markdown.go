@@ -2,7 +2,10 @@ package editor
 
 import (
 	"fmt"
+	"net/url"
+	"path/filepath"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/vivaui/viva/app"
@@ -15,7 +18,7 @@ import (
 )
 
 type heading struct {
-	title         string
+	title, slug   string
 	level, offset int
 	children      bool
 }
@@ -44,6 +47,8 @@ func (t *editorTab) updateOutline() {
 	t.outlineCollapsed = map[int]bool{}
 	parsed := markdown.Document{WikiHeadingLinks: true}
 	parsed.Parse(source)
+	slugs := make(map[string]bool)
+	nextSuffix := make(map[string]int)
 	for i := range parsed.Blocks {
 		block := &parsed.Blocks[i]
 		if block.Kind != markdown.Heading {
@@ -53,7 +58,14 @@ func (t *editorTab) updateOutline() {
 		for _, span := range parsed.Spans(block) {
 			title.WriteString(span.Text)
 		}
-		t.headings = append(t.headings, heading{title: title.String(), level: block.Level, offset: block.Start})
+		base := markdownHeadingSlug(title.String())
+		slug := base
+		for slugs[slug] {
+			nextSuffix[base]++
+			slug = fmt.Sprintf("%s-%d", base, nextSuffix[base])
+		}
+		slugs[slug] = true
+		t.headings = append(t.headings, heading{title: title.String(), slug: slug, level: block.Level, offset: block.Start})
 	}
 	for i := 0; i+1 < len(t.headings); i++ {
 		t.headings[i].children = t.headings[i+1].level > t.headings[i].level
@@ -171,25 +183,103 @@ func (m *editorApp) followMarkdownHeadingLink(t *editorTab, event gfx.PointerEve
 	if !ok {
 		return gfx.EventResult{}
 	}
-	title, ok := strings.CutPrefix(t.markdown.Link(index), "#")
-	if !ok {
+	destination := t.markdown.Link(index)
+	anchor, local := strings.CutPrefix(destination, "#")
+	if local {
+		if decoded, err := url.PathUnescape(anchor); err == nil {
+			anchor = decoded
+		}
+		m.jumpMarkdownAnchor(t, anchor)
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
+	link := markdownRelativeLink(destination)
+	if link == nil {
 		return gfx.EventResult{}
 	}
-	t.updateOutline()
-	for _, section := range t.headings {
-		if strings.EqualFold(strings.TrimSpace(section.title), title) {
-			t.jumpHeading(section)
-			m.status = fmt.Sprintf(uiText("已跳转到 %s"), section.title)
-			return gfx.EventResult{Handled: true, Repaint: true}
-		}
+	if t.doc.path == "" {
+		m.status = uiText("请先保存当前 Markdown 文件")
+		return gfx.EventResult{Handled: true, Repaint: true}
 	}
-	m.status = fmt.Sprintf(uiText("未找到 Markdown 标题：%s"), title)
+	path := filepath.Join(filepath.Dir(t.doc.path), filepath.FromSlash(link.Path))
+	m.loadTextFile(path, "", func(target *editorTab) {
+		if link.Fragment != "" && target.format() == "Markdown" && target.protection == nil {
+			m.jumpMarkdownAnchor(target, link.Fragment)
+		}
+	})
 	return gfx.EventResult{Handled: true, Repaint: true}
 }
 
+func markdownRelativeLink(destination string) *url.URL {
+	link, err := url.Parse(destination)
+	if err != nil || link.IsAbs() || link.Host != "" || link.Path == "" ||
+		strings.HasPrefix(link.Path, "/") || strings.ContainsAny(link.Path, "\\:\x00") || documentFormat(link.Path) != "Markdown" {
+		return nil
+	}
+	return link
+}
+
+func markdownHeadingSlug(title string) string {
+	var slug strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(title)) {
+		switch {
+		case unicode.IsSpace(r):
+			slug.WriteByte('-')
+		case unicode.IsLetter(r), unicode.IsNumber(r), unicode.IsMark(r), r == '-', r == '_':
+			slug.WriteRune(r)
+		}
+	}
+	return slug.String()
+}
+
+func (m *editorApp) jumpMarkdownAnchor(tab *editorTab, anchor string) {
+	tab.updateOutline()
+	for _, section := range tab.headings {
+		if strings.EqualFold(strings.TrimSpace(section.title), anchor) || section.slug == anchor {
+			tab.jumpHeading(section)
+			m.status = fmt.Sprintf(uiText("已跳转到 %s"), section.title)
+			return
+		}
+	}
+	m.status = fmt.Sprintf(uiText("未找到 Markdown 标题：%s"), anchor)
+}
+
+func (m *editorApp) markdownOutlineFloating(tab *editorTab) bool {
+	return m.ai.open || m.activeAssetSplit() != nil || tab.showingDocumentTranslation()
+}
+
 func (m *editorApp) toggleMarkdownOutline() {
+	if tab := m.active; tab != nil && m.markdownOutlineFloating(tab) {
+		m.outlinePopup = !m.outlinePopup
+		return
+	}
 	m.showOutline = !m.showOutline
 	m.focusActiveSource()
+}
+
+func (m *editorApp) markdownOutlineControl(c ui.C, t *editorTab, blocked bool) {
+	floating := m.markdownOutlineFloating(t)
+	label, open := "展开大纲", m.showOutline
+	if floating {
+		label, open = "文档大纲", m.outlinePopup
+	} else if open {
+		label = "收起大纲"
+	}
+	toggle := ui.Button(c, uiText(label)).Icon(leftPanelIcon).Ghost().Height(28).FontSize(12).
+		Disabled(blocked).Tooltip(m.shortcutHint(label, shortcutOutline))
+	if open {
+		toggle.Secondary()
+	}
+	if toggle.Clicked() {
+		c.After(m.toggleMarkdownOutline)
+	}
+	if floating {
+		ui.PopoverWith(c, toggle, ui.PopoverSpec{Width: 288, Align: ui.Start, Padding: 6, Instant: true}, &m.outlinePopup, func() {
+			t.updateOutline()
+			height := float32(60 + 34*max(2, len(t.headings)))
+			ui.Column(c.Part("outline-popup")).FillWidth().Height(min(height, 380, c.Bounds().Height-140)).Clip().
+				Children(func() { m.outlinePanel(c, t) })
+		})
+	}
 }
 
 func (m *editorApp) outlinePanel(c ui.C, t *editorTab) {
@@ -236,7 +326,10 @@ func (m *editorApp) outlinePanel(c ui.C, t *editorTab) {
 				target.HitWith(ui.ID(c), h.title, gfx.HitOptions{Role: gfx.RoleButton}).Tooltip(h.title).Hover(ui.Look{}.Background(m.theme.Hover))
 				target.Children(func() { ui.Text(c, h.title).FontSize(14).Grow(1).MinWidth(0).Ellipsis() })
 				if target.Clicked() {
-					c.After(func() { t.jumpHeading(h) })
+					c.After(func() {
+						t.jumpHeading(h)
+						m.outlinePopup = false
+					})
 				}
 			})
 			if t.outlineCollapsed[h.offset] {

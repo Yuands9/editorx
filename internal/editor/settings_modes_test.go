@@ -110,11 +110,9 @@ func TestSettingsModesRemainIndependent(t *testing.T) {
 	}
 }
 
-func TestSettingsLegacyExportMigratesBothModes(t *testing.T) {
-	legacy := []byte(`{"format":"EditorX settings","version":1,"preferences":{"menuLanguage":"en","sidebar":{"position":"top"}}}`)
-	preferences, scope, err := decodeSettingsExport(legacy)
-	if err != nil || scope != settingsBothModes || preferences.MenuLanguage != menuEnglish || preferences.IDE == nil ||
-		preferences.IDE.MenuLanguage != menuEnglish || preferences.IDE.Sidebar.Position != "top" {
-		t.Fatalf("legacy preferences did not migrate: %#v, %s, %v", preferences, scope, err)
+func TestSettingsRejectsRetiredExportFormat(t *testing.T) {
+	retired := []byte(`{"format":"EditorX settings","version":1,"preferences":{"menuLanguage":"en","sidebar":{"position":"top"}}}`)
+	if _, _, err := decodeSettingsExport(retired); err == nil {
+		t.Fatal("accepted a retired settings backup")
 	}
 }

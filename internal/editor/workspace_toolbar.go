@@ -233,7 +233,7 @@ func (m *editorApp) windowModeAction() (string, gfx.Icon, func()) {
 func (m *editorApp) windowModeButton(c ui.C, blocked bool) {
 	label, icon, open := m.windowModeAction()
 	if m.ide == nil {
-		button := ui.Row(c).Size(52, 30).Shrink(0).Items(ui.Center).Justify(ui.Center).Gap(4).
+		button := ui.Row(c).Size(tabIDEActionWidth, tabActionSize).Shrink(0).Items(ui.Center).Justify(ui.Center).Gap(4).
 			Radius(7).HitWith(ui.ID(c), label, gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked}).
 			Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover)).Tooltip(label)
 		button.Children(func() {

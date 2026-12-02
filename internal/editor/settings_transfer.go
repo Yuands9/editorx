@@ -65,12 +65,8 @@ func decodeSettingsExport(data []byte) (applicationPreferences, settingsScope, e
 	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &backup); err != nil {
 		return preferences, "", err
 	}
-	if backup.Version == 1 && backup.Scope == "" {
-		backup.Scope = settingsBothModes
-	}
 	payload := bytes.TrimSpace(backup.Preferences)
-	if backup.Format != settingsExportFormat || (backup.Version != 1 && backup.Version != 2) ||
-		(backup.Version == 1 && backup.Scope != settingsBothModes) || len(payload) == 0 || payload[0] != '{' {
+	if backup.Format != settingsExportFormat || backup.Version != 2 || len(payload) == 0 || payload[0] != '{' {
 		return preferences, "", errors.New(uiText("请选择受支持的 EditorX 配置备份。"))
 	}
 	switch backup.Scope {

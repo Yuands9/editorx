@@ -93,18 +93,9 @@ func readAIProfiles(directory string) (aiProfiles, error) {
 	if err != nil {
 		return aiProfiles{}, err
 	}
-	var file struct {
-		aiProfiles
-		aiSettings
-	}
+	var file aiProfiles
 	if err := json.Unmarshal(data, &file); err != nil {
 		return aiProfiles{}, errors.New(uiText("AI 设置文件无法读取"))
-	}
-	if file.Profiles == nil && file.BaseURL != "" {
-		// 旧版只有一套 Chat Completions 设置。沿用其地址、模型和密文。
-		legacy := file.aiSettings
-		legacy.ID, legacy.Name, legacy.Provider, legacy.Protocol = 1, "原有配置", "compatible", aiChat
-		return aiProfiles{DefaultID: legacy.ID, Profiles: []aiSettings{legacy}}, nil
 	}
 	if file.DefaultMode < aiAsk || file.DefaultMode > aiDraft {
 		file.DefaultMode = aiAsk
@@ -112,7 +103,7 @@ func readAIProfiles(directory string) (aiProfiles, error) {
 	if file.ChatFont < 12 || file.ChatFont > 20 {
 		file.ChatFont = 0
 	}
-	return file.aiProfiles, nil
+	return file, nil
 }
 
 func (profiles aiProfiles) save(directory string) error {

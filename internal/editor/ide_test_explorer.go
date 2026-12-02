@@ -453,6 +453,11 @@ func (m *editorApp) runExplorerTestRows(state *ideTestExplorer, row ideTestTreeR
 	}
 }
 
+func (test mavenTestCase) mavenDebuggable() bool {
+	task, _ := test.invocation()
+	return task.target.tool == "Maven" && test.module != "" && test.class != "" && test.method != ""
+}
+
 func (m *editorApp) ideTestExplorerPanel(c ui.C, blocked bool) {
 	state := &m.ide.tests
 	m.loadIDETestExplorer(c, state)
@@ -500,6 +505,10 @@ func (m *editorApp) ideTestExplorerPanel(c ui.C, blocked bool) {
 				entry := state.visible[state.rows[index].from]
 				test := entry.test
 				stale := blocked || !selectionCurrent || state.treeDirty
+				if test.mavenDebuggable() && ui.Button(c.Part("debug"), uiText("调试此测试")).Ghost().Height(27).
+					Disabled(stale || busy).Clicked() {
+					c.After(func() { m.debugMavenTest(test) })
+				}
 				if ui.Button(c.Part("source"), uiText("打开测试源码")).Ghost().Height(27).
 					Disabled(stale || !test.hasSource()).Clicked() {
 					c.After(func() { m.openIDETestSource(test) })

@@ -261,11 +261,31 @@ func TestFileRefreshMenuAndIntervalProtectDraft(t *testing.T) {
 	defer writer.Close()
 	_, err = writer.WriteString("new output\n")
 	check(err)
+	refresh, err := session.Locate("button:刷新文件")
+	check(err)
+	editor, err := session.Locate("textfield:代码编辑区")
+	check(err)
+	if refresh.Bounds.Y < editor.Bounds.Y+editor.Bounds.Height {
+		t.Fatal("disk refresh appears above the editor footer")
+	}
 	check(session.ClickLabel("button:刷新文件"))
 	check(session.WaitFor(func(app.Snapshot) bool {
 		return strings.Contains(tab.source.text.String(), "new output")
 	}, 3*time.Second))
 	check(session.ClickLabel("button:自动刷新"))
+	check(session.ClickLabel("menuitem:每 10 秒刷新"))
+	ten, err := session.Locate("button:10 秒")
+	check(err)
+	check(session.WaitFor(func(app.Snapshot) bool {
+		_, err := session.Locate("button:9 秒")
+		return err == nil
+	}, 3*time.Second))
+	nine, err := session.Locate("button:9 秒")
+	check(err)
+	if ten.ID != nine.ID || ten.Bounds != nine.Bounds {
+		t.Fatal("the countdown control moved or changed identity at the digit boundary")
+	}
+	check(session.ClickLabel("button:9 秒"))
 	check(session.ClickLabel("menuitem:每 1 秒刷新"))
 	_, err = writer.WriteString("more output\n")
 	check(err)
@@ -281,6 +301,9 @@ func TestFileRefreshMenuAndIntervalProtectDraft(t *testing.T) {
 	}, 4*time.Second))
 	if tab.source.text.String() != "unsaved local draft" {
 		t.Fatal("automatic refresh overwrote an unsaved edit")
+	}
+	if _, err := session.Locate("button:暂停"); err != nil {
+		t.Fatal("automatic refresh did not explain why it was paused")
 	}
 	check(session.ClickLabel("button:刷新文件"))
 	if !tab.diskChange.confirmReload || !session.HasText("重新读取会替换未保存内容") {

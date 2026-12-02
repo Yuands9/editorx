@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"unicode/utf8"
 
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"golang.org/x/sys/windows"
 )
@@ -21,24 +22,46 @@ type projectRenameDialog struct {
 }
 
 func (m *editorApp) projectRenameAction(c ui.C, menu *ui.MenuItems, path string, directory bool) {
-	if menu.Item(m.menuText("重命名")).Icon(modelEditIcon).Disabled(filepath.Dir(path) == path).Clicked() {
-		c.After(func() {
-			state := &projectRenameDialog{open: true, path: path, directory: directory}
-			name := filepath.Base(path)
-			state.name.SetText(name)
-			selected := name
-			if extension := filepath.Ext(name); !directory && extension != name {
-				selected = strings.TrimSuffix(name, extension)
-			}
-			state.name.Select(0, utf8.RuneCountInString(selected))
-			m.projectRename = state
-		})
+	if m.shortcutMenu(menu.Item(m.menuText("重命名")).Icon(modelEditIcon).Disabled(filepath.Dir(path) == path), shortcutRenameProjectEntry).Clicked() {
+		c.After(func() { m.openProjectRename(path, directory) })
 	}
+}
+
+func projectRenameStem(name string, directory bool) string {
+	if extension := filepath.Ext(name); !directory && extension != name {
+		return strings.TrimSuffix(name, extension)
+	}
+	return name
+}
+
+func (m *editorApp) projectEntryToRename(target gfx.ID) *fileNode {
+	tree := m.workspace
+	if tree == nil {
+		return nil
+	}
+	for i, row := range tree.rows {
+		if row.depth == 0 {
+			continue
+		}
+		if target.IsZero() && strings.EqualFold(row.node.path, tree.selectedPath) ||
+			!target.IsZero() && (target == tree.state.RowID(i) || target == tree.state.DisclosureID(i)) {
+			return row.node
+		}
+	}
+	return nil
+}
+
+func (m *editorApp) openProjectRename(path string, directory bool) {
+	state := &projectRenameDialog{open: true, path: path, directory: directory}
+	name := filepath.Base(path)
+	state.name.SetText(name)
+	state.name.Select(0, utf8.RuneCountInString(projectRenameStem(name, directory)))
+	m.projectRename = state
 }
 
 func (m *editorApp) showProjectRenameDialog(c ui.C) {
 	state := m.projectRename
-	if state == nil {
+	if state == nil || m.docTool != nil && m.docTool.rename == state {
 		return
 	}
 	kind := "文件"
@@ -46,8 +69,10 @@ func (m *editorApp) showProjectRenameDialog(c ui.C) {
 		kind = "文件夹"
 	}
 	closeDialog := func() {
+		if m.caseCycle != nil && m.caseCycle.editor == state.name.GetEditor() {
+			m.caseCycle = nil
+		}
 		m.projectRename = nil
-		m.focusActiveSource()
 	}
 	submitted := false
 	dismissed := ui.ModalWith(c, &state.open, uiText("重命名")+kind, ui.ModalSpec{Width: 460}, func() {
@@ -55,6 +80,10 @@ func (m *editorApp) showProjectRenameDialog(c ui.C) {
 			ui.Wrap(c, filepath.Dir(state.path)).FillWidth().FontSize(12).Muted()
 			field := ui.TextField(c.Part("name"), &state.name, kind+uiText("名称"), uiText("输入新名称")).FillWidth().Height(36).AutoFocus()
 			submitted = field.Submitted()
+			label := m.shortcutHint(uiText("大小写与命名格式"), shortcutNamingFormat)
+			if ui.Button(c.Part("naming-format"), label).Ghost().Clicked() {
+				c.After(func() { m.openDocumentTool(shortcutNamingFormat, nil, state) })
+			}
 			if state.problem != "" {
 				ui.Wrap(c, state.problem).FillWidth().FontSize(12).Color(m.theme.Danger)
 			}

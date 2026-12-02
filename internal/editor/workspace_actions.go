@@ -15,6 +15,8 @@ type closedEditorTab struct {
 	doc                         document
 	name, displayName, language string
 	source                      *paneSession
+	wrap                        bool
+	jsonPane                    jsonPaneView
 	bytes                       int
 }
 
@@ -26,12 +28,12 @@ func (m *editorApp) rememberClosedTab(tab *editorTab) {
 		return
 	}
 	item := closedEditorTab{doc: document{path: tab.doc.path, encoding: tab.doc.encoding}, name: tab.name,
-		displayName: tab.displayName, language: tab.languageOverride}
+		displayName: tab.displayName, language: tab.languageOverride, jsonPane: tab.jsonPane}
 	if tab.protection == nil && tab.largeText == nil && tab.office == nil && !tab.readOnlyPreview() {
 		content := tab.source.text.CommittedString()
 		if len(content)+len(tab.doc.saved) <= closedTabTextLimit {
 			source := snapshotPane(tab.source)
-			source.Wrap = tab.source.view.Snapshot.Wrap
+			item.wrap = tab.source.view.Snapshot.Wrap
 			// Clone so a short view cannot retain a much larger backing string.
 			source.Content = strings.Clone(content)
 			item.doc = tab.doc
@@ -92,8 +94,9 @@ func (m *editorApp) reopenClosedTab() {
 	}
 	if item.source != nil {
 		tab.wrapOverride = true
-		tab.setWrap(item.source.Wrap)
+		tab.setWrap(item.wrap)
 	}
+	tab.jsonPane = item.jsonPane
 	m.activate(tab)
 	m.status = uiText("已恢复 ") + tab.tabTitle()
 }

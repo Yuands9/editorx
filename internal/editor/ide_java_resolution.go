@@ -76,9 +76,9 @@ func (index *javaSourceIndex) sourceMethods(receiver, name string, arity int, vi
 	return result
 }
 
-func (index *javaSourceIndex) sourceVariable(receiver, name string, offset int, fieldsOnly bool, visited map[string]bool) (string, *javaSourceVariable) {
+func (index *javaSourceIndex) sourceVariable(receiver, name string, offset int, fieldsOnly bool, visited map[string]bool) (string, *javaSourceVariable, *javaSourceFile) {
 	if visited[receiver] || len(visited) >= 64 {
-		return "", nil
+		return "", nil, nil
 	}
 	visited[receiver] = true
 	for _, typ := range index.resolveTypes(nil, receiver) {
@@ -105,15 +105,15 @@ func (index *javaSourceIndex) sourceVariable(receiver, name string, offset int, 
 					}
 				}
 			}
-			return index.canonicalType(typ.file, selected.typeName, bindings), selected
+			return index.canonicalType(typ.file, selected.typeName, bindings), selected, typ.file
 		}
 		for _, parent := range typ.parents {
-			if value, variable := index.sourceVariable(index.canonicalType(typ.file, parent, bindings), name, offset, true, visited); variable != nil {
-				return value, variable
+			if value, variable, file := index.sourceVariable(index.canonicalType(typ.file, parent, bindings), name, offset, true, visited); variable != nil {
+				return value, variable, file
 			}
 		}
 	}
-	return "", nil
+	return "", nil, nil
 }
 
 type javaSourceQuery struct {
@@ -473,7 +473,7 @@ func (query *javaSourceQuery) expression(end int) []string {
 	if end >= 2 && query.tokens[end-1].value == "." {
 		var result []string
 		for _, receiver := range query.expression(end - 2) {
-			if value, variable := query.index.sourceVariable(receiver, token.value, query.offset, true, make(map[string]bool)); variable != nil {
+			if value, variable, _ := query.index.sourceVariable(receiver, token.value, query.offset, true, make(map[string]bool)); variable != nil {
 				result = append(result, value)
 			}
 		}
@@ -488,7 +488,7 @@ func (query *javaSourceQuery) expression(end int) []string {
 		return nil
 	}
 	if query.owner != nil {
-		value, variable := query.index.sourceVariable(query.self(), token.value, token.start, false, make(map[string]bool))
+		value, variable, _ := query.index.sourceVariable(query.self(), token.value, token.start, false, make(map[string]bool))
 		if variable != nil {
 			if value == "var" {
 				for i, token := range query.tokens {

@@ -23,14 +23,12 @@ func TestAIProfileManagementAndConnectionProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy, err := json.Marshal(map[string]any{
-		"base_url": "https://example.test/v1", "model": "old-model", "encrypted_key": oldKey,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	path := filepath.Join(m.dataDirectory, "ai-settings.json")
-	if err = os.WriteFile(path, legacy, 0600); err != nil {
+	initial := aiProfiles{DefaultID: 1, Profiles: []aiSettings{{
+		ID: 1, Name: "原有配置", Provider: "custom", Protocol: aiChat,
+		BaseURL: "https://example.test/v1", Model: "old-model", Key: oldKey,
+	}}}
+	if err := initial.save(m.dataDirectory); err != nil {
 		t.Fatal(err)
 	}
 
@@ -431,11 +429,11 @@ func TestAISavedSettingsAreNotOverwrittenByAnotherWindow(t *testing.T) {
 func TestAINewProfileNameTracksModelUntilCustomized(t *testing.T) {
 	m := newTestEditorWithDocument()
 	m.dataDirectory = t.TempDir()
-	profiles := aiProfiles{DefaultID: 1, Profiles: []aiSettings{
+	initial := aiProfiles{DefaultID: 1, Profiles: []aiSettings{
 		{ID: 1, Name: "DeepSeek", Provider: "deepseek", Model: "old", BaseURL: "https://example.test/v1", Protocol: aiChat},
 		{ID: 2, Name: "deepseek-chat", Provider: "deepseek", Model: "deepseek-chat", BaseURL: "https://example.test/v1", Protocol: aiChat},
 	}}
-	if err := profiles.save(m.dataDirectory); err != nil {
+	if err := initial.save(m.dataDirectory); err != nil {
 		t.Fatal(err)
 	}
 	s := openTestSession(t, m)

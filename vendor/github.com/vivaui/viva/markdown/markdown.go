@@ -116,6 +116,8 @@ type Document struct {
 	Blocks []Block
 	// WikiHeadingLinks enables [[#Heading]] and [[#Heading|label]].
 	WikiHeadingLinks bool
+	// LocalLink optionally recognizes application-specific destinations.
+	LocalLink func(string) bool
 
 	spans []Span
 	cells []Cell

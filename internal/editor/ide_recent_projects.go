@@ -36,7 +36,6 @@ func migrateIDERecentProjects(saved savedSession) []ideRecentProject {
 		for _, project := range window.Projects {
 			add(project.Path)
 		}
-		add(window.Workspace)
 	}
 	return items
 }

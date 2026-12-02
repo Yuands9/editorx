@@ -77,7 +77,7 @@ func (d *Document) inline(s string, style Style, link string, depth int) {
 			if link == "" && depth < maxNesting {
 				if labelEnd, dest, end := d.findLink(s, i); end >= 0 {
 					d.emit(s[text:i], style, link)
-					if safeLink(dest) {
+					if safeLink(dest) || d.LocalLink != nil && d.LocalLink(dest) {
 						d.inline(s[i+1:labelEnd], style, dest, depth+1)
 					} else {
 						d.inline(s[i+1:labelEnd], style, "", depth+1)

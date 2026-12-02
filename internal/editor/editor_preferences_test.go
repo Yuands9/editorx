@@ -171,14 +171,13 @@ func TestEditorSettingsApplyAcrossWindowsAndRestore(t *testing.T) {
 	checkPanes(reopened.windows[1].tabs[0], false)
 }
 
-func TestEditorWrapPreferencesMigrateAndPreserveEmptySelection(t *testing.T) {
+func TestEditorWrapPreferencesPreserveEmptySelection(t *testing.T) {
 	directory := t.TempDir()
 	for _, test := range []struct {
 		json string
 		want int
 	}{
-		{`{"editor":{"wrap":"on"}}`, len(editorWrapLanguages)},
-		{`{"editor":{"wrap":"off"}}`, 0},
+		{`{"editor":{}}`, 1},
 		{`{"editor":{"wrapFileTypes":[]}}`, 0},
 		{`{"editor":{"wrapFileTypes":["Markdown","unknown","Markdown"]}}`, 1},
 	} {
@@ -199,26 +198,27 @@ func TestEditorWrapPreferencesMigrateAndPreserveEmptySelection(t *testing.T) {
 	}
 }
 
-func TestLegacyEditorSettingsPreserveManualOverrides(t *testing.T) {
+func TestEditorSessionPreservesManualOverrides(t *testing.T) {
 	m := newEditorApp()
 	preferences := defaultEditorPreferences()
 	preferences.WrapFileTypes, preferences.JSONIndent = []string{}, 2
 	m.editorPrefs = preferences
+	wrap, noWrap := true, false
 	m.restoreSession(windowSession{Tabs: []tabSession{
-		{Name: "legacy-default.json", JSONIndent: 4, JSONWrapSet: true, Source: paneSession{Wrap: true}},
-		{Name: "legacy-wrap.txt", Source: paneSession{Wrap: true}},
-		{Name: "legacy-override.json", JSONIndent: 2, JSONWrapSet: true},
+		{Name: "inherited.json"},
+		{Name: "wrapped.txt", WrapOverride: &wrap},
+		{Name: "overridden.json", JSONIndentOverride: 2, WrapOverride: &noWrap},
 	}})
 	inherited, textTab, custom := m.tabs[0], m.tabs[1], m.tabs[2]
 	if inherited.indentOverride || inherited.jsonIndent != 2 || inherited.wrapOverride ||
 		inherited.source.view.Snapshot.Wrap {
-		t.Fatal("legacy defaults did not start following the new application defaults")
+		t.Fatal("tab did not follow the application defaults")
 	}
 	preferences.WrapFileTypes, preferences.JSONIndent = []string{"纯文本", "JSON"}, 4
 	m.applyEditorPreferences(preferences)
 	if !textTab.wrapOverride || !textTab.source.view.Snapshot.Wrap ||
 		!custom.indentOverride || custom.jsonIndent != 2 ||
 		!custom.wrapOverride || custom.source.view.Snapshot.Wrap {
-		t.Fatal("legacy manual preferences were lost")
+		t.Fatal("manual preferences were lost")
 	}
 }

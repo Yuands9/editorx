@@ -22,10 +22,11 @@ func (m *editorApp) convertTextEncoding(tab *editorTab, enc textEncoding, bom bo
 }
 
 func (m *editorApp) convertTextEOL(tab *editorTab, eol string) {
-	if !canConvertText(tab) || tab.doc.eol == eol {
+	if !canConvertText(tab) || eol != "LF" && eol != "CRLF" && eol != "CR" {
 		return
 	}
-	if eol != "LF" && eol != "CRLF" && eol != "CR" {
+	tab.eolOverride = true
+	if tab.doc.eol == eol {
 		return
 	}
 	tab.doc.eol, tab.doc.formatDirty = eol, true

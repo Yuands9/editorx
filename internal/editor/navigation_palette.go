@@ -268,6 +268,10 @@ func (state *navigationPalette) rebuildProjectItems() {
 func (m *editorApp) navigationCommandEnabled(action editorShortcut) bool {
 	tab := m.active
 	switch action {
+	case shortcutNamingFormat, shortcutCalculateSelection, shortcutInsertDate, shortcutConvertDate:
+		return m.documentToolPane() != nil
+	case shortcutRenameProjectEntry:
+		return m.projectEntryToRename(gfx.ID{}) != nil
 	case shortcutJavaSymbols:
 		return m.javaSymbolRoot() != ""
 	case shortcutGitPush, shortcutGitNewBranch:

@@ -398,7 +398,7 @@ func (m *editorApp) javaNavigationMethod(path, value string, offset int) editorM
 }
 
 func (m *editorApp) controlClickSource(tab *editorTab, offset int) bool {
-	if m.active != tab {
+	if m.active != tab || m.editorSplit != nil || tab.source.text.CompositionActive() {
 		return false
 	}
 	editor := tab.source.text
@@ -425,8 +425,8 @@ func (m *editorApp) controlClickSource(tab *editorTab, offset int) bool {
 			}
 		}
 	}
-	python, mapper := m.pythonTab(tab), m.mybatisXMLTab(tab)
-	if !python && !mapper && !m.javaTab(tab) {
+	python, mapper, frontend := m.pythonTab(tab), m.mybatisXMLTab(tab), m.frontendTab(tab)
+	if !python && !mapper && !frontend && !m.javaTab(tab) {
 		return false
 	}
 	value := editor.CommittedString()
@@ -450,16 +450,19 @@ func (m *editorApp) controlClickSource(tab *editorTab, offset int) bool {
 	if !symbolRune(next) && !symbolRune(prior) {
 		return false
 	}
-	if python && !symbolRune(next) {
+	if !symbolRune(next) {
 		offset -= priorSize
 	}
 	editor.MoveTo(editor.RuneIndex(offset), false)
 	tab.source.focus = true
-	if python {
+	switch {
+	case frontend:
+		m.requestFrontend("definition")
+	case python:
 		m.requestPython("definition")
-		return true
+	default:
+		m.requestJava("definition")
 	}
-	m.requestJava("definition")
 	return true
 }
 

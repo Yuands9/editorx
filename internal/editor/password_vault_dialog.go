@@ -2,6 +2,9 @@ package editor
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
@@ -20,7 +23,12 @@ func (m *editorApp) passwordVaultModal(c ui.C) {
 	if v.store == nil {
 		return
 	}
-	if d.confirmDelete || d.mode == passwordDeleteEntryMode || d.mode == passwordDeleteGroupMode {
+	if d.mode == "trash" || d.mode == "history" || d.mode == "health" {
+		m.passwordReviewModal(c, v, d)
+		return
+	}
+	if d.confirmDelete || d.mode == passwordDeleteEntryMode || d.mode == passwordDeleteGroupMode ||
+		d.mode == passwordBatchDeleteMode || d.mode == passwordPurgeMode {
 		m.passwordDeleteConfirmation(c.Part("delete"), v, d)
 		return
 	}
@@ -95,9 +103,10 @@ func (m *editorApp) passwordVaultModal(c ui.C) {
 		count := 0
 		invalid := false
 		if d.mode == "import" {
+			d.reviewPasswordImport(v.store.data)
 			for i := range d.importRows {
 				row := &d.importRows[i]
-				if row.included {
+				if row.willImport() {
 					count++
 					invalid = invalid || validatePasswordEntry(row.entry(d.group)) != nil
 				}
@@ -132,7 +141,28 @@ func (m *editorApp) passwordDeleteConfirmation(c ui.C, v *passwordVaultView, d *
 	data := v.store.data
 	groupDelete := d.mode == passwordDeleteGroupMode
 	title, message, detail := uiText("删除条目"), "", ""
-	if groupDelete {
+	action := "确认删除"
+	switch {
+	case d.mode == passwordPurgeMode:
+		title = uiText("彻底删除")
+		action = "确认彻底删除"
+		detail = uiText("条目和关联的旧密码将从当前密码本移除。")
+		if d.id == 0 {
+			title, action = uiText("清空最近删除"), "确认清空"
+			message = fmt.Sprintf(uiText("彻底删除最近删除中的 %d 条记录？"), len(data.Deleted))
+		} else {
+			for _, item := range data.Deleted {
+				if item.Entry.ID == d.id {
+					message = fmt.Sprintf(uiText("彻底删除「%s」？"), item.Entry.Name)
+					break
+				}
+			}
+		}
+	case d.mode == passwordBatchDeleteMode:
+		title = uiText("批量删除")
+		message = fmt.Sprintf(uiText("将选中的 %d 条移到最近删除？"), len(d.deleteIDs))
+		detail = uiText("可在最近删除中恢复")
+	case groupDelete:
 		title = uiText("删除分组")
 		message = "删除「" + data.groupPath(d.id) + "」？"
 		removed, destination := data.groupRemoval(d.id)
@@ -148,10 +178,10 @@ func (m *editorApp) passwordDeleteConfirmation(c ui.C, v *passwordVaultView, d *
 		if count > 0 {
 			detail += fmt.Sprintf(uiText("%d 个条目将移到「%s」。"), count, data.groupPath(destination))
 		}
-	} else {
+	default:
 		entry, _ := data.entry(d.id)
 		message = "删除「" + entry.Name + "」？"
-		detail = data.groupPath(entry.Group)
+		detail = uiText("可在最近删除中恢复") + " · " + data.groupPath(entry.Group)
 		if entry.Account != "" {
 			detail += " · " + entry.Account
 		}
@@ -160,7 +190,7 @@ func (m *editorApp) passwordDeleteConfirmation(c ui.C, v *passwordVaultView, d *
 		if d.confirmDelete {
 			d.open, d.confirmDelete, d.problem = true, false, ""
 		} else {
-			v.dialog = nil
+			v.dialog = d.returnToReview
 		}
 		m.vaultTouch()
 	}
@@ -178,10 +208,13 @@ func (m *editorApp) passwordDeleteConfirmation(c ui.C, v *passwordVaultView, d *
 		if ui.Button(c, uiText("取消")).Ghost().Clicked() {
 			c.After(cancel)
 		}
-		if ui.Button(c, uiText("确认删除")).Destructive().Clicked() {
-			if groupDelete {
+		if ui.Button(c, uiText(action)).Destructive().Clicked() {
+			switch {
+			case d.mode == passwordPurgeMode:
+				c.After(m.purgeDeletedPasswords)
+			case groupDelete:
 				c.After(m.deletePasswordGroup)
-			} else {
+			default:
 				c.After(m.deletePasswordEntry)
 			}
 		}
@@ -243,20 +276,22 @@ func (m *editorApp) passwordEntryForm(c ui.C, v *passwordVaultView, d *passwordV
 		}
 		ui.Row(c.Part("entry-secret")).FillWidth().Gap(5).Items(ui.Center).Children(func() {
 			m.passwordSecretInput(c.Part("input"), d, &d.secret, label).Grow(1).Basis(0)
-			if d.kind == vaultLogin && ui.Button(c, uiText("生成密码")).Ghost().Height(32).Clicked() {
+			if d.kind == vaultLogin && ui.Button(c, uiText("密码生成器")).Ghost().Height(32).Clicked() {
 				c.After(func() {
-					value, err := generatePassword()
-					if err != nil {
-						d.problem = uiText("无法生成随机密码")
-						return
+					d.generatorOpen = !d.generatorOpen
+					if d.generatorLength.Text() == "" {
+						d.generatorLength.SetText("24")
+						d.generatorSets = [4]bool{true, true, true, true}
 					}
-					d.secret.SetText(value)
-					d.problem = ""
 					m.vaultTouch()
 				})
 			}
 		})
 	}
+	if d.kind == vaultLogin && d.generatorOpen {
+		m.passwordGeneratorForm(c.Part("generator"), d)
+	}
+	m.passwordCustomFieldsForm(c.Part("custom"), d)
 	if ui.TextField(c.Part("entry-tags"), &d.tags, uiText("标签"), uiText("用逗号分隔标签（可选）")).FillWidth().Height(34).Changed() {
 		m.vaultTouch()
 	}
@@ -267,7 +302,58 @@ func (m *editorApp) passwordEntryForm(c ui.C, v *passwordVaultView, d *passwordV
 	return submitted
 }
 
+func (m *editorApp) passwordGeneratorForm(c ui.C, d *passwordVaultDialog) {
+	ui.Row(c).FillWidth().Items(ui.Center).Gap(5).Children(func() {
+		ui.TextField(c.Part("length"), &d.generatorLength, uiText("密码长度"), "24").Width(62).Height(29)
+		for i, label := range []string{"大写", "小写", "数字", "符号"} {
+			ui.Checkbox(c.Part("charset").KeyInt(i), &d.generatorSets[i], uiText(label)).FontSize(11)
+		}
+		if ui.Button(c, uiText("生成密码")).Secondary().Height(29).Clicked() {
+			c.After(func() {
+				length, _ := strconv.Atoi(strings.TrimSpace(d.generatorLength.Text()))
+				value, err := generatePassword(length, d.generatorSets)
+				if err != nil {
+					d.problem = err.Error()
+					return
+				}
+				d.secret.SetText(value)
+				d.problem = ""
+				m.vaultTouch()
+			})
+		}
+	})
+}
+
+func (m *editorApp) passwordCustomFieldsForm(c ui.C, d *passwordVaultDialog) {
+	ui.Row(c).FillWidth().Items(ui.Center).Gap(5).Children(func() {
+		ui.Text(c, uiText("自定义字段")).Muted().Grow(1).FontSize(12)
+		if ui.Button(c, uiText("添加字段")).Icon(plusIcon).Ghost().Height(26).Disabled(len(d.customFields) >= 12).Clicked() {
+			c.After(func() { d.customFields = append(d.customFields, &passwordCustomDraft{}); m.vaultTouch() })
+		}
+	})
+	if len(d.customFields) == 0 {
+		return
+	}
+	ui.Scroll(c.Part("fields")).FillWidth().Height(float32(min(105, len(d.customFields)*34))).Scrollbars().Children(func() {
+		ui.Column(c).FillWidth().Gap(4).Children(func() {
+			for index, field := range d.customFields {
+				ui.Row(c.KeyInt(index)).FillWidth().Items(ui.Center).Gap(5).Children(func() {
+					name := ui.TextField(c.Part("name"), &field.name, uiText("字段名"), uiText("例如商户号")).Width(130).Height(30)
+					value := ui.TextField(c.Part("value"), &field.value, uiText("字段值"), "").Grow(1).MinWidth(0).Height(30)
+					if name.Changed() || value.Changed() {
+						m.vaultTouch()
+					}
+					if ui.Button(c, uiText("移除字段")).Ghost().Height(26).Clicked() {
+						c.After(func() { d.customFields = slices.Delete(d.customFields, index, index+1); m.vaultTouch() })
+					}
+				})
+			}
+		})
+	})
+}
+
 func (m *editorApp) passwordSecretInput(c ui.C, d *passwordVaultDialog, field *ui.Field, label string) ui.Box {
+	field.BlockClipboardCopy()
 	input := m.passwordInput(c, field, label, "输入"+label, 34, false, &d.problem)
 	if input.Changed() {
 		m.vaultTouch()
@@ -315,16 +401,29 @@ func (m *editorApp) passwordDurationSetting(c ui.C, d *passwordVaultDialog, labe
 func (m *editorApp) passwordImportForm(c ui.C, v *passwordVaultView, d *passwordVaultDialog) {
 	ui.Row(c).FillWidth().Gap(13).Children(func() {
 		ui.Column(c.Part("source")).Width(330).Shrink(0).Gap(7).Children(func() {
-			ui.Text(c, uiText("原文")).Bold().FontSize(13)
-			if ui.TextArea(c.Part("source-text"), &d.source, uiText("待识别的原文"), uiText("粘贴账号密码文本或 Markdown 表格")).FillWidth().Height(245).AutoFocus().Changed() {
-				m.vaultTouch()
+			ui.Row(c.Part("import-source")).FillWidth().Items(ui.Center).Gap(6).Children(func() {
+				if ui.Button(c, uiText("打开 CSV…")).Ghost().Height(27).Clicked() {
+					c.After(func() { m.pickPasswordCSV(d) })
+				}
+				if d.csv != nil && ui.Button(c, uiText("返回文本识别")).Ghost().Height(27).Clicked() {
+					c.After(func() { d.csv, d.importRows, d.id, d.problem = nil, nil, 0, "" })
+				}
+			})
+			if d.csv != nil {
+				m.passwordCSVColumns(c.Part("mapping"), d)
+			} else {
+				d.source.BlockClipboardCopy()
+				if ui.TextArea(c.Part("source-text"), &d.source, uiText("待识别的原文"), uiText("粘贴账号密码文本或 Markdown 表格")).FillWidth().Height(245).AutoFocus().Changed() {
+					m.vaultTouch()
+				}
+				d.parsePasswordImport()
 			}
-			d.parsePasswordImport()
+			d.reviewPasswordImport(v.store.data)
 		})
 		ui.Column(c.Part("review")).Grow(1).MinWidth(0).Gap(6).Children(func() {
 			ui.Text(c, fmt.Sprintf(uiText("识别到 %d 条"), len(d.importRows))).Bold().FontSize(13)
 			if len(d.importRows) == 0 {
-				ui.Wrap(c, uiText("可粘贴整篇 Markdown 或带账号和密码标签的文本。识别后可逐条核对。")).FillWidth().Muted().FontSize(12)
+				ui.Wrap(c, uiText("支持 Markdown、带标签的文本，以及按地址、账号、密码排列的列表。保存前可逐条核对。")).FillWidth().Muted().FontSize(12)
 				return
 			}
 			ui.Scroll(c.Part("matches")).FillWidth().Height(96).Scrollbars().Children(func() {
@@ -338,6 +437,9 @@ func (m *editorApp) passwordImportForm(c ui.C, v *passwordVaultView, d *password
 							label := row.name.Text()
 							if label == "" {
 								label = "未命名条目"
+							}
+							if row.duplicate {
+								label += " · " + uiText("重复账号")
 							}
 							choice := m.passwordListRow(c.Part("select").KeyInt(index), label, gfx.Icon{}, 26, d.id == index, false).
 								Grow(1).Basis(0).Tooltip(row.source)
@@ -370,6 +472,23 @@ func (m *editorApp) passwordImportForm(c ui.C, v *passwordVaultView, d *password
 				if ui.TextArea(c.Part("import-note").KeyInt(d.id), row.note, uiText("备注"), uiText("输入备注")).FillWidth().Height(44).Changed() {
 					m.vaultTouch()
 				}
+			}
+			if len(row.fields) > 0 {
+				ui.Scroll(c.Part("custom-preview").KeyInt(d.id)).FillWidth().Height(float32(min(58, len(row.fields)*20))).Scrollbars().Children(func() {
+					ui.Column(c).FillWidth().Children(func() {
+						for _, field := range row.fields {
+							ui.Text(c, field.Name+" · "+field.Value).FillWidth().Muted().FontSize(12).Ellipsis()
+						}
+					})
+				})
+			}
+			if row.duplicate {
+				choices := []string{"跳过", "保留两条"}
+				if row.existingID > 0 {
+					choices = []string{"跳过", "更新已有", "保留两条"}
+				}
+				ui.Select(c.Part("duplicate-action").KeyInt(d.id), &row.decision, choices, uiText).
+					Label(uiText("重复条目处理")).FillWidth().Height(30)
 			}
 			if issue := validatePasswordEntry(row.entry(d.group)); issue != nil {
 				ui.Wrap(c, issue.Error()).FillWidth().Muted().FontSize(12)

@@ -23,6 +23,7 @@ type editorPane struct {
 	columnPrimary       int
 	onFocused           func()
 	onControlClick      func(int) bool
+	id                  gfx.ID
 	text                *text.Editor
 	view                *codeeditor.Editor
 	input               window.TextInput
@@ -238,7 +239,8 @@ func (p *editorPane) declare(c ui.C, label string, showCaret bool) ui.Box {
 	p.view.Snapshot.Placeholder = uiText(p.placeholder)
 	box := codeeditor.View(c, label, p.view)
 	box.DrawOver(func(d *ui.DrawContext) {
-		p.focused = d.Canvas.Focused() == d.Node.ID
+		p.id = d.Node.ID
+		p.focused = d.Canvas.Focused() == p.id
 		if p.focused && p.onFocused != nil {
 			p.onFocused()
 		}

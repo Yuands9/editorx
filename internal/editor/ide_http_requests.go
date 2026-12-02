@@ -21,8 +21,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/components"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
+	"github.com/vivaui/viva/ui/codeeditor"
 )
 
 const ideHTTPBodyLimit = 2 << 20
@@ -38,8 +41,25 @@ type ideHTTPBlock struct {
 
 type ideHTTPResponse struct {
 	status, body, headers string
+	requestLabel          string
 	elapsed               time.Duration
 	truncated             bool
+}
+
+const ideHTTPResponseHistoryLimit = 5
+const ideHTTPResponseHistoryBytes = 8 << 20
+
+type ideHTTPRun struct {
+	response ideHTTPResponse
+	at       time.Time
+	label    string
+}
+
+type ideHTTPComparison struct {
+	open          bool
+	older, newest ideHTTPRun
+	job           *ui.EffectState[components.CodeDiffResult, int]
+	diff          codeeditor.Diff
 }
 
 type ideHTTPDocument struct {
@@ -51,6 +71,9 @@ type ideHTTPDocument struct {
 	envJob                                 *ui.EffectState[[]string, int]
 	job                                    *ui.EffectState[ideHTTPResponse, int]
 	response                               ideHTTPResponse
+	runs                                   []ideHTTPRun
+	runIndex                               int
+	comparison                             *ideHTTPComparison
 	output, find                           ui.Field
 	showHeaders, searching, cancelled      bool
 	lastFind                               string
@@ -314,7 +337,7 @@ func ideHTTPRequestError(err error) error {
 func (d *ideHTTPDocument) displayResponse(headers bool) {
 	d.showHeaders = headers
 	d.lastFind, d.findOffset = "", -1
-	d.output.ReadOnly = true
+	d.output = ui.Field{ReadOnly: true}
 	content := d.response.body
 	if headers {
 		content = d.response.headers
@@ -387,8 +410,7 @@ func (m *editorApp) updateIDEHTTPRequests(c ui.C) {
 				d.problem = err.Error()
 				continue
 			}
-			d.response = response
-			d.displayResponse(d.showHeaders)
+			d.rememberResponse(response, time.Now())
 		}
 	}
 }
@@ -402,14 +424,16 @@ func (m *editorApp) runIDEHTTP(tab *editorTab, root string) {
 	source := editor.CommittedString()
 	line := lspPositionAt(source, editor.ByteOffset(editor.Caret())).Line
 	selected := d.environment
-	d.problem, d.cancelled, d.response = "", false, ideHTTPResponse{}
+	d.problem, d.cancelled, d.runIndex, d.response = "", false, -1, ideHTTPResponse{}
 	d.displayResponse(d.showHeaders)
 	d.job = ui.NewEffect[ideHTTPResponse, int](func(ctx context.Context) (ideHTTPResponse, error) {
 		request, err := parseIDEHTTPBlock(source, line)
 		if err != nil {
 			return ideHTTPResponse{}, err
 		}
-		return executeIDEHTTP(ctx, ideHTTPClient, request, root, selected)
+		response, err := executeIDEHTTP(ctx, ideHTTPClient, request, root, selected)
+		response.requestLabel = request.method + " · " + fmt.Sprintf(uiText("第 %d 行"), line+1)
+		return response, err
 	})
 	m.invalidator.Invalidate()
 }
@@ -511,6 +535,25 @@ func (m *editorApp) ideHTTPDocumentView(c ui.C, tab *editorTab, blocked bool) {
 			if d.problem != "" {
 				ui.Wrap(c, d.problem).Color(m.theme.Danger).FillWidth()
 			}
+			if len(d.runs) > 1 || d.runIndex < 0 && len(d.runs) > 0 {
+				ui.Row(c.Part("history")).FillWidth().Items(ui.Center).Gap(5).Children(func() {
+					choices := make([]int, len(d.runs))
+					for i := range choices {
+						choices[i] = i
+					}
+					if ui.Select(c.Part("run"), &d.runIndex, choices, func(index int) string {
+						run := d.runs[index]
+						return run.at.Format("15:04:05") + " · " + run.label + " · " + run.response.status
+					}).Label(uiText("响应记录")).Grow(1).MinWidth(0).Height(26).Disabled(blocked).Changed() {
+						d.response = d.runs[d.runIndex].response
+						d.displayResponse(d.showHeaders)
+					}
+					if ui.Button(c.Part("compare"), uiText("与最新响应对比")).Icon(historyCompareIcon).Ghost().Height(26).
+						Disabled(blocked || d.runIndex <= 0).Clicked() {
+						c.After(d.compareResponse)
+					}
+				})
+			}
 			if d.response.status == "" {
 				return
 			}
@@ -552,4 +595,84 @@ func (m *editorApp) ideHTTPDocumentView(c ui.C, tab *editorTab, blocked bool) {
 			ui.TextArea(c.Part("body"), &d.output, uiText("HTTP 响应"), "").FillWidth().Grow(1).MinHeight(0)
 		})
 	})
+	m.ideHTTPComparisonModal(c.Part("compare-modal"), d)
+}
+
+func (d *ideHTTPDocument) rememberResponse(response ideHTTPResponse, now time.Time) {
+	d.runs = append([]ideHTTPRun{{response, now, response.requestLabel}}, d.runs...)
+	bytes := 0
+	for index, run := range d.runs {
+		bytes += len(run.response.body) + len(run.response.headers)
+		if index >= ideHTTPResponseHistoryLimit || index > 0 && bytes > ideHTTPResponseHistoryBytes {
+			clear(d.runs[index:])
+			d.runs = d.runs[:index]
+			break
+		}
+	}
+	d.runIndex, d.response = 0, response
+	d.displayResponse(d.showHeaders)
+}
+
+func (d *ideHTTPDocument) compareResponse() {
+	if d.runIndex < 1 || d.runIndex >= len(d.runs) {
+		return
+	}
+	older, newest := d.runs[d.runIndex], d.runs[0]
+	state := &ideHTTPComparison{open: true, older: older, newest: newest}
+	state.job = ui.NewEffect[components.CodeDiffResult, int](func(ctx context.Context) (components.CodeDiffResult, error) {
+		if err := ctx.Err(); err != nil {
+			return components.CodeDiffResult{}, err
+		}
+		return components.DiffCodeLines(older.response.body, newest.response.body), ctx.Err()
+	})
+	d.comparison = state
+}
+
+func (m *editorApp) ideHTTPComparisonModal(c ui.C, d *ideHTTPDocument) {
+	state := d.comparison
+	if state == nil {
+		return
+	}
+	var result components.CodeDiffResult
+	if state.job != nil {
+		ui.Effect(c.Part("diff"), state.job, 0)
+		if compared, err, done := state.job.Take(); done {
+			state.job = nil
+			if err != nil {
+				d.comparison = nil
+				return
+			}
+			state.diff.Snapshot.Result = compared
+		}
+	}
+	result = state.diff.Snapshot.Result
+	label := func(run ideHTTPRun) string {
+		return run.at.Format("15:04:05") + " · " + run.response.status + " · " + run.response.elapsed.Round(time.Millisecond).String()
+	}
+	close := func() { d.comparison = nil }
+	if ui.ModalWith(c, &state.open, uiText("HTTP 响应对比"), ui.ModalSpec{Width: min(930, c.Bounds().Width-32)}, func() {
+		ui.Column(c).FillWidth().Gap(7).Children(func() {
+			ui.Row(c).FillWidth().Gap(8).Children(func() {
+				ui.Text(c, uiText("历史响应")+" · "+label(state.older)).Grow(1).MinWidth(0).Ellipsis()
+				ui.Text(c, uiText("最新响应")+" · "+label(state.newest)).Grow(1).MinWidth(0).Ellipsis()
+			})
+			if state.job != nil {
+				ui.Text(c, uiText("正在比较响应…")).Muted()
+				return
+			}
+			if state.older.response.truncated || state.newest.response.truncated {
+				ui.Text(c, uiText("仅显示响应的前 2 MiB")).Muted().FontSize(11)
+			}
+			state.diff.Snapshot = components.CodeDiffSnapshot{Result: result, ReadOnly: true, CenterGutters: true,
+				FontSize: 13, TabWidth: m.editorPrefs.TabWidth, MonoFace: gfx.MonoFamily(m.editorPrefs.FontFamily),
+				VerticalScrollbarID: gfx.Item(1), HorizontalScrollbarID: gfx.Item(2)}
+			codeeditor.DiffView(c.Part("body"), uiText("响应正文差异"), &state.diff).FillWidth().Height(min(455, c.Bounds().Height*0.60))
+		})
+	}, func() {
+		if ui.Button(c, uiText("关闭")).Ghost().Clicked() {
+			c.After(close)
+		}
+	}) {
+		close()
+	}
 }

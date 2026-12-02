@@ -87,6 +87,8 @@ type State struct {
 	Source string
 	// WikiHeadingLinks makes [[#Heading]] links available to Pointer.
 	WikiHeadingLinks bool
+	// LocalLink optionally recognizes local destinations. Set it before first paint.
+	LocalLink func(string) bool
 	// Style sizes the text. It is applied on the next layout; a change to Size,
 	// LineHeight, MonoFace or CodeInset re-lays the document out. A change to
 	// Highlight or Image cannot be observed by comparison, so call Relayout
@@ -264,6 +266,7 @@ func (m *State) draw(d *ui.DrawContext) {
 func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
 	if !m.parsed || m.Source != m.parsedSource || m.WikiHeadingLinks != m.doc.WikiHeadingLinks {
 		m.doc.WikiHeadingLinks = m.WikiHeadingLinks
+		m.doc.LocalLink = m.LocalLink
 		m.doc.Parse(m.Source)
 		m.parsedSource = m.Source
 		m.parsed = true

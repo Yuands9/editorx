@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,7 +136,7 @@ func TestPasswordVaultImportMerchantTable(t *testing.T) {
 	}
 	entry := rows[0].entry
 	if entry.Name != "示例项目" || entry.Site != site || entry.Account != "demo_operator" ||
-		entry.Secret != "demo#!pass" || entry.Note != "商户号 / 账号：001234567890" || validatePasswordEntry(entry) != nil {
+		entry.Secret != "demo#!pass" || !slices.Equal(entry.Fields, []passwordCustomField{{"商户号 / 账号", "001234567890"}}) || validatePasswordEntry(entry) != nil {
 		t.Fatal("merchant table fields did not survive recognition")
 	}
 
@@ -144,7 +145,7 @@ func TestPasswordVaultImportMerchantTable(t *testing.T) {
 		"| 演示服务 | reviewer | billing-id | demo-pass |\n" +
 		"| 待补齐 | | missing-login-id | demo-other |")
 	if len(rows) != 2 || rows[0].entry.Name != "演示服务" || rows[0].entry.Account != "reviewer" ||
-		rows[0].entry.Note != "账号：billing-id" || rows[1].entry.Account != "" || validatePasswordEntry(rows[1].entry) == nil {
+		!slices.Equal(rows[0].entry.Fields, []passwordCustomField{{"账号", "billing-id"}}) || rows[1].entry.Account != "" || validatePasswordEntry(rows[1].entry) == nil {
 		t.Fatal("an additional account column overrode the explicit login or filled a missing login")
 	}
 }
@@ -369,7 +370,7 @@ func TestPasswordVaultThroughUI(t *testing.T) {
 	}
 	click("button:从文本识别")
 	d := v.dialog
-	const merchantNote = "商户号 / 账号：00002345"
+	merchantField := passwordCustomField{"商户号 / 账号", "00002345"}
 	d.source.SetText("## 示例渠道\n\n| 地区 / 项目 | 地址 | 商户号 / 账号 | 登录账号 | 密码 |\n" +
 		"| --- | --- | --- | --- | --- |\n" +
 		"| 运维 | https://deploy.example.com/test | `00002345` | sample-ops | sample-one |\n" +
@@ -379,7 +380,7 @@ func TestPasswordVaultThroughUI(t *testing.T) {
 		t.Fatal("import did not stage two rows in the active group")
 	}
 	if !s.HasText("识别到 2 条") || d.importRows[0].account.Text() != "sample-ops" ||
-		d.importRows[0].note == nil || d.importRows[0].note.Text() != merchantNote {
+		!slices.Equal(d.importRows[0].fields, []passwordCustomField{merchantField}) {
 		t.Fatal("merchant data was not available for review")
 	}
 	if textBounds("运维").X != textBounds("只读").X {
@@ -402,7 +403,7 @@ func TestPasswordVaultThroughUI(t *testing.T) {
 		check(s.Screenshot(filepath.Join(output, "password-vault-import.png")))
 	}
 	click("button:保存 2 条")
-	if entries := v.store.data.Entries; len(entries) != 2 || entries[0].Note != merchantNote || entries[1].Note != "" {
+	if entries := v.store.data.Entries; len(entries) != 2 || !slices.Equal(entries[0].Fields, []passwordCustomField{merchantField}) || len(entries[1].Fields) != 0 {
 		t.Fatal("saving recognized rows did not keep the merchant note on the correct entry")
 	}
 	siteLabel := "deploy.example.com · 2 个账号"

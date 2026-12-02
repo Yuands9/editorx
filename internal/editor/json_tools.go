@@ -345,6 +345,9 @@ func (m *editorApp) applyResult(t *editorTab) {
 			t.updateResult()
 			t.result.text.ClearHistory()
 		}
+		if t.jsonPane == jsonResultOnly {
+			t.setJSONPaneView(jsonBothPanes)
+		}
 		t.source.focus = true
 	}
 	m.status = uiText("结果已放入编辑区，Ctrl+S 保存")

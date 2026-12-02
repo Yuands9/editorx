@@ -64,6 +64,11 @@ const (
 	shortcutJavaSymbols
 	shortcutGitPush
 	shortcutGitNewBranch
+	shortcutNamingFormat
+	shortcutRenameProjectEntry
+	shortcutCalculateSelection
+	shortcutInsertDate
+	shortcutConvertDate
 	editorShortcutCount
 )
 
@@ -124,6 +129,11 @@ var editorShortcutSpecs = [editorShortcutCount]struct {
 	shortcutGitCommit:          {"gitCommit", "打开 Git 提交面板", keymap.Chord{Modifiers: ui.Ctrl, Char: 'k'}},
 	shortcutTerminal:           {"terminal", "终端", keymap.Chord{Modifiers: ui.Ctrl | ui.Alt, Char: 't'}},
 	shortcutOpenSettings:       {"settings", "设置", keymap.Chord{Modifiers: ui.Ctrl, Char: ','}},
+	shortcutNamingFormat:       {"namingFormat", "大小写与命名格式", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Char: 'u'}},
+	shortcutRenameProjectEntry: {"renameProjectEntry", "重命名项目文件或文件夹", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Char: 'r'}},
+	shortcutCalculateSelection: {"calculateSelection", "计算四则表达式", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Char: 'c'}},
+	shortcutInsertDate:         {"insertDate", "插入当前时间", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Char: 'd'}},
+	shortcutConvertDate:        {"convertDate", "日期与时间戳转换", keymap.Chord{Modifiers: ui.Alt | ui.Shift, Char: 't'}},
 }
 
 // An absent action uses its default. A zero override explicitly removes its binding.
@@ -242,7 +252,7 @@ func (m *editorApp) editorShortcuts(c ui.C) {
 	}
 	for action := shortcutNewFile; action < editorShortcutCount; action++ {
 		if action == shortcutOpenSettings || action == shortcutSearchNewline ||
-			action == shortcutDeleteLine && m.keyBindings.chord(action) == controlY {
+			action >= shortcutNamingFormat && action <= shortcutConvertDate || action == shortcutDeleteLine && m.keyBindings.chord(action) == controlY {
 			continue
 		}
 		if m.shortcutPressed(c, action) {
@@ -297,6 +307,10 @@ func (m *editorApp) functionShortcut(event gfx.KeyEvent) gfx.EventResult {
 			}
 		}
 	}
+	if action >= shortcutNamingFormat && action <= shortcutConvertDate {
+		handled := m.runFocusedDocumentShortcut(action, event)
+		return gfx.EventResult{Handled: handled, Repaint: handled}
+	}
 	handled := m.runEditorShortcut(action)
 	return gfx.EventResult{Handled: handled, Repaint: handled}
 }
@@ -324,6 +338,14 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 		return true
 	}
 	switch action {
+	case shortcutNamingFormat, shortcutCalculateSelection, shortcutInsertDate, shortcutConvertDate:
+		return m.openDocumentTool(action, m.documentToolPane(), nil)
+	case shortcutRenameProjectEntry:
+		node := m.projectEntryToRename(gfx.ID{})
+		if node == nil {
+			return false
+		}
+		m.openProjectRename(node.path, node.directory)
 	case shortcutDirectorySearch, shortcutDirectoryReplace:
 		m.openDirectorySearch("")
 		m.directorySearch.replaceMode = action == shortcutDirectoryReplace

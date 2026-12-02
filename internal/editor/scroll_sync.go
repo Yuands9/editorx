@@ -30,7 +30,7 @@ func (t *editorTab) syncViews(canvas *gfx.Canvas) {
 		pane = t.comparison
 	}
 	if kind == "JSON" {
-		if !comparing && t.resultError != "" {
+		if !comparing && (t.resultError != "" || t.jsonPane != jsonBothPanes) {
 			state.ready = false
 			return
 		}

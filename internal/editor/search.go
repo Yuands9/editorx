@@ -156,6 +156,9 @@ func (t *editorTab) localSearchPane() *editorPane {
 		return t.protection.pane
 	}
 	if t.canSearchText() {
+		if t.format() == "JSON" && !t.jsonCompare && t.jsonPane == jsonResultOnly {
+			return t.result
+		}
 		return t.source
 	}
 	return nil
@@ -194,6 +197,9 @@ func (t *editorTab) showSearch(replacing bool, pane *editorPane) {
 		return
 	}
 	large := t.hasLargeEdit()
+	if replacing && t.format() == "JSON" && !t.jsonCompare && t.jsonPane == jsonResultOnly {
+		t.setJSONPaneView(jsonBothPanes)
+	}
 	target := t.localSearchPane()
 	if large {
 		target = t.source
@@ -256,7 +262,16 @@ func (t *editorTab) searchPaneVisible(p *editorPane) bool {
 	if t.protection != nil {
 		return p != nil && p == t.protection.pane
 	}
-	return t.canSearchText() && (p == t.source || t.format() == "JSON" && (p == t.comparison && t.jsonCompare || p == t.result && !t.jsonCompare))
+	if !t.canSearchText() {
+		return false
+	}
+	if t.format() != "JSON" {
+		return p == t.source
+	}
+	if t.jsonCompare {
+		return p == t.source || p == t.comparison
+	}
+	return p == t.source && t.jsonPane != jsonResultOnly || p == t.result && t.jsonPane != jsonSourceOnly
 }
 
 func (m *editorApp) searchNavigation(t *editorTab, event gfx.KeyEvent, pane *editorPane) gfx.EventResult {
@@ -415,7 +430,11 @@ func (m *editorApp) searchView(c ui.C, t *editorTab, blocked bool) {
 		return
 	}
 	if !t.searchPaneVisible(s.target) || s.replacing && s.target != t.source {
-		s.target, s.ready = t.source, false
+		s.target, s.ready = t.localSearchPane(), false
+		if s.target == nil {
+			s.open = false
+			return
+		}
 	}
 	s.refresh()
 }

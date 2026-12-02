@@ -34,7 +34,6 @@ type paneSession struct {
 	Selection text.Range
 	Caret     int
 	Scroll    gfx.Point
-	Wrap      bool `json:",omitempty"` // 旧版会话中的折行状态
 	Collapsed map[int]bool
 }
 type tabSession struct {
@@ -58,13 +57,12 @@ type tabSession struct {
 	Source, Comparison, Result paneSession
 	SplitPos, SplitRatio       float32
 	JSONAction                 string
-	JSONIndent                 int   `json:",omitempty"` // 旧版会话中的 JSON 缩进
 	JSONIndentOverride         int   `json:",omitempty"`
 	WrapOverride               *bool `json:",omitempty"`
 	JSONCompare                bool
-	JSONWrapSet                bool    `json:",omitempty"`
-	JSONResultKind             string  `json:",omitempty"`
-	JSONDiffRatio              float32 `json:",omitempty"`
+	JSONPane                   jsonPaneView `json:",omitempty"`
+	JSONResultKind             string       `json:",omitempty"`
+	JSONDiffRatio              float32      `json:",omitempty"`
 	MarkdownMode, HTMLMode     string
 	MarkdownOffset             float32
 	HTMLScroll                 gfx.Point
@@ -94,8 +92,6 @@ type windowSession struct {
 	AIPromptRatio                 float32                   `json:",omitempty"`
 	AI                            *aiWindowSession          `json:",omitempty"`
 	Projects                      []projectSession          `json:",omitempty"`
-	Workspace                     string                    `json:",omitempty"` // 旧版单文件夹会话
-	ExpandedFolders               []string                  `json:",omitempty"`
 	IDEToolEdges                  [ideToolCount]string      `json:",omitzero"`
 	IDEStructureSplitRatio        float32                   `json:",omitempty"`
 	IDEProjectRightRatio          float32                   `json:",omitempty"`
@@ -356,7 +352,7 @@ func (m *editorApp) snapshotSession() windowSession {
 		}
 		item := tabSession{RefreshSeconds: tab.refreshSeconds, FormatDirty: tab.doc.formatDirty, Name: tab.name, DisplayName: tab.displayName, LanguageOverride: tab.languageOverride, Path: tab.doc.path, Saved: tab.doc.saved, EOL: tab.doc.eol, BOM: tab.doc.bom, Encoding: tab.doc.encoding, DiskHash: tab.doc.diskHash,
 			Picture: tab.picture != nil, Pinned: tab.pinned, Source: snapshotPane(tab.source), Comparison: snapshotPane(tab.comparison), Result: snapshotPane(tab.result),
-			SplitPos: tab.split.Pos, SplitRatio: tab.split.Ratio, JSONAction: tab.jsonAction, JSONCompare: tab.jsonCompare, JSONDiffRatio: tab.diffSplit.Ratio,
+			SplitPos: tab.split.Pos, SplitRatio: tab.split.Ratio, JSONAction: tab.jsonAction, JSONCompare: tab.jsonCompare, JSONPane: tab.jsonPane, JSONDiffRatio: tab.diffSplit.Ratio,
 			MarkdownMode: tab.markdownMode, HTMLMode: tab.htmlMode, MarkdownOffset: tab.markdown.Offset, HTMLScroll: tab.html.scroll, OutlineCollapsed: maps.Clone(tab.outlineCollapsed), SyncScroll: tab.scroll.enabled}
 		if tab.indentOverride {
 			item.JSONIndentOverride = tab.jsonIndent
@@ -583,15 +579,14 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		if item.JSONAction != "" {
 			tab.jsonAction = item.JSONAction
 		}
-		switch {
-		case item.JSONIndentOverride == 2 || item.JSONIndentOverride == 4:
+		if item.JSONIndentOverride == 2 || item.JSONIndentOverride == 4 {
 			tab.indentOverride = true
 			tab.setJSONIndent(item.JSONIndentOverride)
-		case item.JSONIndent == 2:
-			tab.indentOverride = true
-			tab.setJSONIndent(item.JSONIndent)
 		}
 		tab.jsonCompare = item.JSONCompare
+		if item.JSONPane <= jsonResultOnly {
+			tab.jsonPane = item.JSONPane
+		}
 		if item.JSONDiffRatio > 0 && item.JSONDiffRatio < 1 {
 			tab.diffSplit.Ratio = item.JSONDiffRatio
 		}
@@ -626,10 +621,6 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		if item.WrapOverride != nil {
 			tab.wrapOverride = true
 			tab.setWrap(*item.WrapOverride)
-		} else if isJSON && item.JSONWrapSet && !item.Source.Wrap || !isJSON && item.Source.Wrap {
-			// 旧版只记录实际显示状态，和原默认值不同的折行状态属于手动选择。
-			tab.wrapOverride = true
-			tab.setWrap(item.Source.Wrap)
 		}
 		if previewKind == "Word" && tab.office != nil {
 			preview := &documentPreview{kind: "Word"}
@@ -713,22 +704,14 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 }
 
 func (m *editorApp) restoreProjects(state windowSession) int {
-	projects := state.Projects
-	if len(projects) == 0 && state.Workspace != "" {
-		expanded := state.ExpandedFolders
-		if len(expanded) == 0 {
-			expanded = []string{state.Workspace}
-		}
-		projects = []projectSession{{Path: state.Workspace, ExpandedFolders: expanded}}
-	}
 	m.workspace = nil
-	if len(projects) == 0 {
+	if len(state.Projects) == 0 {
 		return 0
 	}
 	tree := newFolderTree()
 	tree.showHidden = m.sidebarPrefs.ShowHiddenProjectFiles
 	issues := 0
-	for _, project := range projects {
+	for _, project := range state.Projects {
 		path, err := filepath.Abs(project.Path)
 		if err != nil || project.Path == "" {
 			issues++

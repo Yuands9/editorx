@@ -156,6 +156,9 @@ func (m *editorApp) revealTextPosition(tab *editorTab, line, column int) error {
 			tab.htmlMode = "分屏"
 		}
 	}
+	if tab.format() == "JSON" && !tab.jsonCompare && tab.jsonPane == jsonResultOnly {
+		tab.setJSONPaneView(jsonBothPanes)
+	}
 	pane.text.MoveTo(pane.text.RuneIndex(offset), false)
 	pane.view.Code.Reveal(offset)
 	pane.focus = true
@@ -259,6 +262,9 @@ func (m *editorApp) textActions(c ui.C, menu *ui.MenuItems, tab *editorTab) {
 	}
 	menu.Separator()
 	editable := editableTextSource(tab)
+	if pane := m.documentToolPane(); pane != nil {
+		m.documentToolsMenu(c, menu, pane, pane.text.CompositionActive())
+	}
 	for _, item := range []struct {
 		label    string
 		command  components.CodeEditorCommand

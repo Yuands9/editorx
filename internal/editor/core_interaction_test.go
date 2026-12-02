@@ -60,6 +60,24 @@ func TestCoreColumnPointerAndClipboard(t *testing.T) {
 	if p.text.String() != "abcde\n12345\nABCDE" {
 		t.Fatal("column undo failed")
 	}
+	check(s.KeyDown("alt"))
+	check(s.KeyDown("shift"))
+	check(s.Driver().Press(to.X, to.Y, gfx.PointerButtonPrimary))
+	check(s.Driver().Move(from.X, from.Y))
+	if p.text.SelectionCount() != 3 {
+		t.Fatal("reverse Alt+Shift drag did not select a rectangle")
+	}
+	check(s.Driver().Move(to.X, to.Y))
+	if p.text.SelectionCount() != 1 || p.text.Selection().Start != p.text.Selection().End {
+		t.Fatal("returning the drag to its anchor did not collapse the rectangle")
+	}
+	check(s.Driver().Move(from.X, from.Y))
+	check(s.Driver().Release(from.X, from.Y, gfx.PointerButtonPrimary))
+	check(s.KeyUp("shift"))
+	check(s.KeyUp("alt"))
+	if p.text.SelectionCount() != 3 || p.copySelections() != "bcd\n234\nBCD" {
+		t.Fatal("Alt+Shift drag did not preserve the selected columns")
+	}
 	p.text.MoveTo(1, false)
 	check(s.Frame())
 	check(s.Driver().Key(gfx.KeyDown, gfx.ModifierControl|gfx.ModifierAlt))

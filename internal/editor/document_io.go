@@ -16,6 +16,7 @@ const backgroundTextBytes = 1 << 20
 
 type textOpenJob struct {
 	path     string
+	reuse    *editorTab
 	request  *ui.EffectState[openedEditorFile, int]
 	complete []func(*editorTab)
 }
@@ -73,19 +74,20 @@ func (m *editorApp) loadTextFile(path string, enc textEncoding, complete func(*e
 	} else if !inline && info.Size() >= largeTextThreshold && (enc != "" || !delimitedFileName(path)) {
 		inline = largeTextFile(path)
 	}
+	reuse := m.reusableBlankTab()
 	if inline && len(m.textOpens) == 0 {
 		file, err := readEditorFile(path, enc)
 		if err != nil {
 			m.fail(fmt.Errorf(uiText("打开 %s 失败\n%w"), path, err))
 			return
 		}
-		tab := m.openLoadedFile(file)
+		tab := m.openLoadedFileInTab(file, reuse)
 		if complete != nil {
 			complete(tab)
 		}
 		return
 	}
-	job := &textOpenJob{path: path}
+	job := &textOpenJob{path: path, reuse: reuse}
 	if complete != nil {
 		job.complete = append(job.complete, complete)
 	}
@@ -131,12 +133,18 @@ func (m *editorApp) saveTextSnapshot(t *editorTab, path, value string, overwrite
 		doc.diskHash, doc.formatDirty = *overwrite, true
 	}
 	if max(len(value), len(doc.saved)) < backgroundTextBytes && overwrite == nil && m.frontendFormatRoot(t, path, value) == "" {
-		if err := doc.save(path, value, history); err != nil {
+		rules := t.configForSave(path)
+		rules.applyLineEnding(&doc)
+		formatted := rules.saveValue(value)
+		if err := doc.save(path, formatted, history); err != nil {
 			m.reportSaveError(t, path, err)
 			if complete != nil {
 				complete(false)
 			}
 			return false
+		}
+		if formatted != value {
+			putFrontendFormatting(t, formatted)
 		}
 		t.doc = doc
 		m.finishTextSave(t, path, false)
@@ -153,7 +161,8 @@ func (m *editorApp) queueTextSave(t *editorTab, path, value string, doc document
 	job := &textSaveJob{path: path, doc: doc, complete: complete, automatic: automatic}
 	root := m.frontendFormatRoot(t, path, value)
 	data := m.dataDirectory
-	if root != "" {
+	rules := t.configForSave(path)
+	if root != "" || rules.trimTrailing || rules.finalNewline {
 		job.editor, job.revision = t.source.text, t.source.text.TrackEdits()
 	}
 	job.request = ui.NewEffect[textSaveResult, int](func(ctx context.Context) (textSaveResult, error) {
@@ -162,7 +171,7 @@ func (m *editorApp) queueTextSave(t *editorTab, path, value string, doc document
 		if root != "" {
 			formatted, err := formatFrontend(ctx, root, path, value, readIDERuntimeToolPaths(data, root))
 			if err == nil {
-				snapshot, result.formatted = formatted, formatted != value
+				snapshot = formatted
 			} else if !errors.Is(err, errFrontendToolMissing) {
 				result.formatError = err
 			}
@@ -170,6 +179,9 @@ func (m *editorApp) queueTextSave(t *editorTab, path, value string, doc document
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
+		snapshot = rules.saveValue(snapshot)
+		result.formatted = snapshot != value
+		rules.applyLineEnding(&result.doc)
 		err := result.doc.saveWithHistory(ctx, path, snapshot, history, automatic)
 		return result, err
 	})
@@ -184,6 +196,18 @@ func (m *editorApp) finishTextSave(t *editorTab, path string, automatic bool) {
 	m.debug.record("document.save", nil)
 	m.markDiskSaved(t)
 	m.noteSavedProjectFile(path)
+	if filepath.Base(path) == ".editorconfig" {
+		dir := filepath.Dir(path)
+		for _, tab := range m.tabs {
+			if tab.doc.path != "" && gitPathWithin(dir, tab.doc.path) {
+				tab.projectConfig = readEditorConfig(tab.doc.path)
+				tab.applyEditorPreferences(m.editorPrefs)
+			}
+		}
+	} else if t.projectConfigPath != path {
+		t.projectConfig, t.projectConfigPath = readEditorConfig(path), path
+		t.applyEditorPreferences(m.editorPrefs)
+	}
 	if m.ide != nil && strings.EqualFold(filepath.Base(path), "package.json") {
 		if root := m.currentToolbarProject(); root != "" && gitPathWithin(root, path) {
 			m.ide.projectType.root = ""
@@ -211,7 +235,7 @@ func (m *editorApp) updateTextIO(c ui.C) {
 			} else if !m.windowClosed {
 				tab := m.tabAtPath(file.doc.path)
 				if tab == nil {
-					tab = m.openLoadedFile(file)
+					tab = m.openLoadedFileInTab(file, job.reuse)
 				} else {
 					m.activate(tab)
 				}
@@ -247,7 +271,7 @@ func (m *editorApp) updateTextIO(c ui.C) {
 				// Edits made during the write remain dirty against the saved snapshot.
 				tab.doc.path, tab.doc.saved, tab.doc.diskHash = doc.path, doc.saved, doc.diskHash
 				if tab.doc.encoding == job.doc.encoding && tab.doc.bom == job.doc.bom && tab.doc.eol == job.doc.eol {
-					tab.doc.formatDirty = false
+					tab.doc.eol, tab.doc.formatDirty = doc.eol, false
 				}
 				m.finishTextSave(tab, job.path, job.automatic)
 				if result.formatError != nil {
