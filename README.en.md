@@ -44,9 +44,11 @@ Python supports project virtual environments, Pyright completion and navigation,
 
 Add an API service or an authenticated local CLI under Settings → AI, then choose the model, reasoning level, and attachments in the conversation composer. Providers include OpenAI, Claude, Gemini, DeepSeek, Qwen, and compatible APIs. A custom Chat Completions connection accepts either a base URL or a full request URL, supports HTTP on local and private-network addresses, and has a configurable model context window.
 
-The updated AI page provides Ask and Agent modes. Ask offers questions and answers, explanations, summaries, and reviews. New conversations default to Agent · Auto, which selects an answer, file edit, or new draft based on the instruction. Tasks can also be selected explicitly.
+The updated AI page provides Ask and Agent modes. Ask offers questions and answers, explanations, summaries, and reviews. New conversations default to Agent · Auto, which selects an answer, file edit, new draft, or project creation based on the instruction. Tasks can also be selected explicitly.
 
-The Harness task loop lists, searches, and reads attached files or folders in pages as needed, shows progress, and supports stopping. Larger collections are read on demand within the configured context window. Validated small edits to the current file and new drafts can be applied directly and undone. Changes to multiple files or larger edits open for diff review. Before applying a change, the editor checks the original content to detect edits made while the request was running.
+The Harness task loop lists, searches, and reads attached files or folders in pages as needed, shows progress, and supports stopping. Larger collections are read on demand within the configured context window. Validated small edits to the current file and new drafts can be applied directly and undone. Edits to multiple existing files or larger edits open for diff review. Before applying a change, the editor checks the original content to detect edits made while the request was running.
+
+Agent · Create project generates a new project with multiple files from a request. Specify a save location or attach one destination folder; the assistant plans the file list, generates and validates the text files one by one, and writes them to a new directory without overwriting an existing project. When finished, select Open project or continue editing through the conversation. Generation does not automatically install dependencies, build, or run the project.
 
 The source includes the task loop, attachment reading, result validation, approval handling, and updated AI page. See [AI task-loop design and verification](docs/design.md#ai-助手的任务循环).
 
@@ -82,6 +84,7 @@ The build produces `dist/EditorX.exe`. The script uses `-mod=vendor`, installs l
 The current desktop implementation and release build target Windows. A macOS version requires further platform integration work. Clone the same source from GitHub or CNB, including the AI Harness, updated AI page, frontend sources and lockfile, vendored Go sources, Viva patches, tests, documentation, and examples. After cloning, you can check out the desired release tag and prepare frontend assets from the repository root.
 
 ```sh
+git checkout v0.51.1
 npm --prefix office-ui ci
 node tools/web-assets.mjs --public-release
 ```

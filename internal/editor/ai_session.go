@@ -34,6 +34,7 @@ type aiAttachmentSession struct {
 
 type aiTurnSession struct {
 	Prompt, Provider, Model, Reply, Notice string
+	ProjectDirectory                       string            `json:",omitempty"`
 	Failed                                 bool              `json:",omitempty"`
 	Stopped                                bool              `json:",omitempty"`
 	Changes                                []aiChangeSession `json:",omitempty"`
@@ -86,7 +87,7 @@ func (h aiConversation) snapshot(tabs map[int]int) aiConversationSession {
 		})
 	}
 	for _, turn := range h.turns {
-		saved := aiTurnSession{Prompt: turn.prompt, Provider: turn.provider, Model: turn.model, Reply: turn.reply,
+		saved := aiTurnSession{Prompt: turn.prompt, Provider: turn.provider, Model: turn.model, Reply: turn.reply, ProjectDirectory: turn.projectDirectory,
 			Notice: turn.notice, Failed: turn.failed, Stopped: turn.stopped}
 		if turn.request != nil {
 			saved.Notice, saved.Failed = "上次生成未完成，可重新发送", true
@@ -169,7 +170,7 @@ func (saved aiConversationSession) restore(tabs []*editorTab) aiConversation {
 	}
 	for _, item := range saved.Turns {
 		stopped := item.Stopped || item.Notice == "请求已停止" || item.Notice == "Request stopped"
-		turn := &aiTurn{prompt: item.Prompt, provider: item.Provider, model: item.Model, reply: item.Reply, notice: item.Notice, failed: item.Failed, stopped: stopped}
+		turn := &aiTurn{prompt: item.Prompt, provider: item.Provider, model: item.Model, reply: item.Reply, notice: item.Notice, failed: item.Failed, stopped: stopped, projectDirectory: item.ProjectDirectory}
 		for _, change := range item.Changes {
 			fileID, problem := change.FileRef, change.Error
 			if fileID > 0 {
