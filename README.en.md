@@ -6,7 +6,7 @@
   <h1>EditorX</h1>
   <p>A text editor and lightweight IDE built with Go and Viva for text, configuration files, logs, and common document formats.</p>
   <p><a href="README.md">简体中文</a> · English</p>
-  <p><a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe"><strong>Download EditorX.exe</strong></a> · Windows x64 · <a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macOS-universal.zip"><strong>Download for macOS</strong></a> · Apple Silicon / Intel</p>
+  <p><a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe"><strong>Windows x64</strong></a> · <a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe"><strong>Windows ARM64</strong></a> · <a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macOS-universal.zip"><strong>Download for macOS</strong></a> · Apple Silicon / Intel</p>
   <p><a href="https://github.com/Yuands9/editorx">GitHub</a> · <a href="https://cnb.cool/yuands9/editorx/-/releases">CNB downloads</a> · <a href="https://github.com/Yuands9/editorx/releases">Releases</a></p>
 </div>
 
@@ -14,7 +14,7 @@
 
 ## Getting started
 
-On Windows, run `EditorX.exe`. On macOS 13 or later, unzip the universal archive and drag `EditorX.app` into Applications. Drop files or folders into the window. Use Ctrl+O to open a file, Ctrl+Shift+O to add a project, Ctrl+P to find a file, or Ctrl+Shift+P for the command palette. On Mac, use ⌘ for these shortcuts. The welcome page can open files from URLs, and the IDE button opens a project development window.
+On Windows 10 or 11 on an Intel or AMD PC, run `EditorX.exe`. On Windows 11 on Arm, run `EditorX-arm64.exe`. HTML, PDF and Excel use Microsoft Edge WebView2. The optional offline OCR and translation components use Windows x64 emulation on Arm. On macOS 13 or later, unzip the universal archive and drag `EditorX.app` into Applications. Drop files or folders into the window. Use Ctrl+O to open a file, Ctrl+Shift+O to add a project, Ctrl+P to find a file, or Ctrl+Shift+P for the command palette. On Mac, use ⌘ for these shortcuts. The welcome page can open files from URLs, and the IDE button opens a project development window.
 
 The interface supports Simplified Chinese and English, with immediate switching under Settings → Appearance → Interface language. The sidebar shows available updates. Settings → Updates also provides manual checks and a choice of GitHub or CNB downloads. Windows uses Microsoft Edge WebView2 for HTML, PDF and Excel. Mac uses the system WKWebView. On Mac, open the selected release page to download and replace the application.
 
@@ -62,7 +62,7 @@ The built-in version uses `todox-embedded` within the EditorX data directory. St
 
 ## Building from source
 
-For the Windows x64 build, use a Windows machine. Install Go 1.26, PowerShell 7, Node.js 22.13 or newer, and npm. Clone from GitHub and run the following commands from the repository root.
+Build Windows x64 and ARM64 on a Windows machine. Install Go 1.26, PowerShell 7, Node.js 22.13 or newer, and npm. Clone from GitHub and run the following commands from the repository root.
 
 ```powershell
 git clone https://github.com/Yuands9/editorx.git
@@ -77,7 +77,7 @@ The same repository is available from CNB.
 git clone https://cnb.cool/yuands9/editorx.git
 ```
 
-The build produces `dist/EditorX.exe`. The script uses `-mod=vendor`, installs locked frontend dependencies from `office-ui/package-lock.json`, and generates embedded assets. Initial frontend setup requires access to the npm registry. Install Git, a JDK, Maven, Gradle, Python, and other tools for the features you use.
+The build defaults to the host architecture. Use `-Architecture amd64` or `-Architecture arm64` to choose between `dist/EditorX.exe` and `dist/EditorX-arm64.exe`. The script uses `-mod=vendor`, installs locked frontend dependencies from `office-ui/package-lock.json`, and generates embedded assets. Initial frontend setup requires access to the npm registry. Install Git, a JDK, Maven, Gradle, Python, and other tools for the features you use.
 
 ## Building on macOS
 

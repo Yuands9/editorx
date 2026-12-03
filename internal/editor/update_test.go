@@ -3,6 +3,7 @@ package editor
 import (
 	"context"
 	"crypto/sha256"
+	"debug/pe"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,15 @@ import (
 	"testing"
 	"time"
 )
+
+func TestWindowsUpdateAssetMatchesArchitecture(t *testing.T) {
+	if name, machine := editorWindowsUpdateAsset("windows", "amd64"); name != "EditorX.exe" || machine != pe.IMAGE_FILE_MACHINE_AMD64 {
+		t.Fatalf("x64 update target = %q, %#x", name, machine)
+	}
+	if name, machine := editorWindowsUpdateAsset("windows", "arm64"); name != "EditorX-arm64.exe" || machine != pe.IMAGE_FILE_MACHINE_ARM64 {
+		t.Fatalf("ARM64 update target = %q, %#x", name, machine)
+	}
+}
 
 func TestUpdateChecksPublicPageWhenAPIIsLimited(t *testing.T) {
 	var apiCalls atomic.Int32
@@ -75,9 +85,9 @@ func TestUpdateChecksOfficialCNBWhenGitHubIsUnavailable(t *testing.T) {
 		case officialCNBRepository + "/-/releases/tag/" + tag:
 			body := fmt.Sprintf(`<script id="__NEXT_DATA__" type="application/json">
 			{"props":{"pageProps":{"releasesDetailData":{"release":{"tagRef":"refs/tags/%s",
-			"assets":[{"name":"EditorX.exe","path":"/yuands9/editorx/-/releases/download/%s/EditorX.exe",
+			"assets":[{"name":%q,"path":"/yuands9/editorx/-/releases/download/%s/%s",
 			"hashAlgo":"sha256","hashValue":"%x","sizeInByte":100}]}}}}}
-			</script>`, tag, tag, checksum)
+			</script>`, tag, updateExecutable, tag, updateExecutable, checksum)
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 		default:
 			return nil, fmt.Errorf("unexpected CNB request: %s", request.URL)

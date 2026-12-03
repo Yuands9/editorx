@@ -33,19 +33,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"unsafe"
 )
-
-func platformEditorDataLocation() (editorDataLocation, error) {
-	base, err := os.UserConfigDir()
-	if err != nil {
-		return editorDataLocation{}, err
-	}
-	return readEditorDataLocation(filepath.Join(base, applicationName, editorDataLocationFile))
-}
 
 var errDifferentVolume = syscall.EXDEV
 

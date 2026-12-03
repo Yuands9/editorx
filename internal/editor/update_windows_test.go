@@ -21,7 +21,7 @@ import (
 
 func TestUpdateUsesPublicAttachmentDigestAfterGitHub403(t *testing.T) {
 	checksum := sha256.Sum256([]byte("release fixture"))
-	const path = "/Yuands9/editorx/releases/download/v0.45.0/EditorX.exe"
+	path := "/Yuands9/editorx/releases/download/v0.45.0/" + updateExecutable
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api":
@@ -64,7 +64,7 @@ func TestUpdateDownloadsVerifiedExecutableAndPreservesPrevious(t *testing.T) {
 	checksum := sha256.Sum256(binary)
 	record := githubEditorRelease{Tag: "v0.32.10", Assets: []githubReleaseAsset{{
 		Name: updateExecutable, Digest: "sha256:" + hex.EncodeToString(checksum[:]), State: "uploaded", Size: int64(len(binary)),
-		URL: editorRepositoryURL + "/releases/download/v0.32.10/EditorX.exe",
+		URL: editorRepositoryURL + "/releases/download/v0.32.10/" + updateExecutable,
 	}}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/file" {
@@ -230,7 +230,7 @@ func TestUpdateDefaultsToOfficialCNBWhenGitHubDownloadIsBlocked(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})}
 	mirror := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
-		expected := officialCNBRepository + "/-/releases/download/v" + release.Version + "/EditorX.exe"
+		expected := officialCNBRepository + "/-/releases/download/v" + release.Version + "/" + updateExecutable
 		if request.URL.String() != expected {
 			t.Errorf("wrong official mirror download: %s", request.URL)
 		}
@@ -266,7 +266,7 @@ func TestEditorCNBMirrorVerificationAndFallback(t *testing.T) {
 	}
 	release := testEditorRelease(t, 1)
 	release.Size, release.Checksum = int64(len(binary)), sha256.Sum256(binary)
-	wantMirrorURL := repository + "/-/releases/download/v" + release.Version + "/EditorX.exe"
+	wantMirrorURL := repository + "/-/releases/download/v" + release.Version + "/" + updateExecutable
 	for _, corrupted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("corrupted=%t", corrupted), func(t *testing.T) {
 			var calls []string

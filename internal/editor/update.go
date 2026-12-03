@@ -28,10 +28,18 @@ const (
 	editorRepositoryURL   = "https://github.com/Yuands9/editorx"
 	latestReleaseAPI      = "https://api.github.com/repos/Yuands9/editorx/releases/latest"
 	latestReleasePage     = editorRepositoryURL + "/releases/latest"
-	updateExecutable      = "EditorX.exe"
 	maxUpdateBytes        = 200 << 20
 	editorUpdateTimeout   = 3 * time.Minute
 )
+
+var updateExecutable, editorUpdateMachine = editorWindowsUpdateAsset(runtime.GOOS, runtime.GOARCH)
+
+func editorWindowsUpdateAsset(platform, arch string) (string, uint16) {
+	if platform == "windows" && arch == "arm64" {
+		return "EditorX-arm64.exe", pe.IMAGE_FILE_MACHINE_ARM64
+	}
+	return "EditorX.exe", pe.IMAGE_FILE_MACHINE_AMD64
+}
 
 type githubReleaseAsset struct {
 	Name, Digest, State string
@@ -277,7 +285,7 @@ func fetchEditorRelease(ctx context.Context, client *http.Client, endpoint, curr
 		cache.ETag = response.Header.Get("ETag")
 		return release, nil
 	}
-	return editorRelease{}, errors.New(uiText("发布页没有可下载的 EditorX.exe"))
+	return editorRelease{}, fmt.Errorf(uiText("发布页没有可下载的 %s"), updateExecutable)
 }
 
 func (release *editorRelease) setDownload(digest string, size int64) bool {
@@ -355,8 +363,8 @@ func receiveEditorUpdate(ctx context.Context, client *http.Client, release edito
 		return fmt.Errorf(uiText("更新文件不是有效的 Windows EXE：%w"), err)
 	}
 	exe.Close()
-	if exe.Machine != pe.IMAGE_FILE_MACHINE_AMD64 {
-		return errors.New(uiText("更新文件与 Windows x64 不兼容"))
+	if exe.Machine != editorUpdateMachine {
+		return errors.New(uiText("更新文件与当前 Windows 架构不兼容"))
 	}
 	if err := ctx.Err(); err != nil {
 		return err

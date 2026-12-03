@@ -43,7 +43,7 @@ func fetchEditorReleaseDigest(ctx context.Context, client *http.Client, latestPa
 			return nil
 		}
 	}
-	return errors.New(uiText("公开发布页没有可校验的 EditorX.exe"))
+	return fmt.Errorf(uiText("公开发布页没有可校验的 %s"), updateExecutable)
 }
 
 func fetchCNBEditorRelease(ctx context.Context, client *http.Client, current string, release editorRelease) (editorRelease, error) {
@@ -105,7 +105,7 @@ func fetchCNBEditorRelease(ctx context.Context, client *http.Client, current str
 		}
 		break
 	}
-	return editorRelease{}, errors.New(uiText("CNB 发布页没有可校验的 EditorX.exe"))
+	return editorRelease{}, fmt.Errorf(uiText("CNB 发布页没有可校验的 %s"), updateExecutable)
 }
 
 func fetchUpdateHTML(ctx context.Context, client *http.Client, endpoint, current string) (*html.Node, error) {

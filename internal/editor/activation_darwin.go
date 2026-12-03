@@ -2,6 +2,7 @@ package editor
 
 /*
 #include <stdint.h>
+#include <unistd.h>
 int editorCollectLaunchFiles(uintptr_t handle);
 void editorWatchSession(void);
 void editorStopWatchingSession(void);
@@ -50,6 +51,9 @@ func editorMacLaunchFile(handle C.uintptr_t, path *C.char) {
 func lockSessionDirectory(directory string) (func(), error) {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return nil, err
+	}
+	if err := syscall.Access(directory, C.W_OK|C.X_OK); err != nil {
+		return nil, &os.PathError{Op: "write", Path: directory, Err: err}
 	}
 	file, err := os.Open(directory)
 	if err != nil {
@@ -106,7 +110,7 @@ func claimEditorInstance(directory string, paths []string) (func(), error) {
 	for {
 		release, err := lockSessionDirectory(directory)
 		if !errors.Is(err, errSessionDirectoryInUse) {
-			return release, err
+			return release, editorDataPermissionError(directory, err)
 		}
 		path, err := activationSocketPath(directory)
 		if err != nil {

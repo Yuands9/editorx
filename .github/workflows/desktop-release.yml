@@ -1,0 +1,83 @@
+name: Desktop release verification
+on:
+  push:
+    branches: ['release/v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: amd64
+            exe: EditorX.exe
+          - runner: windows-11-arm
+            arch: arm64
+            exe: EditorX-arm64.exe
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          architecture: ${{ matrix.arch == 'amd64' && 'x64' || 'arm64' }}
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Build and run Windows tests
+        shell: pwsh
+        env:
+          TEST_ARCH: ${{ matrix.arch }}
+        run: |
+          if ((go env GOHOSTARCH) -ne $env:TEST_ARCH) { throw 'Runner is not using native Go' }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./dev.ps1 -Action build -PublicRelease -Architecture $env:TEST_ARCH
+          ./dev.ps1 -Action test -PublicRelease -Architecture $env:TEST_ARCH
+      - name: Open a document in the packaged executable
+        shell: pwsh
+        env:
+          TEST_EXE: ${{ matrix.exe }}
+          EDITORX_REGISTER_COMMAND: '0'
+        run: |
+          $env:VIVA_EDITOR_DATA_DIR = Join-Path $env:RUNNER_TEMP 'editorx-startup'
+          $sample = Join-Path $env:RUNNER_TEMP 'editorx-startup.txt'
+          'EditorX release smoke test' | Set-Content -LiteralPath $sample
+          $process = Start-Process -FilePath (Join-Path $PWD "dist/$env:TEST_EXE") -ArgumentList ('"{0}"' -f $sample) -PassThru
+          try {
+              $deadline = (Get-Date).AddSeconds(30)
+              $session = Join-Path $env:VIVA_EDITOR_DATA_DIR 'session.json'
+              do {
+                  $process.Refresh()
+                  if ($process.HasExited) { throw "EditorX exited at startup ($($process.ExitCode))" }
+                  $json = Get-Content -LiteralPath $session -Raw -ErrorAction SilentlyContinue
+                  if ($process.MainWindowHandle -ne 0 -and $json -like '*editorx-startup.txt*') { break }
+                  Start-Sleep -Milliseconds 300
+              } while ((Get-Date) -lt $deadline)
+              if ($process.MainWindowHandle -eq 0 -or $json -notlike '*editorx-startup.txt*') {
+                  throw 'EditorX did not open the sample in a native window'
+              }
+              if (!$process.CloseMainWindow() -or !$process.WaitForExit(15000) -or $process.ExitCode -ne 0) {
+                  throw 'EditorX failed to exit cleanly'
+              }
+          } finally {
+              if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
+          }
+      - name: Verify Office and PDF through native WebView2
+        shell: pwsh
+        run: |
+          ./tools/native-smoke.ps1 -TestName TestNativeOfficeEditing -PublicRelease -TimeoutSeconds 65
+          ./tools/native-smoke.ps1 -TestName TestNativeDocumentOutline -PublicRelease -TimeoutSeconds 65
+      - uses: actions/upload-artifact@v7
+        with:
+          name: editorx-windows-${{ matrix.arch }}
+          path: dist/${{ matrix.exe }}
+          if-no-files-found: error

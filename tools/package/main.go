@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/Yuands9/editorx/internal/version"
 	"github.com/vivaui/viva/tools/winpkg"
@@ -29,7 +30,7 @@ func packageExecutable() error {
 	if err != nil {
 		return err
 	}
-	executable, err = winres.Patch(executable, icon, winres.Info{Name: "EditorX", Description: "EditorX", Version: version.Number, File: "EditorX.exe"})
+	executable, err = winres.Patch(executable, icon, winres.Info{Name: "EditorX", Description: "EditorX", Version: version.Number, File: filepath.Base(path)})
 	if err != nil {
 		return err
 	}

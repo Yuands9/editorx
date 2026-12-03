@@ -37,7 +37,7 @@ func testEditorRelease(t *testing.T, patchOffset int) editorRelease {
 	offered := fmt.Sprintf("%d.%d.%d", current[0], current[1], current[2]+patchOffset)
 	return editorRelease{
 		Version: offered, Page: editorRepositoryURL + "/releases/tag/v" + offered,
-		Download: editorRepositoryURL + "/releases/download/v" + offered + "/EditorX.exe", Size: 38615552,
+		Download: editorRepositoryURL + "/releases/download/v" + offered + "/" + updateExecutable, Size: 38615552,
 		Checksum: sha256.Sum256([]byte("fixture")), comparison: 1,
 		Notes: "## 新功能\n\n- 支持中英双向离线整句翻译，组件按需下载。\n- 新版本在首页显示提示，查看说明后再下载。\n\n## 改进\n\n- 模板库和翻译面板跟随侧栏位置。\n- 下载时仍可继续编辑。\n\n## 修复\n\n- 修复首次打开时的白屏闪烁。\n- 修复未打开文件时侧栏按钮没有显示。",
 	}

@@ -6,7 +6,7 @@
   <h1>EditorX</h1>
   <p>基于 Go 和 Viva 的文本编辑器与轻量 IDE，支持文本、配置、日志和常用文档格式。</p>
   <p>简体中文 · <a href="README.en.md">English</a></p>
-  <p><a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe"><strong>下载 EditorX.exe</strong></a> · Windows x64 · <a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macOS-universal.zip"><strong>下载 Mac 版</strong></a> · Apple Silicon / Intel</p>
+  <p><a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe"><strong>Windows x64</strong></a> · <a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe"><strong>Windows ARM64</strong></a> · <a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macOS-universal.zip"><strong>下载 Mac 版</strong></a> · Apple Silicon / Intel</p>
   <p><a href="https://github.com/Yuands9/editorx">GitHub</a> · <a href="https://cnb.cool/yuands9/editorx/-/releases">CNB 镜像下载</a> · <a href="https://github.com/Yuands9/editorx/releases">版本记录</a></p>
 </div>
 
@@ -14,7 +14,7 @@
 
 ## 开始使用
 
-Windows 双击 `EditorX.exe`。macOS 13 或更新版本解压通用 ZIP，将 `EditorX.app` 拖入「应用程序」。把文件或文件夹拖进窗口即可打开。Windows 用 Ctrl+O 打开文件、Ctrl+Shift+O 添加项目、Ctrl+P 搜索文件、Ctrl+Shift+P 打开命令面板；Mac 对应使用 ⌘。欢迎页「更多」可以打开链接文件，顶栏「IDE」可打开独立的项目开发窗口。
+Windows 10/11 的 Intel 和 AMD 电脑使用 `EditorX.exe`。Windows 11 ARM 电脑使用 `EditorX-arm64.exe`。HTML、PDF 和 Excel 需要已安装 Microsoft Edge WebView2。ARM64 上的可选离线 OCR 和翻译组件会使用 Windows 的 x64 模拟。macOS 13 或更新版本解压通用 ZIP，将 `EditorX.app` 拖入「应用程序」。把文件或文件夹拖进窗口即可打开。Windows 用 Ctrl+O 打开文件、Ctrl+Shift+O 添加项目、Ctrl+P 搜索文件、Ctrl+Shift+P 打开命令面板；Mac 对应使用 ⌘。欢迎页「更多」可以打开链接文件，顶栏「IDE」可打开独立的项目开发窗口。
 
 应用界面支持简体中文和英文，可在「设置 → 外观 → 界面语言」即时切换。发现新版时侧栏会提示，也可在「设置 → 更新」手动检查，并选择 GitHub 或 CNB 下载源。HTML、PDF 和 Excel 在 Windows 使用 Microsoft Edge WebView2，在 Mac 使用系统 WKWebView。Mac 在所选发布页下载新版并替换应用。
 
@@ -62,7 +62,7 @@ Harness 任务循环根据任务需要列出、搜索和分页读取所附文件
 
 ## 从源码构建
 
-在 Windows 上构建 x64 版本。准备 Go 1.26、PowerShell 7、Node.js 22.13 或更新版本及 npm。使用 GitHub 获取源码，在仓库根目录执行以下命令。
+在 Windows 上可以构建 x64 和 ARM64 版本。准备 Go 1.26、PowerShell 7、Node.js 22.13 或更新版本及 npm。使用 GitHub 获取源码，在仓库根目录执行以下命令。
 
 ```powershell
 git clone https://github.com/Yuands9/editorx.git
@@ -77,7 +77,7 @@ cd editorx
 git clone https://cnb.cool/yuands9/editorx.git
 ```
 
-构建产物为 `dist/EditorX.exe`。构建脚本使用 `-mod=vendor`，从 `office-ui/package-lock.json` 安装锁定的前端依赖，并生成内嵌资源。首次准备前端依赖需要访问 npm 源。Git、JDK、Maven、Gradle、Python 等工具按所用功能安装。
+默认构建本机架构。使用 `-Architecture amd64` 或 `-Architecture arm64` 可指定架构，产物分别为 `dist/EditorX.exe` 和 `dist/EditorX-arm64.exe`。构建脚本使用 `-mod=vendor`，从 `office-ui/package-lock.json` 安装锁定的前端依赖，并生成内嵌资源。首次准备前端依赖需要访问 npm 源。Git、JDK、Maven、Gradle、Python 等工具按所用功能安装。
 
 ## 在 macOS 上构建
 

@@ -24,6 +24,7 @@ type editorDataLocation struct {
 	Pending      string `json:"pending,omitempty"`
 	path         string
 	legacyTarget string
+	alternate    bool
 }
 
 func editorDataDirectory() (string, error) {
@@ -126,6 +127,7 @@ func claimEditorDataLocation(location editorDataLocation, paths []string) (edito
 			release()
 			return location, nil, "", err
 		}
+		latest.alternate = location.alternate
 		if !editorPathsEqual(location.Directory, latest.Directory) {
 			release()
 			location = latest
@@ -141,7 +143,11 @@ func claimEditorDataLocation(location editorDataLocation, paths []string) (edito
 			return migrated, releaseTarget, uiText("数据已迁移至 ") + migrated.Directory, nil
 		}
 		if location.Pending == "" {
-			return location, release, "", nil
+			var notice string
+			if location.alternate {
+				notice = fmt.Sprintf(uiText("正在使用备用数据目录：%s"), location.Directory)
+			}
+			return location, release, notice, nil
 		}
 		migrated, releaseTarget, err := location.migrate()
 		if err != nil {

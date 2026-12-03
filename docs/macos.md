@@ -33,6 +33,8 @@ open dist/EditorX.app
 
 默认用户数据位于 `~/Library/Application Support/EditorX/data`。其中保存设置、草稿、会话、历史、待办和用户主动下载的组件。可在应用设置中选择迁移位置，或用 `VIVA_EDITOR_DATA_DIR` 指定独立数据目录。Office 和 HTML 使用非持久化 WebKit 数据存储。构建缓存位于源码目录的 `.dev` 和 `office-ui/node_modules`，不随应用包安装。
 
+首次启动时，如果系统不允许创建尚不存在的默认数据目录，EditorX 会使用当前账号的 `~/.local/share/EditorX/data`。应用设置会显示实际路径。已有数据目录不可写时，启动提示会显示需要检查的路径。
+
 ### v0.50.0 Mac 移植时的历史测量
 
 以下记录来自 macOS 13.5 Apple Silicon，测试使用独立数据目录。RSS 表示主进程驻留内存，physical footprint 表示系统核算给该进程的物理内存，两者不直接相加。网页渲染进程单独计量。

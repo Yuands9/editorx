@@ -2,6 +2,7 @@ param(
     [ValidateSet('build', 'test', 'preview', 'run')][string]$Action = 'build',
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist'),
     [switch]$RebuildAssets,
+    [ValidateSet('amd64', 'arm64')][string]$Architecture,
     [switch]$PublicRelease
 )
 
@@ -10,6 +11,10 @@ $ErrorActionPreference = 'Stop'
 $go = Initialize-VivaDevEnvironment $PSScriptRoot
 & (Join-Path $PSScriptRoot 'tools\web-assets.ps1') -Force:$RebuildAssets -PublicRelease:$PublicRelease
 $goOptions = @('-mod=vendor')
+$previousArchitecture = $env:GOARCH
+$hostArchitecture = (& $go env GOHOSTARCH)
+if (!$Architecture) { $Architecture = $hostArchitecture }
+if ($Architecture -notin @('amd64', 'arm64')) { throw 'Choose Windows amd64 or arm64.' }
 $officeAssetDirectory = 'office'
 if ($PublicRelease) {
     $goOptions += @('-tags', 'editorx_public')
@@ -20,6 +25,7 @@ $previousPreviewDirectory = $env:VIVA_PREVIEW_DIR
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 Push-Location -LiteralPath $PSScriptRoot
 try {
+    $env:GOARCH = $Architecture
     switch ($Action) {
         'test' {
             & $go test @goOptions ./... ./vendor/github.com/vivaui/viva/components ./vendor/github.com/vivaui/viva/internal/platform/windows
@@ -31,12 +37,15 @@ try {
         }
         default {
             New-Item -ItemType Directory -Path $output -Force | Out-Null
-            $exe = Join-Path $output 'EditorX.exe'
+            $fileName = if ($Architecture -eq 'arm64') { 'EditorX-arm64.exe' } else { 'EditorX.exe' }
+            $exe = Join-Path $output $fileName
             $buildDate = Get-Date -Format 'yyyy-MM-dd'
             & $go build @goOptions -trimpath -ldflags "-s -w -H windowsgui -X github.com/Yuands9/editorx/internal/version.BuildDate=$buildDate" -o $exe ./cmd/editorx
             if ($LASTEXITCODE -ne 0) { throw 'Go build failed.' }
+            $env:GOARCH = $hostArchitecture
             & $go run -mod=vendor ./tools/package $exe
             if ($LASTEXITCODE -ne 0) { throw 'Windows packaging failed.' }
+            $env:GOARCH = $Architecture
 
             $notices = @{
                 "$officeAssetDirectory/THIRD-PARTY-NOTICES.txt" = 'THIRD-PARTY-NOTICES.txt'
@@ -71,6 +80,7 @@ try {
     }
     if ($LASTEXITCODE -ne 0) { throw "Go $Action failed." }
 } finally {
+    $env:GOARCH = $previousArchitecture
     $env:VIVA_PREVIEW_DIR = $previousPreviewDirectory
     Pop-Location
 }

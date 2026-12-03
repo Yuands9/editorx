@@ -24,11 +24,12 @@ const todoXSelectionFilter = "*.app"
 const todoXDownloadProbe = todoxGitHubRelease + "/download/TodoX-macos-" + runtime.GOARCH + ".zip"
 
 func todoXDataDirectory() string {
-	root, err := os.UserConfigDir()
+	home, err := macAccountHome()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(root, "TodoX")
+	root, _ := macAppDataRoot(home, "TodoX", false)
+	return root
 }
 
 func isTodoXExecutable(bundle string) bool {
