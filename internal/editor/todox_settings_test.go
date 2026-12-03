@@ -213,8 +213,10 @@ func TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference(t *testing
 		t.Fatal("TodoX should show its shortcut bindings directly")
 	}
 	check(session.ClickLabel("button:Ctrl+Alt+T"))
-	if err := session.WaitFor(func(app.Snapshot) bool { return form.shortcutEdit.focused }, time.Second); err != nil {
-		t.Fatalf("docked shortcut capture did not take focus (recording %t, id %v): %v", form.shortcutEdit.recording(), form.shortcutEdit.id, session.Texts())
+	if err := session.WaitFor(func(snapshot app.Snapshot) bool {
+		return !form.shortcutEdit.id.IsZero() && snapshot.Focused == form.shortcutEdit.id
+	}, time.Second); err != nil {
+		t.Fatalf("docked shortcut capture did not take focus (focused %v, capture %v): %v", session.Driver().Snapshot().Focused, form.shortcutEdit.id, session.Texts())
 	}
 	handled, err := session.Driver().ShortcutChord(gfx.ModifierControl|gfx.ModifierShift, 't')
 	check(err)

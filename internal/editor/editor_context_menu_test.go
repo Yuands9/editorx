@@ -19,16 +19,16 @@ func TestEditorLineClipboardShortcuts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []rune{'c', 'x'} {
-		handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, key)
+		handled, err := s.Driver().ShortcutChord(testPrimary, key)
 		if err != nil || !handled || s.Driver().Clipboard() != "乙 last\r\n" {
-			t.Fatalf("Ctrl+%c did not copy the final line with CRLF: %t, %v", key, handled, err)
+			t.Fatalf("primary shortcut %c did not copy the final line with CRLF: %t, %v", key, handled, err)
 		}
 		want := original
 		if key == 'x' {
 			want = "甲 first"
 		}
 		if got := tab.source.text.String(); got != want {
-			t.Fatalf("Ctrl+%c resulted in %q, want %q", key, got, want)
+			t.Fatalf("primary shortcut %c resulted in %q, want %q", key, got, want)
 		}
 	}
 	if !tab.source.text.Undo() || tab.source.text.String() != original {
