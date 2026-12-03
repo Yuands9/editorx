@@ -201,9 +201,10 @@ func TestIDEProjectTabsSettingsAndRuntimeFolder(t *testing.T) {
 	check(session.Keys("Escape"))
 	clickProject("one-project")
 	check(session.ClickLabel("button:设置"))
-	if _, err := session.Locate("button:关闭设置页"); err != nil {
-		t.Fatal(err)
-	}
+	check(session.WaitFor(func(app.Snapshot) bool {
+		_, err := session.Locate("button:关闭设置页")
+		return err == nil
+	}, 5*time.Second))
 	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
 		check(session.Screenshot(filepath.Join(preview, "ide-settings.png")))
 	}
