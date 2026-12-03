@@ -194,7 +194,8 @@ func TestAIProjectMissingLocationIsShownInConversation(t *testing.T) {
 	m.ai.prompt.SetText(prompt)
 	m.startAI()
 	if err := session.WaitFor(func(app.Snapshot) bool {
-		return session.HasText("已识别任务为") && session.HasText("目标文件夹")
+		text := strings.Join(strings.Fields(strings.Join(session.Texts(), "")), "")
+		return strings.Contains(text, "已识别任务为") && strings.Contains(text, "目标文件夹")
 	}, 5*time.Second); err != nil {
 		t.Fatalf("missing visible task and destination hint: %v (%v)", err, session.Texts())
 	}
