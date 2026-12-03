@@ -119,9 +119,13 @@ func TestProjectCatalogSharesWindowsChangesWithPaletteAndJava(t *testing.T) {
 	check(s.WaitFor(func(app.Snapshot) bool { return m.palette.scan == nil }, 5*time.Second))
 	added := filepath.Join(root, "Added.java")
 	check(os.WriteFile(added, []byte("class Added {}"), 0600))
-	check(s.WaitFor(func(app.Snapshot) bool {
+	if err := s.WaitFor(func(app.Snapshot) bool {
 		return slices.ContainsFunc(m.palette.items, func(item navigationItem) bool { return item.path == added })
-	}, 5*time.Second))
+	}, 5*time.Second); err != nil {
+		snapshot, scanErr := catalog.current(t.Context())
+		t.Fatalf("project palette did not add %q: %v (root=%q git=%q project version=%d items=%+v catalog=%+v scan error=%v)",
+			added, err, root, nearestGitWorktree(root), catalog.version.Load(), m.palette.items, snapshot, scanErr)
+	}
 	m.palette = nil
 	m.requestJavaSource("routes")
 	check(s.Frame())

@@ -340,7 +340,9 @@ func TestEfficiencyQuickOpenProjectAndNavigation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if m.palette.list.Selected() != 1 {
-		t.Fatal("up did not wrap to last file")
+		t.Fatalf("up did not wrap to last file: selected=%d items=%+v matches=%+v root=%q temp=%q git=%q raw=%+v",
+			m.palette.list.Selected(), m.palette.items, m.palette.matches, dir, os.TempDir(), nearestGitWorktree(dir),
+			scanPaletteFiles(t.Context(), []string{dir}))
 	}
 	if dir := os.Getenv("VIVA_PREVIEW_DIR"); dir != "" {
 		if err = s.Screenshot(filepath.Join(dir, "quick-open.png")); err != nil {

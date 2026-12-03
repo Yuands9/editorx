@@ -48,7 +48,8 @@ func TestIDEPaletteSearchesPastLargeFirstProject(t *testing.T) {
 	if err := session.WaitFor(func(app.Snapshot) bool {
 		return slices.ContainsFunc(m.palette.matches, func(item navigationItem) bool { return item.path == wanted && item.project == small })
 	}, 5*time.Second); err != nil {
-		t.Fatal(err)
+		t.Fatalf("project search lost %q: %v (temp=%q project=%q git=%q scan=%v items=%d matches=%d)",
+			wanted, err, os.TempDir(), small, nearestGitWorktree(small), m.palette.scan != nil, len(m.palette.items), len(m.palette.matches))
 	}
 	if err := session.ClickLabel("button:全部项目"); err != nil {
 		t.Fatal(err)

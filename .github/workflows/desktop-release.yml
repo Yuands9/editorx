@@ -33,6 +33,16 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - name: Check Windows project navigation
+        shell: pwsh
+        run: |
+          . ./tools/dev-env.ps1
+          $go = Initialize-VivaDevEnvironment $PWD
+          ./tools/web-assets.ps1 -PublicRelease
+          $env:TEMP = $env:RUNNER_TEMP
+          $env:TMP = $env:RUNNER_TEMP
+          & $go test -mod=vendor -tags editorx_public -v ./internal/editor -run '^(TestEfficiencyQuickOpenProjectAndNavigation|TestIDEPaletteSearchesPastLargeFirstProject|TestProjectCatalogSharesWindowsChangesWithPaletteAndJava)$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build and run Windows tests
         shell: pwsh
         env:
