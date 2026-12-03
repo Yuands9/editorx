@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -126,7 +128,7 @@ func TestTodoXExecutableSearchUsesRegisteredHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	registered := t.TempDir()
-	executable := filepath.Join(registered, "TodoX.exe")
+	executable := filepath.Join(registered, todoXWindowsExecutableNames(runtime.GOARCH)[0])
 	if err := os.WriteFile(executable, data, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +142,15 @@ func TestTodoXExecutableSearchUsesRegisteredHome(t *testing.T) {
 	}
 	if actual := findTodoXExecutable(ctx, "", t.TempDir()); actual != fixture {
 		t.Fatalf("a stale registration should fall back to the process environment: %q", actual)
+	}
+}
+
+func TestTodoXExecutableNamesPreferNativeARM64(t *testing.T) {
+	if names := todoXWindowsExecutableNames("arm64"); !slices.Equal(names, []string{"TodoX-arm64.exe", "TodoX.exe"}) {
+		t.Fatalf("Windows ARM64 launcher names = %v", names)
+	}
+	if names := todoXWindowsExecutableNames("amd64"); !slices.Equal(names, []string{"TodoX.exe"}) {
+		t.Fatalf("Windows x64 launcher names = %v", names)
 	}
 }
 

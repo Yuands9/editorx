@@ -2944,7 +2944,7 @@
   "Windows x64 便携待办工具，支持快速记录、提醒和专注计时。": "A portable Windows x64 to-do app for quick capture, reminders, and focus timers.",
   "请选择 TodoX 的 Mac 应用。": "Select the TodoX app for Mac.",
   "选择本机安装的 TodoX.app，也可以直接使用内置版。": "Select an installed TodoX.app or use the built-in edition.",
-  "下载 Windows 版，或选择本机的 TodoX.exe。": "Download the Windows edition, or select TodoX.exe on this computer.",
+  "下载 Windows 版，或选择本机的 TodoX 可执行文件。": "Download the Windows edition or select the TodoX executable on this computer.",
   "请选择 TodoX 的 Windows 可执行文件。": "Select the TodoX executable for Windows.",
   "TodoX 已在后台运行，可从系统托盘打开。": "TodoX is running in the background. Open it from the system tray.",
   "无法打开 TodoX（代码 %d）。": "Could not open TodoX (code %d).",

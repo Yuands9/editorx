@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -18,9 +19,10 @@ import (
 )
 
 const todoXSelectionError = "请选择 TodoX 的 Windows 可执行文件。"
-const todoXSelectionHint = "下载 Windows 版，或选择本机的 TodoX.exe。"
+const todoXSelectionHint = "下载 Windows 版，或选择本机的 TodoX 可执行文件。"
 const todoXSelectionFilter = "*.exe"
-const todoXDownloadProbe = todoxGitHubRelease + "/download/TodoX.exe"
+
+var todoXDownloadProbe = todoxGitHubRelease + "/download/" + todoXWindowsExecutableNames(runtime.GOARCH)[0]
 
 const todoXActivationEvent = `Local\TodoX.OpenWorkbench.v1`
 const todoXCommandHome = "TODOX_HOME"
@@ -107,21 +109,36 @@ func todoXRegisteredHome() string {
 	return home
 }
 
+func todoXWindowsExecutableNames(arch string) []string {
+	if arch == "arm64" {
+		return []string{"TodoX-arm64.exe", "TodoX.exe"}
+	}
+	return []string{"TodoX.exe"}
+}
+
 func findTodoXExecutable(ctx context.Context, saved, registeredHome string) string {
 	editor, _ := os.Executable()
-	onPath, _ := exec.LookPath("TodoX.exe")
 	downloads := todoXDownloadsDirectory()
-	candidates := []string{
-		saved, filepath.Join(registeredHome, "TodoX.exe"), filepath.Join(os.Getenv(todoXCommandHome), "TodoX.exe"),
-		filepath.Join(filepath.Dir(editor), "TodoX.exe"), onPath,
-		filepath.Join(todoXDataDirectory(), "TodoX.exe"),
-		filepath.Join(os.Getenv("ProgramFiles"), "TodoX", "TodoX.exe"),
-		filepath.Join(downloads, "TodoX.exe"),
-		filepath.Join(downloads, "TodoX", "TodoX.exe"),
-		filepath.Join(downloads, "TodoX-windows-x64", "TodoX.exe"),
+	names := todoXWindowsExecutableNames(runtime.GOARCH)
+	candidates := []string{saved}
+	addDirectories := func(directories ...string) {
+		for _, dir := range directories {
+			for _, name := range names {
+				candidates = append(candidates, filepath.Join(dir, name))
+			}
+		}
 	}
-	duplicates, _ := filepath.Glob(filepath.Join(downloads, "TodoX (*).exe"))
-	candidates = append(candidates, duplicates...)
+	addDirectories(registeredHome, os.Getenv(todoXCommandHome), filepath.Dir(editor))
+	for _, name := range names {
+		onPath, _ := exec.LookPath(name)
+		candidates = append(candidates, onPath)
+	}
+	addDirectories(todoXDataDirectory(), filepath.Join(os.Getenv("ProgramFiles"), "TodoX"),
+		downloads, filepath.Join(downloads, "TodoX"), filepath.Join(downloads, "TodoX-windows-arm64"), filepath.Join(downloads, "TodoX-windows-x64"))
+	for _, name := range names {
+		duplicates, _ := filepath.Glob(filepath.Join(downloads, strings.TrimSuffix(name, ".exe")+" (*).exe"))
+		candidates = append(candidates, duplicates...)
+	}
 	for _, path := range candidates {
 		if ctx.Err() != nil {
 			return ""

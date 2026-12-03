@@ -16,9 +16,13 @@ jobs:
           - runner: windows-2025
             arch: amd64
             exe: EditorX.exe
+            todox: TodoX.exe
+            todox-sha: 2877eafc0cde4817f8ff33eceec92af5cf40d8ddaf0f005d7ad4d4a414d46434
           - runner: windows-11-arm
             arch: arm64
             exe: EditorX-arm64.exe
+            todox: TodoX-arm64.exe
+            todox-sha: e87b5bf92b1b36147ce506b3b5d1164034d7124546e6e7c722d8e203ce0ff0c3
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 24
     steps:
@@ -53,6 +57,22 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./dev.ps1 -Action build -PublicRelease -Architecture $env:TEST_ARCH
           ./dev.ps1 -Action test -PublicRelease -Architecture $env:TEST_ARCH
+      - name: Verify standalone TodoX discovery
+        shell: pwsh
+        env:
+          TODOX_EXE: ${{ matrix.todox }}
+          TODOX_SHA: ${{ matrix.todox-sha }}
+        run: |
+          $env:EDITORX_TEST_TODOX_NATIVE = Join-Path $env:RUNNER_TEMP $env:TODOX_EXE
+          $fixtureURL = "https://github.com/Yuands9/todox/releases/download/v0.2.26/$env:TODOX_EXE"
+          Invoke-WebRequest -Uri $fixtureURL -OutFile $env:EDITORX_TEST_TODOX_NATIVE
+          if ((Get-FileHash -LiteralPath $env:EDITORX_TEST_TODOX_NATIVE).Hash -ne $env:TODOX_SHA) {
+              throw 'TodoX test fixture SHA-256 differs'
+          }
+          . ./tools/dev-env.ps1
+          $go = Initialize-VivaDevEnvironment $PWD
+          & $go test -mod=vendor -tags editorx_public -count=1 ./internal/editor -run '^TestTodoXExecutableSearchUsesRegisteredHome$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Open a document in the packaged executable
         shell: pwsh
         env:

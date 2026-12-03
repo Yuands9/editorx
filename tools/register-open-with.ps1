@@ -5,10 +5,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if (!$Executable) {
-    $Executable = Join-Path $PSScriptRoot 'EditorX.exe'
-    if (!(Test-Path -LiteralPath $Executable -PathType Leaf)) {
-        $Executable = Join-Path (Split-Path $PSScriptRoot -Parent) 'dist\EditorX.exe'
-    }
+    $nativeName = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'EditorX-arm64.exe' } else { 'EditorX.exe' }
+    $dist = Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'
+    $candidates = @((Join-Path $PSScriptRoot $nativeName), (Join-Path $dist $nativeName),
+                    (Join-Path $PSScriptRoot 'EditorX.exe'), (Join-Path $dist 'EditorX.exe'))
+    $Executable = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (!$Executable) { $Executable = $candidates[1] }
 }
 $appKey = 'Applications\' + [IO.Path]::GetFileName($Executable)
 $progId = 'EditorX.File'
