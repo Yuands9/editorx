@@ -11,6 +11,7 @@ import (
 
 var aiDriveMention = regexp.MustCompile(`(?i)[a-z](?:[ \t]*盘|:[\\/])`)
 var aiDriveRelative = regexp.MustCompile(`(?i)\b[a-z]:`)
+var aiDriveFolder = regexp.MustCompile(`^[ \t]*([^[:space:]，。；,;！？!?“”「」]+?)[ \t]*(?:(文件夹|目录)[ \t]*)?(?:底下|下(?:面)?|里(?:面)?|中)[ \t]*(?:创建|新建|生成|搭|建|写|起|弄|搞|[，。；,;]|$)`)
 
 // A model may identify the destination, but the location must come from the
 // current user message or a single attached directory. Do not infer it from chat history.
@@ -21,11 +22,26 @@ func aiProjectDestination(prompt string, route aiTaskRoute, folders []string) (s
 	if route.Kind != "" && route.Kind != "parent" && route.Kind != "target" {
 		return "", "", ambiguous
 	}
-	// Qwen can normalize “D 盘” to “d:\” even when asked to quote the prompt.
 	if len(mentions) == 1 {
-		mention := prompt[mentions[0][0]:mentions[0][1]]
+		start, end := mentions[0][0], mentions[0][1]
+		mention := prompt[start:end]
+		before, _ := utf8.DecodeLastRuneInString(prompt[:start])
+		drive := strings.ToUpper(mention[:1])
+		// A folder followed by a placement cue is a parent named by the user.
+		if folder := aiDriveFolder.FindStringSubmatch(prompt[end:]); folder != nil && aiPathQuotes[before] == 0 {
+			if before < utf8.RuneSelf && (unicode.IsLetter(before) || unicode.IsDigit(before)) {
+				return "", "", ambiguous
+			}
+			if strings.HasSuffix(mention, "盘") && folder[1] == "根" && folder[2] == "目录" {
+				return drive + `:\`, "", nil
+			}
+			if err := validateAIProjectPath(folder[1]); err != nil {
+				return "", "", err
+			}
+			return aiProjectDestinationAt(drive+`:\`+filepath.FromSlash(folder[1]), "parent")
+		}
+		// Qwen can normalize “D 盘” to “d:\” even when asked to quote the prompt.
 		if strings.HasSuffix(mention, "盘") {
-			drive := strings.ToUpper(mention[:1])
 			switch strings.ToUpper(filepath.FromSlash(location)) {
 			case drive + ":", drive + `:\`, drive + "盘":
 				location = mention
@@ -78,7 +94,11 @@ func aiProjectDestination(prompt string, route aiTaskRoute, folders []string) (s
 		if closing := aiPathQuotes[before]; closing != 0 && next != closing {
 			continue
 		}
-		if tail == "" || unicode.IsSpace(next) || strings.ContainsRune("。，、；：！？()（）,;'\"\x60”」", next) || location == prompt[match[0]:match[1]] && strings.HasSuffix(location, "盘") ||
+		driveOnly := location == prompt[match[0]:match[1]] && strings.HasSuffix(location, "盘")
+		if driveOnly && next < utf8.RuneSelf && (unicode.IsLetter(next) || unicode.IsDigit(next) || next == '/' || next == '\\') {
+			continue
+		}
+		if tail == "" || unicode.IsSpace(next) || strings.ContainsRune("。，、；：！？()（）,;'\"\x60”」", next) || driveOnly ||
 			strings.HasPrefix(tail, "下创建") || strings.HasPrefix(tail, "创建") || strings.HasPrefix(tail, "中创建") || strings.HasPrefix(tail, "下新建") {
 			validLiteral = true
 			break

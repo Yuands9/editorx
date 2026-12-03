@@ -273,11 +273,14 @@ func (m *editorApp) frontendProblemsPanel(c ui.C, blocked bool) bool {
 		}
 		label := fmt.Sprintf("%s:%d:%d  %s · %s", filepath.Base(path), pos.Line+1, pos.Character+1, tool,
 			strings.Join(strings.Fields(problem.message), " "))
-		if ui.Button(row.C, label).Icon(ideProblemIcon).ButtonRecipe(m.diagnosticButtonLook(problem.warning)).
-			Ghost().FillWidth().Height(28).PadX(10).Justify(ui.Start).FontSize(12).
-			Ellipsis().Tooltip(path + "\n" + label).Disabled(blocked).Clicked() {
-			row.C.After(func() { m.openIDELocation(problem.location, path) })
-		}
+		ui.Row(row.C).FillWidth().Height(28).Items(ui.Center).Children(func() {
+			if ui.Button(row.C.Part("open"), label).Icon(ideProblemIcon).ButtonRecipe(m.diagnosticButtonLook(problem.warning)).
+				Ghost().Grow(1).MinWidth(0).Height(28).PadX(10).Justify(ui.Start).FontSize(12).
+				Ellipsis().Tooltip(path + "\n" + label).Disabled(blocked).Clicked() {
+				row.C.After(func() { m.openIDELocation(problem.location, path) })
+			}
+			m.aiProblemButton(row.C.Part("ask"), path, pos.Line+1, pos.Character+1, tool+" · "+problem.message, blocked)
+		})
 	}).FillWidth().Grow(1).MinHeight(0).Scrollbars()
 	preserveIDEToolScroll(area, &s.problemScroll, nil)
 	return true

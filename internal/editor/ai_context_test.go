@@ -21,6 +21,7 @@ type aiContextRequest struct {
 	Instruction string
 	Files       []aiFileContext
 	Folders     []string
+	References  []aiReference
 }
 
 func serveAIContextTest(t *testing.T, m *editorApp) <-chan aiContextRequest {

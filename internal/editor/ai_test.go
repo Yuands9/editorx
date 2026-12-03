@@ -314,7 +314,8 @@ func TestAIReadOnlyModesNeverApplyReplyJSON(t *testing.T) {
 			if mode == aiAgentAuto {
 				wantCalls = 2
 			}
-			if err != nil || calls.Load() != wantCalls || response.answer != example || len(response.changes) != 0 {
+			if err != nil || calls.Load() != wantCalls || response.answer != example || len(response.changes) != 0 ||
+				(response.notice != "") != (mode == aiAgentAuto) {
 				t.Fatalf("mode %d answer %+v calls %d: %v", mode, response, calls.Load(), err)
 			}
 		})

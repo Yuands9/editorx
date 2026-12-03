@@ -27,6 +27,10 @@ const (
 	NoRepeat Repeat = iota
 	Daily
 	Weekly
+	Weekdays
+	SelectedWeekdays
+	Monthly
+	EveryNDays
 )
 
 type Task struct {
@@ -39,10 +43,18 @@ type Task struct {
 	StageID         int64
 	CategoryID      int64 // Zero for an uncategorized task.
 	Repeat          Repeat
+	RepeatDays      int // Bit 0 is Monday.
+	RepeatInterval  int // Number of days for EveryNDays.
+	repeatMonthDay  int // Anchor for months shorter than the original due date.
 	SeriesID        int64
 	Occurrence      string
 	CreatedAt       int64 // Unix seconds.
 	StartedOn       string
+	PlannedOn       string // Local calendar date chosen for the task.
+	ScheduledAt     string // Local start of a reserved calendar slot.
+	DurationMinutes int
+	ParentID        int64
+	DeletedAt       int64
 	CompletedAt     int64   // Unix seconds.
 	ReminderAt      int64   // Unix seconds, zero disables the reminder.
 	Reminders       []int64 // Unix seconds for the full schedule in task details.
@@ -178,7 +190,40 @@ func (task Task) IsToday(now time.Time) bool {
 	if task.ProjectFollowUp {
 		return task.ReminderAt > 0 && task.ReminderAt <= now.Unix()
 	}
-	return (task.Due != "" && task.Due <= today) || (task.State == Active && task.StartedOn == today)
+	scheduledDay, _, _ := strings.Cut(task.ScheduledAt, " ")
+	return task.PlannedOn == today || scheduledDay == today || (task.Due != "" && task.Due <= today) || (task.State == Active && task.StartedOn == today)
+}
+
+func (task Task) nextDue(date time.Time) time.Time {
+	switch task.Repeat {
+	case Weekly:
+		return date.AddDate(0, 0, 7)
+	case EveryNDays:
+		return date.AddDate(0, 0, max(1, task.RepeatInterval))
+	case Monthly:
+		first := time.Date(date.Year(), date.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+		last := first.AddDate(0, 1, -1)
+		day := task.repeatMonthDay
+		if day == 0 {
+			day = date.Day()
+		}
+		return first.AddDate(0, 0, min(day, last.Day())-1)
+	case Weekdays, SelectedWeekdays:
+		mask := task.RepeatDays
+		if task.Repeat == Weekdays {
+			mask = 31
+		}
+		for days := 1; days < 7; days++ {
+			candidate := date.AddDate(0, 0, days)
+			weekday := (int(candidate.Weekday()) + 6) % 7
+			if mask&(1<<weekday) != 0 {
+				return candidate
+			}
+		}
+		return date.AddDate(0, 0, 7)
+	default:
+		return date.AddDate(0, 0, 1)
+	}
 }
 
 func (task *Task) validate(now time.Time) error {
@@ -198,8 +243,18 @@ func (task *Task) validate(now time.Time) error {
 			return errors.New("交付日期格式应为 YYYY-MM-DD")
 		}
 	}
-	if task.Repeat < NoRepeat || task.Repeat > Weekly {
+	if task.Repeat < NoRepeat || task.Repeat > EveryNDays {
 		return errors.New("无效的重复规则")
+	}
+	if task.Repeat != SelectedWeekdays {
+		task.RepeatDays = 0
+	} else if task.RepeatDays < 1 || task.RepeatDays > 127 {
+		return errors.New("请选择至少一个重复星期")
+	}
+	if task.Repeat != EveryNDays {
+		task.RepeatInterval = 0
+	} else if task.RepeatInterval < 1 || task.RepeatInterval > 365 {
+		return errors.New("重复间隔应在 1 到 365 天之间")
 	}
 	var total int64
 	for _, attachment := range task.Attachments {

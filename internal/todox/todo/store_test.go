@@ -10,6 +10,125 @@ import (
 	"time"
 )
 
+const removeTimeBlocksForLegacyFixture = `
+DROP INDEX task_children;
+ALTER TABLE tasks DROP COLUMN parent_id;
+ALTER TABLE tasks DROP COLUMN duration_minutes;
+ALTER TABLE tasks DROP COLUMN scheduled_at;
+`
+
+const removePlanningForLegacyFixture = removeTimeBlocksForLegacyFixture + `
+ALTER TABLE tasks DROP COLUMN deleted_at;
+ALTER TABLE tasks DROP COLUMN planned_on;
+ALTER TABLE tasks DROP COLUMN repeat_month_day;
+ALTER TABLE tasks DROP COLUMN repeat_interval;
+ALTER TABLE tasks DROP COLUMN repeat_days;
+`
+
+func TestSharedEditorMigrationKeepsVersionSevenTaskData(t *testing.T) {
+	ctx := context.Background()
+	legacy := t.TempDir()
+	source := filepath.Join(legacy, "todox.db")
+	db, err := openDatabase(source, "rwc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyStore := &Store{db: db, Dir: legacy}
+	now := time.Date(2026, 1, 31, 9, 0, 0, 0, time.UTC)
+	_, err = db.Exec(schema + projectSchema + reminderSchema + categorySchema + categorySidebarSchema + taskPlanningSchema + `
+		PRAGMA application_id=1413765169;
+		PRAGMA user_version=7;
+		INSERT INTO tasks(id,title,notes,source,due,created_at,repeat_rule,repeat_month_day,planned_on,reminder_at)
+		VALUES (1,'Monthly task','','','2026-01-31',1,5,31,'2026-01-31',1769850000);
+		INSERT INTO tasks(id,title,notes,source,due,created_at,deleted_at,reminder_at)
+		VALUES (2,'Deleted task','','','',1,1,1);
+		INSERT INTO task_reminders(task_id,due) VALUES (1,1769850000),(2,1);
+		INSERT INTO task_steps(task_id,position,title,done) VALUES (1,0,'Keep this step',1);
+		INSERT INTO attachments(task_id,name,data) VALUES (1,'note.txt',X'74657374');
+	`)
+	if err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := legacyStore.PrepareEditorLinks(); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	legacyBackup := filepath.Join(t.TempDir(), "version7.zip")
+	if err := legacyStore.Backup(ctx, legacyBackup); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedded := t.TempDir()
+	if copied, err := SnapshotSharedEditorData(ctx, source, filepath.Join(embedded, "todox.db")); err != nil || !copied {
+		t.Fatalf("migration: copied=%t, err=%v", copied, err)
+	}
+	after, err := os.ReadFile(source)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("migration changed the original database: %v", err)
+	}
+	store, err := Open(embedded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	checkTask := func() {
+		t.Helper()
+		tasks, err := store.Tasks()
+		if err != nil || len(tasks) != 1 || tasks[0].Repeat != Monthly || tasks[0].PlannedOn != "2026-01-31" || !tasks[0].IsToday(now) {
+			t.Fatalf("migrated tasks: %+v, %v", tasks, err)
+		}
+		task, err := store.Task(1)
+		if err != nil || len(task.Steps) != 1 || !task.Steps[0].Done || len(task.Attachments) != 1 || len(task.Reminders) != 1 {
+			t.Fatalf("migrated details: %+v, %v", task, err)
+		}
+		attachment, err := store.Attachment(1, task.Attachments[0].ID)
+		if err != nil || string(attachment.Data) != "test" {
+			t.Fatalf("migrated attachment: %+v, %v", attachment, err)
+		}
+		if reminder, err := store.NextReminder(0); err != nil || reminder.ID != 1 {
+			t.Fatalf("migrated reminders: %+v, %v", reminder, err)
+		}
+		var deletedAt int64
+		if err := store.db.QueryRow(`SELECT deleted_at FROM tasks WHERE id=2`).Scan(&deletedAt); err != nil || deletedAt != 1 {
+			t.Fatalf("migrated trash record: %d, %v", deletedAt, err)
+		}
+	}
+	checkTask()
+
+	prepared, err := PrepareRestore(legacyBackup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prepared.Close()
+	if err := store.ApplyRestore(ctx, prepared); err != nil {
+		t.Fatal(err)
+	}
+	checkTask()
+	task, err := store.Task(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.Notes = "Edited in EditorX"
+	if _, err := store.Save(task, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetState(1, Done, 0, now); err != nil {
+		t.Fatal(err)
+	}
+	next, err := store.Task(3)
+	if err != nil || next.Due != "2026-02-28" || next.Repeat != Monthly || next.repeatMonthDay != 31 || next.Notes != task.Notes {
+		t.Fatalf("next occurrence: %+v, %v", next, err)
+	}
+}
+
 func TestUrgentMigrationAndBackup(t *testing.T) {
 	ctx, root := context.Background(), t.TempDir()
 	store, err := Open(root)
@@ -21,7 +140,7 @@ func TestUrgentMigrationAndBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`
+	if _, err := store.db.Exec(removePlanningForLegacyFixture + `
 		DROP TABLE task_reminders;
 		DROP INDEX tasks_by_category;
 		ALTER TABLE tasks DROP COLUMN category_id;

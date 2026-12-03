@@ -304,6 +304,25 @@ func (m *editorApp) gitDiffBody(c ui.C, s *gitReviewState, busy bool) {
 		}
 		ui.Text(c, fmt.Sprintf("%d / %d", min(s.selected+1, count), count)).Muted().FontSize(12)
 		ui.Slot(c).Grow(1)
+		if ui.Button(c.Part("ask"), uiText("将差异添加到 AI")).Icon(aiAskIcon).Ghost().Height(28).
+			Disabled(busy || s.read != nil || len(data.comparison.diff.blocks) == 0).Clicked() {
+			c.After(func() {
+				added := m.addAIGitDiff(data)
+				if !added {
+					s.problem = m.ai.message
+					return
+				}
+				if s.window != nil && m.nativeWindow != nil {
+					m.nativeWindow.Show()
+				} else {
+					s.open = false
+					if m.tools.git.review == s {
+						m.tools.git.review = nil
+					}
+				}
+				m.invalidator.Invalidate()
+			})
+		}
 		label, icon := "只看区别", collapseIcon
 		if s.onlyChanges {
 			label, icon = "展示全文件", expandIcon

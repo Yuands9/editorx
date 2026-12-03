@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-const removeCategoriesForLegacyFixture = `
+const removeCategoriesForLegacyFixture = removePlanningForLegacyFixture + `
 DROP INDEX tasks_by_category;
 ALTER TABLE tasks DROP COLUMN category_id;
 DROP TABLE task_categories;
@@ -176,7 +176,7 @@ func TestCategorySidebarMigratesVersionFive(t *testing.T) {
 		store.Close()
 		t.Fatalf("initial categories: %+v, %v", initial, err)
 	}
-	_, err = store.db.Exec(`ALTER TABLE task_categories DROP COLUMN hidden;
+	_, err = store.db.Exec(removePlanningForLegacyFixture + `ALTER TABLE task_categories DROP COLUMN hidden;
 		ALTER TABLE task_categories DROP COLUMN position;
 		PRAGMA user_version=5;`)
 	ctx, archive := context.Background(), filepath.Join(t.TempDir(), "legacy-categories.zip")

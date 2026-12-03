@@ -244,8 +244,27 @@ func (m *editorApp) todoXTaskSchedule(c ui.C, f *todoXTaskForm, blocked bool) {
 			f.reminderEdited = true
 		})
 	}
-	ui.Select(c.Part("repeat"), &f.task.Repeat, []todo.Repeat{todo.NoRepeat, todo.Daily, todo.Weekly}, func(repeat todo.Repeat) string {
-		return uiText([]string{"不重复", "每天", "每周"}[repeat])
+	repeats := []todo.Repeat{todo.NoRepeat, todo.Daily, todo.Weekly}
+	if f.task.Repeat > todo.Weekly {
+		repeats = append(repeats, f.task.Repeat)
+	}
+	ui.Select(c.Part("repeat"), &f.task.Repeat, repeats, func(repeat todo.Repeat) string {
+		switch repeat {
+		case todo.Daily:
+			return uiText("每天")
+		case todo.Weekly:
+			return uiText("每周")
+		case todo.Weekdays:
+			return uiText("工作日")
+		case todo.SelectedWeekdays:
+			return uiText("指定星期")
+		case todo.Monthly:
+			return uiText("每月")
+		case todo.EveryNDays:
+			return fmt.Sprintf(uiText("每隔 %d 天"), f.task.RepeatInterval)
+		default:
+			return uiText("不重复")
+		}
 	}).Label(uiText("重复")).FillWidth().Height(30).Disabled(blocked || f.task.ProjectFollowUp)
 }
 

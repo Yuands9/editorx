@@ -3,6 +3,7 @@ package editor
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/vivaui/viva/app"
@@ -97,7 +98,7 @@ func (m *editorApp) requestJavaSource(action string) {
 		}
 		reply.index = index
 		if action == "control-click" {
-			reply.action = index.controlClickAction(path, caret)
+			reply.action = index.controlClickAction(path, source, caret)
 		}
 		if action == "mapper-definition" {
 			reply.locations = index.mybatisMapperDefinition(namespace, method)
@@ -132,7 +133,7 @@ func (m *editorApp) requestJavaSource(action string) {
 		}
 		reply.locations, err = index.navigate(ctx, path, source, caret, reply.action, drafts)
 		if err == nil && reply.action == "definition" && len(reply.locations) == 0 {
-			if index.files[strings.ToLower(path)] == nil {
+			if index.files[index.paths.key(path)] == nil {
 				reply.action, reply.locations = javaNavigationInCurrentFile(ctx, path, source, caret, action)
 			}
 			if reply.action == "definition" && len(reply.locations) == 0 {
@@ -149,17 +150,19 @@ func (m *editorApp) requestJavaSource(action string) {
 
 func javaNavigationInCurrentFile(ctx context.Context, path, source string, caret int, action string) (string, []lspLocation) {
 	file := parseJavaSource(path, source)
+	paths := projectPathModeFor(filepath.Dir(path))
 	index := &javaSourceIndex{
-		files: map[string]*javaSourceFile{strings.ToLower(path): file},
+		paths: paths,
+		files: map[string]*javaSourceFile{paths.key(path): file},
 		types: make(map[string][]*javaSourceType),
 	}
 	for _, typ := range file.types {
 		index.types[typ.fullName] = append(index.types[typ.fullName], typ)
 	}
 	if action == "control-click" {
-		action = index.controlClickAction(path, caret)
+		action = index.controlClickAction(path, source, caret)
 	}
-	locations, _ := index.navigate(ctx, path, source, caret, action, map[string]string{strings.ToLower(path): source})
+	locations, _ := index.navigate(ctx, path, source, caret, action, map[string]string{paths.key(path): source})
 	return action, locations
 }
 

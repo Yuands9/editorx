@@ -3,13 +3,13 @@ package editor
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/vivaui/viva/components"
-	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 )
@@ -257,9 +257,11 @@ func (m *editorApp) updateJavaInspections(c ui.C) {
 	s := &m.ide.java.inspection
 	root := m.javaSymbolRoot()
 	index := m.ide.java.index
-	if root == "" || index == nil || !editorPathsEqual(index.root, root) {
-		s.job, s.docs, s.result = nil, nil, javaInspectionResult{}
-		s.index, s.catalog = nil, nil
+	if root == "" || s.root != "" && !editorPathsEqual(s.root, root) {
+		*s = ideJavaInspection{}
+	}
+	if index == nil || !editorPathsEqual(index.root, root) {
+		s.job, s.docs, s.index, s.result.index = nil, nil, nil, nil
 		return
 	}
 	var docs []javaInspectionDocument
@@ -272,10 +274,6 @@ func (m *editorApp) updateJavaInspections(c ui.C) {
 	var generation uint64
 	if catalog != nil {
 		generation = catalog.version.Load()
-	}
-	if len(docs) == 0 {
-		s.docs, s.job, s.result = nil, nil, javaInspectionResult{}
-		return
 	}
 	if s.root != root || s.index != index || s.catalog != catalog || s.generation != generation ||
 		!slices.Equal(s.docs, docs) {
@@ -294,12 +292,12 @@ func (m *editorApp) updateJavaInspections(c ui.C) {
 		for _, doc := range docs {
 			source := doc.tab.source.text.CommittedString()
 			if len(source) <= remaining {
-				sources[doc.path] = source
+				sources[index.paths.key(doc.path)] = source
 				remaining -= len(source)
 			}
 		}
 		s.job = ui.NewEffect[javaInspectionResult, int](func(ctx context.Context) (javaInspectionResult, error) {
-			timer := time.NewTimer(300 * time.Millisecond)
+			timer := time.NewTimer(600 * time.Millisecond)
 			defer timer.Stop()
 			select {
 			case <-ctx.Done():
@@ -311,15 +309,41 @@ func (m *editorApp) updateJavaInspections(c ui.C) {
 				return javaInspectionResult{}, err
 			}
 			result := javaInspectionResult{index: current, byFile: make(map[string][]javaInspectionProblem)}
+			const maxProblems = 500
+			inspect := func(path, source string) {
+				found := current.unresolvedJavaMethods(ctx, path, source, index)
+				if len(found) == 0 {
+					return
+				}
+				found = found[:min(len(found), maxProblems-len(result.problems))]
+				result.byFile[path] = found
+				result.problems = append(result.problems, found...)
+			}
 			for _, doc := range docs {
-				source, ok := sources[doc.path]
-				if !ok || ctx.Err() != nil || len(result.problems) >= 500 {
+				if ctx.Err() != nil || len(result.problems) == maxProblems {
+					break
+				}
+				if source, ok := sources[current.paths.key(doc.path)]; ok {
+					inspect(doc.path, source)
+				}
+			}
+			for _, key := range slices.Sorted(maps.Keys(current.files)) {
+				if ctx.Err() != nil || len(result.problems) == maxProblems {
+					break
+				}
+				if _, open := sources[key]; open {
 					continue
 				}
-				found := current.unresolvedJavaMethods(ctx, doc.path, source, index)
-				found = found[:min(len(found), 500-len(result.problems))]
-				result.byFile[doc.path] = found
-				result.problems = append(result.problems, found...)
+				file := current.files[key]
+				source, draft := drafts[key]
+				if !draft {
+					doc, err := readDocument(file.path)
+					if err != nil {
+						continue
+					}
+					source = doc.saved
+				}
+				inspect(file.path, source)
 			}
 			return result, ctx.Err()
 		})
@@ -352,7 +376,11 @@ func (m *editorApp) ideProblemsPanel(c ui.C, blocked bool) {
 	build := m.ide.build.activeOutput()
 	frontend := m.frontendProblemsPanel(c.Part("frontend"), blocked)
 	if len(s.result.problems) == 0 && len(build.diagnostics) == 0 && !frontend {
-		ui.Text(c, uiText("暂无问题")).Muted().Pad(10)
+		label := "暂无问题"
+		if s.job != nil || m.ide.java.warm != nil {
+			label = "正在检查项目中的 Java 文件…"
+		}
+		ui.Text(c, uiText(label)).Muted().Pad(10)
 		return
 	}
 	if len(s.result.problems) != 0 {
@@ -369,16 +397,15 @@ func (m *editorApp) ideProblemsPanel(c ui.C, blocked bool) {
 				message = fmt.Sprintf(uiText(label), problem.method)
 			}
 			label := fmt.Sprintf("%s:%d · %s", filepath.Base(path), problem.location.Range.Start.Line+1, message)
-			entry := ui.Row(row.C).FillWidth().Height(28).PadX(10).Gap(6).Items(ui.Center).
-				HitWith(ui.ID(row.C), label, gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked}).
-				Hover(ui.Look{}.Background(m.theme.Hover)).Tooltip(path + "\n" + message)
-			entry.Children(func() {
-				ui.Icon(row.C, ideProblemIcon).Size(13, 13).Color(m.diagnosticInk(false))
-				ui.Text(row.C, label).FillWidth().Ellipsis().FontSize(12)
+			ui.Row(row.C).FillWidth().Height(28).Items(ui.Center).Children(func() {
+				if ui.Button(row.C.Part("open"), label).Icon(ideProblemIcon).ButtonRecipe(m.diagnosticButtonLook(false)).
+					Ghost().Grow(1).MinWidth(0).Height(28).PadX(10).Justify(ui.Start).FontSize(12).
+					Ellipsis().Tooltip(path + "\n" + message).Disabled(blocked).Clicked() {
+					row.C.After(func() { m.openIDELocation(problem.location, path) })
+				}
+				pos := problem.location.Range.Start
+				m.aiProblemButton(row.C.Part("ask"), path, pos.Line+1, pos.Character+1, message, blocked)
 			})
-			if entry.Clicked() {
-				row.C.After(func() { m.openIDELocation(problem.location, path) })
-			}
 		}).FillWidth().Grow(1).MinHeight(0).Scrollbars()
 		preserveIDEToolScroll(area, &s.scroll, nil)
 	}

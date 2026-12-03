@@ -117,7 +117,21 @@ func TestTodoXFloatingBallSettings(t *testing.T) {
 }
 
 func TestTodoXFloatingBallSettingsFromWorkbench(t *testing.T) {
-	m := newEditorApp()
+	for _, mode := range []struct {
+		name string
+		open func() *editorApp
+	}{
+		{"EditorX", newEditorApp},
+		{"EditorX IDE", newIDEEditorApp},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			verifyTodoXWorkbenchSettings(t, mode.open())
+		})
+	}
+}
+
+func verifyTodoXWorkbenchSettings(t *testing.T, m *editorApp) {
+	t.Helper()
 	m.dataDirectory = t.TempDir()
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	preferences := defaultApplicationPreferences()
@@ -148,10 +162,9 @@ func TestTodoXFloatingBallSettingsFromWorkbench(t *testing.T) {
 		}
 	}
 	check(session.Driver().Key(gfx.KeyEscape, 0))
-	check(session.ClickLabel("button:全屏显示面板"))
 	check(session.ClickLabel("button:TodoX 设置"))
-	if m.appSettings.open || m.maximizedPanel == panelTodoX {
-		t.Fatal("TodoX settings should open docked even from a maximized panel")
+	if m.appSettings.open || m.maximizedPanel != panelNone {
+		t.Fatal("TodoX settings should stay docked when opened from the sidebar")
 	}
 	selectTodoXSettingsSection(t, session, m, settingsTodoXBall)
 	visibility, err := session.Locate("switch:显示桌面浮球")
@@ -174,7 +187,33 @@ func TestTodoXFloatingBallSettingsFromWorkbench(t *testing.T) {
 		check(session.Screenshot(filepath.Join(output, "TodoX-Right-Settings.png")))
 	}
 	check(session.ClickLabel("button:返回上一页"))
-	if m.appSettings.open || m.todoPanel != panel || panel.preferences != nil || panel.filter != "all" || m.maximizedPanel != panelTodoX {
-		t.Fatal("returning from floating ball settings did not restore the same TodoX panel")
+	if m.appSettings.open || m.todoPanel != panel || panel.preferences != nil || panel.filter != "all" || m.maximizedPanel != panelNone {
+		t.Fatal("returning from floating ball settings did not preserve the docked workbench")
+	}
+
+	check(session.ClickLabel("button:全屏显示面板"))
+	check(session.ClickLabel("button:TodoX 设置"))
+	check(session.WaitFor(func(app.Snapshot) bool {
+		return panel.preferences != nil && panel.preferences.wide
+	}, 2*time.Second))
+	if m.appSettings.open || m.maximizedPanel != panelTodoX {
+		t.Fatal("TodoX settings should keep the work area when opened from maximized TodoX")
+	}
+	if _, err := session.Locate("代码编辑区"); err == nil {
+		t.Fatal("the editor should be hidden while TodoX settings fill the work area")
+	}
+	selectTodoXSettingsSection(t, session, m, settingsTodoXBall)
+	form := panel.preferences
+	check(session.ClickLabel("button:还原面板大小"))
+	check(session.WaitFor(func(app.Snapshot) bool {
+		return !form.wide
+	}, 2*time.Second))
+	if panel.preferences != form || form.section != settingsTodoXBall || m.maximizedPanel != panelNone {
+		t.Fatal("restoring the panel should preserve the selected settings page")
+	}
+	check(session.ClickLabel("button:全屏显示面板"))
+	check(session.ClickLabel("button:返回上一页"))
+	if m.todoPanel != panel || panel.preferences != nil || m.maximizedPanel != panelTodoX {
+		t.Fatal("going back should return to the maximized TodoX workbench")
 	}
 }

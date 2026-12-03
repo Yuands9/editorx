@@ -42,6 +42,19 @@ func SnapshotSharedEditorData(ctx context.Context, source, destination string) (
 	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, destination); err != nil {
 		return false, err
 	}
+	info, err := inspectSnapshot(ctx, destination)
+	if err != nil || info.Format == schemaVersion {
+		return err == nil, err
+	}
+	// Upgrade the staged copy before the workbench publishes it.
+	copyDB, err := openDatabase(destination, "rw")
+	if err != nil {
+		return false, err
+	}
+	err = (&Store{db: copyDB}).init()
+	if err := errors.Join(err, copyDB.Close()); err != nil {
+		return false, err
+	}
 	_, err = inspectSnapshot(ctx, destination)
 	return err == nil, err
 }

@@ -91,6 +91,71 @@ func TestCoreColumnPointerAndClipboard(t *testing.T) {
 	}
 }
 
+func TestCoreColumnPointerClick(t *testing.T) {
+	const row = "1234567890abcdef"
+	const selected = "123456789"
+	const stride = len(row) + 1
+	source := strings.Repeat(row+"\n", 10) + "unselected"
+	for _, test := range []struct {
+		name string
+		open func() *editorApp
+	}{
+		{"EditorX", newEditorApp},
+		{"EditorX IDE", newIDEEditorApp},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := test.open()
+			tab := m.addTab(document{saved: source, eol: "LF"}, "columns.txt")
+			s := openTestSession(t, m)
+			pane := tab.source
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			point := func(caret int) gfx.Point {
+				t.Helper()
+				pane.text.MoveTo(caret, false)
+				check(s.Frame())
+				rect, ok := pane.view.Code.CaretBounds()
+				if !ok {
+					t.Fatal("caret geometry unavailable")
+				}
+				return gfx.Point{X: rect.X, Y: rect.Y + rect.Height/2}
+			}
+			first, tenth := point(0), point(9*stride+9)
+			selectBlock := func(from, to gfx.Point) {
+				t.Helper()
+				check(s.Click(from.X, from.Y))
+				check(s.KeyDown("shift"))
+				check(s.KeyDown("alt"))
+				check(s.Click(to.X, to.Y))
+				check(s.KeyUp("alt"))
+				check(s.KeyUp("shift"))
+
+				ranges := pane.text.Selections()
+				if len(ranges) != 10 {
+					t.Fatalf("selected %d rows, wanted 10: %+v", len(ranges), ranges)
+				}
+				for i, got := range ranges {
+					want := text.Range{Start: i * stride, End: i*stride + 9}
+					if got != want {
+						t.Errorf("row %d: selected %+v, wanted %+v", i+1, got, want)
+					}
+				}
+				_, err := s.Driver().ShortcutChord(testPrimary, 'c')
+				check(err)
+				if got, want := s.Driver().Clipboard(), strings.Repeat(selected+"\n", 9)+selected; got != want {
+					t.Errorf("copied %q, wanted %q", got, want)
+				}
+			}
+			selectBlock(first, tenth)
+			selectBlock(tenth, first)
+		})
+	}
+}
+
 func TestCoreFormatDraftSurvivesRestoreAndClose(t *testing.T) {
 	store, err := openSessionStore(t.TempDir())
 	if err != nil {

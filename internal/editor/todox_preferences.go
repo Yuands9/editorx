@@ -127,6 +127,7 @@ func (m *editorApp) todoXPreferences(c ui.C, active **todoXPreferencesForm, dock
 			}
 			ui.Text(c.Part("title"), uiText(settingsTodoX)).FontSize(17).Bold().Grow(1).MinWidth(0).Ellipsis()
 			if docked {
+				m.panelMaximizeButton(c.Part("maximize"), panelTodoX, blocked || modalOpen)
 				label := uiText("关闭设置页")
 				if ui.Button(c.Part("close"), label).Icon(closeIcon).IconOnly().Ghost().Size(28, 28).Tooltip(label).Disabled(blocked).Clicked() {
 					c.After(back)

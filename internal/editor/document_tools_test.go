@@ -190,6 +190,71 @@ func TestDocumentToolArithmeticAndDateConversion(t *testing.T) {
 	}
 }
 
+func TestIDEControlClickJavaFieldUsages(t *testing.T) {
+	root := t.TempDir()
+	base := filepath.Join(root, "Base.java")
+	const source = "package sample;\nclass Base {\n  protected int value;\n  int read() { return this.value; }\n  static final int SHARED = 2;\n  class Inner { int read() { return value + Base.this.value; } }\n}\n"
+	files := map[string]string{
+		"Base.java":   source,
+		"Child.java":  "package sample;\nclass Child extends Base {\n  void write() { super.value = 3; }\n  int read(int value) { return value; }\n}\n",
+		"Caller.java": "package sample;\nimport static sample.Base.SHARED;\nclass Caller {\n  int read(Base b) { return b.value + SHARED + Base.SHARED; }\n  int read(Other o) { return o.value; }\n}\n",
+		"Other.java":  "package sample;\nclass Other { int value; int read() { return value; } }\n",
+	}
+	for name, value := range files {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := newIDEEditorApp()
+	m.dataDirectory = t.TempDir()
+	m.addProjects(root)
+	m.load(base)
+	session := openTestSession(t, m)
+	ctrlClickSourceText(t, session, m.active, strings.Index(source, "value;")+2)
+	if err := session.WaitFor(func(app.Snapshot) bool {
+		return m.ideToolVisible(ideUsages) && len(m.ide.java.locations) > 0
+	}, 6*time.Second); err != nil {
+		t.Fatalf("field usages did not open: %s (%v)", m.ide.java.status, err)
+	}
+	want := map[string]map[int]int{"Base.java": {3: 1, 5: 2}, "Child.java": {2: 1}, "Caller.java": {3: 1}}
+	for _, location := range m.ide.java.locations {
+		file, line := filepath.Base(lspURIPath(location.URI)), location.Range.Start.Line
+		if want[file][line] <= 0 {
+			t.Errorf("unexpected use: %s line %d", file, line+1)
+			continue
+		}
+		want[file][line]--
+		if want[file][line] == 0 {
+			delete(want[file], line)
+		}
+		if len(want[file]) == 0 {
+			delete(want, file)
+		}
+	}
+	if len(want) != 0 || len(m.tabs) != 1 {
+		t.Fatalf("missing unopened use locations or search opened extra tabs: %v, %d tabs", want, len(m.tabs))
+	}
+	ctrlClickSourceText(t, session, m.active, strings.Index(source, "SHARED")+2)
+	if err := session.WaitFor(func(app.Snapshot) bool { return len(m.ide.java.locations) == 2 }, 6*time.Second); err != nil {
+		t.Fatalf("missing static field usages: %+v (%v)", m.ide.java.locations, err)
+	}
+	for _, location := range m.ide.java.locations {
+		if filepath.Base(lspURIPath(location.URI)) != "Caller.java" || location.Range.Start.Line != 3 {
+			t.Fatalf("unexpected static field usage: %+v", location)
+		}
+	}
+	ctrlClickSourceText(t, session, m.active, strings.Index(source, "value;")+2)
+	if err := session.WaitFor(func(app.Snapshot) bool { return len(m.ide.java.locations) == 5 }, 6*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.ClickLabel("button:Child.java:3"); err != nil {
+		t.Fatal(err)
+	}
+	if m.active.doc.path != filepath.Join(root, "Child.java") {
+		t.Fatal("clicking a use did not open its source")
+	}
+}
+
 func TestIDEControlClickJavaVariablesAndMethods(t *testing.T) {
 	root := t.TempDir()
 	definition := "class Base { int field; int compute() { return 1; } }"

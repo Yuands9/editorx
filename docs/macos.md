@@ -4,7 +4,7 @@
 
 ## 构建与运行
 
-Mac 发布包支持 macOS 13 及更新版本，内含 Apple Silicon 和 Intel 两种架构。构建需要 Go 1.26、Xcode Command Line Tools、Python 3、Node.js 22.13 或更新版本及 npm。运行打包好的编辑器无需安装这些开发工具。
+Mac 发布包支持 macOS 13 及更新版本。Apple 芯片下载 arm64，Intel 芯片下载 amd64。构建需要 Go 1.26、Xcode Command Line Tools、Python 3、Node.js 22.13 或更新版本及 npm。运行打包好的编辑器无需安装这些开发工具。
 
 ```sh
 ./dev-macos.sh test
@@ -13,7 +13,7 @@ Mac 发布包支持 macOS 13 及更新版本，内含 Apple Silicon 和 Intel �
 open dist/EditorX.app
 ```
 
-`build` 生成本机架构应用。`release` 生成通用应用和 `dist/EditorX-macOS-universal.zip`。应用使用 ad-hoc 签名。
+`build` 生成本机架构应用。`release` 分别生成 `dist/EditorX-macos-arm64.zip` 和 `dist/EditorX-macos-amd64.zip`。可在命令后指定 `arm64` 或 `amd64` 来构建对应的发布包。应用使用 ad-hoc 签名。
 
 ## 日常使用与平台差异
 

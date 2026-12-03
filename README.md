@@ -16,15 +16,16 @@
 
 | 系统 | GitHub 最新正式版 |
 | --- | --- |
-| Windows 10/11 · Intel 或 AMD（x64） | [EditorX.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) |
-| Windows 11 · ARM64 | [EditorX-arm64.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe) |
-| macOS 13 及以上 · Apple 芯片或 Intel | [EditorX-macOS-universal.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macOS-universal.zip) |
+| Windows 10/11 · Intel 或 AMD（x64） | [EditorX.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) · [EditorX-windows-x64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-x64.zip) |
+| Windows 11 · ARM64 | [EditorX-arm64.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe) · [EditorX-windows-arm64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-arm64.zip) |
+| macOS 13 及以上 · Apple 芯片 | [EditorX-macos-arm64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-arm64.zip) |
+| macOS 13 及以上 · Intel | [EditorX-macos-amd64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-amd64.zip) |
 
 Windows 的「设置 → 系统 → 关于」会显示系统类型。通过 CNB 下载时，在最新正式版中选择表里对应的同名文件。[CNB 发布页](https://cnb.cool/yuands9/editorx/-/releases)
 
 ## 开始使用
 
-Windows 10/11 的 Intel 和 AMD 电脑使用 `EditorX.exe`。Windows 11 ARM 电脑使用 `EditorX-arm64.exe`。HTML、PDF 和 Excel 需要已安装 Microsoft Edge WebView2。ARM64 上的可选离线 OCR 和翻译组件会使用 Windows 的 x64 模拟。macOS 13 或更新版本解压通用 ZIP，将 `EditorX.app` 拖入「应用程序」。把文件或文件夹拖进窗口即可打开。Windows 用 Ctrl+O 打开文件、Ctrl+Shift+O 添加项目、Ctrl+P 搜索文件、Ctrl+Shift+P 打开命令面板；Mac 对应使用 ⌘。欢迎页「更多」可以打开链接文件，顶栏「IDE」可打开独立的项目开发窗口。
+Windows 10/11 的 Intel 和 AMD 电脑使用 `EditorX.exe`。Windows 11 ARM 电脑使用 `EditorX-arm64.exe`。HTML、PDF 和 Excel 需要已安装 Microsoft Edge WebView2。ARM64 上的可选离线 OCR 和翻译组件会使用 Windows 的 x64 模拟。macOS 13 或更新版本解压对应芯片的 ZIP，将 `EditorX.app` 拖入「应用程序」。把文件或文件夹拖进窗口即可打开。Windows 用 Ctrl+O 打开文件、Ctrl+Shift+O 添加项目、Ctrl+P 搜索文件、Ctrl+Shift+P 打开命令面板；Mac 对应使用 ⌘。欢迎页「更多」可以打开链接文件，顶栏「IDE」可打开独立的项目开发窗口。
 
 应用界面支持简体中文和英文，可在「设置 → 外观 → 界面语言」即时切换。发现新版时侧栏会提示，也可在「设置 → 更新」手动检查，并选择 GitHub 或 CNB 下载源。HTML、PDF 和 Excel 在 Windows 使用 Microsoft Edge WebView2，在 Mac 使用系统 WKWebView。Mac 在所选发布页下载新版并替换应用。
 
@@ -99,7 +100,7 @@ git clone https://cnb.cool/yuands9/editorx.git
 ./dev-macos.sh release   # 打包 Apple Silicon 和 Intel 通用版本
 ```
 
-发布包为 `dist/EditorX-macOS-universal.zip`，应用使用本地 ad-hoc 签名，未经 Apple 公证。详见 [macOS 使用和验证说明](docs/macos.md)。
+发布包为 `dist/EditorX-macos-arm64.zip` 和 `dist/EditorX-macos-amd64.zip`，应用使用本地 ad-hoc 签名，未经 Apple 公证。详见 [macOS 使用和验证说明](docs/macos.md)。
 
 | 目录 | 内容 |
 | --- | --- |

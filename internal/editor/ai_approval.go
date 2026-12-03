@@ -32,7 +32,7 @@ func (m *editorApp) autoApplyAIChange(turn *aiTurn) bool {
 		if tab != nil && tab.jsonComposing() {
 			return false
 		}
-		if err := m.applyAIChange(change); err != nil {
+		if err := m.applyAIReview(turn, true); err != nil {
 			return false
 		}
 		turn.notice = uiText("已自动创建草稿 · 可撤销")
@@ -52,7 +52,7 @@ func (m *editorApp) autoApplyAIChange(turn *aiTurn) bool {
 			return false
 		}
 	}
-	if err := m.replaceAIText(tab, change, false); err != nil {
+	if err := m.applyAIReview(turn, true); err != nil {
 		return false
 	}
 	turn.notice = fmt.Sprintf(uiText("已自动应用到 %s · 可撤销"), tab.title())

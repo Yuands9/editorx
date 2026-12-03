@@ -273,14 +273,15 @@ func (index *javaSourceIndex) sameReferenceTarget(a, b javaSourceTarget) bool {
 	return true
 }
 
-func (index *javaSourceIndex) variableDefinitions(file *javaSourceFile, tokens []javaSourceToken, at int, source string) []lspLocation {
+func (query *javaSourceQuery) variableDefinitions(at int, source string) []lspLocation {
+	index, file, tokens := query.index, query.file, query.tokens
 	if at+1 < len(tokens) && tokens[at+1].value == "(" ||
 		at >= 2 && tokens[at-1].value == ":" && tokens[at-2].value == ":" ||
 		javaConstructorStart(tokens, at) >= 0 {
 		return nil
 	}
 	token := tokens[at]
-	query := index.sourceQuery(file, tokens, token.start)
+	query.owner, query.offset, query.remaining = index.sourceTypeAt(file, token.start), token.start, 256
 	if query.owner == nil {
 		return nil
 	}
@@ -306,8 +307,42 @@ func (index *javaSourceIndex) variableDefinitions(file *javaSourceFile, tokens [
 		}
 	}
 	_, variable, declaration := index.sourceVariable(query.self(), token.value, token.start, false, make(map[string]bool))
+	// Inner classes can refer to fields from the surrounding instance.
+	for enclosing := query.owner; variable == nil; {
+		var outer *javaSourceType
+		for _, candidate := range file.types {
+			if candidate.start < enclosing.start && enclosing.end <= candidate.end &&
+				(outer == nil || candidate.start > outer.start) {
+				outer = candidate
+			}
+		}
+		if outer == nil {
+			break
+		}
+		_, variable, declaration = index.sourceVariable(outer.fullName, token.value, token.start, false, make(map[string]bool))
+		enclosing = outer
+	}
 	if variable == nil {
-		return nil
+		var targets []javaSourceTarget
+		for i := 0; i+3 < len(tokens) && tokens[i].value != "{"; i++ {
+			if tokens[i].value != "import" || tokens[i+1].value != "static" {
+				continue
+			}
+			start := i + 2
+			for i = start; i < len(tokens) && tokens[i].value != ";" && tokens[i].value != "{"; i++ {
+			}
+			if i < start+3 || i == len(tokens) || tokens[i].value != ";" {
+				break
+			}
+			if name := tokens[i-1].value; name != "*" && name != token.value {
+				continue
+			}
+			owner := javaTypeTokenText(tokens[start : i-2])
+			if _, field, declared := index.sourceVariable(owner, token.value, token.start, true, make(map[string]bool)); field != nil {
+				targets = append(targets, javaSourceTarget{location: field.location.in(declared)})
+			}
+		}
+		return javaUniqueLocations(targets)
 	}
 	// The index keeps byte offsets for locals and parameters. Only fields
 	// store a compressed source span because they can be in another file.
@@ -318,12 +353,19 @@ func (index *javaSourceIndex) variableDefinitions(file *javaSourceFile, tokens [
 	return []lspLocation{variable.location.in(declaration)}
 }
 
-func (index *javaSourceIndex) controlClickAction(path string, caret int) string {
-	if file := index.files[strings.ToLower(path)]; file != nil {
+func (index *javaSourceIndex) controlClickAction(path, source string, caret int) string {
+	if file := index.files[index.paths.key(path)]; file != nil {
 		if owner := index.sourceTypeAt(file, caret); owner != nil {
 			for _, method := range owner.methods {
 				if !method.generated && method.offset <= caret && caret < method.offset+len(method.name) {
 					return "callers"
+				}
+			}
+			position := lspPositionAt(source, caret)
+			for _, field := range owner.variables {
+				if field.offset < 0 && field.location.line == uint32(position.Line) &&
+					field.location.column <= uint32(position.Character) && uint32(position.Character) < field.location.column+field.location.length {
+					return "references"
 				}
 			}
 		}
@@ -338,12 +380,17 @@ func (index *javaSourceIndex) navigate(ctx context.Context, path, source string,
 	}
 	tokens := javaSourceTokens(source)
 	at := javaTokenAt(tokens, caret)
-	if action == "definition" && at >= 0 && tokens[at].identifier {
-		if locations := index.variableDefinitions(file, tokens, at, source); len(locations) != 0 {
-			return locations, nil
+	var variables []lspLocation
+	if (action == "definition" || action == "references") && at >= 0 && tokens[at].identifier {
+		variables = index.sourceQuery(file, tokens, caret).variableDefinitions(at, source)
+		if action == "definition" && len(variables) != 0 {
+			return variables, nil
 		}
 	}
-	targets := index.queryTargets(file, tokens, at)
+	var targets []javaSourceTarget
+	if len(variables) == 0 {
+		targets = index.queryTargets(file, tokens, at)
+	}
 	if action == "implementation" {
 		return javaUniqueLocations(index.implementations(targets)), nil
 	}
@@ -358,10 +405,13 @@ func (index *javaSourceIndex) navigate(ctx context.Context, path, source string,
 		}
 		return javaUniqueLocations(destinations), nil
 	}
-	if len(targets) == 0 {
+	if len(targets) == 0 && len(variables) == 0 {
 		return nil, nil
 	}
 	names := make(map[string]bool)
+	if len(variables) != 0 {
+		names[tokens[at].value] = true
+	}
 	for _, target := range targets {
 		name := target.owner.name
 		if target.method != nil {
@@ -393,6 +443,10 @@ func (index *javaSourceIndex) navigate(ctx context.Context, path, source string,
 			continue
 		}
 		otherTokens := javaSourceTokens(value)
+		var variableQuery *javaSourceQuery
+		if len(variables) != 0 {
+			variableQuery = index.sourceQuery(other, otherTokens, 0)
+		}
 		for j, token := range otherTokens {
 			if j%256 == 0 && ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -400,16 +454,29 @@ func (index *javaSourceIndex) navigate(ctx context.Context, path, source string,
 			if !token.identifier || !names[token.value] {
 				continue
 			}
-			candidates := index.queryTargets(other, otherTokens, j)
-			matches := len(candidates) != 0 && !slices.ContainsFunc(candidates, func(candidate javaSourceTarget) bool {
-				return !slices.ContainsFunc(targets, func(target javaSourceTarget) bool {
-					return index.sameReferenceTarget(candidate, target)
-				})
-			})
-			if matches {
+			if variableQuery != nil {
+				definitions := variableQuery.variableDefinitions(j, value)
+				if len(definitions) == 0 || slices.ContainsFunc(definitions, func(definition lspLocation) bool {
+					return !slices.Contains(variables, definition)
+				}) {
+					continue
+				}
 				location := javaSourceLocation(other.path, value, token)
-				if !slices.ContainsFunc(candidates, func(candidate javaSourceTarget) bool { return candidate.location == location }) {
+				if !slices.Contains(variables, location) {
 					references = append(references, javaSourceTarget{location: location})
+				}
+			} else {
+				candidates := index.queryTargets(other, otherTokens, j)
+				matches := len(candidates) != 0 && !slices.ContainsFunc(candidates, func(candidate javaSourceTarget) bool {
+					return !slices.ContainsFunc(targets, func(target javaSourceTarget) bool {
+						return index.sameReferenceTarget(candidate, target)
+					})
+				})
+				if matches {
+					location := javaSourceLocation(other.path, value, token)
+					if !slices.ContainsFunc(candidates, func(candidate javaSourceTarget) bool { return candidate.location == location }) {
+						references = append(references, javaSourceTarget{location: location})
+					}
 				}
 			}
 			if len(references) >= directorySearchLimit {

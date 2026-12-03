@@ -115,14 +115,17 @@ func (m *editorApp) ideBuildProblems(c ui.C, state *ideBuildOutput, blocked bool
 			path = rel
 		}
 		label := fmt.Sprintf("%s:%d:%d  %s", path, diagnostic.line, diagnostic.column, diagnostic.message)
-		button := ui.Button(row.C, label).Icon(ideProblemIcon).ButtonRecipe(m.diagnosticButtonLook(false)).
-			Ghost().FillWidth().Height(27).PadX(12).Justify(ui.Start).FontSize(12).Ellipsis().Disabled(blocked)
-		if state.mavenPane == nil {
-			button.Tooltip(label)
-		}
-		if button.Clicked() {
-			row.C.After(func() { m.openBuildDiagnostic(diagnostic) })
-		}
+		ui.Row(row.C).FillWidth().Height(28).Items(ui.Center).Children(func() {
+			button := ui.Button(row.C.Part("open"), label).Icon(ideProblemIcon).ButtonRecipe(m.diagnosticButtonLook(false)).
+				Ghost().Grow(1).MinWidth(0).Height(27).PadX(12).Justify(ui.Start).FontSize(12).Ellipsis().Disabled(blocked)
+			if state.mavenPane == nil {
+				button.Tooltip(label)
+			}
+			if button.Clicked() {
+				row.C.After(func() { m.openBuildDiagnostic(diagnostic) })
+			}
+			m.aiProblemButton(row.C.Part("ask"), diagnostic.path, diagnostic.line, diagnostic.column, diagnostic.message, blocked)
+		})
 	}).FillWidth().Grow(1).MinHeight(0).Scrollbars()
 	preserveIDEToolScroll(area, &state.problemScroll, nil)
 }

@@ -16,6 +16,7 @@ type aiAttachment struct {
 
 type aiRequestContext struct {
 	reviewOnly bool
+	references []aiReference
 	files      []aiTarget
 	folders    []string
 	drafts     map[string]aiTarget
@@ -141,7 +142,7 @@ func aiTabTarget(tab *editorTab, useSelection bool) (aiTarget, error) {
 
 // Capture open editors on the UI thread. Folder traversal and disk reads run with the model request.
 func (m *editorApp) captureAIContext() (aiRequestContext, error) {
-	var snapshot aiRequestContext
+	snapshot := aiRequestContext{references: slices.Clone(m.ai.references)}
 	for _, item := range m.ai.attachments {
 		if item.directory {
 			snapshot.folders = append(snapshot.folders, item.path)

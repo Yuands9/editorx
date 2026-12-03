@@ -176,6 +176,15 @@ func (m *editorApp) editorContextMenu(c ui.C, box ui.Box, tab *editorTab, pane *
 		if tab.doc.path != "" && menu.Item(m.menuText("比对历史…")).Icon(historyCompareIcon).Clicked() {
 			c.After(func() { m.openHistoryComparison(tab.doc.path, localHistoryVersion{}) })
 		}
+		if source && aiTextTab(tab) && selected && !composing && editor.SelectionCount() == 1 {
+			menu.Separator()
+			if menu.Item(uiText("将选区添加到 AI")).Icon(aiAskIcon).Clicked() {
+				selection := editor.Selection()
+				first, last := editor.ByteOffset(min(selection.Start, selection.End)), editor.ByteOffset(max(selection.Start, selection.End))
+				value := editor.CommittedString()
+				c.After(func() { m.addAISelection(tab, value, first, last) })
+			}
+		}
 		translateSelection := !composing && tab.hasTranslationSelection()
 		translateDocument := tab.canTranslateDocument() && !tab.showingDocumentTranslation()
 		importSelection := translateSelection && editor.SelectionCount() == 1 && editableTextSource(tab)

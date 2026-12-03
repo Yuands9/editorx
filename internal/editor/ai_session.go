@@ -52,6 +52,7 @@ type aiChangeSession struct {
 	Original, Value, Error    string
 	Start, End                int
 	SourceHash                [32]byte
+	Decisions                 []aiReviewDecision `json:",omitempty"`
 }
 
 func (m *editorApp) snapshotAI(tabs []*editorTab) *aiWindowSession {
@@ -113,6 +114,7 @@ func (h aiConversation) snapshot(tabs map[int]int) aiConversationSession {
 			saved.Changes = append(saved.Changes, aiChangeSession{
 				FileRef: fileRef, Path: target.path, Name: target.file.Name, Format: target.file.Format, Scope: target.file.Scope,
 				Original: target.file.Text, Value: change.value, Error: change.error, Start: target.start, End: target.end, SourceHash: hash,
+				Decisions: slices.Clone(change.decisions),
 			})
 		}
 		record.Turns = append(record.Turns, saved)
@@ -186,7 +188,7 @@ func (saved aiConversationSession) restore(tabs []*editorTab) aiConversation {
 			turn.changes = append(turn.changes, aiChange{target: aiTarget{
 				file: aiFileContext{ID: fileID, Name: change.Name, Format: change.Format, Scope: change.Scope, Text: change.Original},
 				path: change.Path, start: change.Start, end: change.End, baseHash: change.SourceHash,
-			}, value: change.Value, error: problem})
+			}, value: change.Value, error: problem, decisions: slices.Clone(change.Decisions)})
 		}
 		record.turns = append(record.turns, turn)
 	}

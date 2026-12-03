@@ -16,15 +16,16 @@
 
 | System | Latest stable GitHub download |
 | --- | --- |
-| Windows 10/11 · Intel or AMD (x64) | [EditorX.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) |
-| Windows 11 · ARM64 | [EditorX-arm64.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe) |
-| macOS 13 or later · Apple Silicon or Intel | [EditorX-macOS-universal.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macOS-universal.zip) |
+| Windows 10/11 · Intel or AMD (x64) | [EditorX.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) · [EditorX-windows-x64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-x64.zip) |
+| Windows 11 · ARM64 | [EditorX-arm64.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe) · [EditorX-windows-arm64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-arm64.zip) |
+| macOS 13 or later · Apple Silicon | [EditorX-macos-arm64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-arm64.zip) |
+| macOS 13 or later · Intel | [EditorX-macos-amd64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-amd64.zip) |
 
 On Windows, check System type under Settings → System → About. If you download from CNB, choose the matching filename in its latest stable release. [CNB releases](https://cnb.cool/yuands9/editorx/-/releases)
 
 ## Getting started
 
-On Windows 10 or 11 on an Intel or AMD PC, run `EditorX.exe`. On Windows 11 on Arm, run `EditorX-arm64.exe`. HTML, PDF and Excel use Microsoft Edge WebView2. The optional offline OCR and translation components use Windows x64 emulation on Arm. On macOS 13 or later, unzip the universal archive and drag `EditorX.app` into Applications. Drop files or folders into the window. Use Ctrl+O to open a file, Ctrl+Shift+O to add a project, Ctrl+P to find a file, or Ctrl+Shift+P for the command palette. On Mac, use ⌘ for these shortcuts. The welcome page can open files from URLs, and the IDE button opens a project development window.
+On Windows 10 or 11 on an Intel or AMD PC, run `EditorX.exe`. On Windows 11 on Arm, run `EditorX-arm64.exe`. HTML, PDF and Excel use Microsoft Edge WebView2. The optional offline OCR and translation components use Windows x64 emulation on Arm. On macOS 13 or later, unzip the archive for your processor and drag `EditorX.app` into Applications. Drop files or folders into the window. Use Ctrl+O to open a file, Ctrl+Shift+O to add a project, Ctrl+P to find a file, or Ctrl+Shift+P for the command palette. On Mac, use ⌘ for these shortcuts. The welcome page can open files from URLs, and the IDE button opens a project development window.
 
 The interface supports Simplified Chinese and English, with immediate switching under Settings → Appearance → Interface language. The sidebar shows available updates. Settings → Updates also provides manual checks and a choice of GitHub or CNB downloads. Windows uses Microsoft Edge WebView2 for HTML, PDF and Excel. Mac uses the system WKWebView. On Mac, open the selected release page to download and replace the application.
 
@@ -99,7 +100,7 @@ Install Go 1.26, Xcode Command Line Tools, Python 3, Node.js 22.13 or newer, and
 ./dev-macos.sh release   # Build and zip both CPU architectures
 ```
 
-The release archive is `dist/EditorX-macOS-universal.zip`. The app has an ad-hoc signature and has not been notarized by Apple. See the [Mac build and verification notes](docs/macos-development.md).
+The release archives are `dist/EditorX-macos-arm64.zip` and `dist/EditorX-macos-amd64.zip`. The app has an ad-hoc signature and has not been notarized by Apple. See the [Mac build and verification notes](docs/macos-development.md).
 
 | Directory | Contents |
 | --- | --- |
@@ -119,7 +120,7 @@ The release archive is `dist/EditorX-macOS-universal.zip`. The app has an ad-hoc
 | Document preview and editing | WebView2 / WKWebView, Univer, Excelize, PDF.js | Embedded HTML, Excel editing and saving, and PDF reading |
 | Project tools | Git, Windows ConPTY / macOS PTY, system shell, xterm.js | Version control and local terminals |
 | Optional offline components | Embedded Python, Argos models, CTranslate2, Tesseract / Apple Vision | On-demand offline translation and image text recognition |
-| Build | PowerShell 7 / Bash, Node.js, npm, esbuild | Frontend assets, Windows EXE, and universal macOS app packaging |
+| Build | PowerShell 7 / Bash, Node.js, npm, esbuild | Frontend assets, Windows EXE, and macOS app packaging |
 
 EditorX is licensed under Apache-2.0. Viva is a native Go desktop framework, pinned in this repository with local patches. The task data layer and floating widget originate from TodoX v0.2.24, and the release directory includes the relevant dependency licenses. [Viva project](https://github.com/vivaui/viva) · [Viva patches](patches) · [Third-party components and release scope](docs/design.md#发布范围)
 

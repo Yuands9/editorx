@@ -277,14 +277,24 @@ func inspectSnapshot(ctx context.Context, path string) (BackupInfo, error) {
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return info, err
 	}
-	if appID != applicationID || version < 1 || version > schemaVersion {
+	if appID != applicationID || version < 1 {
 		return info, errors.New("该数据库不是兼容的 TodoX 备份")
+	}
+	if version > schemaVersion {
+		return info, fmt.Errorf("TodoX 数据格式为 %d，当前支持到 %d，请使用更新版本", version, schemaVersion)
 	}
 	info.Format = version
 	var tables int
 	err = db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('tasks','task_stages','task_steps','attachments','settings') AND upper(sql) NOT LIKE 'CREATE VIRTUAL TABLE%'`).Scan(&tables)
 	if err != nil || tables != 5 {
 		return info, errors.New("备份缺少完整的 TodoX 表结构")
+	}
+	columns, err := db.QueryContext(ctx, "SELECT "+backupTaskFields(version)+" FROM tasks LIMIT 0")
+	if err != nil {
+		return info, fmt.Errorf("备份缺少 TodoX 数据格式 %d 所需的任务字段：%w", version, err)
+	}
+	if err := columns.Close(); err != nil {
+		return info, err
 	}
 	if version >= 3 {
 		err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type='table'
@@ -332,6 +342,23 @@ func inspectSnapshot(ctx context.Context, path string) (BackupInfo, error) {
 	return info, err
 }
 
+func backupTaskFields(version int) string {
+	switch version {
+	case 1:
+		return taskFieldsV1
+	case 2:
+		return taskFieldsV2
+	case 3, 4:
+		return taskFieldsV3
+	case 5, 6:
+		return taskFieldsV6
+	case 7:
+		return taskFieldsV7
+	default:
+		return taskFields
+	}
+}
+
 func (store *Store) ApplyRestore(ctx context.Context, backup *Restore) error {
 	if backup == nil {
 		return errors.New("没有待恢复的备份")
@@ -358,15 +385,7 @@ func (store *Store) ApplyRestore(ctx context.Context, backup *Restore) error {
 		return err
 	}
 	defer tx.Rollback()
-	fields := taskFields
-	switch backup.Info.Format {
-	case 1:
-		fields = taskFieldsV1
-	case 2:
-		fields = taskFieldsV2
-	case 3, 4:
-		fields = taskFieldsV3
-	}
+	fields := backupTaskFields(backup.Info.Format)
 	replace := `
 DELETE FROM tasks;
 DELETE FROM task_categories;

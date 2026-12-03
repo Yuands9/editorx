@@ -6,6 +6,40 @@ import (
 	"testing"
 )
 
+func TestAIProjectDestinationUsesWindowsFolderPhrases(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows drive notation")
+	}
+
+	const prompt = "帮我在D盘tmp文件夹下创建一个sprinboot项目"
+	tests := []struct {
+		prompt string
+		route  aiTaskRoute
+		parent string
+	}{
+		{prompt, aiTaskRoute{Destination: "D盘tmp文件夹", Kind: "parent"}, `D:\tmp`},
+		{prompt, aiTaskRoute{Destination: `d:\tmp`, Kind: "target"}, `D:\tmp`},
+		{prompt, aiTaskRoute{}, `D:\tmp`},
+		{"帮我在D盘tmp下搭个SpringBoot项目", aiTaskRoute{}, `D:\tmp`},
+		{"在 D 盘 tmp 目录底下起个 Spring Boot 项目", aiTaskRoute{}, `D:\tmp`},
+		{"在 E 盘 sandbox 下面弄一个小服务", aiTaskRoute{Destination: "E盘", Kind: "parent"}, `E:\sandbox`},
+		{"帮我在D盘根目录下建个项目", aiTaskRoute{Destination: "D盘根目录", Kind: "parent"}, `D:\`},
+		{"在 d 盘 tmp 目录里新建一个项目", aiTaskRoute{Destination: `D:\`, Kind: "parent"}, `D:\tmp`},
+		{`在 D:\tmp文件夹下创建项目`, aiTaskRoute{Destination: `D:\tmp`, Kind: "parent"}, `D:\tmp`},
+		{"在D盘tmp创建项目", aiTaskRoute{}, ""},
+		{`在 D盘tmp\nested 目录下创建项目`, aiTaskRoute{}, `D:\tmp\nested`},
+		{`在 D盘tmp\..\outside 目录下创建项目`, aiTaskRoute{}, ""},
+		{"在 SSD盘tmp文件夹下创建项目", aiTaskRoute{}, ""},
+		{"在 D盘tmp文件夹下或 E盘tmp文件夹下创建项目", aiTaskRoute{Destination: "D盘", Kind: "parent"}, ""},
+	}
+	for _, tt := range tests {
+		parent, name, err := aiProjectDestination(tt.prompt, tt.route, nil)
+		if parent != tt.parent || name != "" || (err != nil) != (tt.parent == "") {
+			t.Errorf("%q / %+v: got (%q, %q, %v), want parent %q", tt.prompt, tt.route, parent, name, err, tt.parent)
+		}
+	}
+}
+
 func TestAIProjectDestinationUsesCurrentInstruction(t *testing.T) {
 	parent := t.TempDir()
 	target := filepath.Join(parent, "demo with spaces")

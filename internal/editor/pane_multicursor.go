@@ -45,12 +45,7 @@ func (p *editorPane) extendColumnSelection(key gfx.Key) bool {
 	} else {
 		to = p.view.Code.Move(value, to, movement)
 	}
-	ranges := columnSelections(value, p.columnAnchor, to, p.view.Snapshot.TabWidth)
-	primary := len(ranges) - 1
-	if to < p.columnAnchor {
-		primary = 0
-	}
-	p.text.SetSelections(ranges, primary)
+	p.setColumnSelection(value, p.columnAnchor, to)
 	p.keyboardColumn = true
 	p.columnCaret = to
 	p.columnSource = value
@@ -182,16 +177,19 @@ func (p *editorPane) multiPointer(event gfx.PointerEvent) gfx.EventResult {
 		return gfx.EventResult{}
 	}
 	altDrag := event.Modifiers == ui.Alt
-	rectangleDrag := event.Modifiers == ui.Alt|ui.Shift
-	if event.Kind == gfx.PointerDown && event.Button == gfx.PointerButtonPrimary && (altDrag || rectangleDrag) {
+	rectangle := event.Modifiers == ui.Alt|ui.Shift
+	if event.Kind == gfx.PointerDown && event.Button == gfx.PointerButtonPrimary && (altDrag || rectangle) {
 		offset, ok := p.view.Code.OffsetAt(gfx.Point{X: event.X, Y: event.Y})
 		if !ok {
 			return gfx.EventResult{}
 		}
 		p.columnAnchor, p.columnCaret, p.columnDragging, p.keyboardColumn = offset, offset, true, false
 		p.columnSource = ""
+		p.columnClickAnchor = -1
 		caret := p.text.RuneIndex(offset)
-		if rectangleDrag {
+		if rectangle {
+			// A click extends from the old caret. Dragging uses the pressed position.
+			p.columnClickAnchor = p.text.ByteOffset(p.text.Caret())
 			p.text.MoveTo(caret, false)
 		} else if p.text.SelectionCount() < maxEditorSelections {
 			p.text.AddSelection(text.Range{Start: caret, End: caret})
@@ -208,20 +206,31 @@ func (p *editorPane) multiPointer(event gfx.PointerEvent) gfx.EventResult {
 	if event.Kind == gfx.PointerMove || event.Kind == gfx.PointerUp {
 		offset, ok := p.view.Code.OffsetAt(gfx.Point{X: event.X, Y: event.Y})
 		if ok && offset != p.columnCaret {
-			ranges := columnSelections(p.text.String(), p.columnAnchor, offset, p.view.Snapshot.TabWidth)
-			primary := len(ranges) - 1
-			if offset < p.columnAnchor {
-				primary = 0
-			}
-			p.text.SetSelections(ranges, primary)
+			p.columnClickAnchor = -1
+			p.setColumnSelection(p.text.String(), p.columnAnchor, offset)
 			p.columnCaret = offset
 		}
 		if event.Kind == gfx.PointerUp {
+			if ok && p.columnClickAnchor >= 0 {
+				p.setColumnSelection(p.text.String(), p.columnClickAnchor, offset)
+			}
 			p.columnDragging = false
 		}
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
 	return gfx.EventResult{}
+}
+
+func (p *editorPane) setColumnSelection(value string, anchor, caret int) {
+	if max(anchor, caret) > len(value) {
+		return
+	}
+	ranges := columnSelections(value, anchor, caret, p.view.Snapshot.TabWidth)
+	primary := len(ranges) - 1
+	if caret < anchor {
+		primary = 0
+	}
+	p.text.SetSelections(ranges, primary)
 }
 
 // Rectangle columns follow rendered character cells, including tabs and CJK.

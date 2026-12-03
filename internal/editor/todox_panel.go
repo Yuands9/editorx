@@ -26,7 +26,6 @@ type todoXPanel struct {
 	project                *todoXProjectForm
 	preferences            *todoXPreferencesForm
 	settingsSplit          ui.SplitterState
-	settingsWasMaximized   bool
 	toolsMenu              bool
 	restore                string
 	ai                     *ui.EffectState[todoXDraft, int]
@@ -60,10 +59,6 @@ func (m *editorApp) openDockedTodoXSettings() {
 	}
 	p.preferences = &todoXPreferencesForm{}
 	p.cardMenu, p.toolsMenu = false, false
-	p.settingsWasMaximized = m.maximizedPanel == panelTodoX
-	if p.settingsWasMaximized {
-		m.maximizedPanel = panelNone
-	}
 	p.settingsSplit = ui.SplitterState{Ratio: .64}
 }
 
@@ -74,10 +69,6 @@ func (m *editorApp) closeDockedTodoXSettings() {
 	}
 	m.leaveTodoXBallSettings(p.preferences)
 	p.preferences = nil
-	if p.settingsWasMaximized {
-		m.maximizedPanel = panelTodoX
-	}
-	p.settingsWasMaximized = false
 }
 
 func (m *editorApp) openTodoXPanel() {
@@ -104,9 +95,15 @@ func (m *editorApp) openTodoXPanel() {
 
 func (m *editorApp) todoXPanelView(c ui.C, blocked bool) {
 	p := m.todoPanel
+	panel := m.workspacePanel(c).Grow(1).MarginRight(workspaceInset).Pad(12).DrawOver(func(d *ui.DrawContext) {
+		if wide := d.Rect.Width >= 660; wide != p.wide {
+			p.wide = wide
+			d.Canvas.RequestFrame()
+		}
+	})
 	if p.preferences != nil {
-		m.workspacePanel(c).Grow(1).MarginRight(workspaceInset).Pad(12).Children(func() {
-			m.todoXPreferences(c.Part("preferences"), &p.preferences, true, false)
+		panel.Children(func() {
+			m.todoXPreferences(c.Part("preferences"), &p.preferences, true, m.maximizedPanel == panelTodoX && p.wide)
 		})
 		return
 	}
@@ -114,12 +111,7 @@ func (m *editorApp) todoXPanelView(c ui.C, blocked bool) {
 	if m.desktop == nil || m.desktop.application == nil {
 		service.poll()
 	}
-	m.workspacePanel(c).Grow(1).MarginRight(workspaceInset).Pad(12).Gap(8).DrawOver(func(d *ui.DrawContext) {
-		if wide := d.Rect.Width >= 660; wide != p.wide {
-			p.wide = wide
-			d.Canvas.RequestFrame()
-		}
-	}).Children(func() {
+	panel.Gap(8).Children(func() {
 		ui.Row(c.Part("header")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
 			ui.Image(c.Part("logo"), todoXLogo(m.light)).Size(20, 20)
 			ui.Text(c, "TodoX").Bold().FontSize(15).Grow(1)

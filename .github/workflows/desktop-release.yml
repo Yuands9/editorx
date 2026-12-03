@@ -16,11 +16,13 @@ jobs:
           - runner: windows-2025
             arch: amd64
             exe: EditorX.exe
+            zip: EditorX-windows-x64.zip
             todox: TodoX.exe
             todox-sha: 2877eafc0cde4817f8ff33eceec92af5cf40d8ddaf0f005d7ad4d4a414d46434
           - runner: windows-11-arm
             arch: arm64
             exe: EditorX-arm64.exe
+            zip: EditorX-windows-arm64.zip
             todox: TodoX-arm64.exe
             todox-sha: e87b5bf92b1b36147ce506b3b5d1164034d7124546e6e7c722d8e203ce0ff0c3
     runs-on: ${{ matrix.runner }}
@@ -84,12 +86,19 @@ jobs:
         shell: pwsh
         env:
           TEST_EXE: ${{ matrix.exe }}
+          TEST_ZIP: ${{ matrix.zip }}
           EDITORX_REGISTER_COMMAND: '0'
         run: |
           $env:VIVA_EDITOR_DATA_DIR = Join-Path $env:RUNNER_TEMP 'editorx-startup'
           $sample = Join-Path $env:RUNNER_TEMP 'editorx-startup.txt'
           'EditorX release smoke test' | Set-Content -LiteralPath $sample
-          $process = Start-Process -FilePath (Join-Path $PWD "dist/$env:TEST_EXE") -ArgumentList ('"{0}"' -f $sample) -PassThru
+          $package = Join-Path $env:RUNNER_TEMP 'editorx-windows-unzipped'
+          Expand-Archive -LiteralPath "dist/$env:TEST_ZIP" -DestinationPath $package
+          $exe = Join-Path $package $env:TEST_EXE
+          if ((Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath "dist/$env:TEST_EXE").Hash) {
+              throw 'The EXE in the ZIP differs from the standalone EXE'
+          }
+          $process = Start-Process -FilePath $exe -ArgumentList ('"{0}"' -f $sample) -PassThru
           try {
               $deadline = (Get-Date).AddSeconds(30)
               $session = Join-Path $env:VIVA_EDITOR_DATA_DIR 'session.json'
@@ -121,5 +130,57 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: editorx-windows-${{ matrix.arch }}
-          path: dist/${{ matrix.exe }}
+          path: |
+            dist/${{ matrix.exe }}
+            dist/${{ matrix.zip }}
           if-no-files-found: error
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            mach-arch: arm64
+          - runner: macos-15-intel
+            arch: amd64
+            mach-arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      GO_BUILD_ARCH: ${{ matrix.arch }}
+      MACH_ARCH: ${{ matrix.mach-arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          architecture: ${{ matrix.arch == 'amd64' && 'x64' || 'arm64' }}
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Build and run macOS tests
+        run: |
+          test "$(go env GOHOSTARCH)" = "$GO_BUILD_ARCH"
+          export GOTMPDIR="$RUNNER_TEMP"
+          ./dev-macos.sh test
+          ./dev-macos.sh release "$GO_BUILD_ARCH"
+      - name: Verify the signed app bundle from the ZIP
+        run: |
+          package="dist/EditorX-macos-$GO_BUILD_ARCH.zip"
+          ditto -x -k "$package" "$RUNNER_TEMP/editorx-macos-unzipped"
+          app="$RUNNER_TEMP/editorx-macos-unzipped/EditorX.app"
+          codesign --verify --strict "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/EditorX")" = "$MACH_ARCH"
+          expected=$(sed -n 's/^const Number = "\(.*\)"/\1/p' internal/version/version.go)
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$expected"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: editorx-macos-${{ matrix.arch }}
+          path: dist/EditorX-macos-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          compression-level: 0

@@ -81,6 +81,15 @@ try {
             }
             $todoXNotices | Set-Content -LiteralPath (Join-Path $output 'TODOX-THIRD-PARTY-NOTICES.txt') -Encoding UTF8
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'tools\register-open-with.ps1') -Destination $output -Force
+            if ($PublicRelease) {
+                $archiveArchitecture = if ($Architecture -eq 'amd64') { 'x64' } else { 'arm64' }
+                $archive = Join-Path $output "EditorX-windows-$archiveArchitecture.zip"
+                $packageFiles = @($exe, 'README.md', 'README.en.md', 'LICENSE')
+                $packageFiles += @($notices.Values | Sort-Object | ForEach-Object { Join-Path $output $_ })
+                $packageFiles += Join-Path $output 'TODOX-THIRD-PARTY-NOTICES.txt'
+                $packageFiles += Join-Path $output 'register-open-with.ps1'
+                Compress-Archive -LiteralPath $packageFiles -DestinationPath $archive -CompressionLevel Optimal -Force
+            }
             if ($Action -eq 'run') {
                 Start-Process -FilePath $exe -WorkingDirectory $PSScriptRoot -WindowStyle Normal
             }

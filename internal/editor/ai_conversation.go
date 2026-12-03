@@ -26,6 +26,7 @@ type aiTurn struct {
 	progress                               atomic.Pointer[string]
 	request                                *ui.EffectState[aiResult, int]
 	changes                                []aiChange
+	applied                                []aiAppliedFile
 	questionBody, answerBody               aiMessageBody
 }
 
@@ -37,6 +38,7 @@ type aiConversation struct {
 	turns       []*aiTurn
 	draft       string
 	attachments []aiAttachment
+	references  []aiReference
 }
 
 func aiPendingTurn(turns []*aiTurn) *aiTurn {
@@ -112,7 +114,7 @@ func (a *aiAssistant) currentConversation() aiConversation {
 }
 
 func (h aiConversation) hasContent() bool {
-	return h.name != "" || len(h.turns) != 0 || strings.TrimSpace(h.draft) != "" ||
+	return h.name != "" || len(h.turns) != 0 || strings.TrimSpace(h.draft) != "" || len(h.references) != 0 ||
 		slices.ContainsFunc(h.attachments, func(item aiAttachment) bool { return !item.automatic })
 }
 
@@ -120,6 +122,7 @@ func (a *aiAssistant) rememberConversation() {
 	record := a.currentConversation()
 	if record.hasContent() {
 		record.attachments = slices.Clone(record.attachments)
+		record.references = slices.Clone(record.references)
 		a.history = append(a.history, record)
 	}
 }
@@ -131,6 +134,7 @@ func (a *aiAssistant) newConversation() {
 
 func (a *aiAssistant) resetConversation() {
 	a.clipboardImage = nil
+	a.referencePreview = nil
 	context := slices.DeleteFunc(a.attachments, func(item aiAttachment) bool { return !item.automatic })
 	a.aiConversation = aiConversation{mode: a.profiles.DefaultMode, attachments: context}
 	a.prompt.Bind(text.NewEditor(""))
@@ -140,6 +144,7 @@ func (a *aiAssistant) resetConversation() {
 func (m *editorApp) switchAIConversation(index int) {
 	a := &m.ai
 	a.clipboardImage = nil
+	a.referencePreview = nil
 	conversation := a.history[index]
 	a.history = slices.Delete(a.history, index, index+1)
 	a.rememberConversation()

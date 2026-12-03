@@ -41,6 +41,9 @@ func (m *editorApp) updateJavaIndexWarm(c ui.C) {
 	detected := m.ide.projectType
 	hasJava := detected.root == root && detected.found&ideProjectJava != 0 || editorPathsEqual(activeRoot, root)
 	reopen := s.index == nil && !s.indexIdleAt.IsZero() && editorPathsEqual(activeRoot, root)
+	if s.index == nil && !s.indexIdleAt.IsZero() && s.inspection.root == root && s.inspection.catalog != nil {
+		reopen = reopen || s.inspection.generation != s.inspection.catalog.version.Load()
+	}
 	if (s.warmRoot == "" || reopen) && s.request == nil && hasJava {
 		s.warmRoot = root
 		s.indexIdleAt = time.Time{}
@@ -140,7 +143,7 @@ func (m *editorApp) releaseIdleJavaIndex(c ui.C) {
 			canvas.RequestFrameIn(left)
 		}
 	}
-	if s.index == nil || s.warm != nil || s.request != nil {
+	if s.index == nil || s.warm != nil || s.request != nil || s.inspection.job != nil {
 		return
 	}
 	for _, tab := range m.tabs {

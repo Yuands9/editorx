@@ -169,7 +169,8 @@ func (m *editorApp) page(c ui.C) {
 		m.renameDialog(c)
 		m.gotoLineDialog(c.Part("goto-line"))
 		m.aiConversationDialog(c)
-		m.aiReviewDialog(c)
+		m.aiReviewDialog(c.Part("ai-review"))
+		m.aiReferenceDialog(c.Part("ai-reference"))
 	}
 	m.aiDiscardDraftDialog(c.Part("ai-discard-draft"))
 	m.updateDialog(c.Part("update-dialog"))
@@ -1203,12 +1204,8 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 	ui.Row(c).FillWidth().Height(28).PadX(14).Gap(18).Items(ui.Center).Background(m.theme.Card).Children(func() {
 		ui.Text(c, "●").FontSize(7).Color(color)
 		ui.Text(c, status).Color(color).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
-		if check := t.frontendProblems; m.ide != nil && !m.editorPrefs.DisableFrontendDiagnostics && check.current(t) && check.count() > 0 {
-			label := fmt.Sprintf(uiText("%d 个前端问题"), check.count())
-			if ui.Button(c.Part("frontend-problems"), label).Icon(ideProblemIcon).Ghost().Height(24).FontSize(12).
-				Tooltip(label + " · Alt+6").Disabled(blocked).Clicked() {
-				c.After(func() { m.showIDETool(ideProblems) })
-			}
+		if m.ide != nil {
+			m.ideProjectProblemsSummary(c.Part("project-problems"), blocked)
 		}
 		files := fmt.Sprintf(uiText("%d 个文件"), len(m.tabs))
 		if len(m.tabs) == 1 && englishInterface.Load() {

@@ -11,9 +11,10 @@ import (
 )
 
 type aiTaskRoute struct {
-	Action      string `json:"action"`
-	Destination string `json:"destination"`
-	Kind        string `json:"kind"`
+	Action       string `json:"action"`
+	Destination  string `json:"destination"`
+	Kind         string `json:"kind"`
+	NeedsDetails bool   `json:"needs_details"`
 }
 
 func parseAITaskRoute(reply string) aiTaskRoute {
@@ -21,12 +22,13 @@ func parseAITaskRoute(reply string) aiTaskRoute {
 	var route aiTaskRoute
 	if strings.HasPrefix(reply, "{") {
 		if err := json.Unmarshal([]byte(reply), &route); err != nil {
-			return aiTaskRoute{Action: "answer"}
+			return aiTaskRoute{}
 		}
 	} else {
 		route.Action = reply
 	}
 	route.Action = strings.ToLower(strings.TrimSpace(route.Action))
+	route.Kind = strings.ToLower(strings.TrimSpace(route.Kind))
 	return route
 }
 

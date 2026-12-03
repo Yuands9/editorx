@@ -370,6 +370,9 @@ func (query *javaSourceQuery) expression(end int) []string {
 	case "null":
 		return []string{"<null>"}
 	case "this":
+		if end >= 2 && query.tokens[end-1].value == "." {
+			return query.expression(end - 2)
+		}
 		if query.owner != nil {
 			return []string{query.self()}
 		}

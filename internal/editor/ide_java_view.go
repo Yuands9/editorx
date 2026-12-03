@@ -271,7 +271,7 @@ func (m *editorApp) updateIDEJava(c ui.C) {
 		m.openJavaDependency(reply.dependency)
 		return
 	}
-	if reply.action != "callers" && len(reply.locations) == 0 {
+	if reply.action != "callers" && reply.action != "references" && len(reply.locations) == 0 {
 		if reply.action == "mapper-definition" {
 			s.status = uiText("没有找到 Mapper 语句对应的 Java 方法")
 		} else if reply.action == "spring-injection" {
@@ -287,6 +287,9 @@ func (m *editorApp) updateIDEJava(c ui.C) {
 	}
 	s.panel, s.locations, s.locationList = "references", reply.locations, ui.ListState{}
 	s.locationScroll = 0
+	if reply.action == "references" {
+		s.panel = "usages"
+	}
 	if reply.action == "callers" {
 		s.panel = "callers"
 		switch len(s.locations) {
@@ -606,6 +609,12 @@ func (m *editorApp) javaCodeMenu(c ui.C, menu *ui.MenuItems) {
 func (m *editorApp) ideJavaPanel(c ui.C, blocked bool) {
 	s := &m.ide.java
 	title := fmt.Sprintf(uiText("Java 位置（%d）"), len(s.locations))
+	if s.panel == "usages" {
+		title = fmt.Sprintf(uiText("使用位置（%d）"), len(s.locations))
+		if len(s.locations) == 0 {
+			title = uiText("当前源码中未找到使用位置")
+		}
+	}
 	if s.panel == "callers" {
 		title = fmt.Sprintf(uiText("方法调用位置（%d）"), len(s.locations))
 		if len(s.locations) == 0 {

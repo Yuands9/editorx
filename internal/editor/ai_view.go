@@ -2,13 +2,11 @@ package editor
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/codeeditor"
 )
 
 const aiTranscriptRatio = 0.92
@@ -49,6 +47,9 @@ func (m *editorApp) aiPanel(c ui.C, blocked bool) {
 		})
 		ui.Row(c).FillWidth().Height(1).Shrink(0).Background(m.theme.Border)
 		composerMin := float32(98)
+		if len(a.references) > 0 {
+			composerMin += 35
+		}
 		if len(a.attachments) > 0 {
 			composerMin += 35
 		}
@@ -167,14 +168,25 @@ func (m *editorApp) aiTurnView(c ui.C, turn *aiTurn, blocked bool) {
 					})
 				}
 			}
-			for i, change := range turn.changes {
-				label := "查看差异 · " + change.target.file.Name
-				if change.target.file.ID == 0 {
-					label = "预览草稿"
+			if len(turn.changes) > 0 {
+				label := fmt.Sprintf(uiText("审阅本轮修改 · %d 个文件"), len(turn.changes))
+				if len(turn.changes) == 1 {
+					label = uiText("查看差异 · ") + turn.changes[0].target.file.Name
+					if turn.changes[0].target.file.ID == 0 {
+						label = uiText("预览草稿")
+					}
 				}
-				if ui.Button(c.KeyInt(i), label).Icon(historyCompareIcon).Outline().Height(30).FillWidth().FontSize(12).Disabled(blocked).Clicked() {
-					c.After(func() { m.ai.showReview(turn, i) })
+				if ui.Button(c.Part("review-round"), label).Icon(historyCompareIcon).Outline().Height(30).FillWidth().FontSize(12).Disabled(blocked).Clicked() {
+					c.After(func() { a.showReview(turn, 0) })
 				}
+			}
+			if a.undoTurn == turn && ui.Button(c.Part("undo-round"), uiText("撤销本轮改动")).
+				Ghost().Height(28).Disabled(blocked).Clicked() {
+				c.After(func() {
+					if err := m.undoAIReview(turn); err != nil {
+						a.message = err.Error()
+					}
+				})
 			}
 		})
 	})
@@ -203,6 +215,7 @@ func (m *editorApp) aiComposer(c ui.C, blocked bool) {
 	busy := a.responding()
 	ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Pad(7).Gap(4).Radius(10).Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
 		m.aiAttachmentChips(c.Part("attachments"), blocked)
+		m.aiReferenceButton(c.Part("references"), blocked)
 		m.aiClipboardImageChip(c.Part("clipboard-image"), blocked)
 		if a.message != "" {
 			status := ui.Row(c).FillWidth().Height(18).Items(ui.Center)
@@ -253,75 +266,4 @@ func (m *editorApp) aiComposer(c ui.C, blocked bool) {
 			})
 		})
 	})
-}
-
-func (m *editorApp) aiReviewDialog(c ui.C) {
-	a := &m.ai
-	if !a.reviewOpen {
-		return
-	}
-	i, turn := a.reviewIndex, a.reviewTurn
-	change := &turn.changes[i]
-	target := change.target
-	label := target.file.Name + " · " + target.file.Scope
-	apply := "应用修改"
-	if target.file.ID == 0 {
-		label, apply = "草稿内容", "写入新标签"
-	}
-	tab := m.aiTab(target.file.ID)
-	if target.file.ID < 0 {
-		tab = m.tabAtPath(target.path)
-	}
-	if tab != nil && target.file.Format == "HTML" && tab.htmlMode != "编辑" {
-		apply = "应用并刷新预览"
-	}
-	dismissed := ui.ModalWith(c, &a.reviewOpen, uiText("AI 修改预览"), ui.ModalSpec{
-		Width: min(940, c.Bounds().Width-40), Height: min(650, c.Bounds().Height-42),
-	}, func() {
-		ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, label).Grow(1).MinWidth(0).Ellipsis().FontSize(14).Bold()
-			stats := change.diff.Stats
-			ui.Text(c, fmt.Sprintf("−%d  +%d", stats.Removed, stats.Added)).Muted()
-		})
-		if change.error != "" {
-			ui.Wrap(c, change.error).FillWidth().FontSize(12)
-		}
-		codeeditor.DiffView(c, "原文和建议差异", &a.diff).FillWidth().Grow(1).MinHeight(0)
-	}, func() {
-		if ui.Button(c, uiText("稍后审阅")).Outline().Clicked() {
-			a.closeReview()
-		}
-		if ui.Button(c, uiText("丢弃建议")).Outline().Clicked() {
-			c.After(func() { a.finishReview(i) })
-		}
-		if ui.Button(c, apply).Disabled(change.error != "").Clicked() {
-			c.After(func() {
-				if err := m.applyAIChange(change); err != nil {
-					a.message = err.Error()
-					a.closeReview()
-					return
-				}
-				a.message = m.status
-				a.finishReview(i)
-			})
-		}
-	})
-	if dismissed {
-		a.closeReview()
-	}
-}
-
-func (a *aiAssistant) finishReview(index int) {
-	turn := a.reviewTurn
-	turn.changes = slices.Delete(turn.changes, index, index+1)
-	if len(turn.changes) == 0 {
-		turn.notice = uiText("建议已审阅")
-	}
-	a.closeReview()
-}
-
-func (a *aiAssistant) closeReview() {
-	a.reviewOpen = false
-	a.reviewTurn = nil
-	a.diff = codeeditor.Diff{}
 }

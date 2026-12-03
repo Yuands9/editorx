@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 )
 
 func TestNativeEditingDepth(t *testing.T) {
@@ -40,6 +41,9 @@ func TestNativeEditingDepth(t *testing.T) {
 		getKeyboardState := editorUser.NewProc("GetKeyboardState")
 		setKeyboardState := editorUser.NewProc("SetKeyboardState")
 		post := editorUser.NewProc("PostMessageW")
+		dpi, _, _ := editorUser.NewProc("GetDpiForWindow").Call(hwnd)
+		scale := float32(dpi) / 96
+		var columnCorner gfx.Rect
 		var originalKeys [256]byte
 		restoreKeys := false
 		postChord := func(message, key uintptr, held ...byte) bool {
@@ -238,6 +242,46 @@ func TestNativeEditingDepth(t *testing.T) {
 						case 18:
 							if m.docTool != nil || tab.source.text.String() != "samplename" {
 								finish(fmt.Errorf("repeated Alt+Shift+U did not cycle inline: %q", tab.source.text.String()))
+								return
+							}
+							tab.source.replace("abcde\n12345\nABCDE")
+							tab.source.text.MoveTo(16, false)
+							m.invalidator.Invalidate()
+						case 19:
+							corner, visible := tab.source.view.Code.CaretBounds()
+							if !visible {
+								return
+							}
+							columnCorner = corner
+							tab.source.text.MoveTo(1, false)
+							m.invalidator.Invalidate()
+						case 20:
+							corner, visible := tab.source.view.Code.CaretBounds()
+							if !visible {
+								return
+							}
+							click := func(rect gfx.Rect, modifiers uintptr) {
+								x := uintptr(rect.X * scale)
+								y := uintptr((rect.Y + rect.Height/2) * scale)
+								send.Call(hwnd, 0x201, modifiers|1, x|y<<16)
+								send.Call(hwnd, 0x202, modifiers, x|y<<16)
+							}
+							tab.source.text.MoveTo(0, false)
+							click(corner, 0)
+							if tab.source.text.Caret() != 1 {
+								finish(fmt.Errorf("native click did not set the rectangle anchor"))
+								return
+							}
+							var keys [256]byte
+							getKeyboardState.Call(uintptr(unsafe.Pointer(&keys[0])))
+							original := keys
+							keys[0x12] = 0x80
+							setKeyboardState.Call(uintptr(unsafe.Pointer(&keys[0])))
+							click(columnCorner, 0x0004)
+							setKeyboardState.Call(uintptr(unsafe.Pointer(&original[0])))
+						case 21:
+							if got := tab.source.copySelections(); got != "bcd\n234\nBCD" {
+								finish(fmt.Errorf("native Alt+Shift click selected %q", got))
 								return
 							}
 							finish(nil)

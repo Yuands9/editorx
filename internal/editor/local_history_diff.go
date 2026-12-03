@@ -29,6 +29,13 @@ func compareHistoryLines(previous, current string) historyDiff {
 		full:    full,
 		changes: components.CodeDiffResult{Left: full.Left, Right: full.Right, Stats: full.Stats},
 	}
+	diff.blocks = historyDiffBlocks(full)
+	diff.showChangesWithContext()
+	return diff
+}
+
+func historyDiffBlocks(full components.CodeDiffResult) []historyDiffBlock {
+	var blocks []historyDiffBlock
 	row, left, right := 0, 0, 0
 	for _, hunk := range full.Hunks(nil) {
 		for ; row < hunk.Start; row++ {
@@ -47,10 +54,9 @@ func compareHistoryLines(previous, current string) historyDiff {
 			}
 		}
 		block.historyTo, block.currentTo = left, right
-		diff.blocks = append(diff.blocks, block)
+		blocks = append(blocks, block)
 	}
-	diff.showChangesWithContext()
-	return diff
+	return blocks
 }
 
 func (diff *historyDiff) showChangesWithContext() {

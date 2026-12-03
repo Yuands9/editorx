@@ -39,6 +39,27 @@ func (m *editorApp) ideDiagnosticSummary(c ui.C, tab *editorTab, blocked bool) {
 	}
 }
 
+func (m *editorApp) ideProjectProblemsSummary(c ui.C, blocked bool) {
+	count := len(m.ide.java.inspection.result.problems) + len(m.ide.build.activeOutput().diagnostics)
+	if !m.editorPrefs.DisableFrontendDiagnostics {
+		frontendCount := 0
+		for _, tab := range m.tabs {
+			if check := tab.frontendProblems; check.current(tab) {
+				frontendCount += check.count()
+			}
+		}
+		count += min(frontendCount, 500)
+	}
+	if count == 0 {
+		return
+	}
+	label := fmt.Sprintf(uiText("%d 个项目问题"), count)
+	if ui.Button(c, label).Icon(ideProblemIcon).Ghost().Height(24).FontSize(12).
+		Tooltip(label + " · Alt+6").Disabled(blocked).Clicked() {
+		c.After(func() { m.showIDETool(ideProblems) })
+	}
+}
+
 func (m *editorApp) diagnosticInk(warning bool) gfx.Color {
 	if warning {
 		color, _ := m.diskWarningColors()

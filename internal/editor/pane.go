@@ -17,6 +17,7 @@ type editorPane struct {
 	recording           *macroRecording
 	foldJob             *jsonFoldJob
 	columnAnchor        int
+	columnClickAnchor   int
 	columnDragging      bool
 	keyboardColumn      bool
 	columnCaret         int

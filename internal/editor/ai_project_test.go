@@ -89,7 +89,7 @@ func TestAIProjectGenerationUsesPlanAndEarlierFiles(t *testing.T) {
 		}
 	})
 	var stages []string
-	result, err := runAIProject(context.Background(), settings, prompt, parent, "user-name", nil, "", func(s string) { stages = append(stages, s) })
+	result, err := runAIProject(context.Background(), settings, prompt, parent, "user-name", nil, nil, "", func(s string) { stages = append(stages, s) })
 	root := filepath.Join(parent, "user-name")
 	if err != nil || count.Load() != 5 || len(stages) < 4 || !strings.Contains(result.answer, root) {
 		t.Fatalf("result=%+v stages=%v requests=%d err=%v", result, stages, count.Load(), err)
@@ -148,7 +148,7 @@ func TestAIProjectGenerationFailureLeavesParentUntouched(t *testing.T) {
 			})
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			result, err := runAIProject(ctx, settings, "创建新项目", parent, "", nil, "", func(stage string) {
+			result, err := runAIProject(ctx, settings, "创建新项目", parent, "", nil, nil, "", func(stage string) {
 				if scenario == "cancel" && strings.Contains(stage, "two.txt") {
 					cancel()
 				}

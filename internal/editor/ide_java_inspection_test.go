@@ -27,9 +27,8 @@ func TestIDEJavaInspectsRenamedMethod(t *testing.T) {
 		if err := os.WriteFile(path, []byte(sources[i]), 0600); err != nil {
 			t.Fatal(err)
 		}
-		tab := m.addTab(document{path: path, saved: sources[i], eol: "LF"}, filepath.Base(path))
 		if i == 0 {
-			declarations = tab
+			declarations = m.addTab(document{path: path, saved: sources[i], eol: "LF"}, filepath.Base(path))
 		}
 	}
 	s := openTestSession(t, m)
@@ -40,12 +39,15 @@ func TestIDEJavaInspectsRenamedMethod(t *testing.T) {
 		}
 	}
 	inspection := &m.ide.java.inspection
-	check(s.WaitFor(func(app.Snapshot) bool { return len(inspection.result.byFile) == 2 }, 6*time.Second))
+	check(s.WaitFor(func(app.Snapshot) bool { return inspection.result.index != nil }, 6*time.Second))
 	if len(inspection.result.problems) != 0 {
 		t.Fatalf("unchanged source has errors: %+v", inspection.result.problems)
 	}
 	declarations.source.replace(strings.Replace(sources[0], "find()", "findRenamed()", 1))
 	check(s.WaitFor(func(app.Snapshot) bool { return len(inspection.result.problems) == 2 }, 6*time.Second))
+	if m.tabAtPath(paths[1]) != nil {
+		t.Fatal("inspecting a project file should not open its tab")
+	}
 	for _, problem := range inspection.result.problems {
 		if problem.method != "find" || lspURIPath(problem.location.URI) != paths[1] {
 			t.Fatalf("inspection reported an unrelated error: %+v", problem)
@@ -54,16 +56,50 @@ func TestIDEJavaInspectsRenamedMethod(t *testing.T) {
 	if inspection.result.problems[0].span == inspection.result.problems[1].span {
 		t.Fatal("repeated method calls should report distinct source locations")
 	}
-	check(s.Keys("Alt+6"))
+	check(s.ClickLabel("button:2 个项目问题"))
 	if !m.ideToolVisible(ideProblems) || !s.HasText("找不到方法 find") {
 		t.Fatal("Problems did not display the broken reference")
 	}
+	check(s.ClickLabel("button:Caller.java:1 · 找不到方法 find"))
+	if m.active == nil || m.active.doc.path != paths[1] {
+		t.Fatal("a problem should open the file at the reported use")
+	}
 	declarations.source.replace(sources[0])
 	check(s.WaitFor(func(app.Snapshot) bool {
-		return len(inspection.result.byFile) == 2 && len(inspection.result.problems) == 0
+		return inspection.result.index != nil && len(inspection.result.problems) == 0
 	}, 6*time.Second))
 	if m.ide.java.server != nil {
 		t.Fatal("Java inspection started a language server")
+	}
+}
+
+func TestIDEJavaProblemsWithoutOpenSource(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "Broken.java")
+	if err := os.WriteFile(path, []byte("class Broken { void run() { missing(); } }\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := newIDEEditorApp()
+	m.dataDirectory = t.TempDir()
+	m.addProjects(root)
+	session := openTestSession(t, m)
+	if err := session.WaitFor(func(app.Snapshot) bool {
+		return len(m.ide.java.inspection.result.problems) == 1
+	}, 6*time.Second); err != nil {
+		t.Fatal("the project should report errors before a source tab is opened", err)
+	}
+	if m.tabAtPath(path) != nil {
+		t.Fatal("the scan opened a source file")
+	}
+	m.ide.java.indexIdleAt = time.Now().Add(-time.Second)
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if m.ide.java.index != nil || m.ide.java.inspection.result.index != nil {
+		t.Fatal("the idle index was retained")
+	}
+	if len(m.ide.java.inspection.result.problems) != 1 {
+		t.Fatal("releasing the index discarded the visible diagnostic")
 	}
 }
 

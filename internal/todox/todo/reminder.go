@@ -77,7 +77,7 @@ func refreshTaskReminder(tx *sql.Tx, id int64) error {
 // NextReminder looks up the next pending reminder or checks a displayed occurrence.
 func (store *Store) NextReminder(id int64, occurrence ...int64) (Task, error) {
 	query := `SELECT t.id,t.title,r.due,t.project_follow_up FROM task_reminders r
-		JOIN tasks t ON t.id=r.task_id WHERE t.archived=0 AND t.state IN (0,1)`
+		JOIN tasks t ON t.id=r.task_id WHERE t.archived=0 AND t.deleted_at=0 AND t.state IN (0,1)`
 	var row *sql.Row
 	if id == 0 {
 		row = store.db.QueryRow(query + " AND r.notified=0 ORDER BY r.due,t.id LIMIT 1")
@@ -110,7 +110,7 @@ func (store *Store) changeReminder(id, occurrence, at int64) error {
 	defer tx.Rollback()
 	var primary int64
 	var followUp bool
-	if err := tx.QueryRow(`SELECT reminder_at,project_follow_up FROM tasks WHERE id=?`, id).Scan(&primary, &followUp); err != nil {
+	if err := tx.QueryRow(`SELECT reminder_at,project_follow_up FROM tasks WHERE id=? AND deleted_at=0`, id).Scan(&primary, &followUp); err != nil {
 		return err
 	}
 	if at < 0 {

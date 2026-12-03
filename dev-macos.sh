@@ -10,9 +10,17 @@ export npm_config_cache="${npm_config_cache:-$root/.dev/npm-cache}"
 action=${1:-build}
 case "$action" in
   build|release|test|assets) ;;
-  *) echo 'Usage: ./dev-macos.sh [build|release|test|assets]' >&2; exit 2 ;;
+  *) echo 'Usage: ./dev-macos.sh [build|release [amd64|arm64]|test|assets]' >&2; exit 2 ;;
 esac
-if [[ $# -gt 1 ]]; then echo 'Unexpected build option' >&2; exit 2; fi
+requested_arch=${2:-}
+if [[ $# -gt 2 || ( $# -gt 1 && "$action" != release ) ]]; then
+    echo 'Only release accepts an architecture' >&2
+    exit 2
+fi
+case "$requested_arch" in
+    ''|amd64|arm64) ;;
+    *) echo 'Choose macOS amd64 or arm64.' >&2; exit 2 ;;
+esac
 python3 tools/macos-assets.py --public-release
 case "$action" in
   assets) exit ;;
@@ -23,14 +31,6 @@ trap 'rm -rf "$work"' EXIT
 app="$work/EditorX.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources"
 build_flags=(-mod=vendor -tags editorx_public -trimpath -ldflags "-s -w -X github.com/Yuands9/editorx/internal/version.BuildDate=$(date -u +%F)")
-if [[ "$action" == release ]]; then
-    for arch in arm64 amd64; do
-        GOARCH=$arch go build "${build_flags[@]}" -o "$work/EditorX-$arch" ./cmd/editorx
-    done
-    lipo -create "$work/EditorX-arm64" "$work/EditorX-amd64" -output "$app/MacOS/EditorX"
-else
-    go build "${build_flags[@]}" -o "$app/MacOS/EditorX" ./cmd/editorx
-fi
 version=$(sed -n 's/^const Number = "\(.*\)"/\1/p' internal/version/version.go)
 python3 - "$app" "$version" <<'PY'
 import plistlib, sys
@@ -72,12 +72,28 @@ cp internal/editor/assets/terminal/*LICENSE.txt "$app/Resources/Licenses/"
 cp vendor/github.com/vivaui/viva/{LICENSE,NOTICE,THIRD_PARTY_NOTICES.md} "$app/Resources/Licenses/"
 notice="internal/editor/assets/office-public/packed/THIRD-PARTY-NOTICES.txt"
 if [[ -e "$notice.gz" ]]; then gzip -dc "$notice.gz" > "$app/Resources/THIRD-PARTY-NOTICES.txt"; else cp "$notice" "$app/Resources/"; fi
-codesign --force --sign - "$work/EditorX.app"
-codesign --verify --strict "$work/EditorX.app"
-if [[ "$action" == release ]]; then
-    lipo "$app/MacOS/EditorX" -verify_arch arm64 x86_64
-    ditto -c -k --keepParent "$work/EditorX.app" "$work/EditorX-macOS-universal.zip"
+build_arch=$(go env GOARCH)
+architectures=("$build_arch")
+if [[ -n "$requested_arch" ]]; then
+    architectures=("$requested_arch")
+elif [[ "$action" == release ]]; then
+    # Keep the native application in dist when building both ZIPs.
+    if [[ "$build_arch" == amd64 ]]; then architectures=(arm64 amd64); else architectures=(amd64 arm64); fi
 fi
+for arch in "${architectures[@]}"; do
+    GOARCH=$arch go build "${build_flags[@]}" -o "$app/MacOS/EditorX" ./cmd/editorx
+    codesign --force --sign - "$work/EditorX.app"
+    codesign --verify --strict "$work/EditorX.app"
+    if [[ "$action" == release ]]; then
+        mach_arch=$arch
+        if [[ "$arch" == amd64 ]]; then mach_arch=x86_64; fi
+        if [[ "$(lipo -archs "$app/MacOS/EditorX")" != "$mach_arch" ]]; then
+            echo "Unexpected architecture for EditorX-macos-$arch.zip" >&2
+            exit 1
+        fi
+        ditto --norsrc --noextattr -c -k --keepParent "$work/EditorX.app" "$work/EditorX-macos-$arch.zip"
+    fi
+done
 # Publish the complete signed bundle in one rename. With an existing bundle
 # the old version moves into the staging directory for the EXIT trap.
 python3 - "$work/EditorX.app" dist/EditorX.app <<'PUBLISH'
@@ -99,6 +115,8 @@ except OSError as error:
         raise OSError(code, os.strerror(code), os.fsdecode(destination))
 PUBLISH
 if [[ "$action" == release ]]; then
-    mv -f "$work/EditorX-macOS-universal.zip" dist/EditorX-macOS-universal.zip
+    for arch in "${architectures[@]}"; do
+        mv -f "$work/EditorX-macos-$arch.zip" "dist/EditorX-macos-$arch.zip"
+    done
 fi
 echo "$root/dist/EditorX.app"
