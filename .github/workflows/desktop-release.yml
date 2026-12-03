@@ -41,6 +41,7 @@ jobs:
           ./tools/web-assets.ps1 -PublicRelease
           $env:TEMP = $env:RUNNER_TEMP
           $env:TMP = $env:RUNNER_TEMP
+          $env:GOTMPDIR = $env:RUNNER_TEMP
           & $go test -mod=vendor -tags editorx_public -v ./internal/editor -run '^(TestEfficiencyQuickOpenProjectAndNavigation|TestIDEPaletteSearchesPastLargeFirstProject|TestProjectCatalogSharesWindowsChangesWithPaletteAndJava)$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build and run Windows tests

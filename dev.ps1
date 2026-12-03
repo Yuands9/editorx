@@ -9,6 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $previousTemp = $env:TEMP
 $previousTmp = $env:TMP
+$previousGoTmp = $env:GOTMPDIR
 $systemTemp = [IO.Path]::GetTempPath()
 . (Join-Path $PSScriptRoot 'tools\dev-env.ps1')
 $go = Initialize-VivaDevEnvironment $PSScriptRoot
@@ -34,6 +35,7 @@ try {
             # Runtime fixtures must not inherit this checkout's Git ignore rules.
             $env:TEMP = $systemTemp
             $env:TMP = $systemTemp
+            $env:GOTMPDIR = $systemTemp
             & $go test @goOptions ./... ./vendor/github.com/vivaui/viva/components ./vendor/github.com/vivaui/viva/internal/platform/windows
         }
         'preview' {
@@ -88,6 +90,7 @@ try {
 } finally {
     $env:TEMP = $previousTemp
     $env:TMP = $previousTmp
+    $env:GOTMPDIR = $previousGoTmp
     $env:GOARCH = $previousArchitecture
     $env:VIVA_PREVIEW_DIR = $previousPreviewDirectory
     Pop-Location
