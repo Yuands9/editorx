@@ -199,7 +199,12 @@ func TestIDEProjectTabsSettingsAndRuntimeFolder(t *testing.T) {
 		t.Fatal("the compact toolbar search did not open global search")
 	}
 	check(session.Keys("Escape"))
+	check(session.WaitFor(func(app.Snapshot) bool { return m.palette == nil }, 5*time.Second))
 	clickProject("one-project")
+	check(session.WaitFor(func(app.Snapshot) bool {
+		_, err := session.Locate("button:设置")
+		return err == nil
+	}, 5*time.Second))
 	check(session.ClickLabel("button:设置"))
 	check(session.WaitFor(func(app.Snapshot) bool {
 		_, err := session.Locate("button:关闭设置页")

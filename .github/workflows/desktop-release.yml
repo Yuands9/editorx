@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - name: Check Windows project navigation
+      - name: Check Windows project navigation and PDF assets
         shell: pwsh
         run: |
           . ./tools/dev-env.ps1
@@ -46,7 +46,14 @@ jobs:
           $env:TEMP = $env:RUNNER_TEMP
           $env:TMP = $env:RUNNER_TEMP
           $env:GOTMPDIR = $env:RUNNER_TEMP
-          & $go test -mod=vendor -tags editorx_public -v ./internal/editor -run '^(TestEfficiencyQuickOpenProjectAndNavigation|TestIDEPaletteSearchesPastLargeFirstProject|TestProjectCatalogSharesWindowsChangesWithPaletteAndJava)$'
+          & $go test -mod=vendor -tags editorx_public -v ./internal/editor -run '^(TestDocumentServerServesPDFWorkerAsJavaScript|TestEfficiencyQuickOpenProjectAndNavigation|TestIDEPaletteSearchesPastLargeFirstProject|TestProjectCatalogSharesWindowsChangesWithPaletteAndJava)$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify PDF through native WebView2
+        shell: pwsh
+        run: |
+          $env:VIVA_NATIVE_SMOKE = '1'
+          $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-pdf-webview'
+          go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeDocumentOutline$' -v ./internal/editor
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build and run Windows tests
         shell: pwsh
@@ -102,17 +109,15 @@ jobs:
           } finally {
               if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
           }
-      - name: Verify Office and PDF through native WebView2
+      - name: Verify Office through native WebView2
         shell: pwsh
         run: |
           # Hosted Windows jobs already have a private VM. WebView2 needs the
           # runner's interactive desktop, and Office has an 80-second deadline.
           $env:VIVA_NATIVE_SMOKE = '1'
-          foreach ($test in @('TestNativeOfficeEditing', 'TestNativeDocumentOutline')) {
-              $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP "editorx-$test-webview"
-              go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run ('^{0}$' -f $test) -v ./internal/editor
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
+          $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-office-webview'
+          go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeOfficeEditing$' -v ./internal/editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         with:
           name: editorx-windows-${{ matrix.arch }}

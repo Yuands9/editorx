@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/xuri/excelize/v2"
@@ -273,6 +274,45 @@ func TestOfficeCompressedAssets(t *testing.T) {
 				!strings.Contains(result.Header().Get("Content-Type"), "javascript") ||
 				!bytes.Equal(result.Body.Bytes(), test.body) {
 				t.Fatalf("unexpected asset response: %d, headers=%v, body length=%d", result.Code, result.Header(), result.Body.Len())
+			}
+		})
+	}
+}
+
+func TestDocumentServerServesPDFWorkerAsJavaScript(t *testing.T) {
+	const worker = "pdf-resources/pdf.worker.min.mjs"
+	embedded, err := fs.Sub(officeAssets, officeAssetDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, encoding string
+		assets         fs.FS
+	}{
+		{name: "packed", encoding: "gzip", assets: embedded},
+		{name: "plain", assets: fstest.MapFS{worker: &fstest.MapFile{Data: []byte("export {};")}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server, address, err := serveLocalDocument(test.assets, func(http.ResponseWriter, *http.Request, string) bool { return false })
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = server.Close() })
+			request, err := http.NewRequest(http.MethodHead, address+worker, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("Accept-Encoding", "gzip")
+			client := &http.Client{Timeout: 5 * time.Second}
+			response, err := client.Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if response.StatusCode != http.StatusOK || response.ContentLength <= 0 ||
+				response.Header.Get("Content-Type") != "text/javascript; charset=utf-8" ||
+				response.Header.Get("Content-Encoding") != test.encoding || response.Header.Get("X-Content-Type-Options") != "nosniff" {
+				t.Fatalf("unexpected PDF worker response: %s, headers=%v, length=%d", response.Status, response.Header, response.ContentLength)
 			}
 		})
 	}

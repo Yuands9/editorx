@@ -6,11 +6,21 @@
   <h1>EditorX</h1>
   <p>A text editor and lightweight IDE built with Go and Viva for text, configuration files, logs, and common document formats.</p>
   <p><a href="README.md">简体中文</a> · English</p>
-  <p><a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe"><strong>Windows x64</strong></a> · <a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe"><strong>Windows ARM64</strong></a> · <a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macOS-universal.zip"><strong>Download for macOS</strong></a> · Apple Silicon / Intel</p>
+  <p><a href="#download-and-install"><strong>Downloads</strong></a></p>
   <p><a href="https://github.com/Yuands9/editorx">GitHub</a> · <a href="https://cnb.cool/yuands9/editorx/-/releases">CNB downloads</a> · <a href="https://github.com/Yuands9/editorx/releases">Releases</a></p>
 </div>
 
 ![EditorX editing a memo with configuration and text files open](docs/images/editorx.png)
+
+## Download and install
+
+| System | Latest stable GitHub download |
+| --- | --- |
+| Windows 10/11 · Intel or AMD (x64) | [EditorX.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) |
+| Windows 11 · ARM64 | [EditorX-arm64.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe) |
+| macOS 13 or later · Apple Silicon or Intel | [EditorX-macOS-universal.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macOS-universal.zip) |
+
+On Windows, check System type under Settings → System → About. If you download from CNB, choose the matching filename in its latest stable release. [CNB releases](https://cnb.cool/yuands9/editorx/-/releases)
 
 ## Getting started
 

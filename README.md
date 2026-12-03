@@ -6,11 +6,21 @@
   <h1>EditorX</h1>
   <p>基于 Go 和 Viva 的文本编辑器与轻量 IDE，支持文本、配置、日志和常用文档格式。</p>
   <p>简体中文 · <a href="README.en.md">English</a></p>
-  <p><a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe"><strong>Windows x64</strong></a> · <a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe"><strong>Windows ARM64</strong></a> · <a href="https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macOS-universal.zip"><strong>下载 Mac 版</strong></a> · Apple Silicon / Intel</p>
+  <p><a href="#下载与安装"><strong>下载与安装</strong></a></p>
   <p><a href="https://github.com/Yuands9/editorx">GitHub</a> · <a href="https://cnb.cool/yuands9/editorx/-/releases">CNB 镜像下载</a> · <a href="https://github.com/Yuands9/editorx/releases">版本记录</a></p>
 </div>
 
 ![EditorX 同时打开配置和文本文件，正在编辑一份备忘录](docs/images/editorx.png)
+
+## 下载与安装
+
+| 系统 | GitHub 最新正式版 |
+| --- | --- |
+| Windows 10/11 · Intel 或 AMD（x64） | [EditorX.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) |
+| Windows 11 · ARM64 | [EditorX-arm64.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe) |
+| macOS 13 及以上 · Apple 芯片或 Intel | [EditorX-macOS-universal.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macOS-universal.zip) |
+
+Windows 的「设置 → 系统 → 关于」会显示系统类型。通过 CNB 下载时，在最新正式版中选择表里对应的同名文件。[CNB 发布页](https://cnb.cool/yuands9/editorx/-/releases)
 
 ## 开始使用
 

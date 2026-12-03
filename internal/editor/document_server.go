@@ -39,11 +39,24 @@ func serveLocalDocument(assets fs.FS, route func(http.ResponseWriter, *http.Requ
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if !route(w, r, path) && !serveCompressedOfficeAsset(w, r, assets, path) {
+			if contentType := scriptAssetContentType(filepath.Ext(path)); contentType != "" {
+				w.Header().Set("Content-Type", contentType)
+			}
 			static.ServeHTTP(w, r)
 		}
 	})}
 	go server.Serve(listener)
 	return server, "http://" + host + prefix, nil
+}
+
+func scriptAssetContentType(extension string) string {
+	// Browsers require a JavaScript MIME type for modules. Windows registry
+	// file associations can override the MIME table used by the HTTP server.
+	switch strings.ToLower(extension) {
+	case ".js", ".mjs":
+		return "text/javascript; charset=utf-8"
+	}
+	return ""
 }
 
 func serveCompressedOfficeAsset(w http.ResponseWriter, r *http.Request, assets fs.FS, path string) bool {
@@ -60,7 +73,11 @@ func serveCompressedOfficeAsset(w http.ResponseWriter, r *http.Request, assets f
 		http.Error(w, "办公预览资源读取失败", http.StatusInternalServerError)
 		return true
 	}
-	contentType := mime.TypeByExtension(filepath.Ext(path))
+	extension := filepath.Ext(path)
+	contentType := scriptAssetContentType(extension)
+	if contentType == "" {
+		contentType = mime.TypeByExtension(extension)
+	}
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}

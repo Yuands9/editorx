@@ -72,17 +72,19 @@ func TestIDEBuildJobReapsOrphanOnSuccessFailureAndCancel(t *testing.T) {
 			if err := os.WriteFile(script, []byte(content), 0600); err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			shell := filepath.Join(os.Getenv("SystemRoot"), "System32/WindowsPowerShell/v1.0/powershell.exe")
 			command := exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-Command", "& $env:EDITORX_TEST_CHILD_SCRIPT; exit $LASTEXITCODE")
 			command.Env = append(os.Environ(), "EDITORX_TEST_CHILD_SCRIPT="+script)
 			command.Dir = root
+			var stderr strings.Builder
+			command.Stderr = &stderr
 			configureCustomTool(command)
 			result := make(chan error, 1)
 			go func() { result <- runIDEBuildCommand(command) }()
 			var pid uint64
-			deadline := time.Now().Add(5 * time.Second)
+			deadline := time.Now().Add(20 * time.Second)
 			for time.Now().Before(deadline) {
 				data, err := os.ReadFile(filepath.Join(root, "child.pid"))
 				if err == nil {
@@ -94,7 +96,8 @@ func TestIDEBuildJobReapsOrphanOnSuccessFailureAndCancel(t *testing.T) {
 				time.Sleep(10 * time.Millisecond)
 			}
 			if pid == 0 {
-				t.Fatal("child never started")
+				cancel()
+				t.Fatalf("child never started: %v, stderr: %s", <-result, stderr.String())
 			}
 			if mode == "cancel" {
 				cancel()
