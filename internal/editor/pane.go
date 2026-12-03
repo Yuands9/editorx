@@ -32,6 +32,7 @@ type editorPane struct {
 	readOnly            bool
 	focused             bool
 	placeholder         string
+	selectionMatches    selectionMatches
 	searchKey           func(gfx.KeyEvent) gfx.EventResult
 	codeShortcut        func(gfx.KeyEvent) bool
 	foldSource          string
@@ -242,6 +243,7 @@ func (p *editorPane) declare(c ui.C, label string, showCaret bool) ui.Box {
 		p.view.Snapshot.HighlightLine = nil
 	}
 	p.paintSelections()
+	p.prepareSelectionMatches(showCaret)
 	label = uiText(label)
 	p.view.Snapshot.Placeholder = uiText(p.placeholder)
 	box := codeeditor.View(c, label, p.view)

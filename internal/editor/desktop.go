@@ -88,17 +88,23 @@ func (d *editorDesktop) activate(paths []string) {
 	if d.exiting {
 		return
 	}
-	if d.preferences.OpenMode != ideOpenMode {
+	if d.preferences.effectiveOpenMode() != ideOpenMode {
 		d.present(paths)
 		return
 	}
-	if _, err := d.showIDE("", "", paths, false); err != nil {
+	d.presentIDE(paths)
+}
+
+func (d *editorDesktop) presentIDE(paths []string) *editorApp {
+	window, err := d.showIDE("", "", paths, false)
+	if err != nil {
 		if d.lastActive != nil && !d.lastActive.windowClosed {
 			d.lastActive.fail(err)
 		} else {
 			app.ShowFatalError(applicationName, err.Error())
 		}
 	}
+	return window
 }
 
 func (d *editorDesktop) openSystemFiles(paths []string) {
@@ -114,7 +120,10 @@ func (d *editorDesktop) presentFromTray() *editorApp {
 	if d.exiting {
 		return nil
 	}
-	if d.textSessionDeferred && d.ide != nil && !d.ide.nativeWindow.Closed() {
+	if !d.preferences.modeEnabled(false) {
+		return d.presentIDE(nil)
+	}
+	if d.preferences.modeEnabled(true) && d.textSessionDeferred && d.ide != nil && !d.ide.nativeWindow.Closed() {
 		d.ide.nativeWindow.Show()
 		return d.ide
 	}

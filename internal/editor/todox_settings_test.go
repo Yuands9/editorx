@@ -109,7 +109,20 @@ func TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference(t *testing
 	if !preferences.TodoXEnabled || !preferences.TodoXFloatingBall || !m.todoXEnabled {
 		t.Fatal("enabling TodoX did not apply its floating preference")
 	}
-	check(session.ClickLabel("switch:桌面浮球"))
+	for _, label := range []string{"switch:桌面浮球", "switch:全局待办快捷键", "button:浮球设置…", "button:设置快捷键…"} {
+		if _, err := session.Locate(label); err == nil {
+			t.Fatalf("duplicate TodoX settings control in Other: %s", label)
+		}
+	}
+	check(session.ClickLabel("button:内置 TodoX 设置"))
+	other, err := session.Locate("button:其他")
+	check(err)
+	if !other.Selected {
+		t.Fatal("the TodoX subpage should keep Other selected in the main settings navigation")
+	}
+	selectTodoXSettingsSection(t, session, m, settingsTodoXBall)
+	check(session.ClickLabel("switch:显示桌面浮球"))
+	check(session.ClickLabel("button:返回上一页"))
 	check(session.ClickLabel("button:打开待办"))
 	check(session.WaitFor(func(app.Snapshot) bool { return m.todoPanel != nil && m.todoWorkbench().current != nil }, time.Second))
 	m.showSettings(settingsOther)
@@ -129,10 +142,18 @@ func TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference(t *testing
 	if !preferences.TodoXEnabled || preferences.TodoXFloatingBall {
 		t.Fatal("re-enabling TodoX lost the manual floating-ball preference")
 	}
-	check(session.ClickLabel("button:设置快捷键…"))
+	check(session.ClickLabel("button:内置 TodoX 设置"))
+	selectTodoXSettingsSection(t, session, m, settingsShortcuts)
+	check(session.ClickLabel("switch:全局待办快捷键"))
+	preferences, err = readApplicationPreferences(m.dataDirectory)
+	check(err)
+	if preferences.TodoXBackground {
+		t.Fatal("the TodoX shortcut switch did not save")
+	}
+	check(session.ClickLabel("switch:全局待办快捷键"))
 	if err := session.WaitFor(func(app.Snapshot) bool {
 		_, err := session.Locate("button:Ctrl+Alt+T")
-		return m.appSettings.section == settingsShortcuts && err == nil
+		return m.appSettings.section == settingsTodoX && err == nil
 	}, 2*time.Second); err != nil {
 		service := m.todoWorkbench()
 		t.Fatalf("shortcut page %q, query %q, enabled=%t, ready=%t, pending=%t, error=%v: %v (%v)",
@@ -143,7 +164,7 @@ func TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference(t *testing
 	for _, key := range "acvx" {
 		_, err := session.Driver().ShortcutChord(gfx.ModifierControl, key)
 		check(err)
-		if !m.appSettings.shortcutEdit.recording() || m.appSettings.shortcutEdit.problem == "" {
+		if !m.shortcutEditing().recording() || m.shortcutEditing().problem == "" {
 			t.Fatalf("TodoX accepted Ctrl+%c as a global shortcut", key)
 		}
 		if _, err := parseTodoXShortcut("Ctrl+" + string(key)); err == nil {
@@ -171,31 +192,69 @@ func TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference(t *testing
 	check(session.WaitFor(func(app.Snapshot) bool { return session.HasText("Ctrl+Alt+Y") }, time.Second))
 	check(session.ClickLabel("button:Ctrl+Shift+T"))
 	check(session.Driver().Key(gfx.KeyEscape, 0))
-	if !m.appSettings.open || m.appSettings.shortcutEdit.recording() || !session.HasText("Ctrl+Shift+T") {
+	if !m.appSettings.open || m.shortcutEditing().recording() || !session.HasText("Ctrl+Shift+T") {
 		t.Fatal("canceling shortcut recording should keep the previous binding and settings page")
 	}
+	check(session.ClickLabel("button:恢复默认待办快捷键"))
+	check(session.WaitFor(func(app.Snapshot) bool {
+		return m.todoWorkbench().pending == nil && session.HasText("Ctrl+Alt+T") && session.HasText("Ctrl+Alt+Y")
+	}, time.Second))
 	check(session.ClickLabel("button:返回上一页"))
 	if !m.appSettings.open || m.appSettings.section != settingsOther || !session.HasText(todoXBuiltInLabel) {
 		t.Fatal("the shortcut settings back button did not return to the TodoX settings page")
 	}
 	check(session.ClickLabel("button:打开待办"))
-	check(session.ClickLabel("button:待办操作"))
-	check(session.ClickLabel("menuitem:待办设置"))
-	form := m.todoPanel.preferences
-	backup, err := session.Locate("combobox:自动备份")
-	check(err)
-	shortcut, err := session.Locate("button:设置快捷键…")
-	check(err)
-	if shortcut.Bounds.Y <= backup.Bounds.Bottom() {
-		t.Fatal("the shortcut link should be below the backup settings")
+	panel := m.todoPanel
+	panel.filter = "all"
+	check(session.ClickLabel("button:TodoX 设置"))
+	selectTodoXSettingsSection(t, session, m, settingsShortcuts)
+	form := panel.preferences
+	if m.appSettings.open || form == nil || !session.HasText("全局打开待办") {
+		t.Fatal("TodoX should show its shortcut bindings directly")
 	}
-	check(session.ClickLabel("button:设置快捷键…"))
-	check(session.ClickLabel("button:返回上一页"))
-	if m.appSettings.open || m.todoPanel == nil || m.todoPanel.preferences != form || !session.HasText("待办设置") {
-		t.Fatal("going back did not restore the TodoX workbench settings")
+	check(session.ClickLabel("button:Ctrl+Alt+T"))
+	if err := session.WaitFor(func(app.Snapshot) bool { return form.shortcutEdit.focused }, time.Second); err != nil {
+		t.Fatalf("docked shortcut capture did not take focus (recording %t, id %v): %v", form.shortcutEdit.recording(), form.shortcutEdit.id, session.Texts())
+	}
+	handled, err := session.Driver().ShortcutChord(gfx.ModifierControl|gfx.ModifierShift, 't')
+	check(err)
+	if err := session.WaitFor(func(app.Snapshot) bool { return session.HasText("Ctrl+Shift+T") }, time.Second); err != nil {
+		t.Fatalf("docked shortcut capture did not save (handled %t, recording %t, error %q): %v", handled, form.shortcutEdit.recording(), form.shortcutEdit.problem, session.Texts())
+	}
+	check(session.ClickLabel("button:恢复默认待办快捷键"))
+	check(session.WaitFor(func(app.Snapshot) bool { return session.HasText("Ctrl+Alt+T") }, time.Second))
+	for _, section := range []string{settingsAppearance, settingsAI, settingsUpdate, settingsAbout} {
+		if _, err := session.Locate("tab:" + section); err == nil {
+			t.Fatalf("unrelated TodoX settings page: %s", section)
+		}
+	}
+	selectTodoXSettingsSection(t, session, m, todoXSettingsCategories)
+	check(session.ClickLabel("button:添加分类"))
+	check(session.Type("样例分类"))
+	check(session.ClickLabel("button:保存"))
+	check(session.WaitFor(func(app.Snapshot) bool {
+		data := m.todoWorkbench().current
+		return len(data.categories) > 3 && form.categoryEdit == nil
+	}, time.Second))
+	check(session.ClickLabel("button:排序 样例分类"))
+	check(session.Driver().Key(gfx.KeyUp, 0))
+	check(session.WaitFor(func(app.Snapshot) bool {
+		categories := m.todoWorkbench().current.categories
+		return categories[len(categories)-2].Name == "样例分类"
+	}, time.Second))
+	if output := os.Getenv("VIVA_PREVIEW_DIR"); output != "" {
+		check(session.Screenshot(filepath.Join(output, "TodoX-Docked-Category-Settings.png")))
+	}
+	check(session.Resize(700, 760))
+	selectTodoXSettingsSection(t, session, m, settingsShortcuts)
+	if output := os.Getenv("VIVA_PREVIEW_DIR"); output != "" {
+		check(session.Screenshot(filepath.Join(output, "TodoX-Compact-Shortcut-Settings.png")))
+	}
+	if form.wide || !session.HasText("全局打开待办") {
+		t.Fatalf("compact TodoX settings should expose the same shortcut controls (wide %t, section %q): %v", form.wide, form.section, session.Texts())
 	}
 	check(session.ClickLabel("button:返回上一页"))
-	if m.todoPanel == nil || m.todoPanel.preferences != nil {
+	if m.appSettings.open || m.todoPanel != panel || panel.preferences != nil || panel.filter != "all" {
 		t.Fatal("leaving TodoX settings did not restore the task list")
 	}
 }

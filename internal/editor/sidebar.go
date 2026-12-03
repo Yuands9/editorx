@@ -6,6 +6,7 @@ import (
 )
 
 func (m *editorApp) toggleFiles() {
+	m.revealWorkbenchPanel(panelProject)
 	m.showFiles = !m.showFiles
 	m.fileMenu = false
 	m.focusActiveSource()
@@ -15,6 +16,7 @@ func (m *editorApp) textEditorSidebar(c ui.C, t *editorTab, blocked bool) {
 	ui.Row(c).FillWidth().Height(60).PadX(8).Gap(8).Items(ui.Center).Children(func() {
 		m.mainMenu(c, t, blocked)
 		ui.Text(c, applicationName).FontSize(15).Bold().Grow(1)
+		m.panelMaximizeButton(c.Part("maximize"), panelProject, blocked)
 		label := m.menuText("收起文件栏")
 		if ui.Button(c, label).Icon(leftPanelIcon).IconOnly().Ghost().Size(32, 32).
 			Tooltip(m.shortcutHint(label, shortcutFiles)).Disabled(blocked).Clicked() {
@@ -60,7 +62,8 @@ func (m *editorApp) sidebar(c ui.C, t *editorTab, blocked bool) {
 	}
 	ui.Row(c.Part("project-header")).FillWidth().Height(36).PadX(12).Gap(4).Items(ui.Center).Children(func() {
 		ui.Text(c, m.menuText("项目")).FontSize(14).Bold().Grow(1).MinWidth(0).Ellipsis()
-		if m.sidebarPrefs.HideProject {
+		m.panelMaximizeButton(c.Part("maximize"), panelProject, blocked)
+		if m.sidebarPrefs.HideProject || m.maximizedPanel == panelProject {
 			label := m.menuText("收起文件栏")
 			if ui.Button(c.Part("collapse"), label).Icon(leftPanelIcon).IconOnly().Ghost().Size(28, 28).
 				Tooltip(m.shortcutHint(label, shortcutFiles)).Disabled(blocked).Clicked() {

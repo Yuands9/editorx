@@ -280,7 +280,7 @@ func (m *editorApp) navigationCommandEnabled(action editorShortcut) bool {
 		return m.ide != nil && repo.head != "" && m.tools.git.request == nil &&
 			(action == shortcutGitNewBranch && repo.operation == "" || action == shortcutGitPush && !repo.detached && len(repo.remotes) > 0)
 	case shortcutNewWindow:
-		return m.newWindow != nil
+		return m.newWindow != nil && m.modeEnabled(false)
 	case shortcutReopenTab:
 		return len(m.closedTabs) > 0
 	case shortcutSaveAll:

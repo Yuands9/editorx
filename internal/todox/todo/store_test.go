@@ -22,6 +22,10 @@ func TestUrgentMigrationAndBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := store.db.Exec(`
+		DROP TABLE task_reminders;
+		DROP INDEX tasks_by_category;
+		ALTER TABLE tasks DROP COLUMN category_id;
+		DROP TABLE task_categories;
 		DROP INDEX tasks_by_project;
 		ALTER TABLE tasks DROP COLUMN project_follow_up;
 		ALTER TABLE tasks DROP COLUMN project_phase_id;

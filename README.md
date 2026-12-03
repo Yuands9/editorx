@@ -56,7 +56,7 @@ Harness 任务循环根据任务需要列出、搜索和分页读取所附文件
 
 密码本提供本地加密、主密码、闲置锁定、分组、收藏、搜索、文本与 Markdown 表格识别、重复导入处理、密码生成和本地密码体检。支持批量删除、最近删除与恢复、单条彻底删除、密码历史和加密备份。复制的敏感内容按设置自动从剪贴板清理。
 
-在「设置 → 其他」启用「TodoX（内置版）」，可在 EditorX 或 IDE 管理待办。编辑区右键可创建关联待办，从任务详情跳回文件行。可以用拼音或首字母搜索待办，右键桌面浮球打开快捷菜单，设置到期提醒和专注计时。在待办设置中可以查看数据占用，也可以压缩数据库。
+在「设置 → 其他」启用「TodoX（内置版）」，可在 EditorX 或 IDE 管理待办。编辑区右键可创建关联待办，从任务详情跳回文件行。可以用拼音或首字母搜索待办，右键桌面浮球打开快捷菜单，为任务设置彩色分类、交付日期、多条提醒和专注计时。在待办设置中可以管理分类和进行中阶段、查看存储占用、压缩数据库。
 
 内置版使用 EditorX 数据目录下的 `todox-embedded`，独立版在系统应用数据目录中单独保存。升级后首次打开内置版时会复制原来共用的待办，此后两个版本可独立运行。两边可互相导入导出的 TodoX ZIP 备份，导入会替换当前版本的待办和设置，并自动保留导入前的备份。
 
@@ -111,6 +111,6 @@ git clone https://cnb.cool/yuands9/editorx.git
 | 可选离线组件 | 嵌入式 Python、Argos 模型、CTranslate2、Tesseract / Apple Vision | 按需安装的离线翻译和图片文字识别 |
 | 构建 | PowerShell 7 / Bash、Node.js、npm、esbuild | 生成前端资源，打包 Windows EXE 和 macOS 通用应用 |
 
-EditorX 采用 Apache-2.0 许可证。Viva 是 Go 原生桌面应用框架，仓库固定其版本并保留本地补丁。待办数据层和浮球来自 TodoX v0.2.23，发布目录包含相关依赖许可。[Viva 项目](https://github.com/vivaui/viva) · [Viva 补丁](patches) · [第三方组件与发布说明](docs/design.md#发布范围)
+EditorX 采用 Apache-2.0 许可证。Viva 是 Go 原生桌面应用框架，仓库固定其版本并保留本地补丁。待办数据层和浮球来自 TodoX v0.2.24，发布目录包含相关依赖许可。[Viva 项目](https://github.com/vivaui/viva) · [Viva 补丁](patches) · [第三方组件与发布说明](docs/design.md#发布范围)
 
 [使用指南](docs/usage.md) · [功能清单](docs/features.md) · [测试用例](docs/test-cases.md) · [问题反馈](https://github.com/Yuands9/editorx/issues) · [许可证](LICENSE)

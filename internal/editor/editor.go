@@ -275,6 +275,7 @@ type editorApp struct {
 	outlineSplit       ui.SplitterState
 	aiEditorSplit      ui.SplitterState
 	toolDockSplit      ui.SplitterState
+	maximizedPanel     workbenchPanelID
 	sidebarSplitOnLeft bool
 	aiPromptSplit      ui.SplitterState
 	newWindow          func()
@@ -427,6 +428,9 @@ func nextUntitledName(usedNames map[string]bool) string {
 }
 
 func (m *editorApp) activate(t *editorTab) {
+	if t != nil {
+		m.maximizedPanel = panelNone
+	}
 	if s := m.editorSplit; s != nil && t != nil {
 		switch {
 		case t == s.left || t == s.right:
@@ -1172,7 +1176,7 @@ func runEditor(paths []string) (installedEditorUpdate, bool, []string, error) {
 	directory := location.Directory
 	preferences, settingsErr := readApplicationPreferences(directory)
 	setUILanguage(preferences.MenuLanguage)
-	startIDE := preferences.OpenMode == ideOpenMode
+	startIDE := preferences.effectiveOpenMode() == ideOpenMode
 	store := &sessionStore{directory: directory}
 	if !startIDE {
 		store, err = openSessionStore(directory)
@@ -1454,7 +1458,7 @@ func (m *editorApp) releaseWindowState() {
 	m.searchBatch = nil
 	m.ai = aiAssistant{}
 	m.translation, m.templateDialog, m.templatePanel = nil, nil, nil
-	m.todoPanel = nil
+	m.closeTodoXPanel()
 	m.localTodoWorkbench.close()
 	m.projectFolder = nil
 	if m.desktop == nil {

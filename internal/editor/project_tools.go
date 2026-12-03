@@ -177,6 +177,9 @@ func (m *editorApp) useTool(name string) {
 			m.focusActiveSource()
 			return
 		}
+		if m.ide == nil {
+			m.revealWorkbenchPanel(panelTerminal)
+		}
 		m.showIDETool(ideTerminal)
 		m.tools.terminalOpen = true
 		if m.tools.terminal == nil {
@@ -188,7 +191,8 @@ func (m *editorApp) useTool(name string) {
 }
 
 func (m *editorApp) showProjectGitPanel() {
-	m.todoPanel = nil
+	m.revealWorkbenchPanel(panelGit)
+	m.closeTodoXPanel()
 	m.leavePasswordVault()
 	if m.ai.open {
 		m.toggleAIPanel()
@@ -527,6 +531,9 @@ func (m *editorApp) terminalPanel(c ui.C, blocked bool) {
 				m.shellActions(c.Part("shell-controls"), blocked)
 			} else {
 				ui.Slot(c).Grow(1)
+			}
+			if m.ide == nil {
+				m.panelMaximizeButton(c.Part("maximize"), panelTerminal, blocked)
 			}
 			if m.ide == nil && ui.Button(c, uiText("收起底部面板")).Icon(closeIcon).IconOnly().Ghost().Size(28, 28).Disabled(blocked).Clicked() {
 				c.After(func() {

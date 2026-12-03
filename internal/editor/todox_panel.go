@@ -11,38 +11,80 @@ import (
 )
 
 type todoXPanel struct {
-	split                ui.SplitterState
-	page, filter, source string
-	search               ui.Field
-	cardMenuID           int64
-	cardMenu             bool
-	stepDialog           *todoXStepDialog
-	list                 ui.ListState
-	date                 time.Time
-	calendarDay          string
-	detail               *todoXTaskForm
-	project              *todoXProjectForm
-	preferences          *todoXPreferencesForm
-	toolsMenu            bool
-	restore              string
-	ai                   *ui.EffectState[todoXDraft, int]
-	aiForm               *todoXTaskForm
-	aiProfileID          int
+	split                  ui.SplitterState
+	page, filter, source   string
+	wide, filtersCollapsed bool
+	search                 ui.Field
+	categoryID             int64
+	cardMenuID             int64
+	cardMenu               bool
+	stepDialog             *todoXStepDialog
+	list                   ui.ListState
+	date                   time.Time
+	calendarDay            string
+	detail                 *todoXTaskForm
+	project                *todoXProjectForm
+	preferences            *todoXPreferencesForm
+	settingsSplit          ui.SplitterState
+	settingsWasMaximized   bool
+	toolsMenu              bool
+	restore                string
+	ai                     *ui.EffectState[todoXDraft, int]
+	aiForm                 *todoXTaskForm
+	aiProfileID            int
 }
 
 func (m *editorApp) toggleTodoXPanel() {
 	if m.todoPanel != nil {
-		m.todoPanel = nil
+		m.closeTodoXPanel()
 		m.focusActiveSource()
 		return
 	}
 	m.openTodoXPanel()
 }
 
+func (m *editorApp) closeTodoXPanel() {
+	if m.todoPanel != nil {
+		m.leaveTodoXBallSettings(m.todoPanel.preferences)
+		m.todoPanel = nil
+		if m.maximizedPanel == panelTodoX {
+			m.maximizedPanel = panelNone
+		}
+	}
+}
+
+func (m *editorApp) openDockedTodoXSettings() {
+	p := m.todoPanel
+	if p == nil || p.preferences != nil {
+		return
+	}
+	p.preferences = &todoXPreferencesForm{}
+	p.cardMenu, p.toolsMenu = false, false
+	p.settingsWasMaximized = m.maximizedPanel == panelTodoX
+	if p.settingsWasMaximized {
+		m.maximizedPanel = panelNone
+	}
+	p.settingsSplit = ui.SplitterState{Ratio: .64}
+}
+
+func (m *editorApp) closeDockedTodoXSettings() {
+	p := m.todoPanel
+	if p == nil || p.preferences == nil {
+		return
+	}
+	m.leaveTodoXBallSettings(p.preferences)
+	p.preferences = nil
+	if p.settingsWasMaximized {
+		m.maximizedPanel = panelTodoX
+	}
+	p.settingsWasMaximized = false
+}
+
 func (m *editorApp) openTodoXPanel() {
 	if !m.todoXEnabled || m.todoPanel != nil {
 		return
 	}
+	m.revealWorkbenchPanel(panelTodoX)
 	m.leavePasswordVault()
 	m.tools.gitOpen = false
 	m.translation, m.templatePanel = nil, nil
@@ -62,22 +104,36 @@ func (m *editorApp) openTodoXPanel() {
 
 func (m *editorApp) todoXPanelView(c ui.C, blocked bool) {
 	p := m.todoPanel
+	if p.preferences != nil {
+		m.workspacePanel(c).Grow(1).MarginRight(workspaceInset).Pad(12).Children(func() {
+			m.todoXPreferences(c.Part("preferences"), &p.preferences, true, false)
+		})
+		return
+	}
 	service := m.todoWorkbench()
 	if m.desktop == nil || m.desktop.application == nil {
 		service.poll()
 	}
-	m.workspacePanel(c).Grow(1).MarginRight(workspaceInset).Pad(12).Gap(8).Children(func() {
+	m.workspacePanel(c).Grow(1).MarginRight(workspaceInset).Pad(12).Gap(8).DrawOver(func(d *ui.DrawContext) {
+		if wide := d.Rect.Width >= 660; wide != p.wide {
+			p.wide = wide
+			d.Canvas.RequestFrame()
+		}
+	}).Children(func() {
 		ui.Row(c.Part("header")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
 			ui.Image(c.Part("logo"), todoXLogo(m.light)).Size(20, 20)
 			ui.Text(c, "TodoX").Bold().FontSize(15).Grow(1)
 			if service.current != nil {
-				if p.detail == nil && p.project == nil && p.preferences == nil &&
-					ui.Button(c.Part("new-task"), uiText("新建任务")).Icon(plusIcon).Height(28).
-						PadX(8).FontSize(12).Disabled(blocked || service.pending != nil || p.ai != nil).Clicked() {
-					c.After(func() { p.detail = p.newTaskForm() })
+				if !p.wide && p.detail == nil && p.project == nil {
+					m.todoXNewTaskButton(c.Part("new-task"), p, service.current, blocked || service.pending != nil)
 				}
 				m.todoXTools(c.Part("tools"), p, blocked || service.pending != nil)
 			}
+			if ui.Button(c.Part("settings"), uiText(settingsTodoX)).Icon(settingsIcon).IconOnly().Ghost().Size(28, 28).
+				Tooltip(uiText(settingsTodoX)).Disabled(blocked).Clicked() {
+				c.After(m.openDockedTodoXSettings)
+			}
+			m.panelMaximizeButton(c.Part("maximize"), panelTodoX, blocked)
 			if ui.Button(c.Part("close"), uiText("关闭待办")).Icon(closeIcon).IconOnly().Ghost().Size(28, 28).Disabled(blocked).Clicked() {
 				c.After(m.toggleTodoXPanel)
 			}
@@ -106,10 +162,6 @@ func (m *editorApp) todoXPanelView(c ui.C, blocked bool) {
 		m.todoXReminderView(c.Part("reminder"), p, busy)
 		m.todoXRestoreView(c.Part("restore"), p, busy)
 		m.todoXAIResult(c.Part("ai"), p)
-		if p.preferences != nil {
-			m.todoXPreferences(c.Part("preferences"), p, busy)
-			return
-		}
 		if p.detail != nil {
 			m.todoXTaskDetails(c.Part("details"), p, data, busy)
 			return
@@ -121,6 +173,22 @@ func (m *editorApp) todoXPanelView(c ui.C, blocked bool) {
 		m.todoXWorkspace(c.Part("workspace"), p, data, busy)
 		m.todoXStepsDialog(c.Part("step-dialog"), p, busy)
 	})
+}
+
+func (m *editorApp) todoXNewTaskButton(c ui.C, p *todoXPanel, data *todoXSnapshot, blocked bool) {
+	button := ui.Button(c, uiText("新建任务")).Icon(plusIcon).Height(28).PadX(8).FontSize(12).Shrink(0).
+		Disabled(blocked || p.ai != nil)
+	if p.wide {
+		button.Height(36).PadX(12).FontSize(13)
+	}
+	if button.Clicked() {
+		c.After(func() {
+			p.detail = p.newTaskForm()
+			if category := data.category(p.categoryID); p.page == "list" && !category.Hidden {
+				p.detail.task.CategoryID = category.ID
+			}
+		})
+	}
 }
 
 type todoXTaskAction struct {
@@ -211,5 +279,5 @@ func (m *editorApp) todoXTaskFromFile(tab *editorTab) {
 	form.link = todo.EditorLink{Path: tab.doc.path, Line: line}
 	form.title.SetText(filepath.Base(tab.doc.path))
 	p.detail = form
-	p.project, p.preferences = nil, nil
+	p.project = nil
 }

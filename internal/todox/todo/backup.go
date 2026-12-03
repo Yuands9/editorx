@@ -300,6 +300,26 @@ func inspectSnapshot(ctx context.Context, path string) (BackupInfo, error) {
 			return info, errors.New("备份中存在无效的项目待办或跟进")
 		}
 	}
+	if version >= 4 {
+		err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='task_reminders'
+			AND upper(sql) NOT LIKE 'CREATE VIRTUAL TABLE%'`).Scan(&tables)
+		if err != nil || tables != 1 {
+			return info, errors.New("备份缺少任务提醒表结构")
+		}
+	}
+	if version >= 5 {
+		err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='task_categories'
+			AND upper(sql) NOT LIKE 'CREATE VIRTUAL TABLE%'`).Scan(&tables)
+		if err != nil || tables != 1 {
+			return info, errors.New("备份缺少任务分类表结构")
+		}
+	}
+	if version >= 6 {
+		err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('task_categories') WHERE name IN ('position','hidden')`).Scan(&tables)
+		if err != nil || tables != 2 {
+			return info, errors.New("备份缺少任务分类的显示设置")
+		}
+	}
 	var check string
 	if err := db.QueryRowContext(ctx, `PRAGMA quick_check`).Scan(&check); err != nil || check != "ok" {
 		return info, errors.New("备份数据库完整性校验失败")
@@ -344,14 +364,25 @@ func (store *Store) ApplyRestore(ctx context.Context, backup *Restore) error {
 		fields = taskFieldsV1
 	case 2:
 		fields = taskFieldsV2
+	case 3, 4:
+		fields = taskFieldsV3
 	}
 	replace := `
 DELETE FROM tasks;
+DELETE FROM task_categories;
 DELETE FROM projects;
 DELETE FROM task_stages;
 DELETE FROM settings;
 INSERT INTO task_stages(id,name,position) SELECT id,name,position FROM incoming.task_stages;
 `
+	switch {
+	case backup.Info.Format >= 6:
+		replace += `INSERT INTO task_categories(id,name,color,position,hidden) SELECT id,name,color,position,hidden FROM incoming.task_categories;`
+	case backup.Info.Format == 5:
+		replace += `INSERT INTO task_categories(id,name,color,position) SELECT id,name,color,id FROM incoming.task_categories;`
+	default:
+		replace += seedTaskCategories
+	}
 	if backup.Info.Format >= 3 {
 		replace += `
 INSERT INTO projects(` + projectFields + `) SELECT ` + projectFields + ` FROM incoming.projects;
@@ -365,6 +396,11 @@ INSERT INTO task_steps(task_id,position,title,done) SELECT task_id,position,titl
 INSERT INTO attachments(id,task_id,name,data) SELECT id,task_id,name,data FROM incoming.attachments;
 INSERT INTO settings(key,value) SELECT key,value FROM incoming.settings;
 `
+	if backup.Info.Format >= 4 {
+		replace += `INSERT INTO task_reminders(task_id,due,notified) SELECT task_id,due,notified FROM incoming.task_reminders;`
+	} else {
+		replace += seedTaskReminders
+	}
 	if _, err := tx.ExecContext(ctx, replace); err != nil {
 		return err
 	}

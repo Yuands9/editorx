@@ -210,8 +210,15 @@ func (m *editorApp) applyEditorMenuEvent(tab *editorTab, pane *editorPane, event
 func (m *editorApp) editorLineClipboardShortcut(event gfx.KeyEvent) bool {
 	tab := m.active
 	if tab == nil || m.appSettings.open || m.interactionBlocked() || event.Release || event.Target.IsZero() ||
-		event.Modifiers != gfx.ModifierControl || event.Text != "c" && event.Text != "x" {
+		event.Modifiers != keymap.Primary || event.Text != "c" && event.Text != "x" {
 		return false
+	}
+	if event.Text == "c" && tab.format() == "JSON" && !tab.jsonCompare && tab.jsonPane != jsonSourceOnly &&
+		event.Target == tab.result.id && m.canCopyEditorLine(tab, tab.result) {
+		if tab.jsonPreview == nil && tab.resultError == "" {
+			m.copyResult(tab)
+		}
+		return true
 	}
 	for _, pane := range []*editorPane{m.splitEditingPane(), tab.source, tab.result, tab.comparison} {
 		if pane != nil && event.Target == pane.id && m.canCopyEditorLine(tab, pane) {

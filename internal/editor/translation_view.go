@@ -122,7 +122,8 @@ type translationEntryDraft struct {
 }
 
 func (m *editorApp) openTranslation(lookup bool) {
-	m.todoPanel = nil
+	m.revealWorkbenchPanel(panelTranslation)
+	m.closeTodoXPanel()
 	m.leavePasswordVault()
 	m.tools.gitOpen = false
 	if m.translation == nil {
@@ -525,6 +526,7 @@ func (m *editorApp) translationPanel(c ui.C, blocked bool) {
 					}
 				})
 			}
+			m.panelMaximizeButton(c.Part("maximize"), panelTranslation, blocked)
 			if ui.Button(c.Part("close"), uiText("关闭翻译")).Icon(closeIcon).IconOnly().Ghost().Size(28, 28).Disabled(blocked).Clicked() {
 				c.After(m.toggleTranslation)
 			}

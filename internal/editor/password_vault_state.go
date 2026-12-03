@@ -116,7 +116,8 @@ func (m *editorApp) togglePasswordVault() {
 }
 
 func (m *editorApp) openPasswordVault() {
-	m.todoPanel = nil
+	m.revealWorkbenchPanel(panelVault)
+	m.closeTodoXPanel()
 	if m.appSettings.open {
 		m.closeSettings()
 	}

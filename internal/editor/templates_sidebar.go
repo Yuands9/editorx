@@ -36,6 +36,7 @@ func (m *editorApp) templatesPanel(c ui.C, blocked bool) {
 					m.templateDialog = form
 				})
 			}
+			m.panelMaximizeButton(c.Part("maximize"), panelTemplates, blocked)
 			if ui.Button(c, uiText("关闭模板库")).Icon(closeIcon).IconOnly().Ghost().Size(28, 28).Disabled(blocked).Clicked() {
 				c.After(m.toggleTemplates)
 			}

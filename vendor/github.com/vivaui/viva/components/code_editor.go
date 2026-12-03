@@ -212,6 +212,9 @@ type CodeEditorSnapshot struct {
 	// MarkLayers paint in caller order, below Marks and the selection. They share
 	// the editor's clipping, wrapping, tabs and Unicode cell geometry.
 	MarkLayers []CodeEditorMarkLayer
+	// VisibleMarkLayer provides background marks for a visible row's byte range.
+	// Its spans are consumed before the next row is painted.
+	VisibleMarkLayer func(text.Span) CodeEditorMarkLayer
 	// ScrollbarID enables a vertical scrollbar, and HorizontalScrollbarID a
 	// horizontal one for text that does not wrap. Route pointer events to Pointer.
 	ScrollbarID           gfx.ID
@@ -512,8 +515,9 @@ func (editor *CodeEditor) Paint(canvas *gfx.Canvas, theme gfx.Theme, bounds gfx.
 		lineNumberPadding: lineNumberPadding, lineNumberOffset: snapshot.LineNumberOffset,
 		language: snapshot.Language, highlight: snapshot.Highlight, highlightLine: snapshot.HighlightLine, face: snapshot.MonoFace,
 		firstColumn: int(editor.scrollX / cellWidth), marks: snapshot.Marks, current: snapshot.CurrentMark,
-		markLayers:     snapshot.MarkLayers,
-		showWhitespace: snapshot.ShowWhitespace, showIndentGuides: snapshot.ShowIndentGuides, showEOL: snapshot.ShowEOL, showWrapSymbol: showWrapSymbol, eolLabel: snapshot.EOLLabel, eolLabels: snapshot.EOLLabels,
+		markLayers:       snapshot.MarkLayers,
+		visibleMarkLayer: snapshot.VisibleMarkLayer,
+		showWhitespace:   snapshot.ShowWhitespace, showIndentGuides: snapshot.ShowIndentGuides, showEOL: snapshot.ShowEOL, showWrapSymbol: showWrapSymbol, eolLabel: snapshot.EOLLabel, eolLabels: snapshot.EOLLabels,
 		invisibleColor: snapshot.InvisibleColor,
 	}
 	if paint.invisibleColor.Alpha == 0 {
@@ -821,6 +825,7 @@ type codePaint struct {
 	firstColumn, lastColumn                 int
 	marks                                   []text.Span
 	markLayers                              []CodeEditorMarkLayer
+	visibleMarkLayer                        func(text.Span) CodeEditorMarkLayer
 	current                                 text.Span
 	markCursor                              int
 	brackets                                [2]int
@@ -963,31 +968,48 @@ func (paint *codePaint) row(index int, y float32) {
 			canvas.Rounded(gfx.Rect{X: x0, Y: y, Width: x1 - x0, Height: paint.lineHeight}, 2, color)
 		}
 	}
-	paintLayers := func(underline bool) {
-		for _, layer := range paint.markLayers {
-			if layer.Underline != underline || layer.Color.Alpha == 0 {
+	paintLayer := func(layer CodeEditorMarkLayer) {
+		if layer.Color.Alpha == 0 {
+			return
+		}
+		first := sort.Search(len(layer.Spans), func(index int) bool { return layer.Spans[index].End > rowStart })
+		walker := columnWalker{editor: editor, row: row, at: rowStart}
+		for _, mark := range layer.Spans[first:] {
+			if mark.Start >= rowEnd {
+				break
+			}
+			start, end := max(mark.Start, rowStart), min(mark.End, rowEnd)
+			if end <= start {
 				continue
 			}
-			first := sort.Search(len(layer.Spans), func(index int) bool { return layer.Spans[index].End > rowStart })
-			walker := columnWalker{editor: editor, row: row, at: rowStart}
-			for _, mark := range layer.Spans[first:] {
-				if mark.Start >= rowEnd {
-					break
-				}
-				start, end := max(mark.Start, rowStart), min(mark.End, rowEnd)
-				if end <= start {
-					continue
-				}
-				if !underline {
-					fill(&walker, start, end, 0, layer.Color)
-					continue
-				}
-				x0 := max(editor.content.X, left+float32(walker.column(start))*paint.cellWidth)
-				x1 := min(editor.content.X+editor.content.Width, left+float32(walker.column(end))*paint.cellWidth)
-				if x1 > x0 {
-					canvas.Rounded(gfx.Rect{X: x0, Y: y + paint.lineHeight - 2.5, Width: x1 - x0, Height: 1.5}, .75, layer.Color)
-				}
+			if !layer.Underline {
+				fill(&walker, start, end, 0, layer.Color)
+				continue
 			}
+			x0 := max(editor.content.X, left+float32(walker.column(start))*paint.cellWidth)
+			x1 := min(editor.content.X+editor.content.Width, left+float32(walker.column(end))*paint.cellWidth)
+			if x1 > x0 {
+				canvas.Rounded(gfx.Rect{X: x0, Y: y + paint.lineHeight - 2.5, Width: x1 - x0, Height: 1.5}, .75, layer.Color)
+			}
+		}
+	}
+	paintLayers := func(underline bool) {
+		for _, layer := range paint.markLayers {
+			if layer.Underline == underline {
+				paintLayer(layer)
+			}
+		}
+	}
+	if paint.visibleMarkLayer != nil {
+		start, end := rowStart, rowEnd
+		if paint.firstColumn > 0 {
+			start = editor.offsetAtColumn(row, float32(paint.firstColumn))
+		}
+		if paint.lastColumn < int(row.cells) {
+			end = editor.offsetAtColumn(row, float32(paint.lastColumn))
+		}
+		if end > start {
+			paintLayer(paint.visibleMarkLayer(text.Span{Start: start, End: end}))
 		}
 	}
 	paintLayers(false)

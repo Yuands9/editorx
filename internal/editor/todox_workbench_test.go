@@ -211,27 +211,52 @@ func TestTodoXWorkbenchSidebarQuickEntryAndFileLink(t *testing.T) {
 }
 
 func TestTodoXDisplayedReminderTracksCurrentTask(t *testing.T) {
-	old := todo.Task{ID: 17, Title: "old", ReminderAt: 100}
-	for _, tc := range []struct {
-		name    string
-		now     todo.Task
-		visible bool
-	}{
-		{"renamed", todo.Task{ID: 17, Title: "new", ReminderAt: 100, State: todo.Active}, true},
-		{"snoozed", todo.Task{ID: 17, ReminderAt: 101}, false},
-		{"completed", todo.Task{ID: 17, ReminderAt: 100, State: todo.Done}, false},
-		{"paused", todo.Task{ID: 17, ReminderAt: 100, State: todo.Paused}, false},
-		{"archived", todo.Task{ID: 17, ReminderAt: 100, Archived: true}, false},
-		{"deleted", todo.Task{ID: 2, ReminderAt: 100}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := &editorDesktop{todoDesktop: todoXDesktop{reminder: old}}
-			d.refreshTodoXReminder(&todoXSnapshot{tasks: []todo.Task{tc.now}})
-			got := d.todoDesktop.reminder
-			if (got.ID != 0) != tc.visible || tc.visible && got.Title != tc.now.Title {
-				t.Fatalf("reminder after refresh = %+v", got)
-			}
-		})
+	store, err := todo.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now()
+	first := now.Unix()
+	second := now.Add(time.Hour).Unix()
+	id, err := store.Save(todo.Task{Title: "原任务", Reminders: []int64{first, second}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	displayed, err := store.NextReminder(0)
+	if err != nil || displayed.ID != id || displayed.ReminderAt != first {
+		t.Fatalf("first reminder = %+v, %v", displayed, err)
+	}
+	if err := store.MarkNotified(id, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Save(todo.Task{ID: id, Title: "任务已改名", Reminders: []int64{first, second}}, now); err != nil {
+		t.Fatal(err)
+	}
+	d := &editorDesktop{todoDesktop: todoXDesktop{reminder: displayed}}
+	data, err := readTodoXSnapshot(store, displayed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.refreshTodoXReminder(&data)
+	if d.todoDesktop.reminder.Title != "任务已改名" || d.todoDesktop.reminder.ReminderAt != first || data.nextReminder.ReminderAt != second {
+		t.Fatalf("displayed=%+v, next=%+v", d.todoDesktop.reminder, data.nextReminder)
+	}
+	if err := store.SnoozeReminder(id, first, now.Add(2*time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	data, err = readTodoXSnapshot(store, displayed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.refreshTodoXReminder(&data)
+	if d.todoDesktop.reminder.ID != 0 || data.nextReminder.ReminderAt != second {
+		t.Fatalf("snooze changed the other reminder: displayed=%+v, next=%+v", d.todoDesktop.reminder, data.nextReminder)
+	}
+	d.todoDesktop.reminder = data.nextReminder
+	d.refreshTodoXReminder(&data)
+	if d.todoDesktop.reminder.ReminderAt != second {
+		t.Fatal("checking an older occurrence cleared a newly displayed reminder")
 	}
 }
 

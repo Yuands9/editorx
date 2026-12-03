@@ -48,11 +48,11 @@ type todoXBallAppearanceSample struct {
 	motion  tododesktop.BallScaleMotion
 }
 
-func (m *editorApp) leaveTodoXBallSettings() {
-	if m.appSettings.section != settingsTodoXBall {
+func (m *editorApp) leaveTodoXBallSettings(form *todoXPreferencesForm) {
+	if form == nil || form.section != settingsTodoXBall {
 		return
 	}
-	state := &m.appSettings.todoXBall
+	state := &form.ball
 	if state.opacityEdited && m.desktop != nil {
 		if ball := m.desktop.todoDesktop.ball; ball != nil && m.todoWorkbench().current != nil {
 			ball.SetDockOptions(todoXBallDockOptions(m.todoWorkbench().current.settings))
@@ -64,37 +64,25 @@ func (m *editorApp) leaveTodoXBallSettings() {
 	state.preview.motion = tododesktop.BallScaleMotion{}
 }
 
-func (m *editorApp) todoXBallSettings(c ui.C) {
-	visible := &m.appSettings.draft.TodoXFloatingBall
+func (m *editorApp) todoXBallSettingsOpen() bool {
+	form := m.activeTodoXSettings()
+	return form != nil && form.section == settingsTodoXBall
+}
+
+func (m *editorApp) todoXBallSettings(c ui.C, form *todoXPreferencesForm, settings todo.Settings, blocked bool) {
+	visible := form.floatingBall
 	if m.applicationSettingSwitch(c.Part("visible"), uiText("显示桌面浮球"),
-		uiText("悬停查看待办，单击打开快捷面板。"), visible) {
-		c.After(m.saveApplicationSettings)
+		uiText("悬停查看待办，单击打开快捷面板。"), &visible) {
+		c.After(func() { m.saveTodoXDesktopOptions(form, &visible, nil) })
 	}
-	service := m.todoWorkbench()
-	if m.desktop == nil || m.desktop.application == nil {
-		service.poll()
-	}
-	if service.current == nil {
-		if service.problem != nil {
-			ui.Wrap(c, service.problem.Error()).FillWidth().FontSize(12).Color(m.theme.Danger)
-			if ui.Button(c.Part("retry"), uiText("重试")).Ghost().Clicked() {
-				c.After(func() { m.submitTodoX(nil, nil) })
-			}
-		} else {
-			ui.Text(c, uiText("正在打开待办…")).Muted().FontSize(12)
-		}
-		return
-	}
-	settings := service.current.settings
-	blocked := service.pending != nil
 	m.applicationSetting(c.Part("position"), uiText("浮球位置"), uiText("移到当前屏幕右侧，并恢复到 100% 不透明。"), func() {
 		if ui.Button(c.Part("recover"), uiText("找回浮球")).Secondary().Height(34).Shrink(0).Disabled(blocked).Clicked() {
-			c.After(m.recoverTodoXBall)
+			c.After(func() { m.recoverTodoXBall(form) })
 		}
 	})
-	m.todoXBallAppearancePicker(c.Part("appearance"), settings, blocked)
+	m.todoXBallAppearancePicker(c.Part("appearance"), &form.ball, settings, blocked)
 	m.applicationSetting(c.Part("opacity"), uiText("浮球透明度"), uiText("1% 最淡，100% 完全显示。"), func() {
-		state := &m.appSettings.todoXBall
+		state := &form.ball
 		slider := &state.opacity
 		if !state.opacityEdited && !state.opacitySaving && !slider.Dragging() && slider.ID.IsZero() {
 			slider.Value = float32(settings.BallOpacity)
@@ -127,7 +115,7 @@ func (m *editorApp) todoXBallSettings(c ui.C) {
 			save := func() {
 				if !m.saveTodoXBallSettings(next, func(error) { state.opacitySaving = false }) {
 					state.opacitySaving = false
-					state.opacityEdited = m.appSettings.open && m.appSettings.section == settingsTodoXBall
+					state.opacityEdited = m.activeTodoXSettings() == form && form.section == settingsTodoXBall
 				}
 			}
 			if c.Canvas().Delivering() {
@@ -155,9 +143,6 @@ func (m *editorApp) todoXBallSettings(c ui.C) {
 			c.After(func() { m.saveTodoXBallSettings(next, nil) })
 		}
 	})
-	if service.problem != nil {
-		ui.Wrap(c, service.problem.Error()).FillWidth().FontSize(12).Color(m.theme.Danger)
-	}
 }
 
 func (m *editorApp) saveTodoXBallSettings(settings todo.Settings, after func(error)) bool {
@@ -173,7 +158,7 @@ func (m *editorApp) saveTodoXBallSettings(settings todo.Settings, after func(err
 	})
 }
 
-func (m *editorApp) recoverTodoXBall() {
+func (m *editorApp) recoverTodoXBall(form *todoXPreferencesForm) {
 	service := m.todoWorkbench()
 	if service.current == nil || service.pending != nil {
 		return
@@ -181,15 +166,18 @@ func (m *editorApp) recoverTodoXBall() {
 	recover := func() {
 		preferences, err := m.applicationPreferences()
 		if err != nil {
-			m.appSettings.problem = err.Error()
+			form.problem = err.Error()
 			return
 		}
 		if !preferences.TodoXFloatingBall {
 			preferences.TodoXFloatingBall = true
 			if !m.persistApplicationSettings(preferences) {
+				form.problem = m.appSettings.problem
 				return
 			}
 		}
+		form.floatingBall = true
+		form.problem = ""
 		if m.desktop == nil {
 			return
 		}
@@ -200,7 +188,7 @@ func (m *editorApp) recoverTodoXBall() {
 			m.desktop.closeTodoXPreview()
 			ball.ResetPosition()
 		} else {
-			m.appSettings.problem = m.desktop.todoDesktop.problem
+			form.problem = m.desktop.todoDesktop.problem
 		}
 	}
 	settings := service.current.settings
@@ -216,8 +204,7 @@ func (m *editorApp) recoverTodoXBall() {
 	})
 }
 
-func (m *editorApp) todoXBallAppearancePicker(c ui.C, settings todo.Settings, blocked bool) {
-	state := &m.appSettings.todoXBall
+func (m *editorApp) todoXBallAppearancePicker(c ui.C, state *todoXBallSettingsState, settings todo.Settings, blocked bool) {
 	material, eyes := settings.BallAppearanceKeys()
 	current := tododesktop.ParseBallAppearance(material, eyes)
 	if state.light != m.light || state.images == nil {

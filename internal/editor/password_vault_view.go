@@ -53,6 +53,7 @@ func (m *editorApp) passwordVaultPage(c ui.C, blocked bool) {
 				Tooltip(uiText("锁定密码本")).Disabled(blocked).Clicked() {
 				c.After(v.lock)
 			}
+			m.panelMaximizeButton(c.Part("maximize"), panelVault, blocked)
 			if ui.Button(c, uiText("关闭密码本")).Icon(closeIcon).IconOnly().Ghost().Size(27, 28).
 				Tooltip(uiText("关闭密码本")).Disabled(blocked).Clicked() {
 				c.After(m.closePasswordVault)

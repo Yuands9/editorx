@@ -28,6 +28,7 @@ func (m *editorApp) toggleJavaStructure() {
 	if m.ide == nil || !m.javaTab(m.active) || m.editorSplit != nil {
 		return
 	}
+	m.revealWorkbenchPanel(panelStructure)
 	m.ide.java.structureOpen = !m.ide.java.structureOpen
 	if !m.ide.java.structureOpen {
 		m.ide.java.structure = javaStructureState{}
@@ -103,6 +104,7 @@ func (m *editorApp) javaStructurePanel(c ui.C, tab *editorTab, blocked bool) {
 	}
 	ui.Row(c.Part("heading")).FillWidth().Height(42).PadX(12).Items(ui.Center).Children(func() {
 		ui.Text(c, uiText("Java 文件结构")).Bold().FontSize(13).Grow(1).Ellipsis()
+		m.panelMaximizeButton(c.Part("maximize"), panelStructure, blocked)
 		if ui.Button(c.Part("close"), uiText("关闭文件结构")).Icon(closeIcon).IconOnly().Ghost().Size(26, 27).Disabled(blocked).Clicked() {
 			c.After(m.toggleJavaStructure)
 		}

@@ -30,7 +30,7 @@ func (m *editorApp) mainMenu(c ui.C, t *editorTab, blocked bool) {
 		menu.Sub(m.menuText("文件与标签"), func(items *ui.MenuItems) {
 			items.RowHeight(28)
 			items.Sub(m.menuText("新建格式与模板"), func(options *ui.MenuItems) { m.newFileOptions(c, options) }).Icon(plusIcon)
-			if m.shortcutMenu(items.Item(m.menuText("新建窗口")).Icon(blankMenuIcon), shortcutNewWindow).Disabled(m.newWindow == nil).Clicked() {
+			if m.shortcutMenu(items.Item(m.menuText("新建窗口")).Icon(blankMenuIcon), shortcutNewWindow).Disabled(m.newWindow == nil || !m.modeEnabled(false)).Clicked() {
 				c.After(m.newWindow)
 			}
 			items.Sub(m.menuText("按编码打开"), func(options *ui.MenuItems) {
@@ -139,11 +139,13 @@ func (m *editorApp) mainMenu(c ui.C, t *editorTab, blocked bool) {
 		if m.shortcutMenu(menu.Item(m.menuText("设置")).Icon(settingsIcon), shortcutOpenSettings).Clicked() {
 			c.After(m.openApplicationSettings)
 		}
-		if m.desktop != nil {
+		if m.companionModeVisible() {
 			label, icon, open := m.windowModeAction()
 			if menu.Item(label).Icon(icon).Clicked() {
 				c.After(open)
 			}
+		}
+		if m.desktop != nil {
 			if menu.Item(m.menuText("退出 EditorX")).Icon(blankMenuIcon).Clicked() {
 				c.After(m.desktop.quit)
 			}

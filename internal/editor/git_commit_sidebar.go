@@ -14,10 +14,10 @@ const gitShelfPrefix = "[EditorX Shelf] "
 func (m *editorApp) gitSidebar(c ui.C, blocked bool) {
 	m.workspacePanel(c).Fill().MinWidth(0).MinHeight(0).Children(func() {
 		ui.Row(c.Part("header")).FillWidth().Height(44).PadX(8).Gap(4).Items(ui.Center).Children(func() {
-			ui.Icon(c, gitBranchIcon).Size(16, 16).Color(m.theme.MutedForeground)
 			m.gitCommitTabs(c.Part("pages"), blocked || m.tools.git.request != nil || m.tools.git.snapshot.root == "")
 			ui.Slot(c).Grow(1)
-			if ui.Button(c, uiText("关闭 Git 侧栏")).Icon(closeIcon).IconOnly().Ghost().Size(27, 28).
+			m.panelMaximizeButton(c.Part("maximize"), panelGit, blocked)
+			if ui.Button(c, uiText("关闭 Git 侧栏")).Icon(closeIcon).IconOnly().Ghost().Size(27, 28).Shrink(0).
 				Tooltip(uiText("关闭 Git 侧栏")).Disabled(blocked).Clicked() {
 				c.After(func() {
 					m.tools.gitOpen = false
@@ -35,7 +35,7 @@ func (m *editorApp) gitCommitTabs(c ui.C, busy bool) {
 	for _, option := range []struct {
 		id, label string
 	}{{"", "提交变更"}, {"shelf", "搁置"}, {"stash", "贮藏"}} {
-		button := ui.Button(c.Key(option.id), uiText(option.label)).Ghost().Height(30).PadX(8).FontSize(13).Disabled(busy)
+		button := ui.Button(c.Key(option.id), uiText(option.label)).Ghost().Height(30).PadX(5).FontSize(13).MinWidth(0).Shrink(1).Disabled(busy)
 		if git.stashPage == option.id {
 			button.Secondary()
 		}

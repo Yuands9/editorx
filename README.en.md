@@ -56,7 +56,7 @@ The source includes the task loop, attachment reading, result validation, approv
 
 The password vault provides local encryption, a master password, idle locking, groups, favorites, search, recognition of text and Markdown tables, duplicate-import handling, password generation, and local password-health checks. It supports bulk deletion, recently deleted items and restoration, permanent deletion of individual items, password history, and encrypted backups. Copied sensitive content is cleared from the clipboard according to the configured timeout.
 
-Enable TodoX (built-in) under Settings → Other to manage tasks in EditorX or the IDE. Create linked tasks from the editor's context menu and return to the source file and line from task details. Search tasks by pinyin or initials, right-click the floating widget for quick actions, and set due reminders and focus timers. TodoX settings show disk usage and let you compact the database.
+Enable TodoX (built-in) under Settings → Other to manage tasks in EditorX or the IDE. Create linked tasks from the editor's context menu and return to the source file and line from task details. Search tasks by pinyin or initials, right-click the floating widget for quick actions, and set color-coded categories, due dates, multiple reminders, and focus timers. Manage task categories and workflow stages, view disk usage, and compact the database from TodoX settings.
 
 The built-in version uses `todox-embedded` within the EditorX data directory. Standalone TodoX keeps its own data in the system application data directory. On its first launch after upgrading, the built-in version copies previously shared tasks, after which the two versions run independently. Both versions can import and export TodoX ZIP backups. Importing replaces the current version's tasks and settings and automatically keeps a backup of the previous state.
 
@@ -111,6 +111,6 @@ The release archive is `dist/EditorX-macOS-universal.zip`. The app has an ad-hoc
 | Optional offline components | Embedded Python, Argos models, CTranslate2, Tesseract / Apple Vision | On-demand offline translation and image text recognition |
 | Build | PowerShell 7 / Bash, Node.js, npm, esbuild | Frontend assets, Windows EXE, and universal macOS app packaging |
 
-EditorX is licensed under Apache-2.0. Viva is a native Go desktop framework, pinned in this repository with local patches. The task data layer and floating widget originate from TodoX v0.2.23, and the release directory includes the relevant dependency licenses. [Viva project](https://github.com/vivaui/viva) · [Viva patches](patches) · [Third-party components and release scope](docs/design.md#发布范围)
+EditorX is licensed under Apache-2.0. Viva is a native Go desktop framework, pinned in this repository with local patches. The task data layer and floating widget originate from TodoX v0.2.24, and the release directory includes the relevant dependency licenses. [Viva project](https://github.com/vivaui/viva) · [Viva patches](patches) · [Third-party components and release scope](docs/design.md#发布范围)
 
 [Usage guide](docs/usage.md) · [Feature list](docs/features.md) · [Test cases](docs/test-cases.md) · [Report an issue](https://github.com/Yuands9/editorx/issues) · [License](LICENSE)

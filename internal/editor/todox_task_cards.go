@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	tododesktop "github.com/Yuands9/editorx/internal/todox/desktop"
 	"github.com/Yuands9/editorx/internal/todox/todo"
@@ -12,9 +13,10 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-func (m *editorApp) todoXTaskCard(c ui.C, p *todoXPanel, task todo.Task, stages []todo.Stage, showDate, blocked bool) {
+func (m *editorApp) todoXTaskCard(c ui.C, p *todoXPanel, task todo.Task, data *todoXSnapshot, showDate, blocked bool) {
+	stages := data.stages
 	ui.Column(c).FillWidth().Pad(8).Gap(4).Radius(9).Border(1, m.theme.Border).
-		Background(m.theme.CardElevated).Children(func() {
+		Background(m.theme.Card).Children(func() {
 		done := task.State == todo.Done
 		ui.Row(c.Part("summary")).FillWidth().Gap(3).Items(ui.Center).Children(func() {
 			label := uiText("切换完成状态") + " · " + task.Title
@@ -46,7 +48,7 @@ func (m *editorApp) todoXTaskCard(c ui.C, p *todoXPanel, task todo.Task, stages 
 			}
 			m.todoXTaskCardMenu(c.Part("more"), p, task, stages, blocked)
 		})
-		m.todoXTaskCardMetadata(c.Part("metadata"), p, task, stages, showDate, blocked)
+		m.todoXTaskCardMetadata(c.Part("metadata"), p, task, stages, data.category(task.CategoryID), showDate, blocked)
 	})
 }
 
@@ -71,7 +73,13 @@ func todoXTaskBadge(c ui.C, state todo.State, light bool) {
 	})
 }
 
-func (m *editorApp) todoXTaskCardMetadata(c ui.C, p *todoXPanel, task todo.Task, stages []todo.Stage, showDate, blocked bool) {
+func (m *editorApp) todoXTaskCardMetadata(c ui.C, p *todoXPanel, task todo.Task, stages []todo.Stage, category todo.Category, showDate, blocked bool) {
+	dated := showDate && len(task.Due) == len(todo.DateLayout)
+	wideDate := dated && p.wide && p.page == "list"
+	dateColor := m.theme.MutedForeground
+	if dated && task.State != todo.Done && !task.Archived && task.Due < time.Now().Format(todo.DateLayout) {
+		dateColor = m.theme.Danger
+	}
 	ui.Row(c).FillWidth().Gap(4).Items(ui.Center).Children(func() {
 		todoXTaskBadge(c.Part("badge"), task.State, m.light)
 		status := ""
@@ -92,6 +100,13 @@ func (m *editorApp) todoXTaskCardMetadata(c ui.C, p *todoXPanel, task todo.Task,
 		if task.Urgent && !task.Archived && task.State != todo.Done {
 			ui.Icon(c.Part("urgent"), todoXUrgentIcon).Size(13, 13).Color(m.theme.Ring)
 		}
+		if wideDate {
+			ui.Row(c.Part("due")).Height(23).Shrink(0).Gap(4).PadX(5).Items(ui.Center).Radius(6).
+				Background(m.theme.Muted).Children(func() {
+				ui.Icon(c.Part("calendar"), todoXCalendarIcon).Size(13, 13).Color(dateColor)
+				ui.Text(c.Part("date"), task.Due).FontSize(11).Color(dateColor)
+			})
+		}
 		if task.StepCount > 0 {
 			progress := fmt.Sprintf("%d/%d", task.DoneStepCount, task.StepCount)
 			if ui.Button(c.Part("steps"), progress).Icon(todoXStepsIcon).Secondary().PadX(5).Height(23).
@@ -105,9 +120,13 @@ func (m *editorApp) todoXTaskCardMetadata(c ui.C, p *todoXPanel, task todo.Task,
 				c.After(func() { m.todoXOpenTask(p, task.ID, todoXTaskAttachmentsTab) })
 			}
 		}
+		if category.ID != 0 {
+			todoXCategoryDot(c.Part("category-dot"), category.Color)
+			ui.Text(c.Part("category"), category.Name).MaxWidth(84).MinWidth(0).Ellipsis().Muted().FontSize(11)
+		}
 		ui.Text(c.Part("source"), task.Source).Grow(1).MinWidth(0).Ellipsis().Muted().FontSize(11)
-		if showDate && len(task.Due) == len(todo.DateLayout) {
-			ui.Text(c.Part("date"), task.Due[5:]).Shrink(0).Muted().FontSize(11)
+		if dated && !wideDate {
+			ui.Text(c.Part("date"), task.Due[5:]).Shrink(0).Color(dateColor).FontSize(11)
 		}
 	})
 }

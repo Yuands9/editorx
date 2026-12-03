@@ -3,6 +3,7 @@ package editor
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ func TestTodoXFloatingBallSettings(t *testing.T) {
 		}, 3*time.Second))
 	}
 	check(session.Resize(1220, 1040))
-	if _, err := session.Locate("button:浮球设置…"); err == nil {
+	if _, err := session.Locate("button:内置 TodoX 设置"); err == nil {
 		t.Fatal("the floating ball settings link should wait for TodoX to be enabled")
 	}
 	check(session.ClickLabel("switch:启用内置 TodoX"))
@@ -44,28 +45,22 @@ func TestTodoXFloatingBallSettings(t *testing.T) {
 	m.appSettings.query.SetText("浮球透明度")
 	check(session.Frame())
 	check(session.ClickLabel("button:打开 其他"))
-	check(session.ClickLabel("button:浮球设置…"))
+	check(session.ClickLabel("button:内置 TodoX 设置"))
 	waitForSave(func(settings todo.Settings) bool { return settings.BallOpacity == 100 })
-	if m.appSettings.section != settingsTodoXBall || !session.HasText("浮球设置") || !session.HasText("浮球外观") {
-		t.Fatal("the settings link did not open the floating ball subpage")
-	}
-	other, err := session.Locate("button:其他")
-	check(err)
-	if !other.Selected {
-		t.Fatal("Other should remain the active category in the floating ball subpage")
-	}
-	if _, err := session.Locate("button:浮球设置"); err == nil {
-		t.Fatal("the floating ball subpage appeared in the category menu")
+	selectTodoXSettingsSection(t, session, m, settingsTodoXBall)
+	if !m.todoXBallSettingsOpen() || !session.HasText("浮球外观") {
+		t.Fatal("the TodoX settings page did not show the floating ball controls")
 	}
 	back, err := session.Locate("button:返回上一页")
 	check(err)
-	if back.Bounds.X < other.Bounds.Right() || !paintedTextInBounds(session.Snapshot().Texts, "返回上一页", back.Bounds) {
-		t.Fatal("the floating ball subpage needs a labeled back button in its content header")
+	if !paintedTextInBounds(session.Snapshot().Texts, "返回上一页", back.Bounds) {
+		t.Fatal("the TodoX settings page needs a labeled back button")
 	}
 	preview, err := session.Locate("浮球搭配预览")
 	check(err)
 	check(session.Move(preview.Bounds.X+30, preview.Bounds.Y+30))
-	if m.appSettings.todoXBall.preview.entered.IsZero() || m.appSettings.todoXBall.preview.pointer.X == 0 {
+	form := m.activeTodoXSettings()
+	if form.ball.preview.entered.IsZero() || form.ball.preview.pointer.X == 0 {
 		t.Fatal("hovering the appearance sample did not start the preview")
 	}
 	check(session.ClickLabel("button:查看更多"))
@@ -87,7 +82,7 @@ func TestTodoXFloatingBallSettings(t *testing.T) {
 	check(session.ClickLabel("switch:浮球动画"))
 	waitForSave(func(settings todo.Settings) bool { return !settings.BallAnimations })
 	check(session.Move(preview.Bounds.X+30, preview.Bounds.Y+30))
-	if !m.appSettings.todoXBall.preview.entered.IsZero() {
+	if !form.ball.preview.entered.IsZero() {
 		t.Fatal("appearance preview still animated with the setting off")
 	}
 	check(session.ClickLabel("switch:显示桌面浮球"))
@@ -121,7 +116,7 @@ func TestTodoXFloatingBallSettings(t *testing.T) {
 	}
 }
 
-func TestTodoXFloatingBallSettingsFromTaskMenu(t *testing.T) {
+func TestTodoXFloatingBallSettingsFromWorkbench(t *testing.T) {
 	m := newEditorApp()
 	m.dataDirectory = t.TempDir()
 	t.Setenv("LOCALAPPDATA", t.TempDir())
@@ -130,6 +125,8 @@ func TestTodoXFloatingBallSettingsFromTaskMenu(t *testing.T) {
 	m.desktop = &editorDesktop{preferences: preferences, store: &sessionStore{windows: []*editorApp{m}}}
 	m.applyModePreferences(preferences)
 	t.Cleanup(m.desktop.todoWorkbench.close)
+	file := m.addTab(document{saved: "可编辑的测试文档"}, "TodoX-test.txt")
+	m.applySidebarPreferences(sidebarPreferences{Position: "left"})
 	m.openTodoXPanel()
 	panel := m.todoPanel
 	panel.filter = "all"
@@ -145,24 +142,39 @@ func TestTodoXFloatingBallSettingsFromTaskMenu(t *testing.T) {
 		return m.todoWorkbench().current != nil
 	}, 3*time.Second))
 	check(session.ClickLabel("button:待办操作"))
-	visibility, err := session.Locate("menuitem:桌面浮球")
+	for _, label := range []string{"桌面浮球", "浮球设置", "TodoX 设置"} {
+		if _, err := session.Locate("menuitem:" + label); err == nil {
+			t.Fatalf("duplicate settings entry in the TodoX operations menu: %s", label)
+		}
+	}
+	check(session.Driver().Key(gfx.KeyEscape, 0))
+	check(session.ClickLabel("button:全屏显示面板"))
+	check(session.ClickLabel("button:TodoX 设置"))
+	if m.appSettings.open || m.maximizedPanel == panelTodoX {
+		t.Fatal("TodoX settings should open docked even from a maximized panel")
+	}
+	selectTodoXSettingsSection(t, session, m, settingsTodoXBall)
+	visibility, err := session.Locate("switch:显示桌面浮球")
 	check(err)
-	settings, err := session.Locate("menuitem:浮球设置")
+	if visibility.Checked || !m.todoXBallSettingsOpen() || !session.HasText("浮球外观") || panel.toolsMenu {
+		t.Fatal("the TodoX settings gear should open the subpage even when the floating ball is hidden")
+	}
+	editor, err := session.Locate("代码编辑区")
 	check(err)
-	tasks, err := session.Locate("menuitem:待办设置")
-	check(err)
-	if visibility.Checked || settings.Bounds.Y <= visibility.Bounds.Y || tasks.Bounds.Y <= settings.Bounds.Y {
-		t.Fatal("floating ball settings should follow desktop ball visibility, including when hidden")
+	if visibility.Bounds.X <= editor.Bounds.Right() {
+		t.Fatal("TodoX settings should sit to the right of the code editor")
+	}
+	check(session.ClickLabel("代码编辑区"))
+	check(session.Type("继续编辑"))
+	check(session.Driver().Key(gfx.KeyEscape, 0))
+	if !strings.Contains(file.source.text.String(), "继续编辑") || panel.preferences == nil {
+		t.Fatal("editing a document should keep the docked settings open")
 	}
 	if output := os.Getenv("VIVA_PREVIEW_DIR"); output != "" {
-		check(session.Screenshot(filepath.Join(output, "todox-ball-settings-menu.png")))
-	}
-	check(session.ClickLabel("menuitem:浮球设置"))
-	if m.appSettings.section != settingsTodoXBall || !session.HasText("浮球外观") || panel.toolsMenu {
-		t.Fatal("the TodoX menu did not open the floating ball subpage")
+		check(session.Screenshot(filepath.Join(output, "TodoX-Right-Settings.png")))
 	}
 	check(session.ClickLabel("button:返回上一页"))
-	if m.appSettings.open || m.todoPanel != panel || panel.filter != "all" || !session.HasText("TodoX") {
+	if m.appSettings.open || m.todoPanel != panel || panel.preferences != nil || panel.filter != "all" || m.maximizedPanel != panelTodoX {
 		t.Fatal("returning from floating ball settings did not restore the same TodoX panel")
 	}
 }

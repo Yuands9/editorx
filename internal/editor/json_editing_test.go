@@ -189,6 +189,20 @@ func TestJSONWorkbenchPastesEditsAndCopiesBothPanes(t *testing.T) {
 		tab.source.text.String() != original {
 		t.Fatal("preview failed or changed the source")
 	}
+	s.Driver().SetClipboard("before conversion copy")
+	shortcut('c')
+	if s.Driver().Clipboard() != unescaped {
+		t.Fatal("Ctrl+C immediately after conversion did not copy the full result")
+	}
+	start := tab.result.text.RuneIndex(strings.Index(unescaped, "DEMO"))
+	tab.result.text.SetSelection(text.Range{Start: start, End: start + len("DEMO")})
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	shortcut('c')
+	if s.Driver().Clipboard() != "DEMO" {
+		t.Fatal("Ctrl+C with a selection did not copy the selected result text")
+	}
 
 	restored := newEditorApp()
 	restored.restoreSession(m.snapshotSession())

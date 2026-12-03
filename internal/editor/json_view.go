@@ -15,6 +15,12 @@ const (
 	jsonResultOnly
 )
 
+func (t *editorTab) focusJSONResult() {
+	if t.jsonPane != jsonSourceOnly {
+		t.source.focus, t.result.focus = false, true
+	}
+}
+
 func (t *editorTab) setJSONPaneView(view jsonPaneView) {
 	target := t.source
 	if view == jsonResultOnly || view == jsonBothPanes && t.jsonPane == jsonSourceOnly {
@@ -121,6 +127,7 @@ func (m *editorApp) jsonToolbar(c ui.C, t *editorTab, blocked bool) {
 					c.After(func() {
 						t.indentOverride = true
 						t.setJSONIndent(indent)
+						t.focusJSONResult()
 					})
 				}
 			}

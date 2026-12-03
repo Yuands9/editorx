@@ -17,14 +17,15 @@ const embeddedTodoXDirectory = "todox-embedded"
 var errTodoXInUse = errors.New("待办数据正在由其他进程使用。关闭占用数据的应用后重试。")
 
 type todoXSnapshot struct {
-	tasks        []todo.Task
-	sources      []string
-	phonetics    []string // Built by the UI only when a text query needs it.
-	nextReminder todo.Task
-	projects     []todo.Project
-	stages       []todo.Stage
-	settings     todo.Settings
-	placement    tododesktop.Placement
+	tasks                                            []todo.Task
+	sources                                          []string
+	phonetics                                        []string // Built by the UI only when a text query needs it.
+	nextReminder, checkedReminder, displayedReminder todo.Task
+	categories                                       []todo.Category
+	projects                                         []todo.Project
+	stages                                           []todo.Stage
+	settings                                         todo.Settings
+	placement                                        tododesktop.Placement
 }
 
 type todoXWorkResult struct {
@@ -79,8 +80,7 @@ func (m *editorApp) submitTodoX(operation func(context.Context, *todo.Store) err
 }
 
 func (m *editorApp) hasTodoXView() bool {
-	return m.todoPanel != nil || m.appSettings.open &&
-		(m.appSettings.section == settingsShortcuts || m.appSettings.section == settingsTodoXBall)
+	return m.todoPanel != nil || m.appSettings.open && m.appSettings.section == settingsTodoX
 }
 
 func (d *editorDesktop) refreshTodoXViews() {
@@ -113,14 +113,14 @@ func (d *editorDesktop) submitTodoX(operation func(context.Context, *todo.Store)
 			}
 			d.refreshTodoXViews()
 		})
-	}) {
+	}, d.todoDesktop.reminder) {
 		return false
 	}
 	d.refreshTodoXViews()
 	return true
 }
 
-func (service *todoXWorkbench) start(operation func(context.Context, *todo.Store) error, after func(error), notify func()) bool {
+func (service *todoXWorkbench) start(operation func(context.Context, *todo.Store) error, after func(error), notify func(), displayed ...todo.Task) bool {
 	if service.pending != nil {
 		return false
 	}
@@ -136,7 +136,7 @@ func (service *todoXWorkbench) start(operation func(context.Context, *todo.Store
 			response.err = operation(ctx, service.database)
 		}
 		if response.err == nil {
-			response.data, response.err = readTodoXSnapshot(service.database)
+			response.data, response.err = readTodoXSnapshot(service.database, displayed...)
 		}
 		result <- response
 		if notify != nil {
@@ -178,7 +178,7 @@ func (service *todoXWorkbench) close() {
 	*service = todoXWorkbench{}
 }
 
-func readTodoXSnapshot(store *todo.Store) (data todoXSnapshot, err error) {
+func readTodoXSnapshot(store *todo.Store, displayed ...todo.Task) (data todoXSnapshot, err error) {
 	if data.tasks, err = store.Tasks(); err != nil {
 		return data, err
 	}
@@ -187,6 +187,15 @@ func readTodoXSnapshot(store *todo.Store) (data todoXSnapshot, err error) {
 	}
 	data.sources = append([]string{""}, data.sources...)
 	if data.nextReminder, err = store.NextReminder(0); err != nil {
+		return data, err
+	}
+	if len(displayed) > 0 && displayed[0].ID != 0 {
+		data.checkedReminder = displayed[0]
+		if data.displayedReminder, err = store.NextReminder(displayed[0].ID, displayed[0].ReminderAt); err != nil {
+			return data, err
+		}
+	}
+	if data.categories, err = store.Categories(); err != nil {
 		return data, err
 	}
 	if data.projects, err = store.Projects(); err != nil {

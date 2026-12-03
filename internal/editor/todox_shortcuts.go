@@ -30,63 +30,43 @@ func (action todoXShortcut) binding(settings todo.Settings) string {
 	return settings.Hotkey
 }
 
-func (m *editorApp) showTodoXShortcutSettings() {
-	m.openSettingsLink(settingsShortcuts, "TodoX")
-}
-
-func (m *editorApp) matchingTodoXShortcuts(query string) []todoXShortcut {
-	settings := todo.DefaultSettings()
-	if data := m.todoWorkbench().current; data != nil {
-		settings = data.settings
+func (m *editorApp) todoXShortcutSettings(c ui.C, form *todoXPreferencesForm, config todo.Settings, blocked bool) {
+	background := form.background
+	if m.applicationSettingSwitch(c.Part("enabled"), uiText("全局待办快捷键"),
+		uiText("在其他应用中也能打开待办或快速添加任务。"), &background) {
+		c.After(func() { m.saveTodoXDesktopOptions(form, nil, &background) })
 	}
-	var matches []todoXShortcut
-	for _, action := range []todoXShortcut{todoXShortcutOpen, todoXShortcutCapture} {
-		label := todoXShortcutLabels[action]
-		if shortcutSearchMatches(query, "TodoX "+label+" "+menuEnglish.text(label), action.binding(settings)) {
-			matches = append(matches, action)
-		}
+	if m.desktop != nil && m.desktop.todoDesktop.problem != "" {
+		ui.Wrap(c.Part("status"), m.desktop.todoDesktop.problem).FillWidth().Color(m.theme.Danger).FontSize(12)
 	}
-	return matches
-}
-
-func (m *editorApp) todoXShortcutSettings(c ui.C, query string) bool {
-	if !m.todoXEnabled {
-		return false
-	}
-	service := m.todoWorkbench()
-	if m.desktop == nil || m.desktop.application == nil {
-		service.poll()
-	}
-	actions := m.matchingTodoXShortcuts(query)
-	if len(actions) == 0 {
-		return false
-	}
-	ui.Text(c, m.menuText(todoXBuiltInLabel)).Bold().FontSize(14).Height(22)
-	if service.current == nil {
-		if service.problem != nil {
-			ui.Wrap(c, service.problem.Error()).Color(m.theme.Danger).FillWidth().FontSize(12)
-			if ui.Button(c.Part("retry"), uiText("重试")).Ghost().Clicked() {
-				c.After(func() { m.submitTodoX(nil, nil) })
-			}
-		} else {
-			ui.Text(c, uiText("正在打开待办…")).Muted().FontSize(12)
-		}
-		return true
-	}
-	config, defaults := service.current.settings, todo.DefaultSettings()
+	ui.Wrap(c.Part("hint"), uiText("点击快捷键后，按下新的组合键。")).FillWidth().Muted().FontSize(12)
+	defaults := todo.DefaultSettings()
 	ui.Column(c.Part("bindings")).FillWidth().Radius(11).Border(1, m.theme.Border).Clip().Children(func() {
-		for index, action := range actions {
+		for index, action := range []todoXShortcut{todoXShortcutOpen, todoXShortcutCapture} {
 			if index != 0 {
 				ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
 			}
 			m.shortcutBindingRow(c.Key(todoXShortcutLabels[action]), todoXShortcutLabels[action], action.binding(config),
-				m.appSettings.shortcutEdit.todoX == action, service.pending != nil,
+				form.shortcutEdit.todoX == action, blocked,
 				func() { m.startShortcutRecording(shortcutNone, action) },
 				func() { m.changeTodoXShortcut(action, "") },
 				func() { m.changeTodoXShortcut(action, action.binding(defaults)) })
 		}
 	})
-	return true
+	if ui.Button(c.Part("reset-todox"), uiText("恢复默认待办快捷键")).Ghost().Small().
+		Disabled(blocked || config.Hotkey == defaults.Hotkey && config.CaptureHotkey == defaults.CaptureHotkey).Clicked() {
+		c.After(func() {
+			config.Hotkey, config.CaptureHotkey = defaults.Hotkey, defaults.CaptureHotkey
+			m.submitTodoX(func(_ context.Context, store *todo.Store) error { return store.SaveSettings(config) }, func(err error) {
+				if err == nil {
+					form.shortcutEdit = shortcutEditState{}
+					if m.desktop != nil {
+						m.desktop.syncTodoXDesktop()
+					}
+				}
+			})
+		})
+	}
 }
 
 func reservedTodoXShortcut(chord keymap.Chord) bool {
@@ -105,7 +85,7 @@ func assignableTodoXShortcut(chord keymap.Chord) bool {
 }
 
 func (m *editorApp) changeTodoXShortcut(action todoXShortcut, binding string) {
-	service, edit := m.todoWorkbench(), &m.appSettings.shortcutEdit
+	service, edit := m.todoWorkbench(), m.shortcutEditing()
 	if !m.todoXEnabled || service.current == nil || service.pending != nil || edit.todoX != action {
 		return
 	}

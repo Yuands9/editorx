@@ -91,7 +91,7 @@ func (d *editorDesktop) restoreTextWindows() (*editorApp, error) {
 }
 
 func (m *editorApp) openTextWindow(reuse bool) *editorApp {
-	if m.application == nil {
+	if m.application == nil || !m.modeEnabled(false) {
 		return nil
 	}
 	store := m.store
@@ -127,7 +127,7 @@ func (m *editorApp) openTextWindow(reuse bool) *editorApp {
 
 func (m *editorApp) openIDE(showGit bool) *editorApp {
 	d := m.desktop
-	if d == nil || d.exiting {
+	if d == nil || d.exiting || !m.modeEnabled(true) {
 		return nil
 	}
 	var file string

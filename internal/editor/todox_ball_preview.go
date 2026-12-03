@@ -254,7 +254,7 @@ func (d *editorDesktop) openTodoXPreviewTask(id int64, section todoXTaskSection)
 		return
 	}
 	panel := window.todoPanel
-	if panel.detail != nil || panel.project != nil || panel.preferences != nil {
+	if panel.detail != nil || panel.project != nil {
 		return
 	}
 	if section == todoXTaskStepsTab {

@@ -8,7 +8,7 @@ import (
 )
 
 func (p *todoXPanel) ballFormOpen() bool {
-	return p != nil && (p.detail != nil || p.project != nil || p.preferences != nil ||
+	return p != nil && (p.detail != nil || p.project != nil ||
 		p.stepDialog != nil || p.ai != nil || p.restore != "")
 }
 

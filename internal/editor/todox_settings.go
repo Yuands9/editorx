@@ -60,38 +60,19 @@ func (m *editorApp) embeddedTodoXSettings(c ui.C) {
 					m.openTodoXPanel()
 				})
 			}
+			if draft.TodoXEnabled && ui.Button(c.Part("settings"), uiText("内置 TodoX 设置")).Icon(chevronRightIcon).Ghost().Height(30).Clicked() {
+				c.After(m.showTodoXSettings)
+			}
 			control := ui.Switch(c.Part("enabled"), &draft.TodoXEnabled, "").Label(uiText("启用内置 TodoX")).Shrink(0)
 			if control.Tooltip(uiText("启用内置 TodoX")).Changed() {
-				c.After(m.saveApplicationSettings)
-			}
-		})
-		if !draft.TodoXEnabled {
-			return
-		}
-		ui.Slot(c.Part("divider")).FillWidth().Height(1).Background(m.theme.Border)
-		ui.Row(c.Part("ball")).FillWidth().Items(ui.Center).Gap(12).Children(func() {
-			ui.Text(c.Part("label"), uiText("桌面浮球")).Grow(1).MinWidth(0).FontSize(13)
-			if ui.Button(c.Part("ball-settings"), uiText("浮球设置…")).Ghost().Height(30).Clicked() {
-				c.After(m.showTodoXBallSettings)
-			}
-			if ui.Switch(c.Part("visible"), &draft.TodoXFloatingBall, "").Label(uiText("桌面浮球")).Shrink(0).Changed() {
-				c.After(m.saveApplicationSettings)
-			}
-		})
-		ui.Row(c.Part("shortcuts")).FillWidth().Items(ui.Center).Gap(12).Children(func() {
-			ui.Text(c, uiText("全局待办快捷键")).Grow(1).MinWidth(0).FontSize(13)
-			if ui.Button(c.Part("configure"), uiText("设置快捷键…")).Ghost().Height(30).Clicked() {
-				c.After(m.showTodoXShortcutSettings)
-			}
-			if ui.Switch(c.Part("hotkeys"), &draft.TodoXBackground, "").Label(uiText("全局待办快捷键")).Shrink(0).Changed() {
 				c.After(m.saveApplicationSettings)
 			}
 		})
 	})
 }
 
-func (m *editorApp) showTodoXBallSettings() {
-	m.openSettingsLink(settingsTodoXBall, "")
+func (m *editorApp) showTodoXSettings() {
+	m.openSettingsLink(settingsTodoX, "")
 }
 
 type todoXEnablePrompt struct {

@@ -37,13 +37,15 @@ type Task struct {
 	Due             string // Local calendar date, YYYY-MM-DD.
 	State           State
 	StageID         int64
+	CategoryID      int64 // Zero for an uncategorized task.
 	Repeat          Repeat
 	SeriesID        int64
 	Occurrence      string
 	CreatedAt       int64 // Unix seconds.
 	StartedOn       string
-	CompletedAt     int64 // Unix seconds.
-	ReminderAt      int64 // Unix seconds, zero disables the reminder.
+	CompletedAt     int64   // Unix seconds.
+	ReminderAt      int64   // Unix seconds, zero disables the reminder.
+	Reminders       []int64 // Unix seconds for the full schedule in task details.
 	Notified        bool
 	Archived        bool
 	Urgent          bool // Priority for this individual task.

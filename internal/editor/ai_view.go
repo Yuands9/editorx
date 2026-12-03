@@ -42,6 +42,7 @@ func (m *editorApp) aiPanel(c ui.C, blocked bool) {
 				c.After(a.newConversation)
 			}
 			m.aiConversationPicker(c.Part("conversations"), blocked)
+			m.panelMaximizeButton(c.Part("maximize"), panelAI, blocked)
 			if ui.Button(c, uiText("收起 AI 助手")).Icon(closeIcon).IconOnly().Ghost().Size(28, 28).Disabled(blocked).Clicked() {
 				c.After(m.toggleAIPanel)
 			}

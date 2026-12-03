@@ -208,6 +208,9 @@ func (m *editorApp) activeAssetSplit() *ui.SplitterState {
 		return &m.templatePanel.split
 	}
 	if m.todoPanel != nil {
+		if m.todoPanel.preferences != nil && m.ide == nil && m.sidebarPrefs.Position != "right" {
+			return &m.todoPanel.settingsSplit
+		}
 		return &m.todoPanel.split
 	}
 	return nil

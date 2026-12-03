@@ -96,7 +96,7 @@ func (m *editorApp) tryTodoXPastedImage(p *todoXPanel, form *todoXTaskForm) {
 
 func (m *editorApp) todoXTools(c ui.C, p *todoXPanel, blocked bool) {
 	data := m.todoWorkbench().current
-	button := ui.Button(c, uiText("待办操作")).Icon(settingsIcon).IconOnly().Ghost().Size(28, 28).Disabled(blocked)
+	button := ui.Button(c, uiText("待办操作")).Icon(projectActionsIcon).IconOnly().Ghost().Size(28, 28).Tooltip(uiText("待办操作")).Disabled(blocked)
 	if button.Clicked() {
 		p.toolsMenu = !p.toolsMenu
 	}
@@ -113,7 +113,7 @@ func (m *editorApp) todoXTools(c ui.C, p *todoXPanel, blocked bool) {
 			if menu.Item(uiText("AI 整理输入内容")).Disabled(p.ai != nil || input == "").Clicked() {
 				c.After(func() { m.startTodoXOrganization(p, form, input, nil) })
 			}
-		} else if p.project == nil && p.preferences == nil && menu.Item(uiText("AI 整理剪贴板截图")).Clicked() {
+		} else if p.project == nil && menu.Item(uiText("AI 整理剪贴板截图")).Clicked() {
 			c.After(func() { m.todoXOrganizeClipboardPicture(p) })
 		}
 		if p.detail != nil && menu.Item(uiText("AI 整理剪贴板文字")).Disabled(p.ai != nil).Clicked() {
@@ -128,18 +128,6 @@ func (m *editorApp) todoXTools(c ui.C, p *todoXPanel, blocked bool) {
 			})
 		}
 		menu.Separator()
-		if m.desktop != nil && menu.Item(uiText("桌面浮球")).Checked(m.desktop.preferences.TodoXFloatingBall).Clicked() {
-			c.After(func() {
-				m.setTodoXDesktopPreferences(m.desktop.preferences.TodoXBackground, !m.desktop.preferences.TodoXFloatingBall)
-			})
-		}
-		if menu.Item(uiText(settingsTodoXBall)).Clicked() {
-			c.After(m.showTodoXBallSettings)
-		}
-		menu.Separator()
-		if menu.Item(uiText("待办设置")).Clicked() {
-			c.After(func() { p.preferences = newTodoXPreferences(data.settings, data.stages) })
-		}
 		if menu.Item(uiText("导出待办备份…")).Clicked() {
 			c.After(m.todoXBackup)
 		}
@@ -209,12 +197,18 @@ func (m *editorApp) todoXRestoreView(c ui.C, p *todoXPanel, blocked bool) {
 						if err == nil {
 							m.status = uiText("待办备份已导入")
 							clearPanel := func(window *editorApp) {
-								if window == nil || window.todoPanel == nil {
+								if window == nil {
 									return
 								}
+								window.leaveTodoXBallSettings(window.appSettings.todoX)
+								window.appSettings.todoX = nil
+								window.closeDockedTodoXSettings()
 								panel := window.todoPanel
+								if panel == nil {
+									return
+								}
 								panel.clearAI()
-								panel.detail, panel.project, panel.preferences = nil, nil, nil
+								panel.detail, panel.project = nil, nil
 								panel.stepDialog, panel.cardMenu = nil, false
 								panel.list = ui.ListState{}
 							}

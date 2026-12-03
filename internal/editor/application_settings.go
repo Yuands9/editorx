@@ -18,6 +18,7 @@ const (
 	themeLight              = "light"
 	ideOpenMode             = "ide"
 	textOpenMode            = ""
+	editorMode              = "editor"
 )
 
 type applicationPreferences struct {
@@ -27,6 +28,7 @@ type applicationPreferences struct {
 	TodoXFloatingBall        bool                    `json:"todoxFloatingBall"`
 	ShowTrayIcon             bool                    `json:"showTrayIcon"`
 	ExitOnClose              bool                    `json:"exitOnClose"`
+	DisabledMode             string                  `json:"disabledMode,omitempty"`
 	OpenMode                 string                  `json:"openMode,omitempty"`
 	SkipSaveConfirmation     bool                    `json:"skipSaveConfirmation,omitempty"`
 	SkipExitSaveConfirmation bool                    `json:"skipExitSaveConfirmation,omitempty"`
@@ -78,9 +80,10 @@ func decodeApplicationPreferences(data []byte) (applicationPreferences, error) {
 	if preferences.Theme != themeSystem && preferences.Theme != themeDark && preferences.Theme != themeLight {
 		preferences.Theme = themeSystem
 	}
-	if preferences.OpenMode != ideOpenMode {
-		preferences.OpenMode = textOpenMode
+	if preferences.DisabledMode != ideOpenMode && preferences.DisabledMode != editorMode {
+		preferences.DisabledMode = ""
 	}
+	preferences.OpenMode = preferences.effectiveOpenMode()
 	if preferences.MenuLanguage != menuEnglish {
 		preferences.MenuLanguage = menuChinese
 	}
@@ -126,6 +129,7 @@ func (m *editorApp) saveApplicationSettings() {
 	settings := &m.appSettings
 	if settings.draft.ShowTrayIcon == settings.original.ShowTrayIcon && settings.draft.ExitOnClose == settings.original.ExitOnClose &&
 		settings.draft.OpenMode == settings.original.OpenMode &&
+		settings.draft.DisabledMode == settings.original.DisabledMode &&
 		settings.draft.SkipSaveConfirmation == settings.original.SkipSaveConfirmation &&
 		settings.draft.SkipExitSaveConfirmation == settings.original.SkipExitSaveConfirmation &&
 		settings.draft.TranslationEnabled == settings.original.TranslationEnabled &&
@@ -153,6 +157,9 @@ func (m *editorApp) saveApplicationSettings() {
 	}
 	if settings.draft.ExitOnClose != settings.original.ExitOnClose {
 		preferences.ExitOnClose = settings.draft.ExitOnClose
+	}
+	if settings.draft.DisabledMode != settings.original.DisabledMode {
+		preferences.DisabledMode = settings.draft.DisabledMode
 	}
 	if settings.draft.OpenMode != settings.original.OpenMode {
 		preferences.OpenMode = settings.draft.OpenMode
@@ -217,6 +224,7 @@ func (m *editorApp) persistApplicationSettings(preferences applicationPreference
 }
 
 func (m *editorApp) persistAllApplicationSettings(preferences applicationPreferences) bool {
+	preferences.OpenMode = preferences.effectiveOpenMode()
 	settings := &m.appSettings
 	previous, _ := m.allApplicationPreferences()
 	if err := preferences.save(m.dataDirectory); err != nil {
@@ -352,10 +360,9 @@ func (m *editorApp) applyModePreferences(preferences applicationPreferences) {
 	m.applySidebarPreferences(preferences.Sidebar)
 	m.todoXEnabled = preferences.TodoXEnabled
 	if !m.todoXEnabled {
-		m.todoPanel = nil
-		if m.appSettings.shortcutEdit.todoX != todoXShortcutNone {
-			m.appSettings.shortcutEdit = shortcutEditState{}
-		}
+		m.closeTodoXPanel()
+		m.leaveTodoXBallSettings(m.appSettings.todoX)
+		m.appSettings.todoX = nil
 		if m.desktop == nil && m.localTodoWorkbench.pending == nil {
 			m.localTodoWorkbench.close()
 		}

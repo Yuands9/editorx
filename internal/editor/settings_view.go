@@ -16,7 +16,7 @@ const (
 	settingsAI         = "AI"
 	settingsUpdate     = "更新"
 	settingsOther      = "其他"
-	settingsTodoXBall  = "浮球设置"
+	settingsTodoX      = "TodoX 设置"
 	settingsAbout      = "关于"
 	settingsProject    = "项目与构建"
 )
@@ -27,7 +27,7 @@ type settingSection struct {
 }
 
 var settingSections = []settingSection{
-	{settingsAppearance, "界面语言、简体中文、English、颜色主题、跟随系统、深浅配色、托盘、关闭窗口、退出程序、双击打开、默认打开模式、EditorX、EditorX IDE、询问保存、不再询问", themeIcon},
+	{settingsAppearance, "界面语言、简体中文、English、颜色主题、跟随系统、深浅配色、托盘、关闭窗口、退出程序、双击打开、默认打开模式、EditorX、EditorX IDE、启用 IDE 模式、启用编辑器模式、打开 IDE、打开编辑器、询问保存、不再询问", themeIcon},
 	{settingsEditor, "字体、字号、代码配色、语法高亮、Darcula、IntelliJ Classic、Monokai、Tab 缩进、自动折行、自动保存、JSON、输入时自动补全、前端实时检查、ESLint、Prettier、保存格式化、多行文件标签、标签换行、打开文件上限、自动关闭标签", codeIcon},
 	{settingsSidebar, "左侧、右侧、顶部、底部、显示隐藏文件、单击打开、双击打开、透明、显示按钮、设置按钮、模板库、本地词库、AI 翻译、密码本", leftPanelIcon},
 	{settingsStorage, "应用数据、数据目录、存储位置、文件夹、迁移、本地历史、历史版本、保存天数、版本数、占用空间、项目索引、Java 索引、缓存、清理", folderIcon},
@@ -100,7 +100,7 @@ type settingsPageState struct {
 	shortcutEdit                    shortcutEditState
 	sidebarTransparency             ui.SliderState
 	history                         localHistoryPage
-	todoXBall                       todoXBallSettingsState
+	todoX                           *todoXPreferencesForm
 }
 
 func (m *editorApp) openApplicationSettings() {
@@ -121,6 +121,10 @@ func (m *editorApp) showSettings(section string) {
 		return
 	}
 	if !settings.open {
+		if form := m.activeTodoXSettings(); form != nil {
+			m.leaveTodoXBallSettings(form)
+			form.shortcutEdit = shortcutEditState{}
+		}
 		vault := m.passwordVault
 		returnToVault := m.leavePasswordVault()
 		if m.dataDirectory == "" {
@@ -144,7 +148,10 @@ func (m *editorApp) showSettings(section string) {
 	if settings.section == settingsAI {
 		m.pauseAISettings()
 	}
-	m.leaveTodoXBallSettings()
+	if settings.section == settingsTodoX {
+		m.leaveTodoXBallSettings(settings.todoX)
+		settings.todoX = nil
+	}
 	settings.shortcutEdit = shortcutEditState{}
 	settings.aboutCopied = false
 	settings.section = section
@@ -154,7 +161,7 @@ func (m *editorApp) showSettings(section string) {
 	if section == settingsEditor && settings.fonts == nil && settings.fontRequest == nil {
 		settings.loadEditorFonts()
 	}
-	if (section == settingsShortcuts || section == settingsTodoXBall) && m.todoXEnabled {
+	if section == settingsTodoX && m.todoXEnabled {
 		service := m.todoWorkbench()
 		if service.current == nil && service.pending == nil {
 			m.submitTodoX(nil, nil)
@@ -190,7 +197,7 @@ func (m *editorApp) backFromSettings() {
 }
 
 func (m *editorApp) closeSettings() {
-	m.leaveTodoXBallSettings()
+	m.leaveTodoXBallSettings(m.appSettings.todoX)
 	resume := m.appSettings.resume
 	m.update.open = false
 	m.pauseAISettings()
@@ -210,17 +217,17 @@ func (m *editorApp) closeSettings() {
 
 func (m *editorApp) settingsPage(c ui.C) {
 	settings, ai, editor := &m.appSettings, &m.ai, &m.ai.settings
+	todoXDetail := settings.section == settingsTodoX
 	title, category := settings.section, settings.section
-	aiDetail := settings.section == settingsAI && (ai.settingsEditing || editor.removePending)
-	ballDetail := settings.section == settingsTodoXBall
-	if ballDetail {
+	if todoXDetail {
 		category = settingsOther
 	}
+	aiDetail := settings.section == settingsAI && (ai.settingsEditing || editor.removePending)
 	history := &settings.history
 	indexes := &history.overview
 	historyDetail := settings.section == settingsStorage && history.manage
 	indexDetail := settings.section == settingsStorage && !historyDetail && indexes.manageIndexes
-	showSearch := !aiDetail && !ballDetail && !historyDetail && !indexDetail
+	showSearch := !aiDetail && !historyDetail && !indexDetail
 	query := strings.ToLower(strings.TrimSpace(settings.query.Text()))
 	searchSettings := query != "" && showSearch && settings.section != settingsShortcuts
 	var backToParent func()
@@ -250,10 +257,10 @@ func (m *editorApp) settingsPage(c ui.C) {
 	case searchSettings:
 		title = "搜索结果"
 		backToParent = func() { settings.query.SetText("") }
-	case ballDetail || settings.openedLink || len(settings.previousPages) > 0:
+	case settings.openedLink || len(settings.previousPages) > 0:
 		backToParent = m.backFromSettings
 	}
-	if !m.interactionBlocked() && !settings.history.confirm && settings.importPreferences == nil && ui.Shortcut(c, 0, "escape") {
+	if !todoXDetail && !m.interactionBlocked() && !settings.history.confirm && settings.importPreferences == nil && ui.Shortcut(c, 0, "escape") {
 		if settings.shortcutEdit.recording() {
 			settings.shortcutEdit = shortcutEditState{}
 		} else {
@@ -262,7 +269,7 @@ func (m *editorApp) settingsPage(c ui.C) {
 	}
 	ui.Column(c).Grow(1).MinWidth(0).FillHeight().Pad(10).Gap(6).Children(func() {
 		ui.Row(c.Part("heading")).FillWidth().Height(36).PadX(4).Gap(7).Items(ui.Center).Children(func() {
-			if backToParent == nil {
+			if !todoXDetail && backToParent == nil {
 				back := uiText("返回上一页")
 				if settings.returnLabel != "" {
 					back = uiText(settings.returnLabel)
@@ -306,7 +313,7 @@ func (m *editorApp) settingsPage(c ui.C) {
 					})
 					if row.Clicked() {
 						c.After(func() {
-							if ballDetail && len(settings.previousPages) > 0 {
+							if todoXDetail && len(settings.previousPages) > 0 {
 								settings.previousPages = settings.previousPages[:len(settings.previousPages)-1]
 							}
 							settings.openedLink = false
@@ -317,6 +324,11 @@ func (m *editorApp) settingsPage(c ui.C) {
 				}
 			})
 			m.workspacePanel(c.Part("content")).Grow(1).Pad(16).Gap(10).Children(func() {
+				if todoXDetail {
+					wide := c.Bounds().Width-width-2*toolRailWidth >= 660
+					m.todoXPreferences(c.Part("todox"), &settings.todoX, false, wide)
+					return
+				}
 				if showSearch {
 					ui.Row(c.Part("search-bar")).FillWidth().MaxWidth(1020).Height(36).PadX(10).Gap(5).
 						Items(ui.Center).Radius(10).Background(m.theme.Card.WithAlpha(.78)).Children(func() {
@@ -376,10 +388,6 @@ func (m *editorApp) settingsPage(c ui.C) {
 							m.updateSettings(c)
 						case settingsOther:
 							m.todoXSettings(c.Part("todox"))
-						case settingsTodoXBall:
-							if m.todoXEnabled {
-								m.todoXBallSettings(c.Part("todox-ball"))
-							}
 						case settingsAbout:
 							m.aboutSettings(c)
 						}
@@ -426,15 +434,20 @@ func (m *editorApp) settingsSearchResults(c ui.C, query string) {
 
 func (m *editorApp) windowSettings(c ui.C) {
 	draft := &m.appSettings.draft
+	m.companionModeSettings(c.Part("companion-mode"))
 	modeLabel := m.menuText("默认打开模式")
+	modeOptions := []string{draft.effectiveOpenMode()}
+	if draft.modeEnabled(false) && draft.modeEnabled(true) {
+		modeOptions = []string{textOpenMode, ideOpenMode}
+	}
 	m.applicationSetting(c.Part("file-open-mode"), modeLabel,
 		m.menuText("启动 EditorX 或用它打开文件时使用。"), func() {
-			if ui.Select(c.Part("mode"), &draft.OpenMode, []string{textOpenMode, ideOpenMode}, func(value string) string {
+			if ui.Select(c.Part("mode"), &draft.OpenMode, modeOptions, func(value string) string {
 				if value == ideOpenMode {
 					return applicationIDEName
 				}
 				return applicationName
-			}).Label(modeLabel).Width(160).Height(34).Shrink(0).Changed() {
+			}).Label(modeLabel).Width(160).Height(34).Shrink(0).Disabled(len(modeOptions) == 1).Changed() {
 				c.After(m.saveApplicationSettings)
 			}
 		})

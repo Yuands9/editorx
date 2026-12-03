@@ -15,7 +15,7 @@ func (m *editorApp) directoryResultsPanel(c ui.C, blocked bool) {
 	}
 	busy := s.request != nil || s.planRequest != nil || s.replacing || s.replaceJob != nil
 	box := ui.Column(c).FillWidth().Pad(8).Gap(4).Background(m.theme.Card)
-	if m.ide != nil {
+	if m.ide != nil || m.maximizedPanel == panelDirectoryResults {
 		box.Grow(1).MinHeight(0)
 	} else {
 		box.Height(min(250, max(140, c.Bounds().Height/3))).Shrink(0)
@@ -34,6 +34,9 @@ func (m *editorApp) directoryResultsPanel(c ui.C, blocked bool) {
 					m.openDirectorySearch(s.root.Text())
 					s.allProjects = allProjects
 				})
+			}
+			if m.ide == nil {
+				m.panelMaximizeButton(c.Part("maximize"), panelDirectoryResults, blocked)
 			}
 			if ui.Button(c, uiText("关闭目录搜索结果")).Icon(closeIcon).IconOnly().Ghost().Size(26, 26).Tooltip(uiText("关闭结果面板")).Clicked() {
 				if m.ide != nil {

@@ -23,9 +23,15 @@ func (m *editorApp) todoXCalendar(c ui.C, p *todoXPanel, tasks []todo.Task, bloc
 	}, func(date string) {
 		p.calendarDay, p.list = date, ui.ListState{}
 	})
-	if p.calendarDay != "" {
-		ui.Text(c.Part("selected"), p.calendarDay).Muted().FontSize(12).PadY(4)
-	}
+	ui.Row(c.Part("calendar-actions")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+		if ui.Button(c.Part("today"), uiText("回到今天")).Ghost().Small().Disabled(blocked).Clicked() {
+			now := time.Now()
+			p.date, p.calendarDay, p.list = now, now.Format(todo.DateLayout), ui.ListState{}
+		}
+		if p.calendarDay != "" {
+			ui.Text(c.Part("selected"), p.calendarDay).Muted().FontSize(12)
+		}
+	})
 }
 
 func todoXMonthGrid(c ui.C, month time.Time, selected string, counts map[string]int, blocked bool, changeMonth func(time.Time), pickDay func(string)) {

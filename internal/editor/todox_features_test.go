@@ -23,6 +23,7 @@ import (
 	"github.com/Yuands9/editorx/internal/todox/todo"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/headless"
 )
 
 func TestTodoXProjectCalendarAndAttachment(t *testing.T) {
@@ -154,12 +155,33 @@ func TestTodoXDatePickerAndDeleteConfirmation(t *testing.T) {
 	check(session.Scroll(gfx.ScrollEvent{X: minute.Bounds.X + minute.Bounds.Width/2,
 		Y: minute.Bounds.Y + minute.Bounds.Height/2, DeltaY: -120}))
 	click("确定")
+	click("添加提醒")
+	secondReminder := expected.AddDate(0, 0, 1).Format(todo.DateLayout) + " 09:30"
+	p.detail.additionalReminders[0].SetText(secondReminder)
+	check(session.ClickLabel("combobox:任务分类"))
+	check(session.ClickLabel("option:工作"))
 	click("保存任务")
 	wait(func() bool { return p.detail == nil && len(service.current.tasks) == 1 })
 	task := service.current.tasks[0]
 	if task.Due != expected.Format(todo.DateLayout) || time.Unix(task.ReminderAt, 0).Format(todo.TimestampLayout) != task.Due+" 15:26" {
 		t.Fatalf("schedule did not save: %+v", task)
 	}
+	check(session.ClickLabel("button:全屏显示面板"))
+	wait(func() bool { return p.wide })
+	click("全部")
+	click("生活")
+	if session.HasText(task.Title) {
+		t.Fatal("the task appeared in the wrong category")
+	}
+	click("工作")
+	if !session.HasText(task.Title) {
+		t.Fatal("the task was missing from its category")
+	}
+	click("收起待办筛选栏")
+	check(session.ClickLabel("combobox:任务分类"))
+	check(session.ClickLabel("option:全部分类"))
+	click("展开待办筛选栏")
+	check(session.ClickLabel("button:还原面板大小"))
 
 	m.todoXOpenTask(p, task.ID, todoXTaskContentTab)
 	wait(func() bool { return p.detail != nil })
@@ -174,6 +196,9 @@ func TestTodoXDatePickerAndDeleteConfirmation(t *testing.T) {
 	preview("Content")
 	click("排期")
 	preview("Schedule")
+	if len(p.detail.additionalReminders) != 1 || p.detail.additionalReminders[0].Text() != secondReminder {
+		t.Fatal("the second reminder was not restored in the task form")
+	}
 	click("选择截止日期")
 	check(session.Rest())
 	click("16")
@@ -201,7 +226,9 @@ func TestTodoXDatePickerAndDeleteConfirmation(t *testing.T) {
 	updated, err := service.database.Task(task.ID)
 	check(err)
 	if updated.Title != "编辑待办排期" || updated.Due != expected.AddDate(0, 0, 1).Format(todo.DateLayout) ||
-		updated.State != todo.Active || updated.Archived || len(updated.Steps) != 1 ||
+		updated.State != todo.Active || updated.Archived || updated.CategoryID != service.current.categories[0].ID ||
+		len(updated.Reminders) != 2 || time.Unix(updated.Reminders[1], 0).Format(todo.TimestampLayout) != secondReminder ||
+		len(updated.Steps) != 1 ||
 		updated.Steps[0].Title != "核对修改后的排期" || !updated.Steps[0].Done {
 		t.Fatalf("changes across tabs were not preserved: %+v", updated)
 	}
@@ -452,11 +479,15 @@ func TestTodoXWorkflowAndTaskSorting(t *testing.T) {
 		check(session.ClickLabel("button:" + label))
 	}
 	click("返回待办")
-	click("待办操作")
-	check(session.ClickLabel("menuitem:待办设置"))
+	click("TodoX 设置")
 	click("交付时间")
+	click("保存设置")
+	wait(func() bool { return service.current.settings.SortByDue })
+	selectTodoXSettingsSection(t, session, m, todoXSettingsStages)
 	click("添加阶段")
 	check(session.Type("验收"))
+	click("保存")
+	wait(func() bool { return len(service.current.stages) == 2 && m.activeTodoXSettings().stageEdit == nil })
 	wheelUp := func(label string) {
 		t.Helper()
 		hit, err := session.Locate("button:" + label)
@@ -464,6 +495,7 @@ func TestTodoXWorkflowAndTaskSorting(t *testing.T) {
 		check(session.Scroll(gfx.ScrollEvent{X: hit.Bounds.X + hit.Bounds.Width/2,
 			Y: hit.Bounds.Y + hit.Bounds.Height/2, DeltaY: -120}))
 	}
+	selectTodoXSettingsSection(t, session, m, todoXSettingsReminders)
 	click("增加专注分钟数")
 	wheelUp("增加专注分钟数")
 	click("减少稍后提醒分钟数")
@@ -471,11 +503,16 @@ func TestTodoXWorkflowAndTaskSorting(t *testing.T) {
 	check(session.ClickLabel("combobox:免打扰开始小时"))
 	check(session.ClickLabel("option:23"))
 	wheelUp("增加免打扰开始分钟")
+	preview("TodoX-Reminder-Settings")
+	click("保存设置")
+	wait(func() bool { return service.current.settings.QuietStart == "23:01" })
+	selectTodoXSettingsSection(t, session, m, settingsStorage)
 	click("增加保留备份数")
 	wheelUp("增加保留备份数")
-	preview("TodoX-Task-Settings")
-	click("保存待办设置")
-	wait(func() bool { return p.preferences == nil && len(service.current.stages) == 2 })
+	preview("TodoX-Storage-Settings")
+	click("保存设置")
+	wait(func() bool { return service.current.settings.BackupKeep == 9 })
+	click("返回上一页")
 	if stages := service.current.stages; stages[1].Name != "验收" || !service.current.settings.SortByDue {
 		t.Fatalf("stage or sorting option was not saved: %v", stages)
 	}
@@ -524,27 +561,39 @@ func TestTodoXWorkflowAndTaskSorting(t *testing.T) {
 		t.Fatal("due-date sort did not preserve urgent priority")
 	}
 	preview("TodoX-Task-List")
-	click("待办操作")
-	check(session.ClickLabel("menuitem:待办设置"))
+	click("全屏显示面板")
+	wait(func() bool { return p.wide })
+	preview("TodoX-Wide-Task-List")
+	click("还原面板大小")
+	wait(func() bool { return !p.wide })
+	click("TodoX 设置")
 	click("添加时间")
+	click("保存设置")
+	wait(func() bool { return !service.current.settings.SortByDue })
+	selectTodoXSettingsSection(t, session, m, todoXSettingsReminders)
 	check(session.ClickLabel("switch:免打扰"))
-	if p.preferences.backupKeep.Text() != "9" {
+	click("保存设置")
+	wait(func() bool { return service.current.settings.QuietStart == "" })
+	selectTodoXSettingsSection(t, session, m, settingsStorage)
+	form := m.activeTodoXSettings()
+	if form.backupKeep.Text() != "9" {
 		t.Fatal("the backup count did not reload")
 	}
-	p.preferences.backupKeep.SetText(strconv.Itoa(todoXMaxBackupKeep))
+	form.backupKeep.SetText(strconv.Itoa(todoXMaxBackupKeep))
 	check(session.Frame())
 	wheelUp("增加保留备份数")
-	if p.preferences.backupKeep.Text() != strconv.Itoa(todoXMaxBackupKeep) {
+	if form.backupKeep.Text() != strconv.Itoa(todoXMaxBackupKeep) {
 		t.Fatal("the backup count went above its upper limit")
 	}
-	p.preferences.backupKeep.SetText(strconv.Itoa(todoXMinBackupKeep))
+	form.backupKeep.SetText(strconv.Itoa(todoXMinBackupKeep))
 	check(session.Frame())
 	click("减少保留备份数")
-	if p.preferences.backupKeep.Text() != strconv.Itoa(todoXMinBackupKeep) {
+	if form.backupKeep.Text() != strconv.Itoa(todoXMinBackupKeep) {
 		t.Fatal("the backup count went below its lower limit")
 	}
-	click("保存待办设置")
-	wait(func() bool { return p.preferences == nil && !service.current.settings.SortByDue })
+	click("保存设置")
+	wait(func() bool { return service.current.settings.BackupKeep == todoXMinBackupKeep })
+	click("返回上一页")
 	if settings := service.current.settings; settings.QuietStart != "" || settings.QuietEnd != "" ||
 		settings.BackupKeep != todoXMinBackupKeep {
 		t.Fatalf("quiet hours or backup count did not save: %+v", settings)
@@ -573,6 +622,28 @@ func TestTodoXWorkflowAndTaskSorting(t *testing.T) {
 	click("退回一步")
 	lastStage := service.current.stages[1].ID
 	wait(func() bool { return p.detail.original.State == todo.Active && p.detail.original.StageID == lastStage })
+}
+
+func selectTodoXSettingsSection(t *testing.T, session *headless.Session, m *editorApp, section string) {
+	t.Helper()
+	if err := session.WaitFor(func(app.Snapshot) bool {
+		form := m.activeTodoXSettings()
+		return form != nil && form.section != "" && m.todoWorkbench().pending == nil
+	}, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if m.activeTodoXSettings().wide {
+		if err := session.ClickLabel("tab:" + section); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if err := session.ClickLabel("combobox:TodoX 设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.ClickLabel("option:" + section); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestTodoXTaskRollbackWhenStageIsUnavailable(t *testing.T) {

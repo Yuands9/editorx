@@ -68,6 +68,7 @@ func (m *editorApp) showIDETool(tool ideToolWindow) {
 	if m.ide == nil {
 		return
 	}
+	m.revealWorkbenchPanel(panelIDETool(tool))
 	dock := &m.ide.dock
 	if !dock.expanded {
 		dock.open = [4]ideToolWindow{ideToolCount, ideToolCount, ideToolCount, ideToolCount}
@@ -160,6 +161,7 @@ func (m *editorApp) ideToolWindows(c ui.C, tool ideToolWindow, blocked bool) {
 				}
 			}
 			m.ideToolMoveMenu(c.Part("move"), tool, blocked)
+			m.panelMaximizeButton(c.Part("maximize"), panelIDETool(tool), blocked)
 			hide := uiText("收起底部工具窗口")
 			if dock.position(tool) != 0 {
 				hide = uiText("收起工具窗口")

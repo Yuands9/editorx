@@ -118,7 +118,7 @@ func (m *editorApp) workspaceTopBar(c ui.C, blocked bool) {
 			ui.Slot(c.Part("right-space")).Grow(1)
 		}
 		m.ideRunButton(c, blocked)
-		if m.desktop != nil {
+		if m.companionModeVisible() {
 			m.windowModeButton(c.Part("text-editor"), blocked)
 		}
 	})

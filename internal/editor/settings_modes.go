@@ -5,6 +5,8 @@ import (
 	"maps"
 	"reflect"
 	"strings"
+
+	"github.com/vivaui/viva/ui"
 )
 
 type modePreferences struct {
@@ -114,6 +116,53 @@ func (m *editorApp) refreshIDEToolPreferences(pythonChanged bool) {
 	if pythonChanged {
 		m.ide.python.stopLanguage()
 	}
+}
+
+func (preferences applicationPreferences) modeEnabled(ide bool) bool {
+	if ide {
+		return preferences.DisabledMode != ideOpenMode
+	}
+	return preferences.DisabledMode != editorMode
+}
+
+func (preferences applicationPreferences) effectiveOpenMode() string {
+	if !preferences.modeEnabled(false) || preferences.modeEnabled(true) && preferences.OpenMode == ideOpenMode {
+		return ideOpenMode
+	}
+	return textOpenMode
+}
+
+func (m *editorApp) modeEnabled(ide bool) bool {
+	return m.desktop == nil || m.desktop.preferences.modeEnabled(ide)
+}
+
+func (m *editorApp) companionModeVisible() bool {
+	return m.desktop != nil && m.modeEnabled(m.ide == nil)
+}
+
+func (m *editorApp) companionModeSettings(c ui.C) {
+	draft := &m.appSettings.draft
+	companionIDE := m.ide == nil
+	mode, title := editorMode, "启用编辑器模式"
+	if companionIDE {
+		mode, title = ideOpenMode, "启用 IDE 模式"
+	}
+	enabled := draft.modeEnabled(companionIDE)
+	label, icon, open := m.windowModeAction()
+	m.applicationSetting(c, m.menuText(title), m.menuText("关闭后隐藏打开入口，启动时使用已启用的模式。"), func() {
+		if ui.Button(c.Part("open"), label).Icon(icon).Secondary().Height(32).Shrink(0).
+			Disabled(!enabled || m.desktop == nil).Clicked() {
+			c.After(open)
+		}
+		if ui.Switch(c.Part("enabled"), &enabled, "").Label(m.menuText(title)).Shrink(0).Changed() {
+			if enabled {
+				draft.DisabledMode = ""
+			} else {
+				draft.DisabledMode = mode
+			}
+			c.After(m.saveApplicationSettings)
+		}
+	})
 }
 
 func defaultIDEModePreferences() modePreferences {

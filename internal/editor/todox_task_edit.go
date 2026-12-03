@@ -162,10 +162,10 @@ func (m *editorApp) todoXEditTaskStatus(c ui.C, p *todoXPanel, f *todoXTaskForm,
 			if task.State != todo.Paused {
 				action("搁置任务", todoXTaskAction{state: todo.Paused}.run(task.ID))
 			}
-			if task.ReminderAt != 0 {
+			if task.ReminderAt != 0 && !f.reminderEdited {
 				action("稍后提醒", func(_ context.Context, store *todo.Store) error {
 					minutes := max(10, min(180, data.settings.SnoozeMinutes))
-					return store.SetReminder(task.ID, time.Now().Add(time.Duration(minutes)*time.Minute).Unix())
+					return store.SnoozeReminder(task.ID, task.ReminderAt, time.Now().Add(time.Duration(minutes)*time.Minute).Unix())
 				})
 			}
 		}
@@ -201,17 +201,8 @@ func (m *editorApp) todoXChangeTaskStatus(p *todoXPanel, f *todoXTaskForm, run f
 		if err != nil || p.detail != f {
 			return
 		}
-		if updated.ReminderAt != original.ReminderAt {
-			if !f.reminderEdited {
-				value := ""
-				if updated.ReminderAt != 0 {
-					value = time.Unix(updated.ReminderAt, 0).Format(todo.TimestampLayout)
-				}
-				f.reminder.SetText(value)
-			}
-			if m.desktop != nil && m.desktop.todoDesktop.reminder.ID == original.ID {
-				m.desktop.todoDesktop.reminder = todo.Task{}
-			}
+		if !f.reminderEdited && !slices.Equal(updated.Reminders, original.Reminders) {
+			f.loadReminders(updated.Reminders)
 		}
 		m.desktop.reactTodoX(todoXTaskSaveReaction(original, updated))
 		f.task.State, f.task.StageID, f.task.Archived = updated.State, updated.StageID, updated.Archived

@@ -13,6 +13,9 @@ import (
 
 func (m *editorApp) windowShortcut(event gfx.KeyEvent) gfx.EventResult {
 	defer m.useWindowLanguage()()
+	if result := m.recordShortcut(event); result.Handled {
+		return result
+	}
 	if result := m.passwordClipboardShortcut(event); result.Handled {
 		return result
 	}
@@ -73,9 +76,6 @@ func (m *editorApp) windowShortcut(event gfx.KeyEvent) gfx.EventResult {
 				return result
 			}
 		}
-	}
-	if result := m.recordShortcut(event); result.Handled {
-		return result
 	}
 	if result := m.searchFieldShortcut(event); result.Handled {
 		return result

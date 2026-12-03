@@ -118,6 +118,7 @@ func (m *editorApp) jsonAction(t *editorTab, action string) {
 			t.result.text.ClearHistory()
 		}
 		t.updateResult()
+		t.focusJSONResult()
 		m.status = "JSON · " + action + "…"
 		return
 	}
@@ -144,6 +145,7 @@ func (m *editorApp) jsonAction(t *editorTab, action string) {
 		// 模式切换后的撤销不能把上一个预览写入原文件。
 		t.result.text.ClearHistory()
 	}
+	t.focusJSONResult()
 	if cancel {
 		m.status = uiText("已取消 JSON 转换")
 	} else {

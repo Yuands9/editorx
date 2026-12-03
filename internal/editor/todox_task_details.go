@@ -22,6 +22,7 @@ type todoXTaskForm struct {
 	task, original                                                   todo.Task
 	link                                                             todo.EditorLink
 	title, source, notes, due, reminder                              ui.Field
+	additionalReminders                                              []*ui.Field
 	steps                                                            ui.Field
 	focusTitle, focusNewStep, showSchedule, showSteps, confirmDelete bool
 	section                                                          todoXTaskSection
@@ -61,11 +62,22 @@ func (m *editorApp) todoXOpenTask(p *todoXPanel, id int64, section todoXTaskSect
 		form.source.SetText(task.Source)
 		form.notes.SetText(task.Notes)
 		form.due.SetText(task.Due)
-		if task.ReminderAt != 0 {
-			form.reminder.SetText(time.Unix(task.ReminderAt, 0).Format(todo.TimestampLayout))
-		}
+		form.loadReminders(task.Reminders)
 		p.detail = form
 	})
+}
+
+func (form *todoXTaskForm) loadReminders(reminders []int64) {
+	form.reminder.SetText("")
+	form.additionalReminders = nil
+	for index, at := range reminders {
+		field := &form.reminder
+		if index > 0 {
+			field = &ui.Field{}
+			form.additionalReminders = append(form.additionalReminders, field)
+		}
+		field.SetText(time.Unix(at, 0).Format(todo.TimestampLayout))
+	}
 }
 
 func (m *editorApp) todoXTaskDetails(c ui.C, p *todoXPanel, data *todoXSnapshot, blocked bool) {
@@ -159,6 +171,7 @@ func (m *editorApp) todoXTaskContent(c ui.C, p *todoXPanel, f *todoXTaskForm, da
 	if !editing {
 		m.todoXTaskSchedule(c.Part("schedule"), f, blocked)
 	}
+	m.todoXTaskCategory(c.Part("category"), f, data.categories, blocked)
 	m.todoXTaskProject(c.Part("project"), f, data, blocked)
 	ui.Text(c, uiText("备注")).Muted().FontSize(12)
 	ui.TextArea(c.Part("notes"), &f.notes, uiText("备注"), uiText("补充任务细节")).FillWidth().Height(notesHeight).Disabled(blocked)
@@ -174,9 +187,9 @@ func (m *editorApp) todoXTaskSchedule(c ui.C, f *todoXTaskForm, blocked bool) {
 	if editing {
 		ui.Grid(c.Part("date-fields"), 174).FillWidth().MaxWidth(460).Gap(8).Children(func() {
 			if !f.task.ProjectFollowUp {
-				m.todoXDateField(c.Part("due"), f, false, blocked)
+				m.todoXDateField(c.Part("due"), f, nil, blocked)
 			}
-			m.todoXDateField(c.Part("reminder"), f, true, blocked)
+			m.todoXDateField(c.Part("reminder"), f, &f.reminder, blocked)
 		})
 	} else {
 		ui.Text(c, uiText("交付时间")).Muted().FontSize(12)
@@ -207,9 +220,29 @@ func (m *editorApp) todoXTaskSchedule(c ui.C, f *todoXTaskForm, blocked bool) {
 	}
 	if !editing {
 		if !f.task.ProjectFollowUp {
-			m.todoXDateField(c.Part("due"), f, false, blocked)
+			m.todoXDateField(c.Part("due"), f, nil, blocked)
 		}
-		m.todoXDateField(c.Part("reminder"), f, true, blocked)
+		m.todoXDateField(c.Part("reminder"), f, &f.reminder, blocked)
+	}
+	for index, field := range f.additionalReminders {
+		row := c.Part("reminders").KeyInt(index)
+		ui.Row(row).FillWidth().Items(ui.Center).Gap(5).Children(func() {
+			ui.Column(row.Part("input")).Grow(1).MinWidth(0).Children(func() {
+				m.todoXDateField(row, f, field, blocked)
+			})
+			if ui.Button(row.Part("remove"), uiText("移除提醒")).Icon(closeIcon).IconOnly().Ghost().Size(28, 28).Disabled(blocked).Clicked() {
+				c.After(func() {
+					f.additionalReminders = slices.Delete(f.additionalReminders, index, index+1)
+					f.reminderEdited = true
+				})
+			}
+		})
+	}
+	if !f.task.ProjectFollowUp && ui.Button(c.Part("add-reminder"), uiText("添加提醒")).Icon(plusIcon).Ghost().Small().Disabled(blocked || len(f.additionalReminders) >= 31).Clicked() {
+		c.After(func() {
+			f.additionalReminders = append(f.additionalReminders, &ui.Field{})
+			f.reminderEdited = true
+		})
 	}
 	ui.Select(c.Part("repeat"), &f.task.Repeat, []todo.Repeat{todo.NoRepeat, todo.Daily, todo.Weekly}, func(repeat todo.Repeat) string {
 		return uiText([]string{"不重复", "每天", "每周"}[repeat])
@@ -279,15 +312,29 @@ func (m *editorApp) todoXSaveTask(p *todoXPanel, f *todoXTaskForm) {
 	task := f.task
 	task.Title, task.Notes, task.Due = strings.TrimSpace(f.title.Text()), f.notes.Text(), strings.TrimSpace(f.due.Text())
 	task.Source = strings.TrimSpace(f.source.Text())
-	task.ReminderAt = 0
-	if value := strings.TrimSpace(f.reminder.Text()); value != "" {
+	task.ReminderAt, task.Reminders = 0, []int64{}
+	for index, field := range append([]*ui.Field{&f.reminder}, f.additionalReminders...) {
+		value := strings.TrimSpace(field.Text())
+		if value == "" {
+			continue
+		}
 		reminder, err := time.ParseInLocation(todo.TimestampLayout, value, time.Local)
 		if err != nil {
-			f.problem = "提醒时间格式为 YYYY-MM-DD HH:MM。"
-			f.section = todoXTaskScheduleTab
+			f.problem = fmt.Sprintf(uiText("第 %d 条提醒的格式应为 YYYY-MM-DD HH:MM。"), index+1)
+			f.showSchedule, f.section = true, todoXTaskScheduleTab
 			return
 		}
-		task.ReminderAt = reminder.Unix()
+		at := reminder.Unix()
+		for _, original := range f.original.Reminders {
+			if time.Unix(original, 0).Format(todo.TimestampLayout) == value && !slices.Contains(task.Reminders, original) {
+				at = original
+				break
+			}
+		}
+		task.Reminders = append(task.Reminders, at)
+		if task.ReminderAt == 0 || at < task.ReminderAt {
+			task.ReminderAt = at
+		}
 	}
 	now := time.Now()
 	if task.ID == 0 {
@@ -302,6 +349,7 @@ func (m *editorApp) todoXSaveTask(p *todoXPanel, f *todoXTaskForm) {
 				}
 				if !f.reminderEdited && task.ReminderAt == 0 && !parsed.Reminder.IsZero() {
 					task.ReminderAt = parsed.Reminder.Unix()
+					task.Reminders = append(task.Reminders, task.ReminderAt)
 				}
 			}
 		}
@@ -330,8 +378,12 @@ func (m *editorApp) todoXSaveTask(p *todoXPanel, f *todoXTaskForm) {
 		_, err := store.SaveWithPriority(task, now)
 		return err
 	}, func(err error) {
-		if err == nil {
-			m.desktop.reactTodoX(todoXTaskSaveReaction(original, task))
+		if err != nil {
+			f.problem = err.Error()
+			return
+		}
+		m.desktop.reactTodoX(todoXTaskSaveReaction(original, task))
+		if p.detail == f {
 			p.detail = nil
 		}
 	})

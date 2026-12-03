@@ -293,7 +293,9 @@ func (m *editorApp) startDirectorySearch() {
 	}
 	s.problem = ""
 	s.panelOpen, s.open = true, false
-	if m.ide != nil {
+	if m.ide == nil {
+		m.revealWorkbenchPanel(panelDirectoryResults)
+	} else {
 		m.ide.dock.findInDocuments = false
 		m.results.open = false
 		m.showIDETool(ideFind)

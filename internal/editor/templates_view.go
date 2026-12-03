@@ -126,6 +126,7 @@ func (m *editorApp) openTemplateSave(tab *editorTab, selection bool) {
 }
 
 func (m *editorApp) openTemplatePicker(directory string, insert bool) {
+	m.revealWorkbenchPanel(panelTemplates)
 	state := &templateDialogState{open: true, inserting: insert, directory: directory, project: m.activeTextProject(m.active)}
 	if insert {
 		target, err := captureTextTarget(m.active, false, templateBodyLimit)
@@ -183,7 +184,7 @@ func (m *editorApp) loadTemplatePicker(state *templateDialogState, preferred, sc
 		m.toggleAIPanel()
 	}
 	m.leavePasswordVault()
-	m.todoPanel = nil
+	m.closeTodoXPanel()
 	m.tools.gitOpen = false
 	m.translation, m.templateDialog = nil, nil
 	state.inSidebar, state.details, state.split = true, preferred != "", m.newAssetSplit()

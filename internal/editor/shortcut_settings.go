@@ -15,6 +15,7 @@ type shortcutEditState struct {
 	id      gfx.ID
 	input   ui.Handlers
 	focus   bool
+	focused bool
 	problem string
 }
 
@@ -48,10 +49,6 @@ func shortcutSearchMatches(query, caption, binding string) bool {
 }
 
 func (m *editorApp) hasMatchingShortcut(query string) bool {
-	return m.hasMatchingEditorShortcut(query) || m.todoXEnabled && len(m.matchingTodoXShortcuts(query)) > 0
-}
-
-func (m *editorApp) hasMatchingEditorShortcut(query string) bool {
 	for action := shortcutNewFile; action < editorShortcutCount; action++ {
 		if m.shortcutMatches(action, query) {
 			return true
@@ -62,7 +59,7 @@ func (m *editorApp) hasMatchingEditorShortcut(query string) bool {
 
 func (m *editorApp) shortcutSettings(c ui.C, query string) {
 	edit := &m.appSettings.shortcutEdit
-	editorMatches := m.hasMatchingEditorShortcut(query)
+	editorMatches := m.hasMatchingShortcut(query)
 	if editorMatches {
 		current := shortcutPresetName(m.keyBindings, m.keyPreset)
 		ui.Row(c.Part("presets")).FillWidth().Gap(12).Items(ui.Center).Children(func() {
@@ -121,14 +118,25 @@ func (m *editorApp) shortcutSettings(c ui.C, query string) {
 			}
 		})
 	}
-	todoXFound := m.todoXShortcutSettings(c.Part("todox"), query)
-	if !found && !todoXFound {
+	if !found {
 		ui.Text(c, uiText("没有匹配的快捷键")).Muted().FontSize(13)
 	}
 }
 
+func (m *editorApp) shortcutEditing() *shortcutEditState {
+	if form := m.activeTodoXSettings(); form != nil {
+		return &form.shortcutEdit
+	}
+	return &m.appSettings.shortcutEdit
+}
+
+func (m *editorApp) shortcutCaptureFocused(c ui.C) bool {
+	edit := m.shortcutEditing()
+	return edit.recording() && (edit.focus || !edit.id.IsZero() && c.Canvas().Focused() == edit.id)
+}
+
 func (m *editorApp) startShortcutRecording(action editorShortcut, todoX todoXShortcut) {
-	m.appSettings.shortcutEdit = shortcutEditState{
+	*m.shortcutEditing() = shortcutEditState{
 		action: action, todoX: todoX, focus: true,
 		input: ui.Handlers{Role: gfx.RoleButton, Key: m.recordShortcut},
 	}
@@ -136,6 +144,18 @@ func (m *editorApp) startShortcutRecording(action editorShortcut, todoX todoXSho
 
 func (m *editorApp) shortcutBindingRow(c ui.C, label, binding string, recording, busy bool, start, clear, reset func()) {
 	label = m.menuText(label)
+	if form := m.activeTodoXSettings(); recording && form != nil && !form.wide {
+		ui.Column(c).FillWidth().Pad(8).Gap(5).Children(func() {
+			ui.Text(c.Part("label"), label).FontSize(13)
+			ui.Flow(c.Part("actions")).FillWidth().Gap(4).LineGap(4).Items(ui.Center).Children(func() {
+				m.shortcutRecordingRow(c.Part("controls"), busy, clear, reset)
+			})
+			if form.shortcutEdit.problem != "" {
+				ui.Wrap(c.Part("problem"), form.shortcutEdit.problem).Color(m.theme.Danger).FillWidth().FontSize(12)
+			}
+		})
+		return
+	}
 	ui.Row(c).FillWidth().Height(38).PadX(12).Gap(8).Items(ui.Center).Children(func() {
 		ui.Text(c, label).Grow(1).MinWidth(0).Ellipsis()
 		if recording {
@@ -152,16 +172,20 @@ func (m *editorApp) shortcutBindingRow(c ui.C, label, binding string, recording,
 			start()
 		}
 	})
-	if edit := m.appSettings.shortcutEdit; recording && edit.problem != "" {
+	if edit := m.shortcutEditing(); recording && edit.problem != "" {
 		ui.Wrap(c.Part("problem"), edit.problem).Color(m.theme.Danger).FillWidth().PadX(12).PadBottom(8).FontSize(12)
 	}
 }
 
 func (m *editorApp) shortcutRecordingRow(c ui.C, busy bool, clear, reset func()) {
-	edit := &m.appSettings.shortcutEdit
+	edit := m.shortcutEditing()
 	label := m.menuText("按下新快捷键")
 	input := ui.Control(c.Part("capture"), label, &edit.input).MinWidth(122).Height(28).Radius(7).
 		Background(m.theme.Secondary).Focus(ui.Look{}.Border(m.theme.Ring)).Disabled(busy).Draw(func(d *ui.DrawContext) {
+		if focused := d.Canvas.Focused() == d.Node.ID; focused != edit.focused {
+			edit.focused = focused
+			d.Canvas.RequestFrame()
+		}
 		d.Canvas.Label(label, d.Rect.Inset(gfx.Insets{Left: 8, Right: 8}), gfx.TextStyle{Size: 12, Color: m.theme.Foreground})
 	})
 	edit.id = input.N().ID
@@ -181,8 +205,8 @@ func (m *editorApp) shortcutRecordingRow(c ui.C, busy bool, clear, reset func())
 }
 
 func (m *editorApp) recordShortcut(event gfx.KeyEvent) gfx.EventResult {
-	edit := &m.appSettings.shortcutEdit
-	if !m.appSettings.open || !edit.recording() || event.Target != edit.id || event.Release {
+	edit := m.shortcutEditing()
+	if !edit.recording() || event.Target != edit.id || event.Release {
 		return gfx.EventResult{}
 	}
 	if event.Key == gfx.KeyTab && event.Modifiers&^ui.Shift == 0 {

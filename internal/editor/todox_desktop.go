@@ -74,7 +74,7 @@ func (d *editorDesktop) presentTodoX(capture, toggle bool) {
 	} else {
 		window.openTodoXPanel()
 	}
-	if p := window.todoPanel; capture && p != nil && p.detail == nil && p.project == nil && p.preferences == nil {
+	if p := window.todoPanel; capture && p != nil && p.detail == nil && p.project == nil {
 		p.detail = p.newTaskForm()
 	}
 	window.invalidator.Invalidate()
@@ -90,7 +90,7 @@ func (m *editorApp) setTodoXDesktopPreferences(background, ball bool) {
 }
 
 func (d *editorDesktop) todoXBallAppearance() (bool, tododesktop.BallAppearance) {
-	ide := d.preferences.OpenMode == ideOpenMode
+	ide := d.preferences.effectiveOpenMode() == ideOpenMode
 	if window := d.lastActive; window != nil && !window.windowClosed {
 		ide = window.ide != nil
 	}
@@ -182,13 +182,15 @@ func (d *editorDesktop) syncTodoXDesktop() {
 		}
 		stop, err := registerTodoXShortcut(binding, func() {
 			d.application.Post(func() {
-				if window := d.lastActive; window != nil && !window.windowClosed && window.appSettings.open &&
-					window.appSettings.section == settingsShortcuts && window.appSettings.shortcutEdit.recording() {
-					if action := window.appSettings.shortcutEdit.todoX; action != todoXShortcutNone {
-						window.changeTodoXShortcut(action, binding)
-						window.invalidator.Invalidate()
+				if window := d.lastActive; window != nil && !window.windowClosed {
+					edit := window.shortcutEditing()
+					if edit.recording() && (window.appSettings.open || edit.focused) {
+						if action := edit.todoX; action != todoXShortcutNone {
+							window.changeTodoXShortcut(action, binding)
+							window.invalidator.Invalidate()
+						}
+						return
 					}
-					return
 				}
 				d.presentTodoX(index == 1, false)
 			})
@@ -383,16 +385,9 @@ func todoXAutoBackupDue(settings todo.Settings, now time.Time) bool {
 
 func (d *editorDesktop) refreshTodoXReminder(data *todoXSnapshot) {
 	displayed := &d.todoDesktop.reminder
-	if displayed.ID == 0 {
-		return
+	if displayed.ID != 0 && displayed.ID == data.checkedReminder.ID && displayed.ReminderAt == data.checkedReminder.ReminderAt {
+		*displayed = data.displayedReminder
 	}
-	for _, current := range data.tasks {
-		if current.ID == displayed.ID && !current.Archived && (current.State == todo.Pending || current.State == todo.Active) && current.ReminderAt == displayed.ReminderAt {
-			displayed.Title = current.Title
-			return
-		}
-	}
-	*displayed = todo.Task{}
 }
 
 func (m *editorApp) todoXReminderView(c ui.C, p *todoXPanel, blocked bool) {
@@ -415,7 +410,9 @@ func (m *editorApp) todoXReminderView(c ui.C, p *todoXPanel, blocked bool) {
 			minutes := max(10, min(180, m.todoWorkbench().current.settings.SnoozeMinutes))
 			at := time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
 			c.After(func() {
-				m.submitTodoX(func(_ context.Context, store *todo.Store) error { return store.SetReminder(task.ID, at) }, func(err error) {
+				m.submitTodoX(func(_ context.Context, store *todo.Store) error {
+					return store.SnoozeReminder(task.ID, task.ReminderAt, at)
+				}, func(err error) {
 					if err == nil {
 						state.reminder = todo.Task{}
 					}

@@ -299,6 +299,9 @@ func (m *editorApp) editorShortcuts(c ui.C) {
 
 func (m *editorApp) functionShortcut(event gfx.KeyEvent) gfx.EventResult {
 	defer m.useWindowLanguage()()
+	if result := m.recordShortcut(event); result.Handled {
+		return result
+	}
 	if m.ide != nil && m.ide.java.structureOpen && !event.Release && !m.appSettings.open {
 		if result := m.ide.structureSplit.Key(event); result.Handled {
 			return result
@@ -408,7 +411,7 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 	case shortcutNewFile:
 		m.newDocument()
 	case shortcutNewWindow:
-		if m.newWindow == nil {
+		if m.newWindow == nil || !m.modeEnabled(false) {
 			return false
 		}
 		m.newWindow()
@@ -491,9 +494,11 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 			}
 			pane.focus = true
 		case shortcutFind:
+			m.maximizedPanel = panelNone
 			m.leavePasswordVault()
 			tab.openSearch()
 		case shortcutReplace:
+			m.maximizedPanel = panelNone
 			m.leavePasswordVault()
 			tab.openReplace()
 		case shortcutFindNext, shortcutFindPrevious:

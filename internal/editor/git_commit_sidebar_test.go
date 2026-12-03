@@ -80,7 +80,7 @@ func TestGitCommitSidebarGroupingAndTerminal(t *testing.T) {
 		setUILanguage(language)
 		m.menuLanguage = language
 		check(s.Frame())
-		for _, label := range []string{"提交变更", "搁置", "贮藏", "关闭 Git 侧栏", "切换分支", "新建分支", "获取", "拉取", "推送", "全选变更", "分组与显示"} {
+		for _, label := range []string{"提交变更", "搁置", "贮藏", "全屏显示面板", "关闭 Git 侧栏", "切换分支", "新建分支", "获取", "拉取", "推送", "全选变更", "分组与显示"} {
 			_, err := s.Locate("button:" + uiText(label))
 			check(err)
 		}

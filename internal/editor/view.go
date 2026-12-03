@@ -110,7 +110,7 @@ func (m *editorApp) page(c ui.C) {
 		m.editorSplit != nil || !m.markdownOutlineFloating(m.active) {
 		m.outlinePopup = false
 	}
-	if !blocked && !m.appSettings.shortcutEdit.recording() && m.shortcutPressed(c, shortcutOpenSettings) {
+	if !blocked && !m.shortcutCaptureFocused(c) && m.shortcutPressed(c, shortcutOpenSettings) {
 		c.After(m.toggleApplicationSettings)
 	}
 	content := func() {
@@ -227,7 +227,7 @@ func (m *editorApp) editorPage(c ui.C, blocked bool) {
 	if t != nil {
 		t.applyDefaultWrap(m.editorPrefs)
 	}
-	if !blocked {
+	if !blocked && !m.shortcutCaptureFocused(c) {
 		m.editorShortcuts(c)
 		if m.ide != nil {
 			m.ideToolShortcuts(c.Part("tool-shortcuts"))
@@ -259,6 +259,9 @@ func (m *editorApp) editorPage(c ui.C, blocked bool) {
 	}
 	page.Children(func() {
 		ui.Column(c.Part("editor-and-tools")).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
+			if m.renderMaximizedPanel(c, t, blocked) {
+				return
+			}
 			if m.ide != nil {
 				m.ideDockedEditor(c.Part("ide-dock"), t, blocked)
 				return
@@ -289,7 +292,11 @@ func (m *editorApp) declareEditorWorkArea(c ui.C, upper ui.Box, t *editorTab, bl
 		project := func(box ui.Box) {
 			box.PadBottom(6).Children(func() { m.sidebar(c, t, blocked) })
 		}
-		if m.showFiles && m.projectPanelEdge() == "right" {
+		showProjects := m.showFiles
+		if m.todoPanel != nil && m.todoPanel.preferences != nil && c.Bounds().Width < 840 {
+			showProjects = false
+		}
+		if showProjects && m.projectPanelEdge() == "right" {
 			split := &m.ide.projectRightSplit
 			if split.Ratio == 0 {
 				split.Ratio = .73
@@ -302,7 +309,7 @@ func (m *editorApp) declareEditorWorkArea(c ui.C, upper ui.Box, t *editorTab, bl
 			project(m.workspacePanel(c.Part("sidebar")).Grow(1).MarginRight(workspaceInset))
 			return
 		}
-		if m.showFiles {
+		if showProjects {
 			project(m.workspacePanel(c.Part("sidebar")).Width(m.filesSplit.Pos).Shrink(0))
 			workspaceSplitter(ui.Splitter(c, &m.filesSplit).Mins(210, 580).
 				SplitterThickness(workspaceInset).Label(uiText("调整项目栏宽度")), m.theme.Card)
@@ -317,6 +324,9 @@ func (m *editorApp) editorWorkbench(c ui.C, t *editorTab, blocked bool) {
 		split = &m.aiEditorSplit
 	}
 	position := m.sidebarPrefs.Position
+	if m.todoPanel != nil && split == &m.todoPanel.settingsSplit {
+		position = "right"
+	}
 	if m.ide != nil {
 		if split == &m.tools.gitSplit {
 			position = "left"
@@ -405,17 +415,18 @@ func (m *editorApp) workbenchDocuments(c ui.C, workbench ui.Box, t *editorTab, b
 }
 
 func (m *editorApp) sideToolPanel(c ui.C, blocked bool) {
-	if m.vaultActive() {
+	switch m.activeSidePanel() {
+	case panelVault:
 		m.passwordVaultPage(c.Part("vault"), blocked)
-	} else if m.tools.gitOpen {
+	case panelGit:
 		m.gitSidebar(c.Part("git"), blocked)
-	} else if m.ai.open {
+	case panelAI:
 		m.aiPanel(c.Part("assistant"), blocked)
-	} else if m.translation != nil {
+	case panelTranslation:
 		m.translationPanel(c.Part("translation"), blocked)
-	} else if m.templatePanel != nil {
+	case panelTemplates:
 		m.templatesPanel(c.Part("templates"), blocked)
-	} else if m.todoPanel != nil {
+	case panelTodoX:
 		m.todoXPanelView(c.Part("todox"), blocked)
 	}
 }
@@ -649,6 +660,7 @@ func (m *editorApp) paintToolRail(c ui.C, edge string, blocked, floating bool) {
 				c.After(func() {
 					m.closeSettings()
 					m.leavePasswordVault()
+					m.maximizedPanel = panelNone
 					t.openSearch()
 				})
 			}
@@ -850,7 +862,7 @@ func (m *editorApp) tabBar(c ui.C, blocked bool) {
 			scroll.Sideways().Height(tabStripHeight)
 		}
 		usedWidth := m.tabStrip(c, scroll, blocked)
-		showIDE := m.ide == nil && m.desktop != nil
+		showIDE := m.ide == nil && m.companionModeVisible()
 		fullActionsWidth := tabActionSize + 2*tabNewMargin + tabFormatActionWidth
 		if showIDE {
 			fullActionsWidth += tabIDEActionWidth
