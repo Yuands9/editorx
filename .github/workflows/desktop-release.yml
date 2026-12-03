@@ -105,8 +105,14 @@ jobs:
       - name: Verify Office and PDF through native WebView2
         shell: pwsh
         run: |
-          ./tools/native-smoke.ps1 -TestName TestNativeOfficeEditing -PublicRelease -TimeoutSeconds 65
-          ./tools/native-smoke.ps1 -TestName TestNativeDocumentOutline -PublicRelease -TimeoutSeconds 65
+          # Hosted Windows jobs already have a private VM. WebView2 needs the
+          # runner's interactive desktop, and Office has an 80-second deadline.
+          $env:VIVA_NATIVE_SMOKE = '1'
+          foreach ($test in @('TestNativeOfficeEditing', 'TestNativeDocumentOutline')) {
+              $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP "editorx-$test-webview"
+              go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run ('^{0}$' -f $test) -v ./internal/editor
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: editorx-windows-${{ matrix.arch }}
