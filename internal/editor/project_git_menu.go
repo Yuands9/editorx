@@ -86,8 +86,13 @@ func (m *editorApp) projectGitRepositoryActions(c ui.C, items *ui.MenuItems, loc
 		}
 	}
 	items.Separator()
-	if items.Item(uiText("打开 Git 面板")).Icon(gitBranchIcon).Disabled(busy).Clicked() {
-		c.After(func() { m.openProjectGit(location) })
+	if items.Item(uiText("打开 Git 面板")).Icon(gitBranchIcon).Disabled(!m.tools.git.canChangeRepository()).Clicked() {
+		c.After(func() {
+			if project := m.projectRoot(path); m.ide != nil && project != "" {
+				m.chooseToolbarProject(project)
+			}
+			m.openProjectGit(location)
+		})
 	}
 }
 

@@ -84,11 +84,7 @@ func (m *editorApp) localShellDirectory(directory string) string {
 func (m *editorApp) openLocalShell(directory string) {
 	directory = m.localShellDirectory(directory)
 	if active := m.tools.terminal; active != nil && strings.EqualFold(active.directory, directory) {
-		if active.exited || active.issue != "" {
-			m.restartLocalShell(active)
-		} else {
-			m.selectLocalShell(active)
-		}
+		m.selectLocalShell(active)
 		return
 	}
 	for _, shell := range m.tools.terminals {

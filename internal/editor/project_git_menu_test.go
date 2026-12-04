@@ -119,7 +119,8 @@ func TestProjectGitContextScopes(t *testing.T) {
 	waitProjectLoads(t, m, s)
 	openMenu(filepath.Base(plainProject), "打开 Git 面板")
 	wait()
-	if _, err := s.Locate("button:初始化仓库"); err != nil {
-		t.Fatal("Git panel must still offer to initialize the clicked project", err)
-	}
+	check(s.WaitFor(func(app.Snapshot) bool {
+		_, err := s.Locate("button:初始化仓库")
+		return err == nil && m.tools.git.directory == plainProject
+	}, 5*time.Second))
 }
