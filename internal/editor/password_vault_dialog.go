@@ -48,8 +48,10 @@ func (m *editorApp) passwordVaultModal(c ui.C) {
 		}
 	case "settings":
 		title, action, width = uiText("密码本设置"), "完成", 490
-	case passwordBackupExportMode:
-		title, action, width = uiText("设置备份密码"), "导出备份…", 445
+	case passwordBatchMoveMode:
+		title, action, width = uiText("移到分组"), "确认移动", 420
+	case passwordExportMode:
+		title, action, width = uiText("导出密码"), "导出文件…", 470
 	case "import":
 		title, action, width = uiText("从文本识别"), "保存条目", 810
 	}
@@ -80,9 +82,11 @@ func (m *editorApp) passwordVaultModal(c ui.C) {
 				if len(v.archives) > 0 && ui.Button(c, uiText("恢复旧密码本…")).Ghost().FontSize(12).Clicked() {
 					c.After(m.openPasswordArchiveRestore)
 				}
-			case passwordBackupExportMode:
-				ui.Wrap(c, fmt.Sprintf(uiText("恢复备份时需要此密码，至少 %d 个字符。"), passwordVaultMinMasterLength)).FillWidth().Muted().FontSize(12)
-				submitted = m.passwordPair(c.Part("backup-password"), &d.master, &d.masterConfirmation, "备份密码", false, &d.problem)
+			case passwordBatchMoveMode:
+				ui.Text(c, fmt.Sprintf(uiText("已选 %d 条"), len(d.entryIDs))).Muted().FontSize(12)
+				m.passwordGroupSelect(c.Part("destination"), v.store.data, &d.group, "目标分组")
+			case passwordExportMode:
+				submitted = m.passwordExportForm(c.Part("export"), v, d)
 			case "import":
 				m.passwordImportForm(c.Part("import-form"), v, d)
 			}
@@ -94,10 +98,14 @@ func (m *editorApp) passwordVaultModal(c ui.C) {
 		if d.mode == "entry" && d.id != 0 && ui.Button(c, uiText("删除条目")).Ghost().Clicked() {
 			c.After(func() { d.confirmDelete = true; d.secret.Secure = true; m.vaultTouch() })
 		}
-		if d.mode == "settings" && ui.Button(c, uiText("导出加密备份…")).Icon(exportIcon).Ghost().Clicked() {
+		if d.mode == "settings" && ui.Button(c, uiText("导出密码…")).Icon(exportIcon).Ghost().Clicked() {
 			c.After(m.requestPasswordVaultExport)
 		}
-		if ui.Button(c, uiText("取消")).Ghost().Clicked() {
+		dismissLabel := "取消"
+		if d.mode == "import" && d.importSaved > 0 && len(d.importRows) == 0 {
+			dismissLabel = "完成"
+		}
+		if ui.Button(c, uiText(dismissLabel)).Ghost().Clicked() {
 			c.After(closeDialog)
 		}
 		count := 0
@@ -114,8 +122,22 @@ func (m *editorApp) passwordVaultModal(c ui.C) {
 			if count > 0 {
 				action = fmt.Sprintf(uiText("保存 %d 条"), count)
 			}
+			if len(d.importRows) == 0 && d.importSaved > 0 {
+				return
+			}
+			if ui.Button(c.Part("save-selected"), uiText(action)).Secondary().Disabled(count == 0 || invalid).Clicked() {
+				c.After(func() { m.savePasswordImport(false) })
+			}
+			if len(d.importRows) > 0 {
+				current := &d.importRows[d.id]
+				if ui.Button(c.Part("save-current"), uiText("保存当前条目")).
+					Disabled(current.issue != nil || !current.canImport()).Clicked() {
+					c.After(func() { m.savePasswordImport(true) })
+				}
+			}
+			return
 		}
-		if ui.Button(c, action).Disabled(d.mode == "import" && (count == 0 || invalid)).Clicked() || submitted {
+		if ui.Button(c, uiText(action)).Clicked() || submitted {
 			c.After(func() {
 				switch d.mode {
 				case "entry":
@@ -124,10 +146,10 @@ func (m *editorApp) passwordVaultModal(c ui.C) {
 					m.savePasswordGroup()
 				case "settings":
 					m.savePasswordVaultSettings()
-				case passwordBackupExportMode:
+				case passwordBatchMoveMode:
+					m.applyPasswordBatch(d.entryIDs, passwordBatchMove, d.group)
+				case passwordExportMode:
 					m.exportPasswordVault()
-				case "import":
-					m.savePasswordImport()
 				}
 			})
 		}
@@ -160,7 +182,7 @@ func (m *editorApp) passwordDeleteConfirmation(c ui.C, v *passwordVaultView, d *
 		}
 	case d.mode == passwordBatchDeleteMode:
 		title = uiText("批量删除")
-		message = fmt.Sprintf(uiText("将选中的 %d 条移到最近删除？"), len(d.deleteIDs))
+		message = fmt.Sprintf(uiText("将选中的 %d 条移到最近删除？"), len(d.entryIDs))
 		detail = uiText("可在最近删除中恢复")
 	case groupDelete:
 		title = uiText("删除分组")
@@ -425,8 +447,40 @@ func (m *editorApp) passwordImportForm(c ui.C, v *passwordVaultView, d *password
 			d.reviewPasswordImport(v.store.data)
 		})
 		ui.Column(c.Part("review")).Grow(1).MinWidth(0).Gap(6).Children(func() {
-			ui.Text(c, fmt.Sprintf(uiText("识别到 %d 条"), len(d.importRows))).Bold().FontSize(13)
+			ui.Row(c.Part("review-header")).FillWidth().Items(ui.Center).Gap(4).Children(func() {
+				caption := fmt.Sprintf(uiText("识别到 %d 条"), len(d.importRows))
+				if d.importSaved > 0 {
+					caption = fmt.Sprintf(uiText("待保存 %d 条 · 已保存 %d 条"), len(d.importRows), d.importSaved)
+				}
+				ui.Text(c, caption).Bold().FontSize(13).Grow(1).MinWidth(0).Ellipsis()
+				if len(d.importRows) == 0 {
+					return
+				}
+				selected := 0
+				for i := range d.importRows {
+					if d.importRows[i].included {
+						selected++
+					}
+				}
+				for _, option := range []struct {
+					label             string
+					include, disabled bool
+				}{{"全选", true, selected == len(d.importRows)}, {"全不选", false, selected == 0}} {
+					if ui.Button(c.Key(option.label), uiText(option.label)).Ghost().Height(26).Shrink(0).Disabled(option.disabled).Clicked() {
+						c.After(func() {
+							for i := range d.importRows {
+								d.importRows[i].included = option.include
+							}
+							d.problem = ""
+							m.vaultTouch()
+						})
+					}
+				}
+			})
 			if len(d.importRows) == 0 {
+				if d.importSaved > 0 {
+					return
+				}
 				ui.Wrap(c, uiText("支持 Markdown、带标签的文本，以及按地址、账号、密码排列的列表。保存前可逐条核对。")).FillWidth().Muted().FontSize(12)
 				return
 			}
@@ -444,9 +498,9 @@ func (m *editorApp) passwordImportForm(c ui.C, v *passwordVaultView, d *password
 				ui.Column(c).FillWidth().Gap(3).Children(func() {
 					for index := range d.importRows {
 						row := &d.importRows[index]
-						ui.Column(c.KeyInt(index)).FillWidth().Gap(2).Children(func() {
+						ui.Column(c.KeyInt(row.number)).FillWidth().Gap(2).Children(func() {
 							ui.Row(c.Part("candidate")).FillWidth().Items(ui.Center).Gap(5).Children(func() {
-								if ui.Checkbox(c.Part("include"), &row.included, fmt.Sprintf(uiText("选择第 %d 条"), index+1)).FontSize(11).Width(88).Shrink(0).Changed() {
+								if ui.Checkbox(c.Part("include"), &row.included, fmt.Sprintf(uiText("选择第 %d 条"), row.number)).FontSize(11).Width(88).Shrink(0).Changed() {
 									m.vaultTouch()
 								}
 								label := row.name.Text()
@@ -467,7 +521,7 @@ func (m *editorApp) passwordImportForm(c ui.C, v *passwordVaultView, d *password
 								}
 							})
 							if row.issue != nil {
-								ui.Wrap(c.Part("validation"), fmt.Sprintf(uiText("第 %d 条：%s"), index+1, row.issue.Error())).
+								ui.Wrap(c.Part("validation"), fmt.Sprintf(uiText("第 %d 条：%s"), row.number, row.issue.Error())).
 									FillWidth().PadX(8).Color(m.theme.Danger).FontSize(12)
 							}
 						})
@@ -475,6 +529,7 @@ func (m *editorApp) passwordImportForm(c ui.C, v *passwordVaultView, d *password
 				})
 			})
 			row := &d.importRows[d.id]
+			c := c.Part("draft").KeyInt(row.number)
 			before := validatePasswordEntry(row.entry(d.group))
 			ui.Row(c.Part("name-and-site")).FillWidth().Gap(7).Children(func() {
 				m.passwordImportField(c.Part("import-name"), &row.name, "名称", "条目名称")

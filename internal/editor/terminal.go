@@ -2,6 +2,15 @@ package editor
 
 import "os"
 
+type terminalShell struct {
+	name, path string
+	args       []string
+}
+
+func startTerminalProcess(directory string, size terminalSize) (*terminalProcess, error) {
+	return startTerminalWithShell(directory, size, terminalShell{})
+}
+
 type terminalSize struct{ cols, rows int }
 type terminalInput struct {
 	text string

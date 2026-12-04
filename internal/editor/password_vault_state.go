@@ -2,13 +2,11 @@ package editor
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,7 +22,7 @@ import (
 
 type passwordVaultView struct {
 	active, exists, favorites, revealed, focusSearch bool
-	detailOpen, groupsOpen                           bool
+	detailOpen, groupsOpen, batchOpen                bool
 	split                                            ui.SplitterState
 	useMaster, windowsProtected                      bool
 	store                                            *unlockedPasswordVault
@@ -59,8 +57,9 @@ const (
 	passwordDeleteEntryMode    = "delete-entry"
 	passwordDeleteGroupMode    = "delete-group"
 	passwordBatchDeleteMode    = "batch-delete"
+	passwordBatchMoveMode      = "batch-move"
 	passwordPurgeMode          = "purge-trash"
-	passwordBackupExportMode   = "export-backup"
+	passwordExportMode         = "export"
 	passwordArchiveResetMode   = "archive-reset"
 	passwordArchiveRestoreMode = "archive-restore"
 )
@@ -70,7 +69,8 @@ type passwordVaultDialog struct {
 	master, masterConfirmation      ui.Field
 	returnToSettings, returnToEntry *passwordVaultDialog
 	returnToReview                  *passwordVaultDialog
-	deleteIDs                       []int
+	exportFormat                    passwordExportFormat
+	entryIDs                        []int
 	archive                         passwordVaultArchive
 	mergeCurrent                    bool
 	currentMaster                   ui.Field
@@ -83,6 +83,7 @@ type passwordVaultDialog struct {
 	name, account, site, secret, note, tags, source ui.Field
 	importText                                      string
 	importRows                                      []passwordImportDraft
+	importSaved                                     int
 	health                                          []passwordHealthItem
 	reviewList                                      ui.ListState
 	csv                                             *passwordCSV
@@ -93,6 +94,7 @@ type passwordVaultDialog struct {
 }
 
 type passwordImportDraft struct {
+	number                      int
 	name, site, account, secret ui.Field
 	note                        *ui.Field
 	fields                      []passwordCustomField
@@ -200,7 +202,7 @@ func (v *passwordVaultView) lock() {
 	v.pendingSource, v.backupSource, v.problem, v.message = "", "", "", ""
 	v.dialog = nil
 	v.revealed, v.focusSearch = false, false
-	v.detailOpen, v.groupsOpen = false, false
+	v.detailOpen, v.groupsOpen, v.batchOpen = false, false, false
 	v.checked = nil
 }
 
@@ -436,72 +438,6 @@ func (m *editorApp) choosePasswordVaultBackup() {
 	}
 	v.backupSource, v.problem = paths[0], ""
 	v.password, v.confirmation = ui.Field{Secure: true}, ui.Field{Secure: true}
-}
-
-func (m *editorApp) requestPasswordVaultExport() {
-	v := m.passwordVault
-	if !v.windowsProtected {
-		m.exportPasswordVault()
-		return
-	}
-	v.dialog = &passwordVaultDialog{open: true, mode: passwordBackupExportMode, returnToSettings: v.dialog,
-		master: ui.Field{Secure: true}, masterConfirmation: ui.Field{Secure: true}}
-	m.vaultTouch()
-}
-
-func (m *editorApp) exportPasswordVault() {
-	v := m.passwordVault
-	dialog := v.dialog
-	path := passwordVaultPath(m.dataDirectory)
-	encoded, err := readTextAsset(path, passwordVaultBytes)
-	if err != nil || sha256.Sum256(encoded) != v.store.revision {
-		dialog.problem = uiText("无法读取当前加密密码库，请重新解锁后再试")
-		return
-	}
-	if v.windowsProtected {
-		if passwordComposing(&dialog.master, &dialog.masterConfirmation) {
-			return
-		}
-		portable, err := createConfirmedPasswordVault(dialog.master.Text(), dialog.masterConfirmation.Text())
-		if err != nil {
-			dialog.problem = err.Error()
-			return
-		}
-		defer portable.clear()
-		encoded, err = portable.encode(v.store.data)
-		if err != nil {
-			dialog.problem = err.Error()
-			return
-		}
-	}
-	backup, err := app.SaveFile(app.SaveFileOptions{Title: uiText("导出加密密码备份"), SuggestedName: "EditorX-password-backup.edxvault", Filters: []app.FileFilter{{Name: uiText("EditorX 密码库"), Pattern: "*.edxvault"}}})
-	if errors.Is(err, app.ErrCanceled) {
-		return
-	}
-	if v.store == nil || v.dialog != dialog {
-		return
-	}
-	if err == nil {
-		if !strings.EqualFold(filepath.Ext(backup), ".edxvault") {
-			backup += ".edxvault"
-		}
-		absolute, pathErr := filepath.Abs(backup)
-		if pathErr != nil {
-			err = pathErr
-		} else if strings.EqualFold(absolute, path) {
-			err = errors.New(uiText("请选择密码库之外的备份文件位置"))
-		} else {
-			err = writeTextAsset(absolute, encoded, passwordVaultBytes)
-		}
-	}
-	if err != nil {
-		dialog.problem = err.Error()
-		return
-	}
-	dialog.problem = ""
-	v.message = uiText("已导出加密备份")
-	v.dialog = nil
-	m.vaultTouch()
 }
 
 type passwordClipboardCleanup struct {
@@ -741,6 +677,64 @@ func (v *passwordVaultView) selectSaved(entry passwordEntry) {
 	v.detailOpen = true
 }
 
+type passwordBatchAction uint8
+
+const (
+	passwordBatchMove passwordBatchAction = iota
+	passwordBatchFavorite
+	passwordBatchUnfavorite
+)
+
+func (m *editorApp) openPasswordBatchMove(ids []int) {
+	v := m.passwordVault
+	groups := v.store.data.Groups
+	if len(groups) == 0 {
+		return
+	}
+	group := v.entryGroup()
+	if group == passwordVaultNoGroup {
+		group = groups[0].ID
+	}
+	v.dialog = &passwordVaultDialog{open: true, mode: passwordBatchMoveMode, group: group, entryIDs: ids}
+	v.revealed, v.batchOpen = false, false
+	m.vaultTouch()
+}
+
+func (m *editorApp) applyPasswordBatch(ids []int, action passwordBatchAction, group int) {
+	v := m.passwordVault
+	data := v.store.data.clone()
+	selected := make(map[int]bool, len(ids))
+	for _, id := range ids {
+		selected[id] = true
+	}
+	changed := 0
+	for i := range data.Entries {
+		entry := &data.Entries[i]
+		if !selected[entry.ID] {
+			continue
+		}
+		beforeGroup, beforeFavorite := entry.Group, entry.Favorite
+		if action == passwordBatchMove {
+			entry.Group = group
+		} else {
+			entry.Favorite = action == passwordBatchFavorite
+		}
+		if entry.Group != beforeGroup || entry.Favorite != beforeFavorite {
+			changed++
+		}
+	}
+	if changed > 0 && !m.savePasswordData(data) {
+		return
+	}
+	if v.dialog != nil && v.dialog.mode == passwordBatchMoveMode {
+		v.dialog = nil
+	}
+	clear(v.checked)
+	v.revealed, v.batchOpen = false, false
+	v.message = fmt.Sprintf(uiText("已更新 %d 条"), changed)
+	m.vaultTouch()
+}
+
 func (m *editorApp) confirmPasswordDelete(mode string, id int) {
 	v := m.passwordVault
 	v.dialog = &passwordVaultDialog{open: true, mode: mode, id: id}
@@ -754,7 +748,7 @@ func (m *editorApp) deletePasswordEntry() {
 	data := v.store.data.clone()
 	ids := make(map[int]bool)
 	if d.mode == passwordBatchDeleteMode {
-		for _, id := range d.deleteIDs {
+		for _, id := range d.entryIDs {
 			ids[id] = true
 		}
 	} else {
@@ -902,9 +896,9 @@ type passwordCustomDraft struct {
 func (d *passwordVaultDialog) setPasswordImportRows(candidates []passwordImportCandidate) {
 	d.id, d.importRows = 0, nil
 	d.problem = ""
-	for _, candidate := range candidates {
+	for index, candidate := range candidates {
 		entry := candidate.entry
-		row := passwordImportDraft{source: candidate.source, included: validatePasswordEntry(entry) == nil, secret: ui.Field{Secure: true}, fields: entry.Fields}
+		row := passwordImportDraft{number: index + 1, source: candidate.source, included: validatePasswordEntry(entry) == nil, secret: ui.Field{Secure: true}, fields: entry.Fields}
 		row.name.SetText(entry.Name)
 		row.site.SetText(entry.Site)
 		row.account.SetText(entry.Account)
@@ -926,17 +920,22 @@ func (row *passwordImportDraft) entry(group int) passwordEntry {
 	return entry
 }
 
-func (m *editorApp) savePasswordImport() {
+func (m *editorApp) savePasswordImport(currentOnly bool) {
 	v := m.passwordVault
 	d := v.dialog
 	d.parsePasswordImport()
 	d.reviewPasswordImport(v.store.data)
 	data := v.store.data.clone()
 	var imported []passwordEntry
+	var saved []int
 	var selected passwordEntry
 	for i := range d.importRows {
 		row := &d.importRows[i]
-		if !row.willImport() {
+		if currentOnly {
+			if i != d.id || !row.canImport() {
+				continue
+			}
+		} else if !row.willImport() {
 			continue
 		}
 		if passwordComposing(&row.name, &row.site, &row.account, &row.secret) || row.note != nil && passwordComposing(row.note) {
@@ -944,7 +943,7 @@ func (m *editorApp) savePasswordImport() {
 		}
 		if row.issue != nil {
 			d.id = i
-			d.problem = fmt.Sprintf(uiText("第 %d 条：%s"), i+1, row.issue.Error())
+			d.problem = fmt.Sprintf(uiText("第 %d 条：%s"), row.number, row.issue.Error())
 			return
 		}
 		entry := row.entry(d.group)
@@ -954,6 +953,11 @@ func (m *editorApp) savePasswordImport() {
 					continue
 				}
 				next := mergePasswordImport(existing, entry)
+				if err := validatePasswordEntry(next); err != nil {
+					d.id = i
+					d.problem = fmt.Sprintf(uiText("第 %d 条：%s"), row.number, err.Error())
+					return
+				}
 				data.rememberPassword(existing, next)
 				data.Entries[index] = next
 				entry = next
@@ -964,6 +968,7 @@ func (m *editorApp) savePasswordImport() {
 			entry.ID = data.Next
 			imported = append(imported, entry)
 		}
+		saved = append(saved, i)
 		if selected.ID == 0 {
 			selected = entry
 		}
@@ -972,11 +977,22 @@ func (m *editorApp) savePasswordImport() {
 		return
 	}
 	data.Entries = append(imported, data.Entries...)
-	if m.savePasswordData(data) {
-		v.selectSaved(selected)
-		v.detailOpen = false
-		v.dialog = nil
+	if !m.savePasswordData(data) {
+		return
 	}
+	for i := len(saved) - 1; i >= 0; i-- {
+		index := saved[i]
+		d.importRows = slices.Delete(d.importRows, index, index+1)
+		if index < d.id {
+			d.id--
+		}
+	}
+	d.id = min(d.id, max(0, len(d.importRows)-1))
+	d.importSaved += len(saved)
+	d.problem = ""
+	d.reviewPasswordImport(v.store.data)
+	v.selectSaved(selected)
+	v.detailOpen = false
 }
 
 func generatePassword(length int, enabled [4]bool) (string, error) {

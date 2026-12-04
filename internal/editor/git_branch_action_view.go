@@ -14,6 +14,7 @@ type gitBranchActionDialog struct {
 	action        gitAction
 	name          ui.Field
 	remote        string
+	push          *gitPushReview
 }
 
 func (m *editorApp) openGitBranchAction(repo gitWorkspaceRepository, branch gitBranchRef, action gitAction) {
@@ -28,6 +29,8 @@ func (m *editorApp) openGitBranchAction(repo gitWorkspaceRepository, branch gitB
 	}
 	if action == gitPushBranch {
 		dialog.remote = branchRemote(repo, branch)
+		dialog.push = &gitPushReview{}
+		dialog.resetPushTarget()
 	}
 	s.open, s.confirm = false, dialog
 }
@@ -63,6 +66,10 @@ func (m *editorApp) showGitBranchAction(c ui.C) {
 	if dialog == nil {
 		return
 	}
+	if dialog.action == gitPushBranch {
+		m.showGitPushReview(c, dialog)
+		return
+	}
 	git := &m.tools.git
 	title := uiText(string(dialog.action))
 	busy := dialog.working || git.request != nil
@@ -76,15 +83,6 @@ func (m *editorApp) showGitBranchAction(c ui.C) {
 			switch dialog.action {
 			case gitRenameBranch:
 				ui.TextField(c.Part("name"), &dialog.name, uiText("分支名称"), uiText("输入分支名称")).FillWidth().Disabled(busy)
-			case gitPushBranch:
-				ui.Select(c.Part("remote"), &dialog.remote, dialog.repo.remotes, func(remote string) string { return remote }).
-					Label(uiText("远程仓库")).FillWidth().Disabled(busy)
-				if target := strings.TrimPrefix(dialog.branch.upstream, "refs/remotes/"+dialog.remote+"/"); dialog.remote != "" {
-					if target == "" || target == dialog.branch.upstream {
-						target = dialog.branch.name
-					}
-					ui.Text(c, dialog.remote+"/"+target).Muted().Ellipsis()
-				}
 			case gitMergeBranch, gitRebaseBranch, gitSwitchRebase:
 				ui.Wrap(c, uiText("当前分支")+" · "+dialog.repo.head).FillWidth().Muted()
 			case gitDeleteBranch:
@@ -107,9 +105,6 @@ func (m *editorApp) showGitBranchAction(c ui.C) {
 			name := strings.TrimSpace(dialog.name.Text())
 			ready = ready && name != "" && name != dialog.branch.name
 			values = []string{name}
-		case gitPushBranch:
-			ready = ready && dialog.remote != ""
-			values = []string{dialog.remote}
 		}
 		button := ui.Button(c.Part("apply"), title).Disabled(!ready)
 		if dialog.action == gitDeleteBranch || dialog.action == gitAbortBranch {

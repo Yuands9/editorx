@@ -53,7 +53,7 @@ func (m *editorApp) toggleGitWorkspaceOperations() {
 	state.open = !state.open
 	m.workspaceToolbar.projectMenu = false
 	if state.open {
-		state.refresh, state.focus = true, true
+		state.focus = true
 		state.query.SetText("")
 		state.queryText, state.branchMenu = "", ""
 		state.highlight = 0
@@ -203,10 +203,7 @@ func (m *editorApp) bindToolbarGit(repo gitWorkspaceRepository) bool {
 	if repo.root == "" || git.request != nil || git.review != nil && git.review.apply != nil {
 		return false
 	}
-	if !strings.EqualFold(git.directory, repo.root) {
-		git.watch.close()
-		*git = gitPanelState{directory: repo.root}
-	}
+	m.setGitDirectory(repo.root)
 	git.snapshot.root, git.snapshot.branch = repo.root, repo.head
 	git.snapshot.remotes, git.snapshot.tracking, git.snapshot.operation = repo.remotes, repo.tracking, repo.operation
 	return true

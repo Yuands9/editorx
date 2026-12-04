@@ -19,6 +19,7 @@ type gitWorkspaceRepository struct {
 	branches                          []gitBranchRef
 	detached                          bool
 	issue                             string
+	readAt                            time.Time
 }
 
 func (repo gitWorkspaceRepository) canSync(action gitAction) bool {
@@ -32,14 +33,14 @@ func (repo gitWorkspaceRepository) canSync(action gitAction) bool {
 }
 
 type gitWorkspaceState struct {
-	open, focus, refresh   bool
+	open, focus            bool
 	common                 bool
 	root, kind             string
 	query                  ui.Field
 	queryText              string
 	highlight              int
 	branches, repositories ui.ListState
-	roots, catalogRoots    []string
+	roots                  []string
 	data                   []gitWorkspaceRepository
 	commonRefs             map[string]int
 	request                *ui.EffectState[[]gitWorkspaceRepository, int]
@@ -115,6 +116,7 @@ func readGitWorkspace(ctx context.Context, roots []string) ([]gitWorkspaceReposi
 			read, cancel := context.WithTimeout(ctx, 7*time.Second)
 			defer cancel()
 			output[i] = readGitWorkspaceRepository(read, git, root)
+			output[i].readAt = time.Now()
 		})
 	}
 	pending.Wait()
@@ -128,8 +130,10 @@ func (m *editorApp) updateGitWorkspace(c ui.C) {
 	if len(roots) == 0 && strings.EqualFold(m.tools.git.snapshot.root, project) && project != "" {
 		roots = []string{project}
 	}
-	if !slices.Equal(roots, state.roots) {
+	rootsChanged := !slices.Equal(roots, state.roots)
+	if rootsChanged {
 		state.roots = slices.Clone(roots)
+		state.request = nil
 		if !slices.Contains(state.roots, state.root) {
 			state.selectRepository("")
 		}
@@ -137,21 +141,6 @@ func (m *editorApp) updateGitWorkspace(c ui.C) {
 			state.common = false
 		}
 		state.setRepositories(state.data)
-	}
-	var catalogRoots []string
-	for _, directory := range m.projectDirectories() {
-		for _, root := range m.tools.repositories.byProject[directory] {
-			if !slices.Contains(catalogRoots, root) {
-				catalogRoots = append(catalogRoots, root)
-			}
-		}
-	}
-	if len(roots) == 1 && !slices.Contains(catalogRoots, roots[0]) {
-		catalogRoots = append(catalogRoots, roots[0])
-	}
-	if !slices.Equal(catalogRoots, state.catalogRoots) {
-		state.catalogRoots = catalogRoots
-		state.refresh = true
 	}
 	if state.root == "" && len(roots) > 0 {
 		candidate := ""
@@ -166,32 +155,52 @@ func (m *editorApp) updateGitWorkspace(c ui.C) {
 		}
 		state.selectRepository(candidate)
 	}
-	if state.refresh {
-		state.refresh = false
-		state.request = nil
-		if len(catalogRoots) == 0 {
-			state.setRepositories(nil)
-		} else {
-			targets := slices.Clone(catalogRoots)
+	if state.request == nil {
+		var targets []string
+		for _, root := range roots {
+			cached := state.repository(root)
+			if cached.readAt.IsZero() || (rootsChanged || state.open) && time.Since(cached.readAt) >= gitStatusRefreshInterval {
+				targets = append(targets, root)
+			}
+		}
+		if len(targets) != 0 {
 			state.request = ui.NewEffect[[]gitWorkspaceRepository, int](func(ctx context.Context) ([]gitWorkspaceRepository, error) {
-				return readGitWorkspace(ctx, targets)
+				data, err := readGitWorkspace(ctx, targets)
+				if err != nil {
+					for _, root := range targets {
+						data = append(data, gitWorkspaceRepository{root: root, readAt: time.Now(), issue: err.Error()})
+					}
+				}
+				return data, nil
 			})
 		}
 	}
 	if state.request != nil {
 		ui.Effect(c, state.request, 0)
-		if data, err, done := state.request.Take(); done {
+		if data, _, done := state.request.Take(); done {
 			state.request = nil
-			if err == nil {
-				state.setRepositories(data)
-			} else {
-				var failures []gitWorkspaceRepository
-				for _, root := range state.catalogRoots {
-					failures = append(failures, gitWorkspaceRepository{root: root, issue: err.Error()})
+			for _, repo := range data {
+				if i := slices.IndexFunc(state.data, func(cached gitWorkspaceRepository) bool {
+					return strings.EqualFold(cached.root, repo.root)
+				}); i >= 0 {
+					state.data[i] = repo
+				} else {
+					state.data = append(state.data, repo)
 				}
-				state.setRepositories(failures)
 			}
+			state.setRepositories(state.data)
 		}
+	}
+}
+
+func (s *gitWorkspaceState) invalidateRepositories(roots ...string) {
+	for i := range s.data {
+		if slices.Contains(roots, s.data[i].root) {
+			s.data[i].readAt = time.Time{}
+		}
+	}
+	if slices.ContainsFunc(roots, func(root string) bool { return slices.Contains(s.roots, root) }) {
+		s.request = nil
 	}
 }
 

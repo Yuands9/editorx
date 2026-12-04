@@ -50,6 +50,10 @@ func (m *editorApp) chooseToolbarProject(path string) {
 	if !strings.EqualFold(m.workspaceToolbar.project, path) {
 		m.workspaceToolbar.git.selectRepository("")
 		m.workspaceToolbar.git.common = false
+		m.workspaceToolbar.git.open = false
+		if dialog := m.workspaceToolbar.git.confirm; dialog != nil && !dialog.working {
+			m.workspaceToolbar.git.confirm = nil
+		}
 		if m.ide != nil && m.workspace != nil && m.workspace.selectedPath != "" && !strings.EqualFold(m.projectRoot(m.workspace.selectedPath), path) {
 			m.workspace.selectedPath = ""
 		}

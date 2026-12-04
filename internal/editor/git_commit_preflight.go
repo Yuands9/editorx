@@ -20,6 +20,7 @@ type gitCommitAttempt struct {
 	paths                                        []string
 	warning                                      string
 	open                                         bool
+	reviewedVersion                              *[32]byte
 }
 
 type gitCommitFile struct {
@@ -28,7 +29,8 @@ type gitCommitFile struct {
 	info os.FileInfo
 }
 
-func (m *editorApp) startGitCommit(action gitAction, message string, paths []string, pushRemote string, localOnly bool) {
+func (m *editorApp) startGitCommit(attempt *gitCommitAttempt, localOnly bool) {
+	action, paths := attempt.action, attempt.paths
 	git := &m.tools.git
 	if git.request != nil || git.snapshot.root == "" || git.snapshot.hasConflicts() {
 		return
@@ -55,8 +57,6 @@ func (m *editorApp) startGitCommit(action gitAction, message string, paths []str
 			}
 		}
 	}
-	attempt := &gitCommitAttempt{directory: git.directory, root: git.snapshot.root, branch: git.snapshot.branch,
-		pushRemote: pushRemote, action: action, message: message, paths: slices.Clone(paths)}
 	git.commitAttempt, git.requestAction = attempt, action
 	git.commitAI = gitCommitAIState{}
 	git.issue, git.message = "", ""
@@ -67,7 +67,7 @@ func (m *editorApp) startGitCommit(action gitAction, message string, paths []str
 		if problem != "" || warning != "" {
 			return gitResult{action: action, commitProblem: problem, commitWarning: warning}, nil
 		}
-		return runProjectGit(ctx, attempt.directory, action, message, attempt.paths, nil), nil
+		return runProjectGit(ctx, attempt.directory, action, attempt.message, attempt.paths, nil), nil
 	})
 }
 
@@ -112,6 +112,15 @@ func checkGitCommit(ctx context.Context, attempt gitCommitAttempt, files []gitCo
 		}
 		if err != nil {
 			return fmt.Sprintf(uiText("无法检查「%s」的磁盘内容：%s"), filepath.Base(file.path), err.Error()), ""
+		}
+	}
+	if attempt.reviewedVersion != nil {
+		version, err := readGitCommitReviewVersion(ctx, git, attempt)
+		if err != nil {
+			return err.Error(), ""
+		}
+		if version != *attempt.reviewedVersion {
+			return uiText("提交内容已变化，请重新审阅。"), ""
 		}
 	}
 	return "", warning
@@ -179,7 +188,9 @@ func (m *editorApp) gitCommitCheckDialog(c ui.C) {
 					git.commitProblem = uiText("提交信息已变化，请确认后重新提交。")
 					return
 				}
-				m.startGitCommit(attempt.action, attempt.message, attempt.paths, "", true)
+				retry := *attempt
+				retry.pushRemote, retry.warning, retry.open = "", "", false
+				m.startGitCommit(&retry, true)
 			})
 		}
 	})

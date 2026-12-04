@@ -12,10 +12,10 @@ import (
 )
 
 type projectGitRepositories struct {
-	roots     []string
-	byProject map[string][]string
-	scan      *ui.EffectState[map[string][]string, int]
-	refresh   bool
+	roots, scanRoots []string
+	byProject        map[string][]string
+	scan             *ui.EffectState[map[string][]string, int]
+	refresh          bool
 }
 
 func discoverProjectRepositories(ctx context.Context, projects []string) map[string][]string {
@@ -62,26 +62,50 @@ func (m *editorApp) updateProjectRepositories(c ui.C) {
 		return
 	}
 	if state.refresh || !slices.Equal(state.roots, roots) {
-		state.roots, state.refresh = roots, false
-		state.scan = ui.NewEffect[map[string][]string, int](func(ctx context.Context) (map[string][]string, error) {
-			ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			defer cancel()
-			return discoverProjectRepositories(ctx, roots), nil
-		})
+		if state.byProject == nil {
+			state.byProject = make(map[string][]string)
+		}
+		for root := range state.byProject {
+			if !slices.Contains(roots, root) {
+				delete(state.byProject, root)
+			}
+		}
+		var targets []string
+		project := m.currentToolbarProject()
+		for _, root := range roots {
+			_, scanned := state.byProject[root]
+			if !scanned || state.refresh && (m.ide == nil || root == project) {
+				targets = append(targets, root)
+			}
+		}
+		state.roots, state.scanRoots, state.refresh = roots, targets, false
+		state.scan = nil
+		if len(targets) != 0 {
+			state.scan = ui.NewEffect[map[string][]string, int](func(ctx context.Context) (map[string][]string, error) {
+				ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+				defer cancel()
+				return discoverProjectRepositories(ctx, targets), nil
+			})
+		}
 	}
 	if state.scan != nil {
 		ui.Effect(c, state.scan, 0)
-		repositories, _, ready := state.scan.Take()
-		if !ready {
-			return
+		if repositories, _, ready := state.scan.Take(); ready {
+			for _, root := range state.scanRoots {
+				state.byProject[root] = repositories[root]
+			}
+			state.scan, state.scanRoots = nil, nil
 		}
-		state.byProject, state.scan = repositories, nil
 	}
 	git := &m.tools.git
-	if !m.tools.gitOpen || git.request != nil || git.snapshot.root != "" || git.issue != "" {
+	if !m.tools.gitOpen || !git.canChangeRepository() || m.workspaceToolbar.git.confirm != nil ||
+		git.review != nil || git.commitReview != nil || git.commitAttempt != nil {
 		return
 	}
-	if choice := m.gitProjectDirectory(); choice != "" && git.directory != choice {
+	if m.ide == nil && (git.snapshot.root != "" || git.issue != "") {
+		return
+	}
+	if choice := m.gitProjectDirectory(); !strings.EqualFold(git.directory, choice) && (choice != "" || m.ide != nil) {
 		m.openProjectGit(choice)
 	}
 }

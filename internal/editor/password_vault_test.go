@@ -401,6 +401,7 @@ func TestPasswordVaultThroughUI(t *testing.T) {
 		check(s.Screenshot(filepath.Join(output, "password-vault-import.png")))
 	}
 	click("button:保存 2 条")
+	click("button:完成")
 	if entries := v.store.data.Entries; len(entries) != 2 || !slices.Equal(entries[0].Fields, []passwordCustomField{merchantField}) || len(entries[1].Fields) != 0 {
 		t.Fatal("saving recognized rows did not keep the merchant note on the correct entry")
 	}
@@ -810,17 +811,17 @@ func TestPasswordVaultOptionalMasterPassword(t *testing.T) {
 	}
 
 	click("button:密码本设置")
-	click("button:导出加密备份…")
+	click("button:导出密码…")
 	click("button:取消")
 	if v.dialog == nil || v.dialog.mode != "settings" {
 		t.Fatal("cancelling the backup did not return to settings")
 	}
-	click("button:导出加密备份…")
+	click("button:导出密码…")
 	v.dialog.master.SetText(backupPassword)
 	v.dialog.masterConfirmation.SetText(backupPassword)
 	backupPath := filepath.Join(t.TempDir(), "portable.edxvault")
 	check(s.Driver().QueueSaveFile(backupPath, nil))
-	click("button:导出备份…")
+	click("button:导出文件…")
 	if v.dialog != nil {
 		t.Fatal("could not export portable backup", v.dialog.problem)
 	}

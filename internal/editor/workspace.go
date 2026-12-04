@@ -438,6 +438,18 @@ func (m *editorApp) removeProject(root *fileNode) {
 		git.watch.close()
 		*git = gitPanelState{}
 	}
+	state := &m.workspaceToolbar.git
+	state.data = slices.DeleteFunc(state.data, func(repo gitWorkspaceRepository) bool { return gitPathWithin(root.path, repo.root) })
+	for path := range m.tools.gitStatuses {
+		if gitPathWithin(strings.ToLower(root.path), path) {
+			delete(m.tools.gitStatuses, path)
+		}
+	}
+	for path := range m.tools.gitDrafts {
+		if gitPathWithin(strings.ToLower(root.path), path) {
+			delete(m.tools.gitDrafts, path)
+		}
+	}
 	if m.ide != nil {
 		m.releaseRemovedIDEProject(root.path)
 	}

@@ -14,7 +14,7 @@ const gitShelfPrefix = "[EditorX Shelf] "
 func (m *editorApp) gitSidebar(c ui.C, blocked bool) {
 	m.workspacePanel(c).Fill().MinWidth(0).MinHeight(0).Children(func() {
 		ui.Row(c.Part("header")).FillWidth().Height(44).PadX(8).Gap(4).Items(ui.Center).Children(func() {
-			m.gitCommitTabs(c.Part("pages"), blocked || m.tools.git.request != nil || m.tools.git.snapshot.root == "")
+			m.gitCommitTabs(c.Part("pages"), blocked || m.tools.git.request != nil || m.tools.git.snapshot.root == "" || !m.gitPanelInCurrentProject(m.tools.git.directory))
 			ui.Slot(c).Grow(1)
 			m.panelMaximizeButton(c.Part("maximize"), panelGit, blocked)
 			if ui.Button(c, uiText("关闭 Git 侧栏")).Icon(closeIcon).IconOnly().Ghost().Size(27, 28).Shrink(0).
@@ -70,8 +70,12 @@ func (m *editorApp) gitCommitTools(c ui.C, busy bool) {
 		if allSelected && selectable > 0 {
 			caption = uiText("取消全选")
 		}
+		hint := caption
+		if m.tools.gitOverview.project != "" {
+			hint += " · " + m.gitRepositoryLabel(git.snapshot.root)
+		}
 		if ui.Button(c, caption).Icon(gitCommitIcon).Ghost().Height(29).FontSize(12).
-			Disabled(busy || selectable == 0).Clicked() {
+			Tooltip(hint).Disabled(busy || selectable == 0).Clicked() {
 			c.After(func() {
 				if git.commitSelection == nil {
 					git.commitSelection = make(map[string]bool)
@@ -92,7 +96,7 @@ func (m *editorApp) gitCommitTools(c ui.C, busy bool) {
 		}{{"展开全部变更", expandAllIcon, false}, {"折叠全部变更", collapseAllIcon, true}} {
 			label := uiText(option.label)
 			if ui.Button(c.Key(option.label), label).Icon(option.icon).IconOnly().Ghost().Size(26, 27).
-				Tooltip(label).Disabled(busy || len(git.changeRows()) == 0).Clicked() {
+				Tooltip(label).Disabled(busy || len(m.gitCommitRows()) == 0).Clicked() {
 				c.After(func() {
 					git.collapseAll, git.collapsed, git.rows = option.collapse, nil, nil
 					git.tree = ui.TreeState{}
@@ -111,8 +115,9 @@ func (m *editorApp) gitCommitTools(c ui.C, busy bool) {
 				checked bool
 			}{{"按目录分组", &git.flatChanges, !git.flatChanges}, {"按仓库分组", &git.groupRepository, git.groupRepository},
 				{"按模块分组", &git.groupModule, git.groupModule}, {"显示忽略文件", &git.showIgnored, git.showIgnored}} {
-				item := items.Item(uiText(option.label)).Icon(blankMenuIcon)
-				if option.checked {
+				keepRepositoryGroups := option.value == &git.groupRepository && m.tools.gitOverview.project != ""
+				item := items.Item(uiText(option.label)).Icon(blankMenuIcon).Disabled(keepRepositoryGroups)
+				if option.checked || keepRepositoryGroups {
 					item.Icon(passwordCopiedIcon)
 				}
 				if item.Clicked() {
@@ -221,7 +226,7 @@ func (m *editorApp) gitCommitComposer(c ui.C, busy bool) {
 						if git.amend {
 							action = gitAmend
 						}
-						m.startGitCommit(action, message, nil, "", false)
+						m.openGitCommitReview(action, message, nil, "")
 					})
 				}
 			})
@@ -235,7 +240,7 @@ func (m *editorApp) gitCommitComposer(c ui.C, busy bool) {
 					if git.amend {
 						action = gitAmendSelected
 					}
-					m.startGitCommit(action, message, git.selectedCommitPaths(), remote, false)
+					m.openGitCommitReview(action, message, git.selectedCommitPaths(), remote)
 				})
 			}
 		})

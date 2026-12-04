@@ -33,8 +33,15 @@ var aiStopIcon = gfx.Icon{ViewBox: 24, Stroke: 1.7, Join: gfx.JoinRound, Command
 
 func (m *editorApp) aiPanel(c ui.C, blocked bool) {
 	a := &m.ai
-	m.workspacePanel(c).Grow(1).MarginRight(workspaceInset).Children(func() {
-		ui.Row(c).FillWidth().Height(38).PadLeft(13).PadRight(6).Items(ui.Center).Gap(3).Children(func() {
+	panel := m.workspacePanel(c).Grow(1).MarginRight(workspaceInset)
+	maximized := m.maximizedPanel == panelAI
+	headingHeight := float32(38)
+	if maximized {
+		panel.Items(ui.Center)
+		headingHeight = 46
+	}
+	panel.Children(func() {
+		ui.Row(c).FillWidth().Height(headingHeight).PadLeft(13).PadRight(6).Items(ui.Center).Gap(3).Children(func() {
 			title := uiText("新对话")
 			if a.name != "" || len(a.turns) > 0 {
 				title = a.title()
@@ -71,7 +78,11 @@ func (m *editorApp) aiPanel(c ui.C, blocked bool) {
 		if len(a.clipboardImage) > 0 {
 			composerMin += 30
 		}
-		ui.Column(c.Part("conversation-split")).FillWidth().Grow(1).Basis(0).MinHeight(0).PadX(8).PadBottom(8).Children(func() {
+		conversation := ui.Column(c.Part("conversation-split")).FillWidth().Grow(1).Basis(0).MinHeight(0).PadX(8).PadBottom(8)
+		if maximized {
+			conversation.MaxWidth(980).PadX(16).PadBottom(14)
+		}
+		conversation.Children(func() {
 			ui.Column(c).FillWidth().Height(m.aiPromptSplit.Pos).Shrink(0).Clip().Children(func() {
 				ui.Column(c.Part("transcript-body")).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
 					m.aiTranscript(c.Part("transcript"), blocked)

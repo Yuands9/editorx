@@ -56,20 +56,20 @@ import (
 )
 
 type terminalProcess struct {
-	shellName string
-	pty       *os.File
-	device    C.uint32_t
-	command   *exec.Cmd
-	input     chan terminalInput
-	stop      chan struct{}
-	done      chan struct{}
+	shell   terminalShell
+	pty     *os.File
+	device  C.uint32_t
+	command *exec.Cmd
+	input   chan terminalInput
+	stop    chan struct{}
+	done    chan struct{}
 }
 
 func openSystemTerminal(directory string) error {
 	return exec.Command("/usr/bin/open", "-a", "Terminal", terminalDirectory(directory)).Run()
 }
 
-func startTerminalProcess(directory string, size terminalSize) (*terminalProcess, error) {
+func startTerminalWithShell(directory string, size terminalSize, shell terminalShell) (*terminalProcess, error) {
 	var master, slave C.int
 	var device C.uint32_t
 	syscall.ForkLock.RLock()
@@ -81,11 +81,14 @@ func startTerminalProcess(directory string, size terminalSize) (*terminalProcess
 	pty := os.NewFile(uintptr(master), "pty-master")
 	tty := os.NewFile(uintptr(slave), "pty-slave")
 	defer tty.Close()
-	shell := os.Getenv("SHELL")
-	if !filepath.IsAbs(shell) {
-		shell = "/bin/zsh"
+	if shell.path == "" {
+		path := os.Getenv("SHELL")
+		if !filepath.IsAbs(path) {
+			path = "/bin/zsh"
+		}
+		shell = terminalShell{name: filepath.Base(path), path: path, args: []string{"-l"}}
 	}
-	command := exec.Command(shell, "-l")
+	command := exec.Command(shell.path, shell.args...)
 	command.Dir = terminalDirectory(directory)
 	command.Env = append(command.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor")
 	command.Stdin, command.Stdout, command.Stderr = tty, tty, tty
@@ -94,7 +97,7 @@ func startTerminalProcess(directory string, size terminalSize) (*terminalProcess
 		pty.Close()
 		return nil, err
 	}
-	return &terminalProcess{shellName: filepath.Base(shell), pty: pty, device: device, command: command,
+	return &terminalProcess{shell: shell, pty: pty, device: device, command: command,
 		input: make(chan terminalInput, 128), stop: make(chan struct{}, 1), done: make(chan struct{})}, nil
 }
 

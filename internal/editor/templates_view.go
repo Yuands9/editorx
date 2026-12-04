@@ -742,7 +742,11 @@ func (m *editorApp) templatePreview(c ui.C, state *templateDialogState, blocked 
 	if choice.scope == "" {
 		return
 	}
-	ui.Scroll(c.Part("preview-area")).FillWidth().Height(235).Scrollbars().Children(func() {
+	height := float32(235)
+	if state == m.templatePanel && m.maximizedPanel == panelTemplates {
+		height = min(530, max(235, c.Bounds().Height-250))
+	}
+	ui.Scroll(c.Part("preview-area")).FillWidth().Height(height).Scrollbars().Children(func() {
 		ui.Column(c).FillWidth().Gap(7).PadRight(8).Children(func() {
 			if len(template.Fields) > 0 {
 				ui.Text(c, uiText("填写变量")).Muted().FontSize(12)

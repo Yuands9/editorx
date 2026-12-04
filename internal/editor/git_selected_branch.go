@@ -9,13 +9,22 @@ import (
 	"strings"
 )
 
+func gitOperationPaths(ctx context.Context, git, directory string, options ...string) ([]string, error) {
+	args := append([]string{"rev-parse", "--path-format=absolute"}, options...)
+	args = append(args, "--git-path", "rebase-merge", "--git-path", "rebase-apply/rebasing", "--git-path", "MERGE_HEAD")
+	output, err := runGitCommand(ctx, git, directory, args...)
+	return strings.Split(strings.TrimSpace(output), "\n"), err
+}
+
 func gitBranchOperation(ctx context.Context, git, root string) string {
-	output, err := runGitCommand(ctx, git, root, "rev-parse", "--git-path", "rebase-merge",
-		"--git-path", "rebase-apply/rebasing", "--git-path", "MERGE_HEAD")
+	paths, err := gitOperationPaths(ctx, git, root)
 	if err != nil {
 		return ""
 	}
-	paths := strings.Split(strings.TrimSpace(output), "\n")
+	return gitOperationAt(root, paths)
+}
+
+func gitOperationAt(root string, paths []string) string {
 	if len(paths) != 3 {
 		return ""
 	}

@@ -207,6 +207,8 @@ func (m *editorApp) closeSettings() {
 	m.appSettings = settingsPageState{}
 	if resume != nil {
 		resume()
+	} else if shell := m.tools.terminal; shell != nil && m.shellClipboardActive(shell) {
+		shell.wantFocus = true
 	} else if m.active != nil && m.active.search.open {
 		m.active.search.focus = true
 	} else {

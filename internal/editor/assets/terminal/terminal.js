@@ -14,6 +14,10 @@ terminal.loadAddon(fit);
 terminal.open(host);
 const send = (kind, details = {}) => window.viva?.postMessage(JSON.stringify({kind, ...details}));
 const sendSize = (kind) => send(kind, {cols: terminal.cols, rows: terminal.rows});
+const copySelection = () => {
+  const text = terminal.getSelection();
+  if (text) send("copy", {text});
+};
 let toggleShortcut = {};
 let ideToolWindow = false;
 window.vivaTerminal = {
@@ -24,6 +28,7 @@ window.vivaTerminal = {
     terminal.write(bytes);
   },
   paste(text) { terminal.paste(text); },
+  copySelection,
   focus() { terminal.focus(); },
   setToggleShortcut(key, label, ctrl, alt, shift, meta) { toggleShortcut = {key, label, ctrl, alt, shift, meta}; },
 };
@@ -45,9 +50,10 @@ terminal.attachCustomKeyEventHandler(event => {
     return false;
   }
   const clipboardShortcut = !event.altKey && ((event.ctrlKey && event.shiftKey && !event.metaKey) || (event.metaKey && !event.ctrlKey && !event.shiftKey));
-  if (clipboardShortcut && key === "c") {
+  const copyWithCtrl = event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && terminal.hasSelection();
+  if ((clipboardShortcut || copyWithCtrl) && key === "c") {
     event.preventDefault();
-    send("copy", {text:terminal.getSelection()});
+    copySelection();
     return false;
   }
   if (clipboardShortcut && key === "v") {

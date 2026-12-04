@@ -12,6 +12,7 @@ import (
 
 const passwordImportLimit = 64 << 10
 const passwordImportRows = 120
+const passwordMarkdownTableSource = "Markdown 表格"
 
 var (
 	passwordNumberedLine = regexp.MustCompile("^[0-9]{1,3}\\s*(?:[、)）]\\s*|\\.(?:\\s+|$))")
@@ -102,6 +103,18 @@ func passwordTableHeader(cells []string) []passwordImportColumn {
 		}
 	}
 	return columns
+}
+
+func passwordPositionalTableColumns(cells []string) []passwordImportColumn {
+	if len(cells) != 4 {
+		return nil
+	}
+	site, quoted := passwordImportCell(cells[1])
+	if passwordPlainAddress(site) == "" &&
+		(quoted || !passwordImportPlaceholder(site) || passwordPositionalAccount(cells[2]) == "" || passwordPositionalSecret(cells[3], false) == "") {
+		return nil
+	}
+	return []passwordImportColumn{{"name", "名称"}, {"site", "网站"}, {"account", "账号"}, {"secret", "密码"}}
 }
 
 func passwordImportCell(value string) (string, bool) {
@@ -256,8 +269,12 @@ func mergePasswordImport(existing, entry passwordEntry) passwordEntry {
 }
 
 func (row *passwordImportDraft) willImport() bool {
-	return row.included && (!row.duplicate || row.decision == "保留两条" ||
-		row.decision == "更新已有" && row.existingID > 0)
+	return row.included && row.canImport()
+}
+
+func (row *passwordImportDraft) canImport() bool {
+	return !row.duplicate || row.decision == "保留两条" ||
+		row.decision == "更新已有" && row.existingID > 0
 }
 
 type passwordImportCandidate struct {
@@ -273,14 +290,17 @@ func detectPasswordEntries(input string) []passwordImportCandidate {
 	var results []passwordImportCandidate
 	var plain passwordEntry
 	var columns []passwordImportColumn
-	var section string
+	var section, fence string
 	inTable := false
 	add := func(entry passwordEntry, source string) {
-		if (entry.Account == "" && entry.Secret == "") || len(results) > passwordImportRows {
+		if len(results) > passwordImportRows {
 			return
 		}
 		entry.Kind = vaultLogin
 		entry.Site = passwordPlainAddress(entry.Site)
+		if entry.Account == "" && entry.Secret == "" && (source != passwordMarkdownTableSource || entry.Site == "" || entry.Note == "") {
+			return
+		}
 		if entry.Name == "" {
 			entry.Name = section
 			if entry.Name == "" {
@@ -305,7 +325,27 @@ func detectPasswordEntries(input string) []passwordImportCandidate {
 	lines := strings.Split(strings.TrimPrefix(input, "\ufeff"), "\n")
 	for index := 0; index < len(lines) && len(results) <= passwordImportRows; index++ {
 		line := strings.TrimSpace(lines[index])
-		if title := strings.TrimLeft(line, "#"); title != line && strings.HasPrefix(title, " ") {
+		if marker := passwordMarkdownFence(line); marker != "" {
+			flush()
+			inTable = false
+			if fence != "" {
+				if line == marker && strings.HasPrefix(marker, fence) {
+					fence = ""
+				}
+				continue
+			}
+			if section != "" {
+				entry, end := passwordMarkdownCredentials(lines, index, marker)
+				if end > index {
+					add(entry, "Markdown 代码块")
+					index = end
+					continue
+				}
+			}
+			fence = marker
+			continue
+		}
+		if title := strings.TrimLeft(line, "#"); fence == "" && title != line && strings.HasPrefix(title, " ") {
 			flush()
 			inTable = false
 			section = strings.TrimSpace(strings.TrimRight(title, "#"))
@@ -326,37 +366,27 @@ func detectPasswordEntries(input string) []passwordImportCandidate {
 				columns = passwordTableHeader(cells)
 				inTable = true
 				index++
-				if columns != nil || len(cells) != 4 {
+				if columns != nil {
 					continue
 				}
-				// Older imports also accepted a standalone four-column row followed by a divider.
-				firstSite, _ := passwordImportCell(cells[1])
-				if normalizePasswordSite(firstSite) == "" {
-					continue
-				}
-				inTable = false
+				// A pasted table can have its first data row in the header position.
+				columns = passwordPositionalTableColumns(cells)
 			}
-			if inTable {
-				if len(columns) == len(cells) {
-					entry := passwordEntry{}
-					for columnIndex, column := range columns {
-						setPasswordImportValue(&entry, column, cells[columnIndex])
-					}
-					add(entry, "Markdown 表格")
+			rowColumns := columns
+			if !inTable {
+				rowColumns = passwordPositionalTableColumns(cells)
+			}
+			if len(rowColumns) == len(cells) {
+				flush()
+				entry := passwordEntry{}
+				for columnIndex, column := range rowColumns {
+					setPasswordImportValue(&entry, column, cells[columnIndex])
 				}
+				add(entry, passwordMarkdownTableSource)
 				continue
 			}
-			if len(cells) == 4 {
-				rowSite, _ := passwordImportCell(cells[1])
-				if normalizePasswordSite(rowSite) != "" {
-					flush()
-					entry := passwordEntry{Site: rowSite}
-					for columnIndex, field := range []string{"name", "", "account", "secret"} {
-						setPasswordImportValue(&entry, passwordImportColumn{field: field}, cells[columnIndex])
-					}
-					add(entry, "Markdown 表格")
-					continue
-				}
+			if inTable {
+				continue
 			}
 			if strings.HasPrefix(line, "|") {
 				continue
@@ -367,7 +397,7 @@ func detectPasswordEntries(input string) []passwordImportCandidate {
 			flush()
 			continue
 		}
-		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, ">") || line == "---" {
+		if strings.HasPrefix(line, ">") || line == "---" {
 			flush()
 			continue
 		}

@@ -46,6 +46,11 @@ type projectTools struct {
 	repositories          projectGitRepositories
 	terminal              *localShell
 	terminals             []*localShell
+	nextTerminalID        int
+	terminalMenu          bool
+	gitDrafts             map[string]gitCommitDraft
+	gitOverview           gitRepositoryOverview
+	gitStatuses           map[string]gitCachedStatus
 }
 
 type gitPanelState struct {
@@ -56,6 +61,7 @@ type gitPanelState struct {
 	commitAI                                                                       gitCommitAIState
 	commitProblem                                                                  string
 	commitAttempt                                                                  *gitCommitAttempt
+	commitReview                                                                   *gitCommitReview
 	focusCommit                                                                    bool
 	tree                                                                           ui.TreeState
 	branches                                                                       gitBranchDialogs
@@ -70,6 +76,7 @@ type gitPanelState struct {
 	commitSelection                                                                map[string]bool
 	moreCommitMenu                                                                 bool
 	requestAction                                                                  gitAction
+	refreshOnActivate                                                              bool
 	projectScope                                                                   projectGitScope
 	flatChanges, groupRepository, groupModule, showIgnored, collapseAll, groupMenu bool
 	ignored, commitMessages, stashes                                               []string
@@ -78,7 +85,65 @@ type gitPanelState struct {
 	stashList                                                                      ui.ListState
 	stashMessage                                                                   ui.Field
 	pushAfterCommit, pushBranch                                                    string
-	pushingCommit                                                                  bool
+}
+
+func (git *gitPanelState) canChangeRepository() bool {
+	return (git.request == nil || git.requestAction == gitRefresh && git.projectScope.path == "") &&
+		(git.review == nil || git.review.apply == nil)
+}
+
+type gitCommitDraft struct {
+	message   string
+	amend     bool
+	selection map[string]bool
+}
+
+func (m *editorApp) setGitDirectory(path string) {
+	git := &m.tools.git
+	if strings.EqualFold(git.directory, path) {
+		return
+	}
+	key := strings.ToLower(git.directory)
+	if git.directory != "" && (git.commit.Text() != "" || git.amend || len(git.commitSelection) != 0) {
+		if m.tools.gitDrafts == nil {
+			m.tools.gitDrafts = make(map[string]gitCommitDraft)
+		}
+		m.tools.gitDrafts[key] = gitCommitDraft{message: git.commit.Text(), amend: git.amend, selection: git.commitSelection}
+	} else {
+		delete(m.tools.gitDrafts, key)
+	}
+	git.watch.close()
+	overview := m.tools.gitOverview.project
+	if overview != "" && gitPathWithin(overview, git.directory) && gitPathWithin(overview, path) {
+		*git = gitPanelState{directory: path, tree: git.tree, collapsed: git.collapsed, collapseAll: git.collapseAll,
+			flatChanges: git.flatChanges, groupRepository: git.groupRepository, groupModule: git.groupModule, showIgnored: git.showIgnored}
+	} else {
+		*git = gitPanelState{directory: path}
+	}
+	key = strings.ToLower(path)
+	if draft, ok := m.tools.gitDrafts[key]; ok {
+		git.commit.SetText(draft.message)
+		git.amend, git.commitSelection = draft.amend, draft.selection
+		delete(m.tools.gitDrafts, key)
+	}
+	if cached, ok := m.tools.gitStatuses[key]; ok {
+		git.snapshot = cached.status
+		git.setDefaultRemote()
+	}
+}
+
+func (m *editorApp) gitPanelProjects() []string {
+	if m.ide == nil {
+		return m.gitProjects()
+	}
+	project := m.currentToolbarProject()
+	if roots := m.tools.repositories.byProject[project]; len(roots) != 0 {
+		return slices.Clone(roots)
+	}
+	if project == "" {
+		return nil
+	}
+	return []string{project}
 }
 
 func (m *editorApp) gitProjectDirectory() string {
@@ -87,18 +152,21 @@ func (m *editorApp) gitProjectDirectory() string {
 			return root
 		}
 	}
-	paths := m.gitProjects()
+	paths := m.gitPanelProjects()
 	if len(paths) == 0 {
 		return ""
 	}
 	if slices.Contains(paths, m.tools.git.directory) {
 		return m.tools.git.directory
 	}
-	if m.tools.repositories.scan != nil && m.tools.repositories.byProject == nil {
+	if _, scanned := m.tools.repositories.byProject[m.currentToolbarProject()]; m.tools.repositories.scan != nil && !scanned {
+		if m.gitPanelInCurrentProject(m.tools.git.directory) {
+			return m.tools.git.directory
+		}
 		return ""
 	}
 	if m.active != nil {
-		if repository := m.gitRepositoryAt(m.active.doc.path); repository != "" {
+		if repository := m.gitRepositoryAt(m.active.doc.path); slices.Contains(paths, repository) {
 			return repository
 		}
 		project := m.projectRoot(m.active.doc.path)
@@ -177,16 +245,11 @@ func (m *editorApp) useTool(name string) {
 			m.focusActiveSource()
 			return
 		}
-		if m.ide == nil {
-			m.revealWorkbenchPanel(panelTerminal)
+		directory := ""
+		if m.tools.terminal != nil {
+			directory = m.tools.terminal.directory
 		}
-		m.showIDETool(ideTerminal)
-		m.tools.terminalOpen = true
-		if m.tools.terminal == nil {
-			m.openLocalShell(m.toolDirectory())
-		} else {
-			m.tools.terminal.wantFocus = true
-		}
+		m.openLocalShell(directory)
 	}
 }
 
@@ -212,14 +275,11 @@ func (m *editorApp) showProjectGitPanel() {
 func (m *editorApp) openProjectGit(path string) {
 	git := &m.tools.git
 	m.showProjectGitPanel()
-	if git.request != nil {
+	if !git.canChangeRepository() || git.request != nil && strings.EqualFold(git.directory, path) {
 		return
 	}
-	if git.directory != path {
-		git.watch.close()
-		*git = gitPanelState{directory: path}
-	}
-	if path != "" {
+	m.setGitDirectory(path)
+	if path != "" && !m.tools.gitStatuses[strings.ToLower(path)].fresh() {
 		m.startGit(gitRefresh, "", nil)
 	}
 }
@@ -318,6 +378,10 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 	m.updateGitCommitAI(c.Part("git-commit-ai"))
 	m.updateGitWatch(c.Part("git-watch"))
 	if git.request == nil {
+		if git.refreshOnActivate && git.review == nil && git.commitReview == nil {
+			git.refreshOnActivate = false
+			m.startGit(gitRefresh, "", nil)
+		}
 		return
 	}
 	ui.Effect(c, git.request, 0)
@@ -326,12 +390,29 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		return
 	}
 	git.request = nil
-	if result.action != gitListBranches && result.action != gitCompareBranch && result.action != gitCompareWorking && result.action != gitListStashes && result.action != gitListIgnored && result.action != gitListMessages {
-		m.workspaceToolbar.git.refresh = true
+	if result.statusValid {
+		git.refreshOnActivate = false
+		previous, current := git.snapshot, result.status
+		if current.root == "" && git.projectScope.path == "" {
+			delete(m.tools.gitStatuses, strings.ToLower(git.directory))
+		}
+		m.cacheGitStatus(current, time.Now())
+		m.syncGitOverviewStatuses()
+		if result.action != gitRefresh || current.root == previous.root &&
+			(current.branch != previous.branch || current.operation != previous.operation || current.tracking != previous.tracking || !slices.Equal(current.remotes, previous.remotes)) {
+			m.workspaceToolbar.git.invalidateRepositories(current.root)
+		}
+		if len(result.switched) > 0 {
+			m.workspaceToolbar.git.invalidateRepositories(result.switched...)
+		}
 	}
 	if attempt := git.commitAttempt; attempt != nil && !attempt.open {
 		if result.commitWarning != "" {
-			attempt.warning, attempt.open = result.commitWarning, true
+			if m.gitPanelInCurrentProject(attempt.root) {
+				attempt.warning, attempt.open = result.commitWarning, true
+			} else {
+				git.commitAttempt = nil
+			}
 			return
 		}
 		git.commitAttempt = nil
@@ -380,8 +461,7 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 			directory = result.status.root
 		}
 		if !strings.EqualFold(git.directory, directory) || !strings.EqualFold(git.snapshot.root, result.status.root) {
-			git.watch.close()
-			*git = gitPanelState{directory: directory}
+			m.setGitDirectory(directory)
 		}
 	}
 	git.issue, git.message = result.fail, ""
@@ -407,6 +487,7 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		}
 		return
 	case gitSwitchBranches:
+		m.tools.gitOverview.refresh = true
 		m.refreshGitFiles(result, fileHashes)
 		if result.statusValid {
 			git.snapshot, git.rows, git.commitSelection = result.status, nil, nil
@@ -438,21 +519,7 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		}
 	}
 	m.invalidator.Invalidate()
-	if !slices.Contains(git.snapshot.remotes, git.remote) {
-		git.remote = ""
-		if len(git.snapshot.remotes) > 0 {
-			git.remote = git.snapshot.remotes[0]
-		}
-		if slices.Contains(git.snapshot.remotes, "origin") {
-			git.remote = "origin"
-		}
-	}
-	if result.action == gitPush && git.pushingCommit {
-		git.pushingCommit = false
-		if result.fail != "" {
-			git.issue = uiText("已提交，但推送失败：") + result.fail
-		}
-	}
+	git.setDefaultRemote()
 	if result.action.updatesOpenFiles() {
 		m.refreshGitFiles(result, fileHashes)
 	}
@@ -484,9 +551,8 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		remote, branch := git.pushAfterCommit, git.pushBranch
 		git.pushAfterCommit, git.pushBranch = "", ""
 		if remote != "" {
-			if branch == result.status.branch && slices.Contains(result.status.remotes, remote) {
-				git.pushingCommit = true
-				m.startGit(gitPush, remote, nil)
+			if m.gitPanelInCurrentProject(result.status.root) && branch == result.status.branch && slices.Contains(result.status.remotes, remote) {
+				m.openGitStatusPush(result.status, remote)
 				return
 			}
 			git.issue = uiText("已提交。分支或远程仓库已更改，请确认后手动推送。")
@@ -530,18 +596,32 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 	}
 }
 
+func (git *gitPanelState) setDefaultRemote() {
+	if slices.Contains(git.snapshot.remotes, git.remote) {
+		return
+	}
+	git.remote = ""
+	if len(git.snapshot.remotes) > 0 {
+		git.remote = git.snapshot.remotes[0]
+	}
+	if slices.Contains(git.snapshot.remotes, "origin") {
+		git.remote = "origin"
+	}
+}
+
 func (m *editorApp) terminalPanel(c ui.C, blocked bool) {
+	maximized := m.maximizedPanel == panelTerminal || m.maximizedPanel == panelIDETool(ideTerminal)
+	headingHeight := float32(34)
+	if maximized {
+		headingHeight = 42
+	}
 	ui.Column(c).FillWidth().Grow(1).MinHeight(0).MarginX(workspaceInset).MarginBottom(workspaceInset).
 		Background(m.theme.Background).Radius(12).Clip().Children(func() {
-		ui.Row(c).FillWidth().Height(34).PadX(8).Gap(4).Items(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Height(headingHeight).PadX(10).Gap(5).Items(ui.Center).Children(func() {
 			if m.ide == nil {
 				ui.Text(c, uiText("终端")).Bold().FontSize(12)
 			}
-			if m.tools.terminal != nil {
-				m.shellActions(c.Part("shell-controls"), blocked)
-			} else {
-				ui.Slot(c).Grow(1)
-			}
+			m.shellActions(c.Part("shell-controls"), blocked)
 			if m.ide == nil {
 				m.panelMaximizeButton(c.Part("maximize"), panelTerminal, blocked)
 			}
@@ -552,8 +632,14 @@ func (m *editorApp) terminalPanel(c ui.C, blocked bool) {
 				})
 			}
 		})
+		m.shellTabs(c.Part("shell-tabs"), blocked)
 		ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
-		m.shellPanel(c.Part("terminal"), blocked)
+		if maximized {
+			ui.Column(c.Part("maximized-terminal")).FillWidth().Grow(1).MinHeight(0).Pad(8).
+				Children(func() { m.shellPanel(c.Part("terminal"), blocked) })
+		} else {
+			m.shellPanel(c.Part("terminal"), blocked)
+		}
 	})
 }
 
@@ -600,12 +686,21 @@ func (m *editorApp) refreshGitFiles(result gitResult, fileHashes map[string][32]
 	}
 }
 
+func (m *editorApp) gitPanelInCurrentProject(directory string) bool {
+	project := m.currentToolbarProject()
+	return m.ide == nil || project == "" || directory == "" || gitPathWithin(project, directory)
+}
+
 func (m *editorApp) gitPanel(c ui.C, blocked bool) {
 	git := &m.tools.git
 	busy := blocked || git.request != nil
 	snapshot := git.snapshot
 	ui.Column(c).FillWidth().Grow(1).MinHeight(0).PadX(11).PadY(5).Gap(4).Children(func() {
-		paths := m.gitProjects()
+		paths := m.gitPanelProjects()
+		if !m.gitPanelInCurrentProject(git.directory) {
+			ui.Text(c, uiText("正在切换 Git 仓库…")).Muted().FontSize(12)
+			return
+		}
 		if git.directory == "" {
 			ui.Row(c).Gap(8).Items(ui.Center).Children(func() {
 				label := uiText("添加项目后可查看 Git 状态")
@@ -625,17 +720,24 @@ func (m *editorApp) gitPanel(c ui.C, blocked bool) {
 			})
 			return
 		}
+		multiple := m.ide != nil && len(paths) > 1 && git.stashPage == ""
 		ui.Row(c).FillWidth().Items(ui.Center).Gap(5).Children(func() {
 			selected := git.directory
 			if !slices.Contains(paths, selected) {
 				paths = append(paths, selected)
 			}
-			if ui.Select(c, &selected, paths, m.gitRepositoryLabel).Label(uiText("Git 项目")).Grow(1).MinWidth(0).Height(28).Disabled(busy).Changed() {
+			if multiple {
+				project := filepath.Base(m.currentToolbarProject())
+				ui.Column(c.Part("project-label")).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, project).FillWidth().Ellipsis().Bold()
+					ui.Text(c, fmt.Sprintf(uiText("%d 个 Git 仓库"), len(paths))).Muted().FontSize(11)
+				})
+			} else if ui.Select(c, &selected, paths, m.gitRepositoryLabel).Label(uiText("Git 项目")).Grow(1).MinWidth(0).Height(28).Disabled(busy).Changed() {
 				c.After(func() { m.openProjectGit(selected) })
 			}
 			if ui.Button(c, uiText("刷新 Git 状态")).Icon(refreshIcon).IconOnly().Ghost().Size(28, 28).Disabled(busy).Clicked() {
 				c.After(func() {
-					m.tools.repositories.refresh = true
+					m.tools.repositories.refresh, m.tools.gitOverview.refresh = true, true
 					m.startGit(gitRefresh, "", nil)
 				})
 			}
@@ -648,7 +750,7 @@ func (m *editorApp) gitPanel(c ui.C, blocked bool) {
 		} else if git.message != "" {
 			ui.Text(c, git.message).Muted().FontSize(11).Ellipsis()
 		}
-		if snapshot.root == "" {
+		if snapshot.root == "" && !multiple {
 			if git.request == nil {
 				git.focusCommit = false
 			}
@@ -662,16 +764,33 @@ func (m *editorApp) gitPanel(c ui.C, blocked bool) {
 			}
 			return
 		}
-		m.gitRemoteControls(c.Part("remotes"), busy)
+		if snapshot.root != "" {
+			m.gitRemoteControls(c.Part("remotes"), busy)
+		}
 		m.gitBranchOperationControls(c.Part("operation"), snapshot.root, snapshot.operation, busy)
 		m.gitConflictToolbar(c.Part("conflicts"), busy)
-		m.gitCommitTools(c.Part("changes-toolbar"), busy)
 		if git.stashPage != "" {
 			m.gitStashesView(c.Part("stashes"), busy)
 			return
 		}
-		m.gitChangesView(c.Part("changes"), blocked || git.projectScope.path != "" || git.request != nil && git.requestAction != gitRefresh)
-		m.gitCommitComposer(c.Part("commit"), busy || snapshot.operation != "")
+		changes := func() {
+			m.gitCommitTools(c.Part("changes-toolbar"), busy)
+			m.gitChangesView(c.Part("changes"), blocked || git.projectScope.path != "" || git.request != nil && git.requestAction != gitRefresh)
+		}
+		commit := func() { m.gitCommitComposer(c.Part("commit"), busy || snapshot.root == "" || snapshot.operation != "") }
+		if m.maximizedPanel != panelGit || c.Bounds().Width < 850 {
+			changes()
+			commit()
+			return
+		}
+		ui.Row(c.Part("git-columns")).FillWidth().Grow(1).MinHeight(0).Gap(12).Children(func() {
+			ui.Column(c.Part("git-files")).Grow(1).FillHeight().MinWidth(0).MinHeight(0).Pad(9).
+				Radius(9).Background(m.theme.Card).Children(changes)
+			ui.Scroll(c.Part("git-composer")).Width(390).FillHeight().Shrink(0).MinHeight(0).Pad(10).
+				Radius(9).Background(m.theme.Card).Scrollbars().Children(func() {
+				ui.Column(c).FillWidth().Children(commit)
+			})
+		})
 	})
 }
 
@@ -693,7 +812,13 @@ func (m *editorApp) gitRemoteControls(c ui.C, busy bool) {
 			label := string(command.action)
 			if ui.Button(c.Key(label), uiText(label)).Icon(command.icon).IconOnly().Ghost().Size(26, 29).Shrink(0).
 				Tooltip(uiText(command.hint)).Disabled(busy || command.disabled).Clicked() {
-				c.After(func() { m.startGit(command.action, git.remote, nil) })
+				c.After(func() {
+					if command.action == gitPush {
+						m.openGitStatusPush(status, git.remote)
+						return
+					}
+					m.startGit(command.action, git.remote, nil)
+				})
 			}
 		}
 	})

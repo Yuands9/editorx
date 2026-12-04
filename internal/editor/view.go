@@ -73,6 +73,7 @@ func (m *editorApp) page(c ui.C) {
 	if m.ide != nil || m.tools.gitOpen || m.tools.git.request != nil || m.tools.git.snapshot.root != "" {
 		m.updateProjectGit(c)
 	}
+	m.updateGitRepositoryOverview(c.Part("git-repository-overview"))
 	m.updateLocalShell()
 	m.updateLinkedFile(c.Part("link-download"))
 	m.updateImageOCR(c.Part("image-ocr-job"))
@@ -207,6 +208,7 @@ func (m *editorApp) page(c ui.C) {
 	m.gitBranchDialog(c.Part("git-branch-dialog"))
 	m.gitStashDialog(c.Part("git-stash-dialog"))
 	m.gitCommitCheckDialog(c.Part("git-commit-check"))
+	m.showGitCommitReview(c.Part("git-commit-review"))
 	m.gitReviewDialog(c.Part("git-review-dialog"))
 	m.passwordVaultModal(c.Part("password-vault-dialog"))
 	m.protectedFileModal(c.Part("protected-file-dialog"))

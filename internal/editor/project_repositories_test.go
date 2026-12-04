@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,13 +55,15 @@ func TestWorkspaceGitRepositoriesAndFileScope(t *testing.T) {
 	if m.toolDirectory() != project {
 		t.Fatalf("terminal directory changed: %s", m.toolDirectory())
 	}
-	check(s.ClickLabel("combobox:Git 项目"))
-	check(s.ClickLabel("option:" + m.gitRepositoryLabel(first)))
 	check(s.WaitFor(func(app.Snapshot) bool {
-		return m.tools.git.request == nil && m.tools.git.snapshot.root == first
+		return m.tools.gitStatuses[strings.ToLower(first)].status.root == first
 	}, 12*time.Second))
-	check(s.ClickLabel("combobox:Git 项目"))
-	check(s.ClickLabel("option:" + m.gitRepositoryLabel(second)))
+	if !m.activateGitChangeRepository(first) || m.tools.git.snapshot.root != first {
+		t.Fatal("the first repository was not available in the combined changes panel")
+	}
+	if !m.activateGitChangeRepository(second) {
+		t.Fatal("the second repository snapshot could not be restored")
+	}
 	check(s.WaitFor(func(app.Snapshot) bool {
 		return m.tools.git.request == nil && m.tools.git.snapshot.root == second
 	}, 12*time.Second))

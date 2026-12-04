@@ -63,7 +63,7 @@ func TestGitCommitSidebarGroupingAndTerminal(t *testing.T) {
 		_, err := s.Locate(label)
 		check(err)
 	}
-	for _, label := range []string{"更改", "已删除", "未加入 Git", "仓库根目录"} {
+	for _, label := range []string{"未暂存", "已删除", "未加入 Git", "deleted.txt"} {
 		if !s.HasText(label) {
 			t.Fatalf("missing change group %q", label)
 		}
@@ -72,8 +72,18 @@ func TestGitCommitSidebarGroupingAndTerminal(t *testing.T) {
 	if !m.tools.gitOpen || m.tools.terminalOpen {
 		t.Fatal("closing the terminal changed the Git sidebar")
 	}
-	if m.tools.git.groupRepository || !s.HasText("module/module") {
-		t.Fatal("default tree should compact directories and avoid repeated repository levels")
+	if m.tools.git.groupRepository {
+		t.Fatal("the default tree should avoid repeated repository levels")
+	}
+	if s.HasText("仓库根目录") {
+		t.Fatal("file rows still render a secondary path")
+	}
+	folderCheckbox, err := s.Locate("checkbox:选择提交 · module/module")
+	check(err)
+	fileCheckbox, err := s.Locate("checkbox:选择提交 · module/module/edited.txt")
+	check(err)
+	if fileCheckbox.Bounds.X <= folderCheckbox.Bounds.X {
+		t.Fatal("the child checkbox must be indented past the folder checkbox")
 	}
 	check(s.Resize(900, 560))
 	for _, language := range []menuLanguage{menuChinese, menuEnglish} {
@@ -139,6 +149,8 @@ func TestGitCommitSidebarGroupingAndTerminal(t *testing.T) {
 	m.tools.git.commit.SetText("updated")
 	check(s.Frame())
 	check(s.ClickLabel("button:提交并推送"))
+	confirmTestGitCommit(t, m, s)
+	confirmTestGitPush(t, m, s)
 	if err := s.WaitFor(func(app.Snapshot) bool { return m.tools.git.request == nil && !m.tools.git.snapshot.hasStaged() }, 25*time.Second); err != nil {
 		problem := m.tools.git.commitProblem
 		if attempt := m.tools.git.commitAttempt; attempt != nil {
@@ -188,7 +200,11 @@ func TestGitSidebarKeepsPartialStageExplicit(t *testing.T) {
 	m.tools.git.commit.SetText("staged only")
 	check(s.Frame())
 	check(s.ClickLabel("button:更多提交操作"))
+	if !s.HasText("已暂存") || !s.HasText("未暂存") {
+		t.Fatal("mixed changes must appear in both index and working groups")
+	}
 	check(s.ClickLabel("menuitem:仅提交暂存区"))
+	confirmTestGitCommit(t, m, s)
 	check(s.WaitFor(func(app.Snapshot) bool { return m.tools.git.request == nil && m.tools.git.commit.Text() == "" }, 10*time.Second))
 	if got := git("show", "HEAD:partial.txt"); got != "staged\n" {
 		t.Fatalf("staged-only UI committed additional content: %q", got)

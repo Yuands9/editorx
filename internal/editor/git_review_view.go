@@ -21,7 +21,7 @@ type gitReviewState struct {
 	branch                             *gitBranchComparison
 	change                             gitChange
 	staged                             bool
-	wholeWorking                       bool
+	wholeWorking, auditOnly            bool
 	selected                           int
 	data                               *gitReviewData
 	read                               *ui.EffectState[gitReviewData, int]
@@ -171,6 +171,9 @@ func (m *editorApp) updateGitReview(c ui.C, s *gitReviewState, invalidate func()
 				}
 				if len(s.changes) > 0 {
 					s.change = s.changes[0]
+					if s.auditOnly {
+						s.reload()
+					}
 					invalidate()
 				}
 			}
@@ -304,7 +307,7 @@ func (m *editorApp) gitDiffBody(c ui.C, s *gitReviewState, busy bool) {
 		}
 		ui.Text(c, fmt.Sprintf("%d / %d", min(s.selected+1, count), count)).Muted().FontSize(12)
 		ui.Slot(c).Grow(1)
-		if ui.Button(c.Part("ask"), uiText("将差异添加到 AI")).Icon(aiAskIcon).Ghost().Height(28).
+		if !s.auditOnly && ui.Button(c.Part("ask"), uiText("将差异添加到 AI")).Icon(aiAskIcon).Ghost().Height(28).
 			Disabled(busy || s.read != nil || len(data.comparison.diff.blocks) == 0).Clicked() {
 			c.After(func() {
 				added := m.addAIGitDiff(data)
@@ -330,7 +333,7 @@ func (m *editorApp) gitDiffBody(c ui.C, s *gitReviewState, busy bool) {
 		if ui.Button(c.Part("context"), uiText(label)).Icon(icon).IconOnly().Ghost().Size(28, 28).Tooltip(uiText(label)).Clicked() {
 			c.After(func() { s.onlyChanges = !s.onlyChanges; s.reveal = true })
 		}
-		if len(data.hunks) > 0 {
+		if len(data.hunks) > 0 && !s.auditOnly {
 			action := "暂存此块"
 			if data.staged {
 				action = "取消暂存此块"

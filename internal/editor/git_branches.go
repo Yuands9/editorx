@@ -32,7 +32,7 @@ func (m *editorApp) gitBranchControls(c ui.C, busy bool) {
 	if label == "" {
 		label = uiText("分支")
 	}
-	hint := uiText("切换分支") + " · " + label
+	hint := uiText("切换分支") + " · " + m.gitRepositoryLabel(git.snapshot.root) + " · " + label
 	if git.snapshot.tracking != "" {
 		hint += " → " + git.snapshot.tracking
 	}

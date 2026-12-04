@@ -495,7 +495,13 @@ func shortTranslation(value string, limit int) string {
 
 func (m *editorApp) translationPanel(c ui.C, blocked bool) {
 	state := m.translation
-	m.workspacePanel(c).Grow(1).MarginRight(workspaceInset).Pad(12).Gap(10).Children(func() {
+	maximized := m.maximizedPanel == panelTranslation
+	wide := maximized && c.Bounds().Width >= 900 && !state.managing && state.draft == nil
+	panel := m.workspacePanel(c).Grow(1).MarginRight(workspaceInset).Pad(12).Gap(10)
+	if maximized {
+		panel.Items(ui.Center).Pad(16).Gap(12)
+	}
+	panel.Children(func() {
 		ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
 			if state.managing || state.draft != nil {
 				if ui.Button(c.Part("back"), uiText("返回翻译")).Icon(chevronLeftIcon).IconOnly().Ghost().Size(28, 28).Disabled(blocked).Clicked() {
@@ -538,7 +544,13 @@ func (m *editorApp) translationPanel(c ui.C, blocked bool) {
 		if state.draft != nil {
 			scroll = c.Part("entry-scroll")
 		}
-		ui.Scroll(scroll).FillWidth().Grow(1).MinHeight(0).Scrollbars().Children(func() {
+		body := ui.Scroll(scroll).FillWidth().Grow(1).MinHeight(0).Scrollbars()
+		if wide {
+			body.MaxWidth(1240)
+		} else if maximized {
+			body.MaxWidth(880)
+		}
+		body.Children(func() {
 			ui.Column(c).FillWidth().PadRight(6).Gap(10).Children(func() {
 				if state.problem != "" {
 					ui.Wrap(c, state.problem).FillWidth().FontSize(12).Color(m.theme.Danger)
@@ -548,7 +560,7 @@ func (m *editorApp) translationPanel(c ui.C, blocked bool) {
 				} else if state.managing {
 					m.translationManagement(c.Part("manage"), state, blocked)
 				} else {
-					m.translationLookupView(c.Part("lookup"), state, blocked)
+					m.translationLookupView(c.Part("lookup"), state, blocked, wide)
 				}
 				if state.message != "" {
 					ui.Wrap(c, state.message).FillWidth().FontSize(12).Color(m.theme.Success)
@@ -593,10 +605,32 @@ func translationLanguageField(c ui.C, label string, choice *translationLanguageC
 	})
 }
 
-func (m *editorApp) translationLookupView(c ui.C, state *translationPanelState, blocked bool) {
+func (m *editorApp) translationLookupView(c ui.C, state *translationPanelState, blocked, wide bool) {
+	if !wide {
+		m.translationInput(c, state, blocked, 96)
+		m.translationResult(c.Part("result"), state, blocked || state.translating(), 120)
+		return
+	}
+	ui.Row(c.Part("translation-columns")).FillWidth().Gap(12).Items(ui.Stretch).Children(func() {
+		m.assetCard(c.Part("translation-source")).Grow(1).Basis(0).MinWidth(0).Children(func() {
+			ui.Text(c, uiText("原文")).Bold()
+			m.translationInput(c, state, blocked, 180)
+		})
+		m.assetCard(c.Part("translation-target")).Grow(1).Basis(0).MinWidth(0).MinHeight(220).Children(func() {
+			ui.Text(c, uiText("译文")).Bold()
+			if state.matchesQuery() {
+				m.translationResult(c.Part("result"), state, blocked || state.translating(), 180)
+			} else {
+				ui.Text(c, uiText("翻译结果将显示在这里")).Muted().FontSize(12)
+			}
+		})
+	})
+}
+
+func (m *editorApp) translationInput(c ui.C, state *translationPanelState, blocked bool, height float32) {
 	busy := state.translating()
 	m.translationLanguageFields(c.Part("languages"), state, true, blocked || busy)
-	ui.TextArea(c.Part("query"), &state.query, uiText("查询文本"), uiText("输入或粘贴需要翻译的文字")).FillWidth().Height(96).Disabled(blocked || busy)
+	ui.TextArea(c.Part("query"), &state.query, uiText("查询文本"), uiText("输入或粘贴需要翻译的文字")).FillWidth().Height(height).Disabled(blocked || busy)
 	if m.active.hasTranslationSelection() && ui.Button(c.Part("selection"), uiText("查选区")).Icon(fileIcon).Ghost().Height(26).FontSize(12).
 		Tooltip(uiText("将编辑器选区带入翻译")).Disabled(blocked || busy).Clicked() {
 		c.After(m.lookupTranslation)
@@ -619,10 +653,9 @@ func (m *editorApp) translationLookupView(c ui.C, state *translationPanelState, 
 			})
 		}
 	})
-	m.translationResult(c.Part("result"), state, blocked || busy)
 }
 
-func (m *editorApp) translationResult(c ui.C, state *translationPanelState, blocked bool) {
+func (m *editorApp) translationResult(c ui.C, state *translationPanelState, blocked bool, height float32) {
 	if !state.matchesQuery() {
 		return
 	}
@@ -641,7 +674,7 @@ func (m *editorApp) translationResult(c ui.C, state *translationPanelState, bloc
 		ui.Text(c.Part("no-match"), uiText("未找到本地译文，可用 AI 翻译")).Muted().FontSize(12)
 	}
 	if state.hasOutput {
-		ui.TextArea(c.Part("output"), &state.output, uiText("译文"), uiText("译文")).FillWidth().Height(120).Disabled(blocked)
+		ui.TextArea(c.Part("output"), &state.output, uiText("译文"), uiText("译文")).FillWidth().Height(height).Disabled(blocked)
 		issue := state.validateOutput()
 		if issue != nil {
 			ui.Wrap(c, issue.Error()).FillWidth().Color(m.theme.Danger).FontSize(12)

@@ -158,6 +158,10 @@ func gitRepositoryRoot(ctx context.Context, git, directory string) (string, erro
 		}
 		return "", err
 	}
+	return gitResolvedRoot(root, directory), nil
+}
+
+func gitResolvedRoot(root, directory string) string {
 	root = filepath.Clean(strings.TrimSpace(root))
 	// Git reports a physical working tree. Keep the user's spelling when the
 	// project was opened through a directory alias, e.g. /var on macOS.
@@ -165,7 +169,7 @@ func gitRepositoryRoot(ctx context.Context, git, directory string) (string, erro
 		if rootInfo, err := os.Stat(root); err == nil {
 			for path := filepath.Clean(directory); filepath.IsAbs(path); path = filepath.Dir(path) {
 				if info, err := os.Stat(path); err == nil && os.SameFile(info, rootInfo) {
-					return path, nil
+					return path
 				}
 				if filepath.Dir(path) == path {
 					break
@@ -173,7 +177,7 @@ func gitRepositoryRoot(ctx context.Context, git, directory string) (string, erro
 			}
 		}
 	}
-	return root, nil
+	return root
 }
 
 func readGitStatus(ctx context.Context, git, directory string) (gitStatus, error) {
@@ -187,7 +191,7 @@ func readGitStatus(ctx context.Context, git, directory string) (gitStatus, error
 	// Porcelain paths are relative to the repository root even when opened from a subfolder.
 	changes := make(chan statusOutput, 1)
 	go func() {
-		output, err := runGitCommand(ctx, git, directory, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--branch", "--untracked-files=all")
+		output, err := runGitCommand(ctx, git, directory, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--branch", "--no-ahead-behind", "--untracked-files=all")
 		changes <- statusOutput{text: output, err: err}
 	}()
 
@@ -197,11 +201,15 @@ func readGitStatus(ctx context.Context, git, directory string) (gitStatus, error
 		remotes <- statusOutput{text: output, err: err}
 	}()
 
-	root, err := gitRepositoryRoot(ctx, git, directory)
-	if err != nil || root == "" {
+	paths, err := gitOperationPaths(ctx, git, directory, "--show-toplevel")
+	if err != nil {
+		if strings.Contains(err.Error(), "not a git repository") {
+			return status, nil
+		}
 		return status, err
 	}
-	status.root = root
+	status.root = gitResolvedRoot(paths[0], directory)
+	status.operation = gitOperationAt(status.root, paths[1:])
 	output := <-changes
 	if output.err != nil {
 		return status, output.err
@@ -213,6 +221,7 @@ func readGitStatus(ctx context.Context, git, directory string) (gitStatus, error
 		heading = strings.TrimPrefix(heading, "No commits yet on ")
 		heading = strings.TrimPrefix(heading, "Initial commit on ")
 		status.branch, status.tracking, _ = strings.Cut(heading, "...")
+		status.tracking, _, _ = strings.Cut(status.tracking, " ")
 		entries = entries[1:]
 	}
 	for i := 0; i < len(entries); i++ {
@@ -232,7 +241,6 @@ func readGitStatus(ctx context.Context, git, directory string) (gitStatus, error
 		return status, remote.err
 	}
 	status.remotes = strings.Fields(remote.text)
-	status.operation = gitBranchOperation(ctx, git, root)
 	return status, nil
 }
 

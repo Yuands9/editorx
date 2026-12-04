@@ -34,7 +34,10 @@ func testNativeTerminalInput(t *testing.T, ide bool) {
 	if ide {
 		m = newIDEEditorApp()
 	}
-	m.dataDirectory = directory
+	m.dataDirectory = filepath.Join(directory, "test-profile")
+	if err := os.Mkdir(m.dataDirectory, 0700); err != nil {
+		t.Fatal(err)
+	}
 	m.addTab(document{saved: "editor keeps its text\n", eol: "LF"}, "editor.txt")
 
 	var failure error
@@ -65,9 +68,11 @@ func testNativeTerminalInput(t *testing.T, ide bool) {
 			{"first-input.txt", "first"},
 			{"reopened-input.txt", "中文"},
 			{"settings-return-input.txt", "restored"},
+			{"ended-reopen-input.txt", "new_session"},
 		}
 		index := 0
 		commandSent, waitingForHidden := false, false
+		var focusStableAt time.Time
 		deadline := time.Now().Add(18 * time.Second)
 		finish := func(err error) {
 			failure, completed = err, true
@@ -89,7 +94,8 @@ func testNativeTerminalInput(t *testing.T, ide bool) {
 						}
 						check := checks[index]
 						if time.Now().After(deadline) || shell.issue != "" {
-							finish(fmt.Errorf("%s: command sent=%t, terminal error=%q", check.file, commandSent, shell.issue))
+							finish(fmt.Errorf("%s: command sent=%t, blocked=%t, shell=%q, process=%t, terminal error=%q",
+								check.file, commandSent, m.interactionBlocked(), shell.program.name, shell.process != nil, shell.issue))
 							return
 						}
 						if m.tools.terminal != shell {
@@ -117,6 +123,14 @@ func testNativeTerminalInput(t *testing.T, ide bool) {
 							focused, _, _ := getFocus.Call()
 							inTerminal, _, _ := isChild.Call(host, focused)
 							if visible == 0 || inTerminal == 0 {
+								focusStableAt = time.Time{}
+								return
+							}
+							if focusStableAt.IsZero() {
+								focusStableAt = time.Now().Add(200 * time.Millisecond)
+								return
+							}
+							if time.Now().Before(focusStableAt) {
 								return
 							}
 							command := "Set-Content -LiteralPath " + check.file + " -Value " + check.value + " -Encoding UTF8"
@@ -138,8 +152,23 @@ func testNativeTerminalInput(t *testing.T, ide bool) {
 							return
 						}
 						commandSent, waitingForHidden = false, true
+						focusStableAt = time.Time{}
 						deadline = time.Now().Add(8 * time.Second)
-						if index == 2 {
+						if index == 3 {
+							old := shell
+							m.endLocalShell(old)
+							if m.tools.terminalOpen || m.ideToolVisible(ideTerminal) {
+								finish(fmt.Errorf("ending the last terminal left the tool open"))
+								return
+							}
+							m.useTool("终端")
+							shell = m.tools.terminal
+							if shell == nil || shell == old {
+								finish(fmt.Errorf("one click after ending did not start a fresh terminal"))
+								return
+							}
+							waitingForHidden = false
+						} else if index == 2 {
 							m.showSettings(settingsAppearance)
 						} else if ide {
 							shell.view.Eval(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {

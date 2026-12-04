@@ -87,12 +87,12 @@ func TestPasswordVaultProtectedSelectionAndDuplicateReview(t *testing.T) {
 	if len(d.importRows) != 1 || d.importRows[0].existingID != original.ID || d.importRows[0].willImport() {
 		t.Fatal("matched login was not skipped by default")
 	}
-	m.savePasswordImport()
+	m.savePasswordImport(false)
 	if len(v.store.data.Entries) != 1 || v.store.data.Entries[0].Secret != original.Secret {
 		t.Fatal("default import changed an existing credential")
 	}
 	d.importRows[0].decision = "更新已有"
-	m.savePasswordImport()
+	m.savePasswordImport(false)
 	if len(v.store.data.Entries) != 1 || v.store.data.Entries[0].ID != original.ID ||
 		v.store.data.Entries[0].Secret != "example-second-pass" || len(v.store.data.History) != 1 {
 		t.Fatal("explicit update did not preserve identity and history")
@@ -137,6 +137,7 @@ func TestPasswordVaultProtectedSelectionAndDuplicateReview(t *testing.T) {
 	if len(v.store.data.Entries) != 2 || !slices.Equal(imported.Fields, []passwordCustomField{{"商户号", "00123"}}) {
 		t.Fatal("CSV import did not save its mapped custom field")
 	}
+	check(s.ClickLabel("button:完成"))
 	v.selectSaved(imported)
 	check(s.Frame())
 	check(s.ClickLabel("button:复制商户号"))
@@ -245,7 +246,8 @@ func TestPasswordVaultImportShowsRowValidation(t *testing.T) {
 	}
 	expectSave("保存 2 条", false)
 	check(s.ClickLabel("button:保存 2 条"))
-	if v.dialog != nil || len(v.store.data.Entries) != 2 || v.store.data.Entries[0].Name != "待补密码" ||
+	if v.dialog == nil || len(v.dialog.importRows) != 1 || v.dialog.importRows[0].number != 2 ||
+		len(v.store.data.Entries) != 2 || v.store.data.Entries[0].Name != "待补密码" ||
 		v.store.data.Entries[1].Name != "完整条目" {
 		t.Fatal("saving did not keep the repaired row and the valid row")
 	}

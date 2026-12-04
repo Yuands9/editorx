@@ -218,6 +218,51 @@ func passwordSetPort(entry *passwordEntry, port string) {
 	entry.Fields = append(entry.Fields, passwordCustomField{uiText("端口"), port})
 }
 
+func passwordMarkdownFence(line string) string {
+	if line == "" || line[0] != '`' && line[0] != '~' {
+		return ""
+	}
+	length := len(line) - len(strings.TrimLeft(line, line[:1]))
+	if length < 3 {
+		return ""
+	}
+	return line[:length]
+}
+
+func passwordMarkdownCredentials(lines []string, start int, fence string) (passwordEntry, int) {
+	info := strings.ToLower(strings.TrimSpace(strings.TrimSpace(lines[start])[len(fence):]))
+	switch info {
+	case "", "text", "plaintext", "txt":
+	default:
+		return passwordEntry{}, start
+	}
+	var values [2]string
+	count := 0
+	for index := start + 1; index < len(lines); index++ {
+		line := strings.TrimSpace(lines[index])
+		if line == "" {
+			continue
+		}
+		if marker := passwordMarkdownFence(line); line == marker && strings.HasPrefix(marker, fence) {
+			if count != len(values) {
+				break
+			}
+			account := passwordPositionalAccount(values[0])
+			secret := passwordPositionalSecret(values[1], strings.Contains(account, "@"))
+			if account != "" && secret != "" {
+				return passwordEntry{Account: account, Secret: secret}, index
+			}
+			break
+		}
+		if count == len(values) {
+			break
+		}
+		values[count] = line
+		count++
+	}
+	return passwordEntry{}, start
+}
+
 func passwordTextRecord(lines []string, index int, address string) (account, secret, port string, consumed int) {
 	if index+2 < len(lines) {
 		value := strings.TrimSpace(lines[index])

@@ -173,8 +173,8 @@ func TestProjectGitStageCommitPushFetchAndPull(t *testing.T) {
 	session := openTestSession(t, m)
 	waitForGit := func() {
 		t.Helper()
-		if err := session.WaitFor(func(app.Snapshot) bool { return m.tools.git.request == nil }, 12*time.Second); err != nil {
-			t.Fatal(err)
+		if err := session.WaitFor(func(app.Snapshot) bool { return m.tools.git.request == nil }, 25*time.Second); err != nil {
+			t.Fatalf("%v (Git action %q, issue %q)", err, m.tools.git.requestAction, m.tools.git.issue)
 		}
 		if m.tools.git.issue != "" {
 			t.Fatal(m.tools.git.issue)
@@ -210,6 +210,7 @@ func TestProjectGitStageCommitPushFetchAndPull(t *testing.T) {
 		t.Fatal(err)
 	}
 	click("button:提交")
+	confirmTestGitCommit(t, m, session)
 	waitForGit()
 	if m.tools.git.snapshot.hasStaged() || m.tools.git.commit.Text() != "" {
 		t.Fatal("the commit button did not commit and clear the description")
@@ -221,6 +222,7 @@ func TestProjectGitStageCommitPushFetchAndPull(t *testing.T) {
 	click("button:添加远程")
 	waitForGit()
 	click("button:推送")
+	confirmTestGitPush(t, m, session)
 	waitForGit()
 	if m.tools.git.snapshot.tracking == "" {
 		t.Fatal("the push button did not publish the branch")

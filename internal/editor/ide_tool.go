@@ -143,8 +143,15 @@ func (m *editorApp) ideToolWindows(c ui.C, tool ideToolWindow, blocked bool) {
 	if !dock.expanded {
 		return
 	}
-	ui.Column(c.KeyInt(int(tool))).Fill().MinHeight(0).Margin(4).Radius(8).Background(m.theme.Background).Clip().Children(func() {
-		ui.Row(c.Part("heading")).FillWidth().Height(32).Shrink(0).PadX(9).Gap(7).Items(ui.Center).
+	maximized := m.maximizedPanel == panelIDETool(tool)
+	panel := ui.Column(c.KeyInt(int(tool))).Fill().MinHeight(0).Margin(4).Radius(8).Background(m.theme.Background).Clip()
+	headingHeight := float32(32)
+	if maximized {
+		panel.Margin(workspaceInset).Radius(12).Items(ui.Center)
+		headingHeight = 42
+	}
+	panel.Children(func() {
+		ui.Row(c.Part("heading")).FillWidth().Height(headingHeight).Shrink(0).PadX(10).Gap(7).Items(ui.Center).
 			Background(m.theme.Card).Children(func() {
 			for _, entry := range ideToolEntries {
 				if entry.tool == tool.dockKey() {
@@ -174,37 +181,49 @@ func (m *editorApp) ideToolWindows(c ui.C, tool ideToolWindow, blocked bool) {
 				c.After(func() { m.hideIDETool(tool) })
 			}
 		})
-		switch tool {
-		case ideFind, ideUsages:
-			m.ideFindPanel(c.Part("find"), blocked)
-		case ideEndpoints:
-			m.javaRoutePanel(c.Part("endpoints"), blocked)
-		case ideProblems:
-			m.ideProblemsPanel(c.Part("problems"), blocked)
-		case ideBuild:
-			m.mavenRunTabs(c.Part("maven-tabs"), blocked)
-			if m.ide.build.mavenConsole && m.ide.build.mavenActive != nil {
-				m.mavenConsolePanel(c.Part("maven-console"), blocked)
-			} else if m.ide.build.python {
-				m.idePythonPanel(c.Part("run"), blocked)
-			} else {
-				m.ideBuildPanel(c.Part("build"), blocked)
-			}
-		case ideTests:
-			m.ideTestExplorerPanel(c.Part("tests"), blocked)
-		case ideMaven:
-			m.mavenToolPanel(c.Part("maven"), blocked)
-		case ideTerminal:
-			m.terminalPanel(c.Part("terminal"), blocked)
-		case ideDebug:
-			if dock.frontendDebug {
-				m.browserDebugPanel(c.Part("browser-debug"), blocked)
-			} else if dock.pythonDebug {
-				m.pythonDebugPanel(c.Part("python-debug"), blocked)
-			} else {
-				m.javaDebugPanel(c.Part("java-debug"), blocked)
+		content := func() {
+			switch tool {
+			case ideFind, ideUsages:
+				m.ideFindPanel(c.Part("find"), blocked)
+			case ideEndpoints:
+				m.javaRoutePanel(c.Part("endpoints"), blocked)
+			case ideProblems:
+				m.ideProblemsPanel(c.Part("problems"), blocked)
+			case ideBuild:
+				m.mavenRunTabs(c.Part("maven-tabs"), blocked)
+				if m.ide.build.mavenConsole && m.ide.build.mavenActive != nil {
+					m.mavenConsolePanel(c.Part("maven-console"), blocked)
+				} else if m.ide.build.python {
+					m.idePythonPanel(c.Part("run"), blocked)
+				} else {
+					m.ideBuildPanel(c.Part("build"), blocked)
+				}
+			case ideTests:
+				m.ideTestExplorerPanel(c.Part("tests"), blocked)
+			case ideMaven:
+				m.mavenToolPanel(c.Part("maven"), blocked)
+			case ideTerminal:
+				m.terminalPanel(c.Part("terminal"), blocked)
+			case ideDebug:
+				if dock.frontendDebug {
+					m.browserDebugPanel(c.Part("browser-debug"), blocked)
+				} else if dock.pythonDebug {
+					m.pythonDebugPanel(c.Part("python-debug"), blocked)
+				} else {
+					m.javaDebugPanel(c.Part("java-debug"), blocked)
+				}
 			}
 		}
+		if !maximized {
+			content()
+			return
+		}
+		body := ui.Column(c.Part("maximized-tool-body")).FillWidth().Grow(1).MinHeight(0).Pad(9).Gap(4)
+		switch tool {
+		case ideFind, ideUsages, ideEndpoints, ideProblems, ideTests, ideMaven:
+			body.MaxWidth(1280)
+		}
+		body.Children(content)
 	})
 }
 

@@ -18,22 +18,29 @@ type gitChangeGroup struct {
 
 func gitChangeGroups(changes []gitChange, ignored []string) []gitChangeGroup {
 	groups := []gitChangeGroup{
-		{id: "conflicts", label: "冲突"}, {id: "modified", label: "更改", action: gitStage},
-		{id: "untracked", label: "未加入 Git", action: gitStage}, {id: "ignored", label: "已忽略"},
+		{id: "conflicts", label: "冲突"},
+		{id: "staged", label: "已暂存", action: gitUnstage},
+		{id: "modified", label: "未暂存", action: gitStage},
+		{id: "untracked", label: "未加入 Git", action: gitStage},
+		{id: "ignored", label: "已忽略"},
 	}
 	for _, change := range changes {
-		if change.conflicted() {
+		switch {
+		case change.conflicted():
 			groups[0].changes = append(groups[0].changes, change)
-			continue
+		case change.status == "??":
+			groups[3].changes = append(groups[3].changes, change)
+		default:
+			if change.staged() {
+				groups[1].changes = append(groups[1].changes, change)
+			}
+			if change.unstaged() {
+				groups[2].changes = append(groups[2].changes, change)
+			}
 		}
-		group := 1
-		if change.status == "??" {
-			group = 2
-		}
-		groups[group].changes = append(groups[group].changes, change)
 	}
 	for _, name := range ignored {
-		groups[3].changes = append(groups[3].changes, gitChange{status: "!!", path: name})
+		groups[4].changes = append(groups[4].changes, gitChange{status: "!!", path: name})
 	}
 	return slices.DeleteFunc(groups, func(group gitChangeGroup) bool { return len(group.changes) == 0 })
 }
@@ -80,11 +87,13 @@ func (git *gitPanelState) selectedCommitPaths() []string {
 
 type gitChangeNode struct {
 	key, label         string
+	root               string
 	action             gitAction
 	change             gitChange
 	files              []gitChange
 	children           []*gitChangeNode
 	repository, module bool
+	test               bool
 }
 
 type gitChangeRow struct {
@@ -93,13 +102,23 @@ type gitChangeRow struct {
 	open  bool
 }
 
-func (git *gitPanelState) changeRows() []gitChangeRow {
+func (m *editorApp) gitCommitRows() []gitChangeRow {
+	git, overview := &m.tools.git, &m.tools.gitOverview
+	statuses := []gitStatus{git.snapshot}
+	if overview.project != "" {
+		statuses = slices.Clone(overview.repositories)
+		if i := slices.IndexFunc(statuses, func(status gitStatus) bool { return strings.EqualFold(status.root, git.snapshot.root) }); i >= 0 {
+			statuses[i] = git.snapshot
+		} else if git.snapshot.root != "" {
+			statuses = append(statuses, git.snapshot)
+		}
+	}
+	return git.changeRows(overview.project, statuses)
+}
+
+func (git *gitPanelState) changeRows(project string, statuses []gitStatus) []gitChangeRow {
 	if git.rows != nil && git.rowsEnglish == englishInterface.Load() {
 		return git.rows
-	}
-	var ignored []string
-	if git.showIgnored {
-		ignored = git.ignored
 	}
 	rows := make([]gitChangeRow, 0)
 	var visit func(*gitChangeNode, int)
@@ -107,11 +126,11 @@ func (git *gitPanelState) changeRows() []gitChangeRow {
 		// Compact single-directory chains without hiding category or module boundaries.
 		for depth > 0 && node.change.path == "" && !node.repository && !node.module && len(node.children) == 1 {
 			child := node.children[0]
-			if child.change.path != "" || child.repository || child.module {
+			if child.change.path != "" || child.repository || child.module || node.test != child.test && !strings.EqualFold(node.label, "src") {
 				break
 			}
 			node.label += "/" + child.label
-			node.key, node.children = child.key, child.children
+			node.key, node.children, node.test = child.key, child.children, child.test
 		}
 		closed, chosen := git.collapsed[node.key]
 		open := len(node.children) > 0 && (chosen && !closed || !chosen && !git.collapseAll)
@@ -122,97 +141,163 @@ func (git *gitPanelState) changeRows() []gitChangeRow {
 			}
 		}
 	}
-	for _, group := range gitChangeGroups(git.snapshot.changes, ignored) {
-		root := &gitChangeNode{key: group.id, label: uiText(group.label), action: group.action, files: group.changes}
-		parent := root
-		if git.groupRepository {
-			label := filepath.Base(git.snapshot.root)
-			if git.snapshot.branch != "" {
-				label += " · " + git.snapshot.branch
-			}
-			parent = &gitChangeNode{key: group.id + "/repo", label: label, action: group.action, files: group.changes, repository: true}
-			root.children = append(root.children, parent)
+	groupNodes := make(map[string]*gitChangeNode)
+	for _, status := range statuses {
+		var ignored []string
+		if git.showIgnored && status.root == git.snapshot.root {
+			ignored = git.ignored
 		}
-		folders := map[string]*gitChangeNode{}
-		for _, change := range group.changes {
-			dir, file := path.Split(change.path)
-			node := parent
-			label := change.path
-			parts := strings.FieldsFunc(dir, func(r rune) bool { return r == '/' })
-			if git.flatChanges && git.groupModule && len(parts) > 1 {
-				parts = parts[:1]
-			}
-			if git.flatChanges && !git.groupModule {
-				parts = nil
-			}
-			prefix := parent.key + "\x00folder"
-			for i, folder := range parts {
-				prefix += "/" + folder
-				key := prefix
-				module := git.groupModule && i == 0
-				if module {
-					key += "\x00module"
+		for _, group := range gitChangeGroups(status.changes, ignored) {
+			category := groupNodes[group.id]
+			if category == nil {
+				category = &gitChangeNode{key: group.id, label: uiText(group.label), root: status.root, action: group.action}
+				if project != "" {
+					category.root, category.action = "", ""
 				}
-				child := folders[key]
-				if child == nil {
-					child = &gitChangeNode{key: key, label: folder, action: group.action, module: module}
-					folders[key] = child
-					node.children = append(node.children, child)
+				groupNodes[group.id] = category
+			}
+			category.files = append(category.files, group.changes...)
+			parent := category
+			if project != "" || git.groupRepository {
+				label := filepath.Base(status.root)
+				if project != "" && project != status.root {
+					if relative, err := filepath.Rel(project, status.root); err == nil {
+						label = filepath.ToSlash(relative)
+					}
 				}
-				child.files = append(child.files, change)
-				node = child
+				if status.branch != "" {
+					label += " · " + status.branch
+				}
+				parent = &gitChangeNode{key: group.id + "\x00repo/" + status.root, label: label, root: status.root,
+					action: group.action, files: group.changes, repository: true}
+				category.children = append(category.children, parent)
 			}
-			if len(parts) > 0 && file != "" {
-				label = strings.TrimPrefix(change.path, strings.Join(parts, "/")+"/")
-			}
-			node.children = append(node.children, &gitChangeNode{key: group.id + "\x00file/" + change.path, label: label,
-				action: group.action, change: change, files: []gitChange{change}})
+			git.appendGitChangeFolders(parent, status.root, group)
 		}
-		visit(root, 0)
+	}
+	for _, id := range []string{"conflicts", "staged", "modified", "untracked", "ignored"} {
+		if node := groupNodes[id]; node != nil {
+			visit(node, 0)
+		}
 	}
 	git.rows, git.rowsEnglish = rows, englishInterface.Load()
 	return rows
 }
 
+func (git *gitPanelState) appendGitChangeFolders(parent *gitChangeNode, root string, group gitChangeGroup) {
+	folders := map[string]*gitChangeNode{}
+	for _, change := range group.changes {
+		dir, _ := path.Split(change.path)
+		node := parent
+		parts := strings.FieldsFunc(dir, func(r rune) bool { return r == '/' })
+		if git.flatChanges && git.groupModule && len(parts) > 1 {
+			parts = parts[:1]
+		}
+		if git.flatChanges && !git.groupModule {
+			parts = nil
+		}
+		prefix := parent.key + "\x00folder"
+		for i, folder := range parts {
+			prefix += "/" + folder
+			child := folders[prefix]
+			if child == nil {
+				test := gitTestFolder(folder)
+				module := git.groupModule && i == 0 || i+1 < len(parts) && strings.EqualFold(parts[i+1], "src")
+				child = &gitChangeNode{key: prefix, label: folder, root: root, action: group.action, module: module,
+					test: node.test || test}
+				folders[prefix] = child
+				node.children = append(node.children, child)
+			}
+			child.files = append(child.files, change)
+			node = child
+		}
+		test := false
+		for _, folder := range strings.Split(strings.TrimSuffix(dir, "/"), "/") {
+			test = test || gitTestFolder(folder)
+		}
+		node.children = append(node.children, &gitChangeNode{key: parent.key + "\x00file/" + change.path, label: path.Base(change.path),
+			root: root, action: group.action, change: change, files: []gitChange{change}, test: test})
+	}
+}
+
+func gitTestFolder(name string) bool {
+	switch strings.ToLower(name) {
+	case "test", "tests", "__tests__", "testfixtures", "integration-tests":
+		return true
+	}
+	return false
+}
+
 func (m *editorApp) gitChangesView(c ui.C, busy bool) {
 	git := &m.tools.git
-	rows := git.changeRows()
+	rows := m.gitCommitRows()
+	if overview := &m.tools.gitOverview; overview.project != "" {
+		label := overview.problem
+		if label == "" && overview.repositories == nil {
+			label = uiText("正在汇总 Git 仓库…")
+		}
+		if label != "" {
+			ui.Text(c, label).FillWidth().Ellipsis().Muted().FontSize(11)
+		}
+	}
 	if len(rows) == 0 {
 		ui.Text(c, uiText("工作区无变更")).Muted().FontSize(12).PadY(8)
 		ui.Slot(c).Grow(1)
 		return
 	}
 	tree := &git.tree
-	tree.RowHeight, tree.Indent = 44, 14
-	tree.DisplayDepth = func(depth int) int { return min(depth, 5) }
+	const maxFolderIndent = 5
+	tree.RowHeight, tree.Indent = 32, 14
+	tree.DisplayDepth = func(depth int) int { return min(depth, maxFolderIndent) }
 	tree.Node = func(index int) ui.TreeNode {
 		row := rows[index]
 		return ui.TreeNode{Depth: row.depth, Branch: len(row.node.children) > 0, Expanded: row.open,
-			Selected: row.node.change.path != "" && row.node.change.path == git.selectedFile, Disabled: busy}
+			Selected: row.node.change.path != "" && row.node.change.path == git.selectedFile && row.node.root == git.snapshot.root, Disabled: busy}
 	}
 	ui.Tree(c, tree, len(rows), func(index int) string { return rows[index].node.label }, func(i int) {
 		row := rows[i]
 		node := row.node
 		place := c.Part("change").Key(node.key)
-		ui.Row(place).Fill().Items(ui.Center).Gap(6).PadRight(6).Children(func() {
-			if node.action != "" {
+		content := ui.Row(place).Fill().Items(ui.Center).Gap(6).PadRight(6)
+		if node.change.path != "" {
+			// Viva reserves a 24 px disclosure slot on folder rows only.
+			padding := float32(24)
+			if row.depth > maxFolderIndent {
+				padding += tree.Indent
+			}
+			content.PadLeft(padding)
+		}
+		content.Children(func() {
+			commitFiles := node.files
+			if node.action == gitUnstage {
+				// A mixed file's checkbox belongs to the working version, as selected-file commits use that version.
+				commitFiles = slices.DeleteFunc(slices.Clone(commitFiles), gitChange.unstaged)
+			}
+			if node.action != "" && len(commitFiles) != 0 {
 				selected := 0
-				for _, change := range node.files {
-					if git.commitSelected(change) {
+				selection := git.commitSelection
+				if node.root != git.snapshot.root {
+					selection = m.tools.gitDrafts[strings.ToLower(node.root)].selection
+				}
+				for _, change := range commitFiles {
+					if selection[change.path] {
 						selected++
 					}
 				}
-				checked := selected == len(node.files)
+				checked := selected == len(commitFiles)
 				label := uiText("选择提交 · ") + node.label
 				if node.change.path != "" {
 					label = uiText("选择提交 · ") + node.change.path
 				}
-				if ui.Checkbox(place.Part("select"), &checked, "").Label(label).Mixed(selected > 0 && !checked).Disabled(busy).Changed() {
+				if ui.Checkbox(place.Part("select"), &checked, "").Label(label).Mixed(selected > 0 && !checked).Disabled(busy || node.root != git.snapshot.root && !git.canChangeRepository()).Changed() {
 					place.After(func() {
+						if !m.activateGitChangeRepository(node.root) {
+							return
+						}
 						if git.commitSelection == nil {
 							git.commitSelection = make(map[string]bool)
 						}
-						for _, change := range node.files {
+						for _, change := range commitFiles {
 							git.commitSelection[change.path] = checked
 						}
 					})
@@ -230,14 +315,20 @@ func (m *editorApp) gitChangesView(c ui.C, busy bool) {
 					}
 					ui.Icon(place, icon).Size(15, 15).Color(color).Shrink(0)
 				}
-				ui.Text(place, node.label).FontSize(13).Bold().MinWidth(0).MaxWidthPercent(75).Ellipsis().LabelFor(tree.RowID(i))
+				label := ui.Text(place, node.label).FontSize(13).Bold().MinWidth(0).MaxWidthPercent(75).Ellipsis().LabelFor(tree.RowID(i))
+				if node.test {
+					label.Color(m.theme.Success)
+				} else if node.repository && strings.EqualFold(node.root, git.snapshot.root) {
+					label.Color(m.theme.Ring)
+				}
 				ui.Text(place, fmt.Sprintf(uiText("%d 个文件"), len(node.files))).Muted().FontSize(11).Shrink(0)
 				ui.Slot(place).Grow(1)
+				m.gitStageButton(place.Part("index"), node, busy || git.request != nil)
 				return
 			}
 			icon, color := m.fileAppearance(node.change.path)
 			ui.Icon(place, icon).Size(15, 15).Color(color).Shrink(0)
-			hint := filepath.Join(git.snapshot.root, node.change.path)
+			hint := filepath.Join(node.root, node.change.path)
 			if node.change.original != "" {
 				hint = node.change.original + " → " + hint
 			}
@@ -249,32 +340,45 @@ func (m *editorApp) gitChangesView(c ui.C, busy bool) {
 			} else if node.change.status == "!!" {
 				statusColor = m.theme.MutedForeground
 			}
-			name := ui.Column(place).Grow(1).MinWidth(0).Gap(2).LabelFor(tree.RowID(i)).Tooltip(hint)
+			name := ui.Row(place).Grow(1).MinWidth(0).Items(ui.Center).LabelFor(tree.RowID(i)).Tooltip(hint)
 			name.Children(func() {
-				ui.Text(place, path.Base(node.change.path)).FontSize(13).Color(statusColor).FillWidth().Ellipsis()
-				directory := path.Dir(node.change.path)
-				if directory == "." {
-					directory = uiText("仓库根目录")
-				}
-				ui.Text(place, directory).FontSize(11).Muted().FillWidth().Ellipsis()
+				ui.Text(place, node.label).FontSize(13).Color(statusColor).FillWidth().Ellipsis()
 			})
-			ui.Text(place, gitChangeLabel(node.change)).Color(statusColor).FontSize(11).Shrink(0)
+			status := node.change
+			if node.action == gitUnstage {
+				status.status = status.status[:1] + " "
+			} else if node.action == gitStage && status.staged() {
+				status.status = " " + status.status[1:]
+			}
+			if node.test {
+				ui.Text(place.Part("test-type"), uiText("测试")).Color(m.theme.Success).FontSize(11).Shrink(0)
+			}
+			ui.Text(place, gitChangeLabel(status)).Color(statusColor).FontSize(11).Shrink(0)
+			m.gitStageButton(place.Part("index"), node, busy || git.request != nil)
 			if !busy {
 				ui.ContextMenu(place, name, func(menu *ui.MenuItems) {
 					if node.change.status != "!!" && menu.Item(uiText("查看差异")).Icon(historyCompareIcon).Clicked() {
 						place.After(func() { m.openGitChange(node) })
 					}
 					if node.change.staged() && !node.change.conflicted() && menu.Item(uiText("查看暂存区差异")).Icon(historyCompareIcon).Clicked() {
-						place.After(func() { m.openGitReview(node.change, true) })
+						place.After(func() {
+							if m.activateGitChangeRepository(node.root) {
+								m.openGitReview(node.change, true)
+							}
+						})
 					}
 					if node.change.unstaged() && !node.change.conflicted() && node.change.status != "??" && menu.Item(uiText("查看未暂存差异")).Icon(historyCompareIcon).Clicked() {
-						place.After(func() { m.openGitReview(node.change, false) })
+						place.After(func() {
+							if m.activateGitChangeRepository(node.root) {
+								m.openGitReview(node.change, false)
+							}
+						})
 					}
 					if !strings.Contains(node.change.status, "D") && menu.Item(uiText("打开文件")).Icon(fileIcon).Clicked() {
-						place.After(func() { m.load(filepath.Join(git.snapshot.root, node.change.path)) })
+						place.After(func() { m.load(filepath.Join(node.root, node.change.path)) })
 					}
 					if menu.Item(uiText("在项目中定位")).Icon(revealFileIcon).Clicked() {
-						place.After(func() { m.revealProjectFile(filepath.Join(git.snapshot.root, node.change.path)) })
+						place.After(func() { m.revealProjectFile(filepath.Join(node.root, node.change.path)) })
 					}
 				})
 			}
@@ -292,17 +396,61 @@ func (m *editorApp) gitChangesView(c ui.C, busy bool) {
 	}
 	if index, ok := tree.Chosen(); ok && !busy {
 		node := rows[index].node
-		if node.change.path != "" && node.change.status != "!!" {
+		if node.repository {
+			c.After(func() { m.activateGitChangeRepository(node.root) })
+		} else if node.change.path != "" && node.change.status != "!!" {
 			c.After(func() { m.openGitChange(node) })
 		}
 	}
 }
 
 func (m *editorApp) openGitChange(node *gitChangeNode) {
+	if !m.activateGitChangeRepository(node.root) {
+		return
+	}
 	m.tools.git.selectedFile = node.change.path
 	if node.change.conflicted() {
 		m.openGitConflict(node.change)
 		return
 	}
+	if node.action == gitUnstage {
+		m.openGitReview(node.change, true)
+		return
+	}
+	if node.change.staged() && node.change.unstaged() {
+		m.openGitReview(node.change, false)
+		return
+	}
 	m.openGitWorkingReview(node.change)
+}
+
+func (m *editorApp) gitStageButton(c ui.C, node *gitChangeNode, busy bool) {
+	if node.action == "" {
+		return
+	}
+	label, icon := uiText("暂存变更"), plusIcon
+	if node.action == gitUnstage {
+		label, icon = uiText("取消暂存"), minusIcon
+	}
+	name := node.label
+	if node.change.path != "" {
+		name = node.change.path
+	}
+	caption := label + " · " + name
+	if ui.Button(c, caption).Icon(icon).IconOnly().Ghost().Size(24, 26).Shrink(0).Tooltip(caption).Disabled(busy).Clicked() {
+		paths := make([]string, 0, len(node.files))
+		for _, change := range node.files {
+			paths = append(paths, change.path)
+			if change.original != "" && (node.action == gitUnstage || !change.staged()) {
+				paths = append(paths, change.original)
+			}
+		}
+		slices.Sort(paths)
+		paths = slices.Compact(paths)
+		c.After(func() {
+			if m.activateGitChangeRepository(node.root) {
+				m.startGit(node.action, "", paths)
+			}
+		})
+	}
 }

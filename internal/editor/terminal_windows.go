@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -21,7 +23,8 @@ func (size terminalSize) coord() windows.Coord {
 }
 
 type terminalProcess struct {
-	shellName string
+	shell     terminalShell
+	consoleMu sync.Mutex
 	in        *os.File
 	out       *os.File
 	con       windows.Handle
@@ -29,11 +32,6 @@ type terminalProcess struct {
 	input     chan terminalInput
 	stop      chan struct{}
 	done      chan struct{}
-}
-
-type terminalShell struct {
-	name, path string
-	args       []string
 }
 
 func windowsTerminalShells() ([]terminalShell, error) {
@@ -103,15 +101,19 @@ func openSystemTerminal(directory string) error {
 	return failures
 }
 
-func startTerminalProcess(directory string, size terminalSize) (*terminalProcess, error) {
+func startTerminalWithShell(directory string, size terminalSize, preferred terminalShell) (*terminalProcess, error) {
 	for _, name := range []string{"CreatePseudoConsole", "ResizePseudoConsole", "ClosePseudoConsole"} {
 		if err := terminalKernel.NewProc(name).Find(); err != nil {
 			return nil, fmt.Errorf(uiText("内置终端需要 Windows 10 1809 或更新版本：%w"), err)
 		}
 	}
-	shells, err := windowsTerminalShells()
-	if err != nil {
-		return nil, err
+	shells := []terminalShell{preferred}
+	if preferred.path == "" {
+		var err error
+		shells, err = windowsTerminalShells()
+		if err != nil {
+			return nil, err
+		}
 	}
 	inReader, inWriter, err := os.Pipe()
 	if err != nil {
@@ -131,17 +133,13 @@ func startTerminalProcess(directory string, size terminalSize) (*terminalProcess
 		outReader.Close()
 		return nil, fmt.Errorf(uiText("创建 Windows 伪终端失败：%w"), err)
 	}
-	// ConPTY owns the console ends after startup.
-	inReader.Close()
-	outWriter.Close()
-
 	var process windows.Handle
-	var shellName string
+	var selected terminalShell
 	var failures error
 	for _, shell := range shells {
 		process, err = startInPseudoConsole(shell, terminalDirectory(directory), console)
 		if err == nil {
-			shellName = shell.name
+			selected = shell
 			break
 		}
 		failures = errors.Join(failures, err)
@@ -153,7 +151,7 @@ func startTerminalProcess(directory string, size terminalSize) (*terminalProcess
 		return nil, failures
 	}
 	return &terminalProcess{
-		in: inWriter, out: outReader, con: console, proc: process, shellName: shellName,
+		in: inWriter, out: outReader, con: console, proc: process, shell: selected,
 		input: make(chan terminalInput, 128), stop: make(chan struct{}, 1), done: make(chan struct{}),
 	}, nil
 }
@@ -220,17 +218,33 @@ func (process *terminalProcess) run(output func([]byte), finished func()) {
 			_, _ = windows.WaitForSingleObject(process.proc, windows.INFINITE)
 			close(exited)
 		}()
+		stopped := false
 		select {
 		case <-process.stop:
+			stopped = true
 			_ = windows.TerminateProcess(process.proc, 1)
-			<-exited
 		case <-exited:
 		}
 		close(process.done)
-		windows.ClosePseudoConsole(process.con)
 		_ = process.in.Close()
-		<-readDone
+		// Windows versions before 11 24H2 may wait inside ClosePseudoConsole.
+		// Closing a stopped session's reader releases the output pipe immediately.
+		if stopped {
+			_ = process.out.Close()
+		}
+		process.consoleMu.Lock()
+		windows.ClosePseudoConsole(process.con)
+		process.consoleMu.Unlock()
+		drain := time.NewTimer(500 * time.Millisecond)
+		defer drain.Stop()
+		select {
+		case <-readDone:
+		case <-drain.C:
+			_ = process.out.Close()
+			<-readDone
+		}
 		_ = process.out.Close()
+		<-exited
 		_ = windows.CloseHandle(process.proc)
 		finished()
 	}()
@@ -243,7 +257,13 @@ func (process *terminalProcess) writeInput() {
 			return
 		case message := <-process.input:
 			if message.size.cols > 0 && message.size.rows > 0 {
-				_ = windows.ResizePseudoConsole(process.con, message.size.coord())
+				process.consoleMu.Lock()
+				select {
+				case <-process.done:
+				default:
+					_ = windows.ResizePseudoConsole(process.con, message.size.coord())
+				}
+				process.consoleMu.Unlock()
 				continue
 			}
 			if _, err := io.WriteString(process.in, message.text); err != nil {

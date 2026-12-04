@@ -61,11 +61,11 @@ func (m *editorApp) renderMaximizedPanel(c ui.C, tab *editorTab, blocked bool) b
 	}
 	switch {
 	case panel == panelProject && m.showFiles:
-		m.workspacePanel(c.Part("maximized-project")).FillWidth().Grow(1).PadBottom(6).Margin(workspaceInset).
-			Children(func() { m.sidebar(workArea, tab, blocked) })
+		m.maximizedNavigationPanel(c.Part("maximized-project"), 1120, func() { m.sidebar(workArea, tab, blocked) })
 	case panel == panelStructure && m.ide != nil && m.ide.java.structureOpen && m.javaTab(tab) && m.editorSplit == nil:
-		m.workspacePanel(c.Part("maximized-structure")).FillWidth().Grow(1).Margin(workspaceInset).
-			Children(func() { m.javaStructurePanel(workArea.Part("document-panes"), tab, blocked) })
+		m.maximizedNavigationPanel(c.Part("maximized-structure"), 1000, func() {
+			m.javaStructurePanel(workArea.Part("document-panes"), tab, blocked)
+		})
 	case panel == m.activeSidePanel():
 		ui.Column(c.Part("maximized-side-panel")).FillWidth().Grow(1).Basis(0).MinHeight(0).
 			PadTop(workspaceInset).PadLeft(workspaceInset).PadBottom(workspaceInset).
@@ -73,7 +73,9 @@ func (m *editorApp) renderMaximizedPanel(c ui.C, tab *editorTab, blocked bool) b
 	case panel == panelTerminal && m.ide == nil && m.tools.terminalOpen:
 		m.terminalPanel(c.Part("terminal"), blocked)
 	case panel == panelDirectoryResults && m.ide == nil && m.directorySearch != nil && m.directorySearch.panelOpen:
-		m.directoryResultsPanel(c.Part("directory-results"), blocked)
+		m.maximizedNavigationPanel(c.Part("maximized-directory"), 1280, func() {
+			m.directoryResultsPanel(c.Part("directory-results"), blocked)
+		})
 	case panel >= panelIDEBase && m.ideToolVisible(ideToolWindow(panel-panelIDEBase)):
 		tool := ideToolWindow(panel - panelIDEBase)
 		dock := &m.ide.dock
@@ -84,6 +86,12 @@ func (m *editorApp) renderMaximizedPanel(c ui.C, tab *editorTab, blocked bool) b
 		return false
 	}
 	return true
+}
+
+func (m *editorApp) maximizedNavigationPanel(c ui.C, width float32, content func()) {
+	m.workspacePanel(c).FillWidth().Grow(1).MinHeight(0).Margin(workspaceInset).Pad(10).Items(ui.Center).Children(func() {
+		ui.Column(c.Part("body")).FillWidth().MaxWidth(width).Grow(1).MinHeight(0).Children(content)
+	})
 }
 
 func (m *editorApp) panelMaximizeButton(c ui.C, panel workbenchPanelID, blocked bool) {

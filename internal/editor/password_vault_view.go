@@ -45,10 +45,18 @@ func passwordKindLabel(kind string) string {
 func (m *editorApp) passwordVaultPage(c ui.C, blocked bool) {
 	v := m.passwordVault
 	v.expire(time.Now())
+	headingHeight := float32(36)
+	if m.maximizedPanel == panelVault {
+		headingHeight = 48
+	}
 	m.workspacePanel(c).Fill().MinWidth(0).MinHeight(0).Children(func() {
-		ui.Row(c.Part("heading")).FillWidth().Height(36).PadX(10).Gap(6).Items(ui.Center).Children(func() {
+		ui.Row(c.Part("heading")).FillWidth().Height(headingHeight).PadX(12).Gap(8).Items(ui.Center).Children(func() {
 			ui.Icon(c, passwordVaultIcon).Size(16, 16).Color(m.theme.MutedForeground)
 			ui.Text(c, uiText("密码本")).Bold().FontSize(13).Grow(1)
+			if m.maximizedPanel == panelVault && v.store != nil && ui.Button(c, uiText("导出密码…")).Icon(exportIcon).
+				Ghost().Height(30).Disabled(blocked).Clicked() {
+				c.After(m.requestPasswordVaultExport)
+			}
 			if v.store != nil && ui.Button(c, uiText("锁定密码本")).Icon(passwordLockIcon).IconOnly().Ghost().Size(27, 28).
 				Tooltip(uiText("锁定密码本")).Disabled(blocked).Clicked() {
 				c.After(v.lock)
@@ -83,7 +91,11 @@ func (m *editorApp) passwordGate(c ui.C, v *passwordVaultView, blocked bool) {
 	} else if v.windowsProtected {
 		hint, submit = "", uiText("打开密码本")
 	}
-	ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Pad(9).Scrollbars().Children(func() {
+	gate := ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Pad(9).Scrollbars()
+	if m.maximizedPanel == panelVault {
+		gate.Items(ui.Center).Pad(24)
+	}
+	gate.Children(func() {
 		m.assetCard(c.Part("unlock")).FillWidth().MaxWidth(460).Gap(10).Children(func() {
 			if v.backupSource == "" {
 				hint = uiText(hint)
@@ -171,9 +183,16 @@ func (m *editorApp) passwordInput(c ui.C, field *ui.Field, label, placeholder st
 }
 
 func (m *editorApp) passwordVaultContent(c ui.C, v *passwordVaultView, blocked bool) {
-	ui.Column(c).Fill().MinHeight(0).Pad(8).Gap(6).Children(func() {
+	wide := m.maximizedPanel == panelVault && c.Bounds().Width >= 1000
+	content := ui.Column(c).Fill().MinHeight(0).Pad(8).Gap(6)
+	if wide {
+		content.Pad(12).Gap(10)
+	}
+	content.Children(func() {
 		ui.Row(c.Part("actions")).FillWidth().Gap(4).Items(ui.Center).Children(func() {
-			if v.detailOpen {
+			if wide {
+				ui.Slot(c).Grow(1)
+			} else if v.detailOpen {
 				if ui.Button(c, uiText("返回条目列表")).Icon(chevronLeftIcon).Ghost().Height(30).FontSize(12).Disabled(blocked).Clicked() {
 					c.After(func() {
 						v.detailOpen, v.revealed = false, false
@@ -195,12 +214,18 @@ func (m *editorApp) passwordVaultContent(c ui.C, v *passwordVaultView, blocked b
 					c.After(func() { v.groupsOpen = !v.groupsOpen; m.vaultTouch() })
 				}
 			}
-			if ui.Button(c, uiText("从文本识别")).Icon(passwordRecognizeIcon).IconOnly().Ghost().Size(28, 30).
-				Tooltip(uiText("从文本识别")).Disabled(blocked).Clicked() {
+			recognize := ui.Button(c, uiText("从文本识别")).Icon(passwordRecognizeIcon).Ghost().Height(30).
+				Tooltip(uiText("从文本识别")).Disabled(blocked)
+			create := ui.Button(c, uiText("新建条目")).Icon(plusIcon).Height(30).
+				Tooltip(uiText("新建条目")).Disabled(blocked)
+			if !wide {
+				recognize.IconOnly().Width(28)
+				create.IconOnly().Width(28)
+			}
+			if recognize.Clicked() {
 				c.After(func() { m.openPasswordImport("") })
 			}
-			if ui.Button(c, uiText("新建条目")).Icon(plusIcon).IconOnly().Size(28, 30).
-				Tooltip(uiText("新建条目")).Disabled(blocked).Clicked() {
+			if create.Clicked() {
 				c.After(func() { m.openPasswordEntry(passwordEntry{Group: v.entryGroup(), Kind: vaultLogin}) })
 			}
 			if ui.Button(c.Part("trash"), uiText("最近删除")).Icon(historyCompareIcon).IconOnly().Ghost().Size(28, 30).
@@ -225,11 +250,25 @@ func (m *editorApp) passwordVaultContent(c ui.C, v *passwordVaultView, blocked b
 				})
 			}
 		})
-		if v.detailOpen {
+		if wide {
+			ui.Row(c.Part("vault-columns")).FillWidth().Grow(1).MinHeight(0).Gap(10).Children(func() {
+				ui.Column(c.Part("group-pane")).Width(190).FillHeight().Shrink(0).MinHeight(0).Children(func() {
+					m.passwordGroupList(c.Part("groups"), v, blocked, true)
+				})
+				listWidth := min(float32(410), max(float32(310), c.Bounds().Width*0.30))
+				ui.Column(c.Part("entry-pane")).Width(listWidth).FillHeight().Shrink(0).MinHeight(0).Children(func() {
+					m.passwordEntryList(c.Part("entries"), v, blocked)
+				})
+				ui.Column(c.Part("detail-pane")).Grow(1).MinWidth(0).FillHeight().MinHeight(0).Pad(10).
+					Radius(10).Background(m.theme.Card).Children(func() {
+					m.passwordDetail(c.Part("detail"), v, blocked)
+				})
+			})
+		} else if v.detailOpen {
 			m.passwordDetail(c.Part("detail"), v, blocked)
 		} else {
 			if v.groupsOpen {
-				m.passwordGroupList(c.Part("groups"), v, blocked)
+				m.passwordGroupList(c.Part("groups"), v, blocked, false)
 			}
 			m.passwordEntryList(c.Part("entries"), v, blocked)
 		}
@@ -243,7 +282,7 @@ func (m *editorApp) passwordVaultContent(c ui.C, v *passwordVaultView, blocked b
 	})
 }
 
-func (m *editorApp) passwordGroupList(c ui.C, v *passwordVaultView, blocked bool) {
+func (m *editorApp) passwordGroupList(c ui.C, v *passwordVaultView, blocked, fullHeight bool) {
 	data := v.store.data
 	counts := map[int]int{passwordVaultAllGroups: len(data.Entries)}
 	for _, entry := range data.Entries {
@@ -279,8 +318,13 @@ func (m *editorApp) passwordGroupList(c ui.C, v *passwordVaultView, blocked bool
 		return ui.TreeNode{Depth: row.depth, Branch: row.group.ID > 0 && len(children[row.group.ID]) > 0,
 			Expanded: !v.closedGroups[row.group.ID], Selected: row.group.ID == v.group, Disabled: blocked}
 	}
-	ui.Column(c).FillWidth().Height(min(202, 45+32*float32(len(rows)))).Shrink(0).MinHeight(0).Pad(7).Gap(3).
-		Radius(10).Background(m.theme.Card).Children(func() {
+	panel := ui.Column(c).FillWidth().MinHeight(0).Pad(7).Gap(4).Radius(10).Background(m.theme.Card)
+	if fullHeight {
+		panel.Grow(1)
+	} else {
+		panel.Height(min(202, 45+32*float32(len(rows)))).Shrink(0)
+	}
+	panel.Children(func() {
 		ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
 			ui.Text(c, uiText("分组")).Bold().Muted().Grow(1)
 			if v.group > 0 && ui.Button(c, uiText("重命名分组")).Icon(modelEditIcon).IconOnly().Ghost().Size(27, 28).Tooltip(uiText("重命名分组")).Disabled(blocked).Clicked() {
@@ -459,6 +503,7 @@ func (m *editorApp) passwordEntryList(c ui.C, v *passwordVaultView, blocked bool
 						v.revealed = false
 					} else {
 						v.checked = nil
+						v.batchOpen = false
 					}
 					m.vaultTouch()
 				})
@@ -559,7 +604,7 @@ func (m *editorApp) passwordBatchToolbar(c ui.C, v *passwordVaultView, visible [
 		}
 	}
 	allSelected := len(ids) > 0 && len(ids) == len(visible)
-	ui.Row(c).FillWidth().Items(ui.Center).Gap(4).Children(func() {
+	ui.Flow(c).FillWidth().Gap(5).LineGap(4).Children(func() {
 		label := "全选当前结果"
 		if allSelected {
 			label = "取消全选"
@@ -575,10 +620,33 @@ func (m *editorApp) passwordBatchToolbar(c ui.C, v *passwordVaultView, visible [
 				m.vaultTouch()
 			})
 		}
-		ui.Text(c, fmt.Sprintf(uiText("已选 %d 条"), len(ids))).Muted().FontSize(11).Grow(1).MinWidth(0).Ellipsis()
+		ui.Text(c, fmt.Sprintf(uiText("已选 %d 条"), len(ids))).Muted().FontSize(11)
+		actions := ui.Button(c.Part("batch-options"), uiText("批量操作")).Ghost().Height(27).FontSize(11).
+			Disabled(blocked || len(ids) == 0)
+		if actions.Clicked() {
+			v.batchOpen = !v.batchOpen
+			m.vaultTouch()
+		}
+		if !blocked && len(ids) > 0 {
+			ui.Menu(c.Part("batch-menu"), actions, &v.batchOpen, func(menu *ui.MenuItems) {
+				if menu.Item(uiText("移到分组…")).Icon(folderIcon).Disabled(len(v.store.data.Groups) == 0).Clicked() {
+					c.After(func() { m.openPasswordBatchMove(ids) })
+				}
+				if menu.Item(uiText("移除分组")).Clicked() {
+					c.After(func() { m.applyPasswordBatch(ids, passwordBatchMove, passwordVaultNoGroup) })
+				}
+				menu.Separator()
+				if menu.Item(uiText("批量收藏")).Icon(passwordFavoriteIcon).Clicked() {
+					c.After(func() { m.applyPasswordBatch(ids, passwordBatchFavorite, 0) })
+				}
+				if menu.Item(uiText("批量取消收藏")).Clicked() {
+					c.After(func() { m.applyPasswordBatch(ids, passwordBatchUnfavorite, 0) })
+				}
+			})
+		}
 		if ui.Button(c.Part("delete"), uiText("批量删除")).Ghost().Height(27).FontSize(11).Disabled(blocked || len(ids) == 0).Clicked() {
 			c.After(func() {
-				v.dialog = &passwordVaultDialog{open: true, mode: passwordBatchDeleteMode, deleteIDs: ids}
+				v.dialog = &passwordVaultDialog{open: true, mode: passwordBatchDeleteMode, entryIDs: ids}
 				m.vaultTouch()
 			})
 		}

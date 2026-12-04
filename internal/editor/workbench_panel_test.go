@@ -1,12 +1,16 @@
 package editor
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestWorkbenchPanelMaximizeAndRestore(t *testing.T) {
-	for _, tool := range []string{"translation", "project", "ide-problems"} {
+	for _, tool := range []string{"translation", "project", "templates", "assistant", "git", "directory", "terminal", "ide-problems", "ide-terminal"} {
 		t.Run(tool, func(t *testing.T) {
 			m := newEditorApp()
-			if tool == "ide-problems" {
+			if tool == "ide-problems" || tool == "ide-terminal" {
 				m = newIDEEditorApp()
 			}
 			m.dataDirectory = t.TempDir()
@@ -27,14 +31,40 @@ func TestWorkbenchPanelMaximizeAndRestore(t *testing.T) {
 				check(session.ClickLabel("button:翻译"))
 				m.translation.query.SetText("keep this draft")
 				check(session.Frame())
+			case "templates":
+				m.openTemplatePicker("", false)
+			case "assistant":
+				m.ai.open = true
+			case "git":
+				m.showProjectGitPanel()
+				m.tools.git.directory = m.dataDirectory
+				m.tools.git.snapshot.root = m.dataDirectory
+			case "directory":
+				m.directorySearch = &directorySearchState{panelOpen: true}
+			case "terminal":
+				m.tools.terminalOpen = true
 			case "ide-problems":
 				check(session.ClickLabel("button:问题"))
+			case "ide-terminal":
+				m.showIDETool(ideTerminal)
 			}
+			check(session.Frame())
 			before, err := session.Locate("textfield:代码编辑区")
 			check(err)
 			check(session.ClickLabel("button:全屏显示面板"))
 			if _, err := session.Locate("textfield:代码编辑区"); err == nil {
 				t.Fatal("the maximized panel should occupy the document area")
+			}
+			if dir := os.Getenv("VIVA_PREVIEW_DIR"); dir != "" {
+				check(session.Screenshot(filepath.Join(dir, "maximized-"+tool+".png")))
+			}
+			if tool == "templates" {
+				if _, err := session.Locate("button:创建草稿"); err != nil {
+					t.Fatal("the maximized template list should show the selected template's actions", err)
+				}
+			}
+			if tool == "translation" && !session.HasText("译文") {
+				t.Fatal("the maximized translator is missing the result pane")
 			}
 			check(session.ClickLabel("button:还原面板大小"))
 			after, err := session.Locate("textfield:代码编辑区")

@@ -2,12 +2,12 @@
 
 [简体中文 README](../README.md) · [English README](../README.en.md)
 
-EditorX v0.54.1 includes embedded TodoX v0.2.24 and the editor, IDE, and AI project workflows. Use macOS 13 or later with Xcode Command Line Tools, Go 1.26, Python 3, Node.js 22.13 or later, and npm.
+EditorX v0.54.2 includes embedded TodoX v0.2.24 and the editor, IDE, and AI project workflows. Use macOS 13 or later with Xcode Command Line Tools, Go 1.26, Python 3, Node.js 22.13 or later, and npm.
 
 ```sh
 git clone https://github.com/Yuands9/editorx.git
 cd editorx
-git checkout v0.54.1
+git checkout v0.54.2
 ./dev-macos.sh test
 ./dev-macos.sh build
 ./dev-macos.sh release
