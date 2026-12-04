@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -63,7 +64,7 @@ func (m *editorApp) aiConversationPicker(c ui.C, blocked bool) {
 func (m *editorApp) aiConversationRow(c ui.C, index int, record aiConversation) {
 	current := index == currentAIConversation
 	name := record.title()
-	detail := aiModeGroupLabel(record.mode) + " · " + uiText(aiModeLabel(record.mode))
+	detail := fmt.Sprintf(uiText("%d 轮对话"), len(record.turns))
 	if current {
 		detail += " · " + uiText("当前")
 	}

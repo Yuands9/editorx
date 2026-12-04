@@ -34,32 +34,35 @@ func TestAIAssistedApprovalInConversation(t *testing.T) {
 			if scenario == "draft" || scenario == "agent draft" {
 				reply = `{"changes":[{"id":0,"text":"# 会议纪要"}]}`
 			}
-			agent := strings.HasPrefix(scenario, "agent ")
+			action := "edit"
+			switch scenario {
+			case "draft", "agent draft":
+				action = "draft"
+			case "agent answer":
+				action = "answer"
+			}
 			service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if agent {
-					var request struct {
-						Messages []aiMessage
-						Stream   bool
+				var request struct {
+					Messages []aiMessage
+					Stream   bool
+				}
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) < 2 {
+					http.Error(w, "invalid request", http.StatusBadRequest)
+					return
+				}
+				if writeAITestRoute(w, request.Messages, action) {
+					if request.Stream || strings.Contains(request.Messages[1].Content, "host=old") {
+						t.Error("routing streamed or sent the attached file")
 					}
-					if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) < 2 {
-						http.Error(w, "invalid request", http.StatusBadRequest)
-						return
-					}
-					if request.Messages[0].Content == aiTaskRouter {
-						if request.Stream || strings.Contains(request.Messages[1].Content, "host=old") {
-							t.Error("routing streamed or sent the attached file")
-						}
-						writeTestAIResponse(w, strings.TrimPrefix(scenario, "agent "))
-						return
-					}
-					if request.Stream != (scenario == "agent answer") {
-						t.Errorf("unexpected streaming for %s", scenario)
-					}
+					return
+				}
+				if request.Stream != (action == "answer") {
+					t.Errorf("unexpected streaming for %s", scenario)
 				}
 				writeTestAIResponse(w, reply)
 			}))
 			defer service.Close()
-			profiles := aiProfiles{DefaultID: 1, DefaultMode: aiAgentAuto, Profiles: []aiSettings{{
+			profiles := aiProfiles{DefaultID: 1, Profiles: []aiSettings{{
 				ID: 1, Provider: "ollama", Name: "test", BaseURL: service.URL, Model: "test", Protocol: aiChat,
 			}}}
 			if err := profiles.save(m.dataDirectory); err != nil {
@@ -69,18 +72,8 @@ func TestAIAssistedApprovalInConversation(t *testing.T) {
 			if err := s.ClickLabel("AI 助手"); err != nil {
 				t.Fatal(err)
 			}
-			if agent {
-				if m.ai.mode != aiAgentAuto {
-					t.Fatalf("assistant started in mode %d", m.ai.mode)
-				}
-			} else {
-				m.ai.mode = aiEdit
-			}
 			if scenario == "folder only" {
 				m.ai.attachments = []aiAttachment{{path: filepath.Dir(path), directory: true}}
-			}
-			if scenario == "draft" {
-				m.ai.mode = aiDraft
 			}
 			if scenario == "agent draft" {
 				m.ai.attachments = nil
@@ -190,8 +183,68 @@ func TestAIApprovalRetainsRiskyProposals(t *testing.T) {
 	}
 }
 
+func TestAIReadOnlyPermissionKeepsProjectAndPreventsChanges(t *testing.T) {
+	project := t.TempDir()
+	path := filepath.Join(project, "app.txt")
+	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settings := aiSettings{Provider: "compatible", Protocol: aiChat, Model: "test"}
+	type request struct {
+		input  aiTaskInput
+		system string
+	}
+	requests := make(chan request, aiTaskMaxSteps+2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Messages []aiMessage }
+		if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Messages) < 2 {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		var input aiTaskInput
+		if json.Unmarshal([]byte(body.Messages[len(body.Messages)-1].Content), &input) != nil {
+			http.Error(w, "invalid task", http.StatusBadRequest)
+			return
+		}
+		requests <- request{input: input, system: body.Messages[0].Content}
+		if strings.HasPrefix(body.Messages[0].Content, aiTaskPlanner) {
+			if len(input.Observations) == 1 {
+				writeTestAIResponse(w, `{"calls":[{"tool":"read","id":-1}]}`)
+			} else {
+				writeTestAIResponse(w, `{"calls":[{"tool":"finish"}]}`)
+			}
+			return
+		}
+		writeTestAIResponse(w, `{"changes":[{"id":-1,"text":"overwrite"}]}`)
+	}))
+	defer server.Close()
+	settings.BaseURL = server.URL
+	for _, mode := range []int{aiAgentAuto, aiEdit, aiDraft, aiProject} {
+		result, err := runAITask(t.Context(), settings, mode, "创建或修改文件",
+			aiRequestContext{approval: aiApprovalReadOnly, project: project, activeFile: "app.txt"}, nil, "", nil, nil, nil)
+		if err != nil || len(result.changes) != 0 || result.projectDirectory != "" {
+			t.Fatalf("mode %d escaped read-only policy: %+v, %v", mode, result, err)
+		}
+		if len(requests) < 2 {
+			t.Fatalf("mode %d did not read the project", mode)
+		}
+		first := <-requests
+		last := first
+		for len(requests) > 0 {
+			last = <-requests
+		}
+		if first.input.Project != aiPathName(project) || !strings.Contains(last.system, "仅可查看") ||
+			len(last.input.Files) != 1 || last.input.Files[0].Text != "original" {
+			t.Fatalf("mode %d did not keep readable project context and read-only task instructions", mode)
+		}
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "original" {
+		t.Fatalf("read-only task changed the project: %q, %v", data, err)
+	}
+}
+
 func TestAIApprovalSurvivesSessionRestore(t *testing.T) {
-	for _, mode := range []aiApprovalMode{aiApprovalAssist, aiApprovalReview} {
+	for _, mode := range []aiApprovalMode{aiApprovalAssist, aiApprovalReview, aiApprovalReadOnly} {
 		original := aiConversation{approval: mode}
 		data, err := json.Marshal(original.snapshot(nil))
 		if err != nil {

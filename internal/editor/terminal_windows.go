@@ -7,36 +7,25 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-const windowsPseudoConsoleAttribute = 0x00020016
-const windowsExtendedStartupInfo = 0x00080000
+var terminalKernel = windows.NewLazySystemDLL("kernel32.dll")
 
-var (
-	shellKernel                  = syscall.NewLazyDLL("kernel32.dll")
-	createPseudoConsole          = shellKernel.NewProc("CreatePseudoConsole")
-	resizePseudoConsole          = shellKernel.NewProc("ResizePseudoConsole")
-	closePseudoConsole           = shellKernel.NewProc("ClosePseudoConsole")
-	initializeTerminalAttributes = shellKernel.NewProc("InitializeProcThreadAttributeList")
-	updateTerminalAttribute      = shellKernel.NewProc("UpdateProcThreadAttribute")
-	deleteTerminalAttributes     = shellKernel.NewProc("DeleteProcThreadAttributeList")
-)
-
-func (size terminalSize) word() uintptr {
-	return uintptr(min(512, max(2, size.cols)) | min(256, max(2, size.rows))<<16)
+func (size terminalSize) coord() windows.Coord {
+	return windows.Coord{X: int16(min(512, max(2, size.cols))), Y: int16(min(256, max(2, size.rows)))}
 }
 
 type terminalProcess struct {
 	shellName string
 	in        *os.File
 	out       *os.File
-	con       uintptr
-	proc      syscall.Handle
+	con       windows.Handle
+	proc      windows.Handle
 	input     chan terminalInput
 	stop      chan struct{}
 	done      chan struct{}
@@ -48,14 +37,50 @@ type terminalShell struct {
 }
 
 func windowsTerminalShells() ([]terminalShell, error) {
-	directory, err := windows.GetSystemDirectory()
-	if err != nil {
-		return nil, err
+	system, _ := windows.GetSystemDirectory()
+	if system == "" {
+		system = filepath.Join(os.Getenv("SystemRoot"), "System32")
 	}
-	return []terminalShell{
-		{"PowerShell", filepath.Join(directory, "WindowsPowerShell", "v1.0", "powershell.exe"), []string{"-NoLogo", "-NoProfile"}},
-		{"cmd.exe", filepath.Join(directory, "cmd.exe"), []string{"/D", "/K", "chcp 65001 >nul"}},
-	}, nil
+	shells := terminalShellCandidates(system, os.Getenv("ProgramFiles"), os.Getenv("ProgramW6432"), os.Getenv("COMSPEC"), exec.LookPath)
+	if len(shells) == 0 {
+		return nil, errors.New(uiText("找不到可以启动的本地终端"))
+	}
+	return shells, nil
+}
+
+func terminalShellCandidates(system, programFiles, nativeProgramFiles, comspec string, lookup func(string) (string, error)) []terminalShell {
+	var shells []terminalShell
+	seen := make(map[string]bool)
+	add := func(name, path string, args []string) {
+		path = filepath.Clean(strings.Trim(strings.TrimSpace(path), "\""))
+		key := strings.ToLower(path)
+		if !filepath.IsAbs(path) || seen[key] {
+			return
+		}
+		seen[key] = true
+		shells = append(shells, terminalShell{name, path, args})
+	}
+	powerShell := []string{"-NoLogo", "-NoProfile"}
+	cmd := []string{"/D", "/K", "chcp 65001 >nul"}
+	if pwsh, err := lookup("pwsh.exe"); err == nil {
+		add("PowerShell 7", pwsh, powerShell)
+	}
+	for _, folder := range []string{nativeProgramFiles, programFiles} {
+		path := filepath.Join(folder, "PowerShell", "7", "pwsh.exe")
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			add("PowerShell 7", path, powerShell)
+		}
+	}
+	add("Windows PowerShell", filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), powerShell)
+	if path, err := lookup("powershell.exe"); err == nil {
+		add("Windows PowerShell", path, powerShell)
+	}
+	add("cmd.exe", comspec, cmd)
+	add("cmd.exe", filepath.Join(system, "cmd.exe"), cmd)
+	if path, err := lookup("cmd.exe"); err == nil {
+		add("cmd.exe", path, cmd)
+	}
+	return shells
 }
 
 func openSystemTerminal(directory string) error {
@@ -79,8 +104,8 @@ func openSystemTerminal(directory string) error {
 }
 
 func startTerminalProcess(directory string, size terminalSize) (*terminalProcess, error) {
-	for _, procedure := range []*syscall.LazyProc{createPseudoConsole, resizePseudoConsole, closePseudoConsole} {
-		if err := procedure.Find(); err != nil {
+	for _, name := range []string{"CreatePseudoConsole", "ResizePseudoConsole", "ClosePseudoConsole"} {
+		if err := terminalKernel.NewProc(name).Find(); err != nil {
 			return nil, fmt.Errorf(uiText("内置终端需要 Windows 10 1809 或更新版本：%w"), err)
 		}
 	}
@@ -99,17 +124,18 @@ func startTerminalProcess(directory string, size terminalSize) (*terminalProcess
 		return nil, err
 	}
 	defer outWriter.Close()
-	var console uintptr
-	res, _, _ := createPseudoConsole.Call(size.word(), inReader.Fd(), outWriter.Fd(), 0, uintptr(unsafe.Pointer(&console)))
-	runtime.KeepAlive(inReader)
-	runtime.KeepAlive(outWriter)
-	if int32(res) < 0 {
+	var console windows.Handle
+	err = windows.CreatePseudoConsole(size.coord(), windows.Handle(inReader.Fd()), windows.Handle(outWriter.Fd()), 0, &console)
+	if err != nil {
 		inWriter.Close()
 		outReader.Close()
-		return nil, fmt.Errorf(uiText("创建本地终端失败（0x%08X）"), uint32(res))
+		return nil, fmt.Errorf(uiText("创建 Windows 伪终端失败：%w"), err)
 	}
+	// ConPTY owns the console ends after startup.
+	inReader.Close()
+	outWriter.Close()
 
-	var process syscall.Handle
+	var process windows.Handle
 	var shellName string
 	var failures error
 	for _, shell := range shells {
@@ -123,7 +149,7 @@ func startTerminalProcess(directory string, size terminalSize) (*terminalProcess
 	if process == 0 {
 		inWriter.Close()
 		outReader.Close()
-		closePseudoConsole.Call(console)
+		windows.ClosePseudoConsole(console)
 		return nil, failures
 	}
 	return &terminalProcess{
@@ -132,7 +158,7 @@ func startTerminalProcess(directory string, size terminalSize) (*terminalProcess
 	}, nil
 }
 
-func startInPseudoConsole(shell terminalShell, directory string, console uintptr) (syscall.Handle, error) {
+func startInPseudoConsole(shell terminalShell, directory string, console windows.Handle) (windows.Handle, error) {
 	application, err := syscall.UTF16PtrFromString(shell.path)
 	if err != nil {
 		return 0, err
@@ -149,40 +175,26 @@ func startInPseudoConsole(shell terminalShell, directory string, console uintptr
 			return 0, err
 		}
 	}
-	var bytesNeeded uintptr
-	initializeTerminalAttributes.Call(0, 1, 0, uintptr(unsafe.Pointer(&bytesNeeded)))
-	if bytesNeeded == 0 {
-		return 0, errors.New(uiText("无法准备内置终端属性"))
+	attributes, err := windows.NewProcThreadAttributeList(1)
+	if err != nil {
+		return 0, err
 	}
-	storage := make([]byte, bytesNeeded)
-	attributes := unsafe.Pointer(&storage[0])
-	ok, _, lastErr := initializeTerminalAttributes.Call(uintptr(attributes), 1, 0, uintptr(unsafe.Pointer(&bytesNeeded)))
-	if ok == 0 {
-		return 0, lastErr
+	defer attributes.Delete()
+	consoleValue := *(*unsafe.Pointer)(unsafe.Pointer(&console))
+	if err := attributes.Update(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, consoleValue, unsafe.Sizeof(console)); err != nil {
+		return 0, err
 	}
-	defer func() {
-		deleteTerminalAttributes.Call(uintptr(attributes))
-		runtime.KeepAlive(storage)
-	}()
-	ok, _, lastErr = updateTerminalAttribute.Call(uintptr(attributes), 0, windowsPseudoConsoleAttribute,
-		console, unsafe.Sizeof(console), 0, 0)
-	if ok == 0 {
-		return 0, lastErr
-	}
-	startup := struct {
-		syscall.StartupInfo
-		attributes unsafe.Pointer
-	}{attributes: attributes}
+	startup := windows.StartupInfoEx{ProcThreadAttributeList: attributes.List()}
 	startup.Cb = uint32(unsafe.Sizeof(startup))
-	// Zero standard handles allow ConPTY to supply its console handles even under a redirected parent.
-	startup.Flags = syscall.STARTF_USESTDHANDLES
-	var processInfo syscall.ProcessInformation
-	err = syscall.CreateProcess(application, command, nil, nil, false, windowsExtendedStartupInfo,
+	// With redirected parent handles, ConPTY must supply the child's standard streams.
+	startup.Flags = windows.STARTF_USESTDHANDLES
+	var processInfo windows.ProcessInformation
+	err = windows.CreateProcess(application, command, nil, nil, false, windows.EXTENDED_STARTUPINFO_PRESENT,
 		nil, working, &startup.StartupInfo, &processInfo)
 	if err != nil {
 		return 0, fmt.Errorf(uiText("启动 %s 失败：%w"), shell.name, err)
 	}
-	syscall.CloseHandle(processInfo.Thread)
+	windows.CloseHandle(processInfo.Thread)
 	return processInfo.Process, nil
 }
 
@@ -205,21 +217,21 @@ func (process *terminalProcess) run(output func([]byte), finished func()) {
 	go func() {
 		exited := make(chan struct{})
 		go func() {
-			_, _ = syscall.WaitForSingleObject(process.proc, syscall.INFINITE)
+			_, _ = windows.WaitForSingleObject(process.proc, windows.INFINITE)
 			close(exited)
 		}()
 		select {
 		case <-process.stop:
-			_ = syscall.TerminateProcess(process.proc, 1)
+			_ = windows.TerminateProcess(process.proc, 1)
 			<-exited
 		case <-exited:
 		}
 		close(process.done)
-		closePseudoConsole.Call(process.con)
+		windows.ClosePseudoConsole(process.con)
 		_ = process.in.Close()
 		<-readDone
 		_ = process.out.Close()
-		_ = syscall.CloseHandle(process.proc)
+		_ = windows.CloseHandle(process.proc)
 		finished()
 	}()
 }
@@ -231,7 +243,7 @@ func (process *terminalProcess) writeInput() {
 			return
 		case message := <-process.input:
 			if message.size.cols > 0 && message.size.rows > 0 {
-				resizePseudoConsole.Call(process.con, message.size.word())
+				_ = windows.ResizePseudoConsole(process.con, message.size.coord())
 				continue
 			}
 			if _, err := io.WriteString(process.in, message.text); err != nil {

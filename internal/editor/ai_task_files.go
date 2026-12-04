@@ -31,6 +31,7 @@ type aiTaskFile struct {
 }
 
 type aiTaskFiles struct {
+	partial bool
 	initial []aiTarget
 	entries []aiTaskFile
 	roots   []*os.Root
@@ -51,6 +52,22 @@ func (files *aiTaskFiles) close() {
 	}
 }
 
+// Implicit project access skips hidden paths and common credential files. Users can still attach a specific file explicitly.
+func aiWorkspaceFile(relative string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(relative), "/") {
+		name := strings.ToLower(part)
+		if strings.HasPrefix(name, ".") || javaSourceDirectoryExcluded(name) || name == "secrets" || name == "credentials" {
+			return false
+		}
+	}
+	name := strings.ToLower(filepath.Base(relative))
+	switch filepath.Ext(name) {
+	case ".pem", ".key", ".pfx", ".p12", ".jks", ".keystore", ".kdbx":
+		return false
+	}
+	return !strings.HasPrefix(name, "credentials.") && !strings.HasPrefix(name, "secrets.")
+}
+
 // The caller closes the directory handles after the last turn of this task.
 func (snapshot aiRequestContext) taskFiles(ctx context.Context) (_ *aiTaskFiles, err error) {
 	files := &aiTaskFiles{}
@@ -62,6 +79,7 @@ func (snapshot aiRequestContext) taskFiles(ctx context.Context) (_ *aiTaskFiles,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	folders := snapshot.contentFolders()
 	seen := make(map[string]bool)
 	tabs := make(map[int]bool)
 	for _, target := range snapshot.files {
@@ -82,7 +100,7 @@ func (snapshot aiRequestContext) taskFiles(ctx context.Context) (_ *aiTaskFiles,
 				return nil, fmt.Errorf(uiText("无法读取附件 %s：%w"), aiPathName(entry.target.path), err)
 			}
 		}
-		for _, folder := range snapshot.folders {
+		for _, folder := range folders {
 			if relative, inside := aiRelativeTo(folder, target.path); inside {
 				target.file.Path = filepath.ToSlash(filepath.Join(aiPathName(folder), relative))
 				break
@@ -92,12 +110,61 @@ func (snapshot aiRequestContext) taskFiles(ctx context.Context) (_ *aiTaskFiles,
 		files.entries = append(files.entries, aiTaskFile{target: target, loaded: true})
 		seen[key], tabs[target.file.ID] = true, true
 	}
-	for _, folder := range snapshot.folders {
+	for _, folder := range folders {
+		implicit := strings.EqualFold(folder, snapshot.project)
 		root, err := os.OpenRoot(folder)
 		if err != nil {
 			return nil, fmt.Errorf(uiText("无法读取附件文件夹 %s：%w"), aiPathName(folder), err)
 		}
 		files.roots = append(files.roots, root)
+		add := func(path, relative string) error {
+			key := strings.ToLower(path)
+			if seen[key] || !aiTextPath(path) || implicit && !aiWorkspaceFile(relative) {
+				return nil
+			}
+			if files.count() >= projectCatalogLimit {
+				return errors.New(uiText("附件目录过大，请选择具体子目录"))
+			}
+			target, open := snapshot.drafts[key]
+			if !open {
+				target = aiTarget{path: path, file: aiFileContext{
+					ID: -files.count() - 1, Name: filepath.Base(path), Format: documentFormat(path), Scope: "整份文件",
+				}}
+			}
+			target.file.Path = filepath.ToSlash(filepath.Join(aiPathName(folder), relative))
+			files.entries = append(files.entries, aiTaskFile{target: target, root: root, relative: filepath.ToSlash(relative), loaded: open})
+			seen[key] = true
+			return nil
+		}
+		if implicit {
+			listing := readPaletteProject(ctx, paletteProjectSource{
+				root: folder, catalog: snapshot.projectCatalog, repositories: snapshot.projectRepositories,
+			})
+			files.partial = listing.partial
+			if snapshot.activeFile != "" {
+				active := filepath.Join(folder, filepath.FromSlash(snapshot.activeFile))
+				if slices.Contains(listing.paths, active) {
+					if err := add(active, snapshot.activeFile); err != nil {
+						return nil, err
+					}
+				}
+			}
+			for _, path := range listing.paths {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				if files.count() >= paletteFileLimit {
+					files.partial = true
+					break
+				}
+				if relative, inside := aiRelativeTo(folder, path); inside {
+					if err := add(path, relative); err != nil {
+						return nil, err
+					}
+				}
+			}
+			continue
+		}
 		err = fs.WalkDir(root.FS(), ".", func(relative string, entry fs.DirEntry, walkErr error) error {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -111,24 +178,7 @@ func (snapshot aiRequestContext) taskFiles(ctx context.Context) (_ *aiTaskFiles,
 			if !entry.Type().IsRegular() {
 				return nil
 			}
-			path := filepath.Join(folder, filepath.FromSlash(relative))
-			key := strings.ToLower(path)
-			if seen[key] || !aiTextPath(path) {
-				return nil
-			}
-			if files.count() >= projectCatalogLimit {
-				return errors.New(uiText("附件目录过大，请选择具体子目录"))
-			}
-			target, open := snapshot.drafts[key]
-			if !open {
-				target = aiTarget{path: path, file: aiFileContext{
-					ID: -files.count() - 1, Name: entry.Name(), Format: documentFormat(path), Scope: "整份文件",
-				}}
-			}
-			target.file.Path = filepath.ToSlash(filepath.Join(aiPathName(folder), relative))
-			files.entries = append(files.entries, aiTaskFile{target: target, root: root, relative: relative, loaded: open})
-			seen[key] = true
-			return nil
+			return add(filepath.Join(folder, filepath.FromSlash(relative)), relative)
 		})
 		if err != nil {
 			return nil, fmt.Errorf(uiText("无法读取附件文件夹 %s：%w"), aiPathName(folder), err)

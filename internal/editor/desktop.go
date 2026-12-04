@@ -28,6 +28,7 @@ type editorDesktop struct {
 	updateFile           string
 	updated              installedEditorUpdate
 	update               editorUpdateState
+	debug                editorDebugLog
 	todoWorkbench        todoXWorkbench
 	todoDesktop          todoXDesktop
 	todoBallPlacement    *tododesktop.Placement

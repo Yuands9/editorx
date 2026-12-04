@@ -147,24 +147,12 @@ func (m *editorApp) aiChatPreferences(c ui.C) {
 	a := &m.ai
 	ui.Column(c).FillWidth().MaxWidth(338).Pad(12).Gap(8).Radius(12).Background(m.theme.Background).Children(func() {
 		ui.Text(c, uiText("对话偏好")).FontSize(14).Bold()
-		mode, size := a.profiles.DefaultMode, a.profiles.chatFontSize()
-		ui.Row(c).FillWidth().Gap(12).Children(func() {
-			ui.Column(c).Width(172).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, uiText("新对话的默认模式")).Muted().FontSize(12)
-				if ui.Select(c, &mode, aiModes, func(mode int) string {
-					return aiModeGroupLabel(mode) + " · " + uiText(aiModeLabel(mode))
-				}).Label(uiText("新对话的默认模式")).FillWidth().Height(34).Changed() {
-					c.After(func() { m.saveAIChatPreferences(mode, size) })
-				}
-			})
-			ui.Column(c).Width(108).Gap(4).Children(func() {
-				ui.Text(c, uiText("对话字号")).Muted().FontSize(12)
-				if ui.Select(c, &size, aiFontSizes, func(value int) string { return fmt.Sprintf("%d px", value) }).
-					Label(uiText("对话字号")).FillWidth().Height(34).Changed() {
-					c.After(func() { m.saveAIChatPreferences(mode, size) })
-				}
-			})
-		})
+		size := a.profiles.chatFontSize()
+		ui.Text(c, uiText("对话字号")).Muted().FontSize(12)
+		if ui.Select(c, &size, aiFontSizes, func(value int) string { return fmt.Sprintf("%d px", value) }).
+			Label(uiText("对话字号")).Width(108).Height(34).Changed() {
+			c.After(func() { m.saveAIChatPreferences(size) })
+		}
 	})
 }
 

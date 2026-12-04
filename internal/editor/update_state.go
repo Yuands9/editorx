@@ -245,7 +245,7 @@ func (m *editorApp) updateProgress() {
 	if state.check != nil {
 		select {
 		case result := <-state.check.result:
-			m.debug.record("update.check", result.err)
+			m.recordDiagnostic("update.check", result.err)
 			state.check = nil
 			state.cache.CheckedAt = time.Now()
 			state.cache.APIRetryAfter = result.apiRetryAfter
@@ -265,7 +265,7 @@ func (m *editorApp) updateProgress() {
 	if state.download != nil {
 		select {
 		case err := <-state.download.result:
-			m.debug.record("update.download", err)
+			m.recordDiagnostic("update.download", err)
 			state.download, state.progress = nil, nil
 			if err != nil {
 				state.staged = ""

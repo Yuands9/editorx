@@ -10,9 +10,17 @@ import (
 type aiApprovalMode string
 
 const (
-	aiApprovalAssist aiApprovalMode = ""
-	aiApprovalReview aiApprovalMode = "review"
+	aiApprovalAssist   aiApprovalMode = ""
+	aiApprovalReview   aiApprovalMode = "review"
+	aiApprovalReadOnly aiApprovalMode = "read-only"
 )
+
+func (approval aiApprovalMode) taskMode(mode int) int {
+	if approval == aiApprovalReadOnly && aiAgentMode(mode) {
+		return aiAsk
+	}
+	return mode
+}
 
 // Automatically apply only a single local edit. All other proposals stay in the
 // turn for the existing review dialog, including proposals from background chats.

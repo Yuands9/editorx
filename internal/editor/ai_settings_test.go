@@ -16,64 +16,25 @@ import (
 	"github.com/vivaui/viva/gfx"
 )
 
-func TestAIModeDefaultsAndMigration(t *testing.T) {
-	directory := t.TempDir()
-	for _, tc := range []struct {
-		config string
-		want   int
-	}{
-		{"", aiAgentAuto}, {`{"profiles":[]}`, aiAgentAuto}, {`{"default_mode":400}`, aiAgentAuto},
-		{`{"default_mode":0}`, aiAsk}, {`{"default_mode":1}`, aiEdit}, {`{"default_mode":2}`, aiDraft},
-	} {
-		if tc.config != "" {
-			if err := os.WriteFile(filepath.Join(directory, "ai-settings.json"), []byte(tc.config), 0600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		profiles, err := readAIProfiles(directory)
-		if err != nil || profiles.DefaultMode != tc.want {
-			t.Fatalf("config %q got mode %d, want %d: %v", tc.config, profiles.DefaultMode, tc.want, err)
-		}
-		if err := profiles.save(directory); err != nil {
-			t.Fatal(err)
-		}
-		again, err := readAIProfiles(directory)
-		if err != nil || again.DefaultMode != tc.want {
-			t.Fatalf("saved mode %d became %d: %v", tc.want, again.DefaultMode, err)
-		}
-		a := aiAssistant{profiles: again}
-		a.newConversation()
-		if a.mode != tc.want {
-			t.Fatalf("new conversation started in mode %d, want %d", a.mode, tc.want)
-		}
-	}
-
-	for encoded, want := range map[string]int{`{"Mode":0}`: aiAsk, `{"Mode":1}`: aiEdit, `{"Mode":2}`: aiDraft} {
-		var saved aiConversationSession
-		if err := json.Unmarshal([]byte(encoded), &saved); err != nil || saved.restore(nil).mode != want {
-			t.Fatalf("legacy session %s did not retain mode %d: %v", encoded, want, err)
-		}
-	}
-}
-
-func TestAIEmptyLegacyConversationUsesNewDefault(t *testing.T) {
+func TestAILegacyModePreservesConversationAndPreferences(t *testing.T) {
 	m := newEditorApp()
 	m.dataDirectory = t.TempDir()
-	state := &aiWindowSession{Open: true, History: []aiConversationSession{{Mode: aiAsk, Draft: "旧问题"}}}
-	m.restoreAI(state)
-	if m.ai.mode != aiAgentAuto || len(m.ai.history) != 1 || m.ai.history[0].mode != aiAsk {
-		t.Fatal("migration changed a historic question or kept the old empty default")
+	settings := filepath.Join(m.dataDirectory, "ai-settings.json")
+	if err := os.WriteFile(settings, []byte(`{"default_mode":2,"chat_font_size":16,"profiles":[]}`), 0600); err != nil {
+		t.Fatal(err)
 	}
-	state.Current.Draft = "未完成的问题"
-	m.restoreAI(state)
-	if m.ai.mode != aiAsk {
-		t.Fatal("migration changed an unfinished question")
+	var state aiWindowSession
+	if err := json.Unmarshal([]byte(`{"Version":1,"Open":true,"Current":{"Mode":1,"Draft":"未完成的问题"},"History":[{"Mode":2,"Draft":"旧草稿"}]}`), &state); err != nil {
+		t.Fatal(err)
 	}
-	m.ai.prompt.SetText("")
-	saved := m.snapshotAI(nil)
-	m.restoreAI(saved)
-	if m.ai.mode != aiAsk {
-		t.Fatal("an empty Ask conversation saved in this version lost its mode")
+	m.restoreAI(&state)
+	if m.ai.profiles.ChatFont != 16 || m.ai.prompt.Text() != "未完成的问题" ||
+		len(m.ai.history) != 1 || m.ai.history[0].draft != "旧草稿" {
+		t.Fatal("loading old settings or conversations lost user data")
+	}
+	saved, err := json.Marshal(m.snapshotAI(nil))
+	if err != nil || strings.Contains(string(saved), `"Mode":`) {
+		t.Fatalf("obsolete conversation mode was saved again: %s, %v", saved, err)
 	}
 }
 
@@ -199,8 +160,9 @@ func TestAIProfileManagementAndConnectionProbe(t *testing.T) {
 	check(s.Resize(1180, 740))
 	click("combobox:对话字号")
 	click("option:16 px")
-	click("combobox:新对话的默认模式")
-	click("option:Agent · 新建草稿")
+	if _, err := s.Locate("combobox:新对话的默认模式"); err == nil {
+		t.Fatal("settings still offers the obsolete default mode")
+	}
 	click("编辑配置 本机验收模型")
 	if _, err := s.Locate("combobox:对话字号"); err == nil {
 		t.Fatal("global AI preferences appeared inside a provider profile")
@@ -301,7 +263,7 @@ func TestAIProfileManagementAndConnectionProbe(t *testing.T) {
 	check(err)
 	if len(profiles.Profiles) != 2 || profiles.active(0).Name != "本机验收模型" || !slices.Equal(profiles.Profiles[0].Key, oldKey) ||
 		len(profiles.active(0).Headers) != 0 || profiles.active(0).Direct ||
-		profiles.ChatFont != 16 || profiles.DefaultMode != aiDraft {
+		profiles.ChatFont != 16 {
 		t.Fatal("new configuration or updated default overwrote the migrated configuration")
 	}
 	disk, err := os.ReadFile(path)
@@ -314,6 +276,7 @@ func TestAIProfileManagementAndConnectionProbe(t *testing.T) {
 	}
 
 	click("切换模型配置")
+	click("模型列表")
 	modelOption, err := s.Locate("选择配置 原有配置")
 	check(err)
 	if directory != "" {

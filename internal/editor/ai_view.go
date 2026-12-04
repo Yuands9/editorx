@@ -2,6 +2,7 @@ package editor
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vivaui/viva/app"
@@ -9,7 +10,14 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-const aiTranscriptRatio = 0.92
+const (
+	aiTranscriptRatio      = 1 // Let the composer take its minimum height before the divider is moved.
+	aiComposerPad          = 7
+	aiComposerGap          = 4
+	aiComposerBorder       = 1
+	aiComposerActionHeight = 31
+	aiPromptPadY           = 5
+)
 
 var aiSendIcon = gfx.Icon{ViewBox: 24, Stroke: 1.8, Cap: gfx.CapRound, Join: gfx.JoinRound, Commands: []gfx.PathCommand{
 	gfx.MoveTo(12, 19), gfx.LineTo(12, 5), gfx.MoveTo(6, 11), gfx.LineTo(12, 5), gfx.LineTo(18, 11),
@@ -46,11 +54,15 @@ func (m *editorApp) aiPanel(c ui.C, blocked bool) {
 			}
 		})
 		ui.Row(c).FillWidth().Height(1).Shrink(0).Background(m.theme.Border)
-		composerMin := float32(98)
+		fontSize := float32(a.profiles.chatFontSize())
+		// Viva lays out each text area row at the font size plus seven pixels.
+		promptHeight := 3*(fontSize+7) + 2*aiPromptPadY
+		composerMin := promptHeight + 2*(aiComposerPad+aiComposerBorder) + aiComposerGap + aiComposerActionHeight
 		if len(a.references) > 0 {
 			composerMin += 35
 		}
-		if len(a.attachments) > 0 {
+		project := m.aiCurrentProject()
+		if slices.ContainsFunc(a.attachments, func(item aiAttachment) bool { return m.aiAttachmentInScope(item, project) }) {
 			composerMin += 35
 		}
 		if a.message != "" {
@@ -61,7 +73,10 @@ func (m *editorApp) aiPanel(c ui.C, blocked bool) {
 		}
 		ui.Column(c.Part("conversation-split")).FillWidth().Grow(1).Basis(0).MinHeight(0).PadX(8).PadBottom(8).Children(func() {
 			ui.Column(c).FillWidth().Height(m.aiPromptSplit.Pos).Shrink(0).Clip().Children(func() {
-				m.aiTranscript(c.Part("transcript"), blocked)
+				ui.Column(c.Part("transcript-body")).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
+					m.aiTranscript(c.Part("transcript"), blocked)
+				})
+				m.aiPromptCommandList(c.Part("commands"), blocked || a.responding())
 			})
 			ui.Splitter(c, &m.aiPromptSplit).Mins(90, composerMin).SplitterThickness(8).
 				Label(uiText("调整 AI 输入框高度")).DrawOver(func(d *ui.DrawContext) {
@@ -70,7 +85,7 @@ func (m *editorApp) aiPanel(c ui.C, blocked bool) {
 					d.Canvas.Rounded(gfx.Rect{X: d.Rect.X + d.Rect.Width/2 - 13, Y: d.Rect.Y + d.Rect.Height/2 - 1, Width: 26, Height: 2}, 1, d.Fade(m.theme.MutedForeground))
 				}
 			})
-			m.aiComposer(c.Part("composer"), blocked)
+			m.aiComposer(c.Part("composer"), blocked, fontSize, promptHeight)
 		})
 	})
 }
@@ -95,7 +110,9 @@ func (m *editorApp) drawAIResizeGrip(d *ui.DrawContext, split *ui.SplitterState,
 func (m *editorApp) aiTranscript(c ui.C, blocked bool) {
 	a := &m.ai
 	if len(a.turns) == 0 {
-		m.aiWelcome(c)
+		if m.ide == nil {
+			m.aiWelcome(c)
+		}
 		return
 	}
 	scroll := ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Scrollbars()
@@ -104,7 +121,7 @@ func (m *editorApp) aiTranscript(c ui.C, blocked bool) {
 	}
 	a.scrollEnd, a.scrollStream = false, false
 	scroll.Children(func() {
-		ui.Column(c).FillWidth().PadX(3).PadTop(14).PadBottom(7).Gap(24).Children(func() {
+		ui.Column(c).FillWidth().PadX(3).PadTop(14).PadBottom(7).Gap(20).Children(func() {
 			for i, turn := range a.turns {
 				ui.Column(c.KeyInt(i)).FillWidth().Gap(10).Children(func() {
 					m.aiTurnView(c, turn, blocked)
@@ -117,15 +134,25 @@ func (m *editorApp) aiTranscript(c ui.C, blocked bool) {
 func (m *editorApp) aiTurnView(c ui.C, turn *aiTurn, blocked bool) {
 	fontSize := float32(m.ai.profiles.chatFontSize())
 	tint := m.projectFileTint(0xeaf0f8, 0x262c38)
-	ui.Row(c).FillWidth().PadLeft(24).Justify(ui.End).Children(func() {
-		ui.Row(c).MinWidth(0).Shrink(1).Items(ui.Start).PadLeft(11).PadRight(5).PadY(6).Gap(3).
+	prompt := ui.Row(c).FillWidth()
+	if m.ide == nil {
+		prompt.PadLeft(24).Justify(ui.End)
+	} else {
+		prompt.PadRight(3)
+	}
+	prompt.Children(func() {
+		ui.Row(c).MinWidth(0).Shrink(1).Items(ui.Start).PadLeft(11).PadRight(5).PadY(8).Gap(3).
 			Radius(8).Background(tint).Children(func() {
 			m.aiMessageText(c, &turn.questionBody, "问题正文", turn.prompt, fontSize, false, blocked)
 			m.aiCopyButton(c, "复制问题", turn.prompt, blocked)
 		})
 	})
 	ui.Row(c).FillWidth().PadRight(12).PadLeft(3).Children(func() {
-		ui.Column(c).MinWidth(0).Shrink(1).Gap(7).Children(func() {
+		reply := ui.Column(c).MinWidth(0).Shrink(1).Gap(7)
+		if m.ide != nil {
+			reply.FillWidth()
+		}
+		reply.Children(func() {
 			ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
 				m.aiProviderMark(c, turn.provider, 15)
 				ui.Text(c, turn.model).Muted().FontSize(12).Grow(1).MinWidth(0).Ellipsis()
@@ -133,13 +160,7 @@ func (m *editorApp) aiTurnView(c ui.C, turn *aiTurn, blocked bool) {
 					m.aiCopyButton(c, "复制回复", turn.reply, blocked)
 				}
 			})
-			if turn.request != nil && turn.partial == "" {
-				label := uiText("正在生成…")
-				if progress := turn.progress.Load(); progress != nil {
-					label = *progress
-				}
-				ui.Text(c, label).Muted().FontSize(12)
-			}
+			m.aiActivityCard(c.Part("activity"), turn, blocked)
 			if turn.notice != "" {
 				color := m.theme.MutedForeground
 				if turn.failed {
@@ -192,6 +213,40 @@ func (m *editorApp) aiTurnView(c ui.C, turn *aiTurn, blocked bool) {
 	})
 }
 
+func (m *editorApp) aiActivityCard(c ui.C, turn *aiTurn, blocked bool) {
+	var steps []string
+	if activity := turn.activity.Load(); activity != nil {
+		steps = *activity
+	}
+	if turn.request == nil && len(steps) == 0 {
+		return
+	}
+	text := uiText("任务完成")
+	switch {
+	case turn.failed:
+		text = uiText("任务失败")
+	case turn.stopped:
+		text = uiText("请求已停止")
+	case turn.request != nil:
+		text = uiText("正在准备…")
+		if len(steps) != 0 {
+			text = steps[len(steps)-1]
+		}
+	}
+	ui.Column(c).FillWidth().Gap(3).Pad(5).Radius(7).Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
+		control := ui.Button(c.Part("toggle"), text).Icon(chevronDownIcon).Ghost().Height(27).FillWidth().
+			FontSize(12).Tooltip(uiText("查看任务活动")).Disabled(blocked || len(steps) == 0)
+		if control.Clicked() {
+			turn.activityOpen = !turn.activityOpen
+		}
+		if turn.activityOpen {
+			for i, step := range steps {
+				ui.Text(c.KeyInt(i), step).Muted().FontSize(11).PadX(8).Ellipsis()
+			}
+		}
+	})
+}
+
 func (m *editorApp) aiCopyButton(c ui.C, label, value string, blocked bool) {
 	button := ui.Button(c, label).Icon(copyIcon).IconOnly().Ghost().Size(24, 24).Shrink(0).Tooltip(label).Disabled(blocked)
 	if button.Clicked() {
@@ -210,10 +265,17 @@ func (m *editorApp) copyAIText(label, value string) {
 	m.ai.message = uiText("已") + label
 }
 
-func (m *editorApp) aiComposer(c ui.C, blocked bool) {
+func (m *editorApp) aiComposer(c ui.C, blocked bool, fontSize, promptHeight float32) {
 	a := &m.ai
 	busy := a.responding()
-	ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Pad(7).Gap(4).Radius(10).Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
+	surface := m.theme.CardElevated
+	border := m.theme.Border
+	if !a.prompt.ID.IsZero() && c.Canvas().Focused() == a.prompt.ID {
+		border = m.theme.Ring
+	}
+	a.composerDropID = ui.ID(c.Part("drop"))
+	ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Pad(aiComposerPad).Gap(aiComposerGap).Radius(10).Border(aiComposerBorder, border).Background(surface).
+		HitWith(a.composerDropID, uiText("AI 输入区"), gfx.HitOptions{Role: gfx.RoleGroup, SkipFocus: true}).Children(func() {
 		m.aiAttachmentChips(c.Part("attachments"), blocked)
 		m.aiReferenceButton(c.Part("references"), blocked)
 		m.aiClipboardImageChip(c.Part("clipboard-image"), blocked)
@@ -222,48 +284,31 @@ func (m *editorApp) aiComposer(c ui.C, blocked bool) {
 			status.HitWith(ui.ID(c), a.message, gfx.HitOptions{Role: gfx.RoleGroup, SkipFocus: true}).Tooltip(a.message)
 			status.Children(func() { ui.Text(c, a.message).FillWidth().FontSize(12).Muted().Ellipsis() })
 		}
-		hint := uiText("输入你想问的问题")
-		switch a.mode {
-		case aiAgentAuto:
-			hint = uiText("描述任务，或输入问题…")
-		case aiProject:
-			hint = uiText("描述要创建的项目和保存位置…")
-		case aiEdit:
-			hint = uiText("说明要怎么修改选区或附件")
-		case aiDraft:
-			hint = uiText("描述你想起草的内容")
-		case aiExplain:
-			hint = uiText("输入需要解释的内容…")
-		case aiSummarize:
-			hint = uiText("输入需要提炼要点的内容…")
-		case aiInspect:
-			hint = uiText("描述需要审阅的内容…")
-		}
-		a.prompt.Hint = uiText("Enter 发送，Shift+Enter 换行")
+		hint := uiText("发送消息或交办任务 · / 查看指令") + "\n" + uiText("拖入或粘贴文件")
+		a.prompt.Hint = uiText("Enter 发送 · Shift+Enter 换行 · 支持拖入或粘贴附件")
 		input := ui.TextArea(c, &a.prompt, uiText("AI 指令"), hint).
-			FillWidth().Grow(1).Basis(0).MinHeight(48).FontSize(float32(a.profiles.chatFontSize())).
-			Background(m.theme.Card).Focus(ui.Look{}.Background(m.theme.Card)).Disabled(blocked)
+			FillWidth().Grow(1).Basis(0).MinHeight(promptHeight).PadX(m.theme.Metrics.TextInsetX()).PadY(aiPromptPadY).FontSize(fontSize).
+			Background(surface).Border(0, gfx.Color{}).Focus(ui.Look{}.Background(surface)).Disabled(blocked).OnKey(m.aiPromptShortcut)
 		if a.focusPrompt && !blocked {
 			input.AutoFocus()
 			a.focusPrompt = false
 		}
-		ui.Row(c).FillWidth().Items(ui.Center).Justify(ui.Between).Gap(6).Children(func() {
-			ui.Row(c.Part("left-controls")).Items(ui.Center).Gap(3).Shrink(0).Children(func() {
-				m.aiContextPicker(c.Part("context"), blocked || busy)
-				m.aiModePicker(c.Part("mode"), blocked || busy)
-			})
-			ui.Row(c.Part("right-controls")).Items(ui.Center).Gap(4).MinWidth(0).Children(func() {
-				m.aiProfilePicker(c.Part("profile"), blocked || busy)
-				if busy {
-					if ui.Button(c, uiText("停止请求")).Icon(aiStopIcon).IconOnly().Outline().Size(28, 28).Shrink(0).Radius(7).Tooltip(uiText("停止请求")).Disabled(blocked).Clicked() {
-						c.After(a.stopRequest)
-					}
-				} else if ui.Button(c, uiText("发送给模型")).Icon(aiSendIcon).IconOnly().Size(28, 28).Shrink(0).Radius(7).Tooltip(uiText("Enter 发送 · Shift+Enter 换行")).
-					ButtonRecipe(m.aiSendRecipe).
-					Disabled(blocked || strings.TrimSpace(a.prompt.Text()) == "" && (len(a.clipboardImage) == 0 || !aiAcceptsImagePrompt(a.mode))).Clicked() {
-					c.After(m.startAI)
+		ui.Row(c.Part("actions")).FillWidth().Items(ui.Center).Gap(4).Children(func() {
+			m.aiContextPicker(c.Part("context"), blocked || busy)
+			m.aiApprovalPicker(c.Part("approval"), blocked || busy)
+			m.aiProfilePicker(c.Part("profile"), blocked || busy)
+			if busy {
+				if ui.Button(c, uiText("停止请求")).Icon(aiStopIcon).IconOnly().Outline().Size(aiComposerActionHeight, aiComposerActionHeight).Shrink(0).Radius(10).Tooltip(uiText("停止请求")).Disabled(blocked).Clicked() {
+					c.After(func() {
+						a.stopRequest()
+						m.recordDiagnostic("ai.cancel", nil)
+					})
 				}
-			})
+			} else if ui.Button(c, uiText("发送给模型")).Icon(aiSendIcon).IconOnly().Size(aiComposerActionHeight, aiComposerActionHeight).Shrink(0).Radius(10).Tooltip(uiText("Enter 发送 · Shift+Enter 换行")).
+				ButtonRecipe(m.aiSendRecipe).
+				Disabled(blocked || strings.TrimSpace(a.prompt.Text()) == "" && len(a.clipboardImage) == 0).Clicked() {
+				c.After(m.startAI)
+			}
 		})
 	})
 }

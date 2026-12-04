@@ -22,6 +22,10 @@ func TestAIAndTodoXClipboardImageWorkflows(t *testing.T) {
 	var chat, tasks atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		body, err := io.ReadAll(request.Body)
+		if bytes.Contains(body, []byte("为 EditorX 选择用户要求的任务")) {
+			writeTestAIResponse(w, "answer")
+			return
+		}
 		if err != nil || !bytes.Contains(body, []byte("data:image/png;base64,")) {
 			t.Error("clipboard image did not reach the API")
 		}

@@ -15,7 +15,7 @@ import (
 	"github.com/vivaui/viva/window"
 )
 
-// The AI composer and TodoX fields accept images alongside Viva's native text paste.
+// AI and TodoX accept clipboard files and images alongside Viva's native text paste.
 func (m *editorApp) withTodoXPaste(config app.Config) app.Config {
 	textInput := config.TextInput
 	config.TextInput = func(ctx window.TextInputContext) *window.TextInput {
@@ -24,17 +24,17 @@ func (m *editorApp) withTodoXPaste(config app.Config) app.Config {
 		if input == nil || input.Editor == nil || ctx.Secure {
 			return input
 		}
-		var pasteImage func() bool
+		var pasteAttachment func() bool
 		if m.ai.open && ctx.ID == m.ai.prompt.ID {
-			pasteImage = m.pasteAIImage
+			pasteAttachment = m.pasteAIAttachment
 		} else if p != nil && p.detail != nil {
 			f := p.detail
 			if ctx.ID == f.title.ID || ctx.ID == f.source.ID || ctx.ID == f.notes.ID ||
 				ctx.ID == f.due.ID || ctx.ID == f.reminder.ID || ctx.ID == f.steps.ID {
-				pasteImage = func() bool { return m.todoXPaste(p, f, false) }
+				pasteAttachment = func() bool { return m.todoXPaste(p, f, false) }
 			}
 		}
-		if pasteImage == nil {
+		if pasteAttachment == nil {
 			return input
 		}
 		editor := input.Editor
@@ -42,7 +42,7 @@ func (m *editorApp) withTodoXPaste(config app.Config) app.Config {
 		wrapped.Editor, wrapped.State = nil, app.TextStateOf(editor)
 		wrapped.OnEvent = func(event window.TextEvent) (window.TextState, error) {
 			paste := event.Kind == window.TextPaste || event.Kind == window.TextPasteNoText
-			if paste && !editor.CompositionActive() && pasteImage() {
+			if paste && !editor.CompositionActive() && pasteAttachment() {
 				state := app.TextStateOf(editor)
 				state.Redraw = true
 				return state, nil

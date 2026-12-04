@@ -138,7 +138,7 @@ func (m *editorApp) updateTextAutoSave(c ui.C) {
 }
 
 func (m *editorApp) reportAutoSaveError(tab *editorTab, path string, err error) {
-	m.debug.record("document.autosave", err)
+	m.recordDiagnostic("document.autosave", err)
 	if errors.Is(err, errDocumentChanged) {
 		m.status = uiText("磁盘文件已变化，自动保存已暂停")
 		m.startDiskRead(tab, "check")

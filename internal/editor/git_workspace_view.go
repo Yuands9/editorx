@@ -23,6 +23,9 @@ func (m *editorApp) gitWorkspaceButton(c ui.C, project string, blocked bool) {
 	if current.detached {
 		label = "HEAD · " + label
 	}
+	if chord := m.keyBindings.chord(shortcutGitOperations); chord.Valid() {
+		hint += " · " + chord.Label()
+	}
 	button := ui.Row(c.Part("button")).MinWidth(60).MaxWidth(170).Height(28).PadX(8).Gap(6).Items(ui.Center).Radius(7).
 		HitWith(ui.ID(c.Part("git-button")), uiText("Git 分支"), gfx.HitOptions{Role: gfx.RoleButton, Value: label, Disabled: blocked}).
 		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover)).Tooltip(hint)
@@ -38,19 +41,24 @@ func (m *editorApp) gitWorkspaceButton(c ui.C, project string, blocked bool) {
 		state.open = false
 	}
 	if button.Clicked() && !blocked {
-		state.open = !state.open
-		m.workspaceToolbar.projectMenu = false
-		if state.open {
-			state.refresh, state.focus = true, true
-			state.query.SetText("")
-			state.queryText, state.branchMenu = "", ""
-			state.highlight = 0
-			state.branches = ui.ListState{}
-		}
+		m.toggleGitWorkspaceOperations()
 	}
 	ui.PopoverWith(c, button, ui.PopoverSpec{Align: ui.Start, Width: min(615, c.Bounds().Width-24), Instant: true, Padding: 14}, &state.open, func() {
 		m.gitWorkspacePopover(c.Part("branch-menu"), project)
 	})
+}
+
+func (m *editorApp) toggleGitWorkspaceOperations() {
+	state := &m.workspaceToolbar.git
+	state.open = !state.open
+	m.workspaceToolbar.projectMenu = false
+	if state.open {
+		state.refresh, state.focus = true, true
+		state.query.SetText("")
+		state.queryText, state.branchMenu = "", ""
+		state.highlight = 0
+		state.branches = ui.ListState{}
+	}
 }
 
 func gitWorkspaceTrackingLabel(repo gitWorkspaceRepository) string {
@@ -144,15 +152,17 @@ func (m *editorApp) gitWorkspaceActions(c ui.C, repo gitWorkspaceRepository, bus
 				label    string
 				icon     gfx.Icon
 				action   gitAction
-				disabled bool
+				shortcut editorShortcut
+				hint     string
 			}{
-				{"获取", gitFetchIcon, gitFetch, len(repo.remotes) == 0},
-				{"更新项目", gitPullIcon, gitPull, repo.tracking == "" || repo.aheadBehind == "<>" || repo.operation != ""},
+				{"获取", gitFetchIcon, gitFetch, shortcutGitFetch, "获取远端提交和分支信息，保留工作区内容"},
+				{"更新项目", gitPullIcon, gitPull, shortcutGitUpdate, "拉取当前分支的上游，更新可快进时才应用"},
 			} {
 				if !state.matches(entry.label) {
 					continue
 				}
-				if ui.Button(c.Key(entry.label), uiText(entry.label)).Icon(entry.icon).Secondary().Height(29).Disabled(busy || entry.disabled).Clicked() {
+				if ui.Button(c.Key(entry.label), uiText(entry.label)).Icon(entry.icon).Secondary().Height(29).
+					Tooltip(m.shortcutHint(entry.hint, entry.shortcut)).Disabled(busy || !repo.canSync(entry.action)).Clicked() {
 					c.After(func() {
 						if m.bindToolbarGit(repo) {
 							m.startGit(entry.action, "", nil)
@@ -161,10 +171,11 @@ func (m *editorApp) gitWorkspaceActions(c ui.C, repo gitWorkspaceRepository, bus
 				}
 			}
 			if state.matches("推送") && ui.Button(c.Part("push"), uiText("推送")).Icon(exportIcon).Secondary().Height(29).
-				Disabled(busy || repo.detached || repo.head == "" || len(repo.remotes) == 0).Clicked() {
+				Tooltip(m.shortcutHint("推送 Git 分支", shortcutGitPush)).Disabled(busy || repo.detached || repo.head == "" || len(repo.remotes) == 0).Clicked() {
 				c.After(func() { m.openToolbarGitPush(repo) })
 			}
-			if state.matches("提交变更") && ui.Button(c.Part("commit"), uiText("提交变更")).Icon(gitCommitIcon).Secondary().Height(29).Disabled(busy).Clicked() {
+			if state.matches("提交变更") && ui.Button(c.Part("commit"), uiText("提交变更")).Icon(gitCommitIcon).Secondary().Height(29).
+				Tooltip(m.shortcutHint("打开 Git 提交面板", shortcutGitCommit)).Disabled(busy).Clicked() {
 				c.After(func() {
 					state.open = false
 					m.openProjectGit(repo.root)

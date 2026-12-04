@@ -469,9 +469,8 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 			m.aiEditorSplit.Ratio = 1 - m.aiEditorSplit.Ratio
 		}
 	}
-	// Older sessions saved 0.76 even if the user had never moved the divider.
-	legacyPromptDefault := state.AIPromptRatio == 0.76 && (state.AI == nil || state.AI.Version == 0)
-	if state.AIPromptRatio > 0 && state.AIPromptRatio < 1 && !legacyPromptDefault {
+	// Older sessions persisted the default ratio even before the divider was moved.
+	if state.AIPromptRatio > 0 && state.AIPromptRatio < 1 && state.AIPromptRatio != 0.92 && state.AIPromptRatio != 0.76 {
 		m.aiPromptSplit.Ratio = state.AIPromptRatio
 	}
 	m.windowFrame, m.maximized = state.Frame, state.Maximized

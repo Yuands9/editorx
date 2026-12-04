@@ -228,7 +228,7 @@ func (m *editorApp) persistAllApplicationSettings(preferences applicationPrefere
 	settings := &m.appSettings
 	previous, _ := m.allApplicationPreferences()
 	if err := preferences.save(m.dataDirectory); err != nil {
-		m.debug.record("settings.save", err)
+		m.recordDiagnostic("settings.save", err)
 		settings.problem = uiText("无法保存设置：") + err.Error()
 		settings.draft = settings.original
 		return false

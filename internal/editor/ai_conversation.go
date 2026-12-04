@@ -10,12 +10,14 @@ import (
 )
 
 var aiAgentModes = []int{aiAgentAuto, aiProject, aiEdit, aiDraft}
-var aiAskModes = []int{aiAsk, aiExplain, aiSummarize, aiInspect}
-var aiModes = slices.Concat(aiAgentModes, aiAskModes)
+var aiAskModes = []int{aiAsk, aiExplain, aiSummarize, aiInspect, aiPlan}
 var aiFontSizes = []int{12, 14, 16, 18, 20}
 
 type aiTurn struct {
 	prompt, provider, model, reply, notice string
+	workspace                              string
+	activityOpen                           bool
+	activity                               atomic.Pointer[[]string]
 	projectDirectory                       string
 	failed, stopped                        bool
 	approval                               aiApprovalMode
@@ -23,7 +25,6 @@ type aiTurn struct {
 	originAttached                         bool
 	stream                                 *aiReplyStream
 	partial                                string
-	progress                               atomic.Pointer[string]
 	request                                *ui.EffectState[aiResult, int]
 	changes                                []aiChange
 	applied                                []aiAppliedFile
@@ -32,7 +33,6 @@ type aiTurn struct {
 
 type aiConversation struct {
 	name        string
-	mode        int
 	approval    aiApprovalMode
 	effort      aiReasoning
 	turns       []*aiTurn
@@ -78,6 +78,8 @@ func aiModeLabel(mode int) string {
 		return "提炼要点"
 	case aiInspect:
 		return "审阅建议"
+	case aiPlan:
+		return "制定计划"
 	default:
 		return "通用问答"
 	}
@@ -85,17 +87,6 @@ func aiModeLabel(mode int) string {
 
 func aiAgentMode(mode int) bool {
 	return slices.Contains(aiAgentModes, mode)
-}
-
-func aiModeGroupLabel(mode int) string {
-	if aiAgentMode(mode) {
-		return "Agent"
-	}
-	return "Ask"
-}
-
-func aiAcceptsImagePrompt(mode int) bool {
-	return mode == aiAgentAuto || !aiAgentMode(mode)
 }
 
 func (profiles aiProfiles) chatFontSize() int {
@@ -134,9 +125,10 @@ func (a *aiAssistant) newConversation() {
 
 func (a *aiAssistant) resetConversation() {
 	a.clipboardImage = nil
+	a.dismissedCommand = ""
 	a.referencePreview = nil
 	context := slices.DeleteFunc(a.attachments, func(item aiAttachment) bool { return !item.automatic })
-	a.aiConversation = aiConversation{mode: a.profiles.DefaultMode, attachments: context}
+	a.aiConversation = aiConversation{attachments: context}
 	a.prompt.Bind(text.NewEditor(""))
 	a.message, a.scrollEnd, a.focusPrompt = "", true, true
 }
@@ -144,6 +136,7 @@ func (a *aiAssistant) resetConversation() {
 func (m *editorApp) switchAIConversation(index int) {
 	a := &m.ai
 	a.clipboardImage = nil
+	a.dismissedCommand = ""
 	a.referencePreview = nil
 	conversation := a.history[index]
 	a.history = slices.Delete(a.history, index, index+1)
@@ -166,10 +159,10 @@ func (a *aiAssistant) stopRequest() {
 	}
 }
 
-func (a *aiAssistant) conversationMessages() []aiMessage {
+func (a *aiAssistant) conversationMessages(workspace ...string) []aiMessage {
 	messages := make([]aiMessage, 0, len(a.turns)*2+1)
 	for _, turn := range a.turns {
-		if turn.reply == "" || turn.failed || turn.stopped {
+		if turn.reply == "" || turn.failed || turn.stopped || len(workspace) > 0 && turn.workspace != "" && !strings.EqualFold(turn.workspace, workspace[0]) {
 			continue
 		}
 		messages = append(messages,

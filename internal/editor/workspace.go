@@ -621,6 +621,9 @@ func (m *editorApp) filePanel(c ui.C, blocked bool) {
 		}
 		c.After(func() {
 			if node.directory {
+				if row.depth == 0 && m.ide == nil {
+					m.chooseToolbarProject(node.path)
+				}
 				m.toggleProjectFolder(node)
 			} else if double {
 				m.loadTextFile(node.path, "", func(tab *editorTab) {

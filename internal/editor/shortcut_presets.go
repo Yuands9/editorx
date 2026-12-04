@@ -84,7 +84,14 @@ func shortcutPreset(name string) shortcutOverrides {
 		setKey(shortcutToggleBookmark, 0, gfx.KeyF11)
 		set(shortcutFiles, ui.Alt, '1')
 		setKey(shortcutRevealProjectFile, ui.Alt, gfx.KeyF1)
-		set(shortcutGit, ui.Alt, '9')
+		toolWindowModifier := ui.Alt
+		if keymap.Primary == gfx.ModifierMeta {
+			toolWindowModifier = keymap.Primary
+		}
+		set(shortcutGit, toolWindowModifier, '9')
+		bindings[editorShortcutSpecs[shortcutGitFetch].id] = keymap.Chord{}
+		set(shortcutOutline, toolWindowModifier, '7')
+		set(shortcutJavaImplementation, keymap.Primary|ui.Alt, 'b')
 		set(shortcutGitCommit, keymap.Primary, 'k')
 		set(shortcutGitNewBranch, keymap.Primary|ui.Alt, 'n')
 		set(shortcutJavaSymbols, keymap.Primary|ui.Alt|ui.Shift, 'n')
@@ -100,10 +107,14 @@ func addNewPresetBindings(bindings shortcutOverrides, preferred string) shortcut
 	}
 	preset := shortcutPreset(preferred)
 	var updated shortcutOverrides
+	actions := []editorShortcut{shortcutJavaImplementation, shortcutOutline, shortcutGitFetch}
 	for action := shortcutMoveLineUp; action <= shortcutColumnRight; action++ {
+		actions = append(actions, action)
+	}
+	for _, action := range actions {
 		id := editorShortcutSpecs[action].id
 		chord, fromPreset := preset[id]
-		if _, exists := bindings[id]; !fromPreset || exists || slices.Contains(slices.Collect(maps.Values(bindings)), chord) {
+		if _, exists := bindings[id]; !fromPreset || exists || chord.Valid() && slices.Contains(slices.Collect(maps.Values(bindings)), chord) {
 			continue
 		}
 		if updated == nil {

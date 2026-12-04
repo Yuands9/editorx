@@ -2,6 +2,7 @@ package editor
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"encoding/base64"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -29,6 +31,7 @@ type localShell struct {
 	starting, exited bool
 	stopProcess      chan struct{}
 	viewReady        atomic.Bool
+	readyTimeout     *time.Timer
 	size             terminalSize
 	wantFocus        bool
 	shown            bool
@@ -65,6 +68,7 @@ func (shell *localShell) flushOutput() {
 }
 
 func (m *editorApp) openLocalShell(directory string) {
+	m.recordDiagnostic("terminal.open", nil)
 	m.showIDETool(ideTerminal)
 	m.tools.terminalOpen = true
 	if directory == "" {
@@ -83,6 +87,15 @@ func (m *editorApp) openLocalShell(directory string) {
 	shell := &localShell{directory: directory, wantFocus: true}
 	m.tools.terminals = append(m.tools.terminals, shell)
 	m.tools.terminal = shell
+	if m.post != nil {
+		shell.readyTimeout = time.AfterFunc(10*time.Second, func() {
+			m.post(func() {
+				if !shell.viewReady.Load() && shell.issue == "" && slices.Contains(m.tools.terminals, shell) {
+					m.shellViewFailed(shell, context.DeadlineExceeded)
+				}
+			})
+		})
+	}
 	if m.webReady {
 		m.mountShell(shell)
 	}
@@ -104,6 +117,9 @@ func (m *editorApp) closeLocalShell(shell *localShell) {
 			m.tools.terminal = m.tools.terminals[min(index, len(m.tools.terminals)-1)]
 			m.tools.terminal.wantFocus = true
 		}
+	}
+	if shell.readyTimeout != nil {
+		shell.readyTimeout.Stop()
 	}
 	if shell.stopProcess != nil {
 		close(shell.stopProcess)
@@ -141,10 +157,28 @@ func (m *editorApp) mountShell(shell *localShell) {
 		},
 	})
 	if err != nil {
-		shell.issue = uiText("无法打开本地终端界面：") + err.Error()
+		m.shellViewFailed(shell, err)
 		return
 	}
 	shell.view = view
+}
+
+func (m *editorApp) shellViewFailed(shell *localShell, err error) {
+	m.recordDiagnostic("terminal.view", err)
+	shell.issue = uiText("内置终端界面未能启动，可改用系统终端。")
+	if shell.readyTimeout != nil {
+		shell.readyTimeout.Stop()
+	}
+	if shell.stopProcess != nil {
+		close(shell.stopProcess)
+		shell.stopProcess = nil
+	}
+	if shell.view != nil {
+		shell.view.Close()
+		shell.view = nil
+	}
+	shell.process = nil
+	m.invalidator.Invalidate()
 }
 
 func (shell *localShell) setToggleShortcut(chord keymap.Chord) {
@@ -185,7 +219,7 @@ func serveTerminalAsset(path string) (string, []byte, bool) {
 }
 
 func (m *editorApp) startShellProcess(shell *localShell) {
-	if m.post == nil || shell.starting || shell.process != nil || shell.exited {
+	if m.post == nil || shell.starting || shell.process != nil || shell.exited || shell.issue != "" {
 		return
 	}
 	shell.starting = true
@@ -206,8 +240,15 @@ func (m *editorApp) startShellProcess(shell *localShell) {
 			if !slices.Contains(m.tools.terminals, shell) {
 				return
 			}
+			m.recordDiagnostic("terminal.process.start", err)
+			if shell.issue != "" {
+				return
+			}
 			if err != nil {
 				shell.issue = err.Error()
+				if shell.readyTimeout != nil {
+					shell.readyTimeout.Stop()
+				}
 			} else {
 				shell.process = process
 				shell.shellName = process.shellName
@@ -234,6 +275,7 @@ func (m *editorApp) startShellProcess(shell *localShell) {
 			close(finished)
 			m.post(func() {
 				if shell.process == process {
+					m.recordDiagnostic("terminal.process.exit", nil)
 					shell.exited, shell.process = true, nil
 					shell.appendOutput([]byte("\r\n" + fmt.Sprintf(uiText("[%s 已退出]"), process.shellName) + "\r\n"))
 					m.invalidator.Invalidate()
@@ -263,6 +305,13 @@ func (m *editorApp) handleShellMessage(shell *localShell, raw string) {
 	switch message.Kind {
 	case "ready", "resize":
 		if message.Kind == "ready" {
+			if shell.view == nil || shell.issue != "" {
+				return
+			}
+			if shell.readyTimeout != nil {
+				shell.readyTimeout.Stop()
+			}
+			m.recordDiagnostic("terminal.view.ready", nil)
 			shell.viewReady.Store(true)
 			shell.view.Eval(previewThemeJS(m.light))
 			shell.view.Eval(previewLanguageJS(m.displayLanguage()))
@@ -376,7 +425,9 @@ func (m *editorApp) shellActions(c ui.C, blocked bool) {
 	if shell.issue != "" || shell.exited || shell.view == nil || !shell.viewReady.Load() {
 		if ui.Button(c, uiText("在系统终端打开")).Icon(externalLinkIcon).Ghost().Height(28).Disabled(blocked).Clicked() {
 			c.After(func() {
-				if err := openSystemTerminal(shell.directory); err != nil {
+				err := openSystemTerminal(shell.directory)
+				m.recordDiagnostic("terminal.system.open", err)
+				if err != nil {
 					m.fail(err)
 				}
 			})

@@ -16,8 +16,16 @@ import (
 
 const maxAIClipboardImageBytes = 20 << 20
 
-func (m *editorApp) pasteAIImage() bool {
-	if !m.ai.open || m.appSettings.open || m.interactionBlocked() || m.ai.responding() || !app.HasClipboardImage() {
+func (m *editorApp) pasteAIAttachment() bool {
+	a := &m.ai
+	if !a.open || m.appSettings.open || m.interactionBlocked() || a.responding() || a.reviewOpen || a.referencePreview != nil {
+		return false
+	}
+	if paths, err := app.ClipboardFiles(); err == nil && len(paths) != 0 {
+		m.addAIAttachmentPaths(paths)
+		return true
+	}
+	if !app.HasClipboardImage() {
 		return false
 	}
 	picture, err := app.ClipboardImagePNG()

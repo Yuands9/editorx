@@ -180,7 +180,7 @@ func (m *editorApp) releaseHistorySettings(c ui.C) {
 		ui.Effect(c.Part("fetch"), history.loading, 0)
 		if page, err, ready := history.loading.Take(); ready {
 			history.loading = nil
-			m.debug.record("update.history", err)
+			m.recordDiagnostic("update.history", err)
 			if err != nil {
 				history.problem = fmt.Sprintf(uiText("无法读取版本历史：%v"), err)
 			} else {

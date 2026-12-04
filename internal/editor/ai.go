@@ -28,33 +28,38 @@ const (
 	aiSummarize
 	aiInspect
 	aiProject
+	aiPlan
 )
 
 type aiAssistant struct {
 	open, settingsEditing, reviewOpen bool
-	conversationStarted, focusPrompt  bool
+	focusPrompt                       bool
 	aiConversation
-	profileID                                                  int
-	profiles                                                   aiProfiles
-	settings                                                   aiSettingsEditor
-	prompt                                                     ui.Field
-	clipboardImage                                             []byte
-	referencePreview                                           *aiReference
-	referencePreviewOpen                                       bool
-	referencePreviewBody                                       aiMessageBody
-	profileMenu, contextMenu, historyMenu, modeMenu, scrollEnd bool
-	profileSearch                                              ui.Field
-	modelPicker                                                aiModelPickerState
-	history                                                    []aiConversation
-	conversationEdit                                           aiConversationEdit
-	message                                                    string
-	reviewTurn                                                 *aiTurn
-	reviewIndex, reviewBlock                                   int
-	reviewProblem                                              string
-	reviewFiles                                                ui.ListState
-	undoTurn                                                   *aiTurn
-	scrollStream                                               bool
-	diff                                                       codeeditor.Diff
+	profileID                                        int
+	profiles                                         aiProfiles
+	settings                                         aiSettingsEditor
+	prompt                                           ui.Field
+	composerDropID                                   gfx.ID
+	commandInput, dismissedCommand                   string
+	commandIndex                                     int
+	approvalMenu                                     bool
+	clipboardImage                                   []byte
+	referencePreview                                 *aiReference
+	referencePreviewOpen                             bool
+	referencePreviewBody                             aiMessageBody
+	profileMenu, contextMenu, historyMenu, scrollEnd bool
+	profileSearch                                    ui.Field
+	modelPicker                                      aiModelPickerState
+	history                                          []aiConversation
+	conversationEdit                                 aiConversationEdit
+	message                                          string
+	reviewTurn                                       *aiTurn
+	reviewIndex, reviewBlock                         int
+	reviewProblem                                    string
+	reviewFiles                                      ui.ListState
+	undoTurn                                         *aiTurn
+	scrollStream                                     bool
+	diff                                             codeeditor.Diff
 }
 
 type aiFileContext struct {
@@ -106,89 +111,111 @@ func aiTextTab(t *editorTab) bool {
 }
 
 func (m *editorApp) startAI() {
+	m.recordDiagnostic("ai.send.request", nil)
 	a := &m.ai
 	if a.responding() || a.referencePreview != nil || a.reviewOpen {
+		m.recordDiagnostic("ai.send.dialog", errDiagnosticUnavailable)
+		return
+	}
+	if _, composing := a.prompt.GetEditor().Composition(); composing {
+		m.recordDiagnostic("ai.send.composition", errDiagnosticUnavailable)
+		a.message = uiText("请先完成指令中的中文选词")
+		return
+	}
+	if commands := a.matchPromptCommands(); len(commands) != 0 {
+		m.selectPromptCommand(commands[a.commandIndex])
 		return
 	}
 	prompt := strings.TrimSpace(a.prompt.Text())
 	picture := a.clipboardImage
-	mode := a.mode
-	if _, composing := a.prompt.GetEditor().Composition(); composing {
-		a.message = uiText("请先完成指令中的中文选词")
-		return
+	mode := aiAgentAuto
+	if strings.HasPrefix(prompt, uiText(aiPlanPrompt)) {
+		if strings.TrimSpace(strings.TrimPrefix(prompt, uiText(aiPlanPrompt))) == "" {
+			a.message = uiText("请补充要规划的任务")
+			return
+		}
+		mode = aiPlan
 	}
 	if prompt == "" {
-		if len(picture) == 0 || !aiAcceptsImagePrompt(mode) {
+		if len(picture) == 0 {
+			m.recordDiagnostic("ai.send.empty", errDiagnosticUnavailable)
 			return
 		}
 		prompt = uiText("请描述这张图片的内容")
-		if mode == aiAgentAuto {
-			mode = aiAsk
-		}
+		mode = aiAsk
 	}
 	snapshot, err := m.captureAIContext()
 	if err != nil {
+		m.recordDiagnostic("ai.send.context", err)
 		a.message = err.Error()
-		return
-	}
-	snapshot.reviewOnly = a.approval != aiApprovalAssist
-	if mode == aiEdit && len(snapshot.files) == 0 && len(snapshot.folders) == 0 {
-		a.message = aiTaskError(mode, errors.New(uiText(aiEditTargetHint))).Error()
 		return
 	}
 	displayed := a.profiles.active(a.profileID)
 	if err := m.reloadAIProfiles(); err != nil {
+		m.recordDiagnostic("ai.send.profiles", err)
 		a.message = err.Error()
 		return
 	}
 	settings := a.profiles.active(a.profileID)
 	if settings.ID == 0 {
+		m.recordDiagnostic("ai.send.no-model", errDiagnosticUnavailable)
 		a.message = uiText("请先在模型设置中添加配置")
 		m.openAISettings()
 		return
 	}
 	if !reflect.DeepEqual(displayed, settings) {
+		m.recordDiagnostic("ai.send.model-changed", errDiagnosticUnavailable)
 		a.message = uiText("模型配置已有更新，请确认当前模型后重新发送")
 		return
 	}
 	settings.Model = a.selectedModel(settings)
 	if len(picture) != 0 && !settings.acceptsImage() {
+		m.recordDiagnostic("ai.send.image-unsupported", errDiagnosticUnavailable)
 		a.message = uiText("请选择 Codex CLI 或支持图片的 API 模型")
 		return
 	}
 	if settings.usesCLI() {
 		if _, err := settings.cliExecutable(); err != nil {
+			m.recordDiagnostic("ai.send.cli", err)
 			a.message = err.Error()
 			return
 		}
 		settings.cliDirectory = m.dataDirectory
 	} else if _, err := settings.apiBase(); err != nil {
+		m.recordDiagnostic("ai.send.endpoint", err)
 		a.message = err.Error()
 		return
 	}
-	messages := a.conversationMessages()
+	messages := a.conversationMessages(snapshot.project)
 	effort := settings.effectiveReasoning(a.effort)
-	turn := &aiTurn{prompt: prompt, provider: settings.Provider, model: settings.modelLabel(settings.Model), approval: a.approval}
+	turn := &aiTurn{prompt: prompt, provider: settings.Provider, model: settings.modelLabel(settings.Model), approval: a.approval, workspace: snapshot.project}
 	if m.active != nil {
 		turn.originTab = m.active.id
 		turn.originAttached = slices.ContainsFunc(snapshot.files, func(target aiTarget) bool { return target.file.ID == m.active.id })
 	}
-	var stream func(string)
-	if !aiAgentMode(mode) || mode == aiAgentAuto {
-		turn.stream = &aiReplyStream{}
-		buffer := turn.stream
-		stream = func(delta string) {
-			if buffer.append(delta) {
-				m.invalidator.Invalidate()
-			}
+	buffer := &aiReplyStream{}
+	turn.stream = buffer
+	stream := func(delta string) {
+		if buffer.append(delta) {
+			m.invalidator.Invalidate()
 		}
 	}
 	turn.request = ui.NewEffect[aiResult, int](func(ctx context.Context) (aiResult, error) {
 		return runAITask(ctx, settings, mode, prompt, snapshot, messages, effort, stream, picture, func(label string) {
-			turn.progress.Store(&label)
+			current := turn.activity.Load()
+			var entries []string
+			if current != nil {
+				if (*current)[len(*current)-1] == label {
+					return
+				}
+				entries = slices.Clone((*current)[max(0, len(*current)-11):])
+			}
+			entries = append(entries, label)
+			turn.activity.Store(&entries)
 			m.invalidator.Invalidate()
 		})
 	})
+	m.recordDiagnostic("ai.request.start", nil)
 	a.turns = append(a.turns, turn)
 	a.message, a.scrollEnd = "", true
 	a.clipboardImage = nil
@@ -197,17 +224,39 @@ func (m *editorApp) startAI() {
 
 func (m *editorApp) aiPromptShortcut(event gfx.KeyEvent) gfx.EventResult {
 	a := &m.ai
-	if event.Key != gfx.KeyEnter || event.Modifiers != 0 || event.Release || event.Target.IsZero() ||
+	if event.Modifiers != 0 || event.Release || event.Target.IsZero() ||
 		event.Target != a.prompt.ID || !a.open || m.appSettings.open || a.reviewOpen || a.referencePreview != nil || a.contextMenu ||
-		a.profileMenu || a.modeMenu || a.historyMenu || a.conversationEdit.open || m.confirm || m.showError || m.showHistory || m.rename.open {
+		a.profileMenu || a.approvalMenu || a.historyMenu || a.conversationEdit.open || m.confirm || m.showError || m.showHistory || m.rename.open {
 		return gfx.EventResult{}
 	}
 	if _, composing := a.prompt.GetEditor().Composition(); composing {
 		return gfx.EventResult{}
 	}
-	if event.Repeat || a.responding() || strings.TrimSpace(a.prompt.Text()) == "" && (len(a.clipboardImage) == 0 || !aiAcceptsImagePrompt(a.mode)) {
+	if commands := a.matchPromptCommands(); len(commands) != 0 && !a.responding() {
+		switch event.Key {
+		case gfx.KeyEscape:
+			a.dismissedCommand = a.prompt.Text()
+			return gfx.EventResult{Handled: true, Repaint: true}
+		case gfx.KeyDown:
+			a.commandIndex = (a.commandIndex + 1) % len(commands)
+			return gfx.EventResult{Handled: true, Repaint: true}
+		case gfx.KeyUp:
+			a.commandIndex = (a.commandIndex + len(commands) - 1) % len(commands)
+			return gfx.EventResult{Handled: true, Repaint: true}
+		case gfx.KeyEnter:
+			if !event.Repeat {
+				m.selectPromptCommand(commands[a.commandIndex])
+			}
+			return gfx.EventResult{Handled: true, Repaint: true}
+		}
+	}
+	if event.Key != gfx.KeyEnter {
+		return gfx.EventResult{}
+	}
+	if event.Repeat || a.responding() || strings.TrimSpace(a.prompt.Text()) == "" && len(a.clipboardImage) == 0 {
 		return gfx.EventResult{Handled: true}
 	}
+	defer m.useWindowLanguage()()
 	m.startAI()
 	return gfx.EventResult{Handled: true, Repaint: true}
 }
@@ -226,6 +275,8 @@ func aiTaskSystem(mode int, hasImage bool) string {
 			system += " 解释所给内容的含义与工作过程，引用相关段落或代码。"
 		case aiSummarize:
 			system += " 提炼所给材料的主要结论、依据与待办，只保留与问题有关的信息。"
+		case aiPlan:
+			system += " 先查阅与请求相关的文件，再给出可执行的分步计划，指出涉及的文件、风险和验证步骤。"
 		case aiInspect:
 			system += " 审阅所给内容，按影响列出可核实的问题、依据和建议。"
 		}
@@ -354,6 +405,7 @@ func (m *editorApp) updateAIRequest(c ui.C, turn *aiTurn, conversation *aiConver
 		return false
 	}
 	turn.request = nil
+	m.recordDiagnostic("ai.request.complete", err)
 	if err != nil {
 		if turn.stream != nil {
 			turn.reply = turn.stream.text()

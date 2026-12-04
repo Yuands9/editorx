@@ -139,8 +139,16 @@ func TestAITaskProjectStopDuringPlanning(t *testing.T) {
 	started, stopped, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct{ Messages []aiMessage }
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) != 2 || !strings.Contains(request.Messages[0].Content, "calls") {
-			t.Errorf("assistant did not enter the task planner: %+v, %v", request, err)
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) != 2 {
+			t.Errorf("invalid task request: %+v, %v", request, err)
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		if writeAITestRoute(w, request.Messages, "answer") {
+			return
+		}
+		if !strings.Contains(request.Messages[0].Content, "calls") {
+			t.Error("assistant did not enter the task planner")
 		}
 		close(started)
 		select {

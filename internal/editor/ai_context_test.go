@@ -35,6 +35,13 @@ func serveAIContextTest(t *testing.T, m *editorApp) <-chan aiContextRequest {
 			http.Error(w, "invalid context request", http.StatusBadRequest)
 			return
 		}
+		if writeAITestRoute(w, payload.Messages, "answer") {
+			return
+		}
+		if strings.HasPrefix(payload.Messages[0].Content, aiTaskPlanner) {
+			writeTestAIResponse(w, `{"calls":[{"tool":"finish"}]}`)
+			return
+		}
 		requests <- request
 		writeTestAIResponse(w, "已收到文件上下文")
 	}))
@@ -46,6 +53,14 @@ func serveAIContextTest(t *testing.T, m *editorApp) <-chan aiContextRequest {
 		t.Fatal(err)
 	}
 	return requests
+}
+
+func writeAITestRoute(w http.ResponseWriter, messages []aiMessage, action string) bool {
+	if len(messages) == 0 || messages[0].Content != aiTaskRouter {
+		return false
+	}
+	writeTestAIResponse(w, action)
+	return true
 }
 
 func waitForAIContext(t *testing.T, m *editorApp, session *headless.Session, requests <-chan aiContextRequest) aiContextRequest {
@@ -88,7 +103,6 @@ func TestAIEnterSendsLargeDefaultFileAndSelection(t *testing.T) {
 	check(os.WriteFile(config, []byte("merchant=all"), 0600))
 	m := newEditorApp()
 	m.dataDirectory = filepath.Join(directory, "user-data")
-	m.addProjects(project)
 	m.load(file)
 	tab := m.active
 	requests := serveAIContextTest(t, m)
@@ -96,13 +110,11 @@ func TestAIEnterSendsLargeDefaultFileAndSelection(t *testing.T) {
 	check(s.Resize(1300, 800))
 	check(s.ClickLabel("AI 助手"))
 	check(s.Frame())
-	if m.aiAttachmentIndex(aiAttachment{tabID: tab.id}) < 0 ||
-		m.aiAttachmentIndex(aiAttachment{path: project, directory: true}) < 0 {
-		t.Fatal("opening the assistant did not preselect the file and its project")
+	if m.aiAttachmentIndex(aiAttachment{tabID: tab.id}) < 0 {
+		t.Fatal("opening the assistant did not include the standalone file")
 	}
+	m.addAIAttachment(aiAttachment{path: config})
 	_, err := s.Locate("移除附件 账单.json")
-	check(err)
-	_, err = s.Locate("移除附件 订单项目")
 	check(err)
 	check(s.Type("请计算"))
 	check(s.Compose("shangjia"))
@@ -119,8 +131,8 @@ func TestAIEnterSendsLargeDefaultFileAndSelection(t *testing.T) {
 	}
 	check(s.Keys("enter"))
 	request := waitForAIContext(t, m, s, requests)
-	if request.Instruction != "请计算\n商家数" || !slices.Equal(request.Folders, []string{"订单项目"}) ||
-		len(request.Files) != 2 || request.Files[0].Text != source || request.Files[0].Path != "订单项目/账单.json" ||
+	if request.Instruction != "请计算\n商家数" || len(request.Folders) != 0 ||
+		len(request.Files) != 2 || request.Files[0].Text != source || request.Files[0].Name != "账单.json" ||
 		request.Files[1].Text != "merchant=all" {
 		t.Fatal("the default request truncated or duplicated the large file, or omitted the project")
 	}
@@ -178,8 +190,8 @@ func TestAIWorkspaceEntryAndMultiSelectAttachments(t *testing.T) {
 	waitProjectLoads(t, m, s)
 	check(s.RightClickLabel("用法.md"))
 	click("menuitem:在 AI 助手中打开")
-	if len(m.ai.attachments) != 2 || m.ai.attachments[0].path != readme || m.ai.attachments[1].path != root || m.active != second {
-		t.Fatal("opening from a file row did not choose that file and its project")
+	if len(m.ai.attachments) != 1 || m.ai.attachments[0].path != readme || m.active != second {
+		t.Fatal("opening from a file row did not attach that file")
 	}
 	check(s.RightClickLabel("服务配置"))
 	click("menuitem:在 AI 助手中打开")
@@ -188,8 +200,8 @@ func TestAIWorkspaceEntryAndMultiSelectAttachments(t *testing.T) {
 	}
 	check(s.RightClickLabel("资源项目"))
 	click("menuitem:在 AI 助手中打开")
-	if len(m.ai.attachments) != 1 || m.ai.attachments[0].path != root {
-		t.Fatal("project action did not switch the contextual folder")
+	if len(m.ai.attachments) != 0 || m.aiCurrentProject() != root {
+		t.Fatal("project action did not select the workspace normally")
 	}
 	check(s.RightClickLabel("服务配置"))
 	click("menuitem:在 AI 助手中打开")
@@ -221,7 +233,7 @@ func TestAIWorkspaceEntryAndMultiSelectAttachments(t *testing.T) {
 	t.Cleanup(files.close)
 	targets, ready, err := files.smallTargets(t.Context(), 32*1024)
 	check(err)
-	if !ready || len(targets) != 11 || !slices.ContainsFunc(targets, func(target aiTarget) bool {
+	if !ready || len(targets) != 12 || !slices.ContainsFunc(targets, func(target aiTarget) bool {
 		return target.path == config && target.file.Text == "host: unsaved\n" && target.file.Path == "服务配置/应用.yaml"
 	}) {
 		t.Fatal("file and folder contexts duplicated files, lost an open draft, or included nontext/outside content")
@@ -230,10 +242,10 @@ func TestAIWorkspaceEntryAndMultiSelectAttachments(t *testing.T) {
 	check(s.Type("解释这些文件"))
 	check(s.Keys("enter"))
 	request := waitForAIContext(t, m, s, requests)
-	if len(request.Files) != len(targets) || !slices.Equal(request.Folders, []string{"服务配置"}) {
-		t.Fatal("the model did not receive the full batch of files")
+	if len(request.Files) != len(files.initial) || !slices.Equal(request.Folders, []string{"服务配置", "资源项目"}) {
+		t.Fatal("the model did not receive the explicit file batch and project context")
 	}
-	for i, target := range targets {
+	for i, target := range files.initial {
 		if request.Files[i] != target.file {
 			t.Fatalf("the sent context for %s differs from the selected text", target.file.Name)
 		}

@@ -459,3 +459,86 @@ func TestWorkspaceToolbarCloneRevisionAndWorktree(t *testing.T) {
 		t.Fatalf("tag checkout failed: %q %v %+v", actual, err, result)
 	}
 }
+
+func TestIDEGitSyncShortcuts(t *testing.T) {
+	git, err := exec.LookPath(toolName("git.exe"))
+	if err != nil {
+		t.Skip("Git not installed")
+	}
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(root string, args ...string) string {
+		t.Helper()
+		output, err := runGitCommand(context.Background(), git, root, args...)
+		check(err)
+		return strings.TrimSpace(output)
+	}
+	parent := t.TempDir()
+	remote := filepath.Join(parent, "remote.git")
+	local := filepath.Join(parent, "worktree")
+	run(parent, "init", "--initial-branch=main", remote)
+	remoteNote := filepath.Join(remote, "note.txt")
+	check(os.WriteFile(remoteNote, []byte("original"), 0600))
+	run(remote, "add", "note.txt")
+	run(remote, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "initial")
+	run(parent, "clone", remote, local)
+
+	m := newIDEEditorApp()
+	m.dataDirectory = t.TempDir()
+	m.addProjects(local)
+	m.load(filepath.Join(local, "note.txt"))
+	s := openTestSession(t, m)
+	state := &m.workspaceToolbar.git
+	check(s.WaitFor(func(app.Snapshot) bool {
+		return state.repository(state.root).tracking != ""
+	}, 15*time.Second))
+	original := run(local, "rev-parse", "HEAD")
+	check(os.WriteFile(remoteNote, []byte("upstream"), 0600))
+	run(remote, "add", "note.txt")
+	run(remote, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "upstream")
+	upstream := run(remote, "rev-parse", "HEAD")
+
+	cmd := m.keyBindings.chord(shortcutGitOperations)
+	if _, err := s.Driver().ShortcutChord(cmd.Modifiers, rune(cmd.Char)); err != nil {
+		t.Fatal(err)
+	}
+	if !state.open || !s.HasText("更新项目") {
+		t.Fatal("Git operations shortcut did not open the menu")
+	}
+	check(s.Keys("Escape"))
+	check(s.Keys(testPrimaryKeys("Ctrl+Alt+Shift+F")))
+	check(s.WaitFor(func(app.Snapshot) bool {
+		return m.tools.git.request == nil && state.repository(state.root).aheadBehind == "<"
+	}, 15*time.Second))
+	if got := run(local, "rev-parse", "HEAD"); got != original {
+		t.Fatalf("fetch changed HEAD from %s to %s", original, got)
+	}
+	if got := run(local, "rev-parse", "origin/main"); got != upstream {
+		t.Fatalf("fetch did not advance origin/main: %s", got)
+	}
+
+	if state.open {
+		check(s.Keys("Escape"))
+	}
+	check(s.Keys(testPrimaryKeys("Ctrl+T")))
+	check(s.WaitFor(func(app.Snapshot) bool {
+		return m.tools.git.request == nil && m.active.source.text.String() == "upstream"
+	}, 15*time.Second))
+	if got := run(local, "rev-parse", "HEAD"); got != upstream {
+		t.Fatalf("update did not fast-forward HEAD: %s", got)
+	}
+
+	check(s.Keys(testPrimaryKeys("Ctrl+K")))
+	if !m.tools.gitOpen || !m.ide.gitCommitRail {
+		t.Fatal("commit shortcut did not open the commit panel")
+	}
+	check(s.WaitFor(func(app.Snapshot) bool { return m.tools.git.request == nil }, 15*time.Second))
+	check(s.Keys(testPrimaryKeys("Ctrl+Shift+K")))
+	if state.confirm == nil || state.confirm.action != gitPushBranch || state.confirm.repo.root != local {
+		t.Fatal("push shortcut did not show confirmation for the current repository")
+	}
+}

@@ -24,14 +24,14 @@ func TestAIEmptyConversationKeepsFocusOnComposer(t *testing.T) {
 	m.ai.attachments = nil
 	for _, light := range []bool{false, true} {
 		m.setLightMode(light)
+		if light {
+			m.ai.profiles.ChatFont = 20
+		}
 		if err := s.Frame(); err != nil {
 			t.Fatal(err)
 		}
-		prompt, err := s.Locate("AI 指令")
-		if err != nil || prompt.Bounds.Height < 46 || prompt.Bounds.Height > 90 {
-			t.Fatalf("default input height in a tall panel: %v (%v)", prompt, err)
-		}
-		if !s.HasText("告诉我你想了解什么，我来帮你分析") || s.HasText("问一问，或开始写作") || s.HasText("帮我批准") {
+		assertAIThreeLinePrompt(t, m)
+		if !s.HasText("AI 工作台") || s.HasText("问一问，或开始写作") || s.HasText("帮我批准") {
 			t.Fatal("the empty panel should show the welcome message above the composer")
 		}
 		if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
@@ -50,15 +50,127 @@ func TestAIEmptyConversationKeepsFocusOnComposer(t *testing.T) {
 	if err := s.Type("解释这个问题"); err != nil {
 		t.Fatal(err)
 	}
-	if !s.HasText("告诉我你想了解什么，我来帮你分析") || len(m.ai.turns) != 0 || m.ai.prompt.Text() != "解释这个问题" {
+	if !s.HasText("AI 工作台") || len(m.ai.turns) != 0 || m.ai.prompt.Text() != "解释这个问题" {
 		t.Fatal("composing a draft should keep the welcome visible until the first turn")
 	}
 	m.ai.turns = []*aiTurn{{prompt: "解释这个问题", reply: "回答"}}
 	if err := s.Frame(); err != nil {
 		t.Fatal(err)
 	}
-	if s.HasText("告诉我你想了解什么，我来帮你分析") {
+	if s.HasText("AI 工作台") {
 		t.Fatal("the welcome message remained visible over the transcript")
+	}
+}
+
+func TestIDEAIComposerCommandsAndAttachments(t *testing.T) {
+	m := newIDEEditorApp()
+	m.dataDirectory = t.TempDir()
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(s.Resize(1120, 730))
+	check(s.ClickLabel("AI 助手"))
+	prompt, err := s.Locate("AI 指令")
+	check(err)
+	if s.Snapshot().Focused != prompt.ID {
+		t.Fatal("opening the assistant should focus the composer")
+	}
+	assertAIThreeLinePrompt(t, m)
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		check(s.Screenshot(filepath.Join(preview, "ide-ai-composer-dark.png")))
+	}
+
+	check(s.Type("/"))
+	if _, err := s.Locate("/ask"); err == nil {
+		t.Fatal("the obsolete mode command is still in the palette")
+	}
+	if _, err := s.Locate("/plan"); err != nil {
+		t.Fatal(err)
+	}
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		check(s.Screenshot(filepath.Join(preview, "ide-ai-commands-dark.png")))
+	}
+	check(s.Keys("down"))
+	check(s.Keys("enter"))
+	if m.ai.prompt.Text() != aiPlanPrompt || len(m.ai.turns) != 0 {
+		t.Fatal("the plan command did not prepare an editable draft")
+	}
+	check(s.Keys("enter"))
+	if m.ai.message != "请补充要规划的任务" || len(m.ai.turns) != 0 {
+		t.Fatal("an empty planning draft started a request")
+	}
+	check(s.Keys("cmd+a"))
+	check(s.Type("/permission"))
+	check(s.Keys("enter"))
+	check(s.ClickLabel("menuitem:仅可查看"))
+	if m.ai.approval != aiApprovalReadOnly {
+		t.Fatal("the permission command did not select read-only mode")
+	}
+	check(s.ClickLabel("改动审批"))
+	check(s.ClickLabel("menuitem:逐项审阅"))
+	if m.ai.approval != aiApprovalReview || m.ai.approvalMenu {
+		t.Fatal("the approval selection was not applied")
+	}
+	check(s.Type("请核对"))
+	check(s.Keys("shift+enter"))
+	check(s.Type("这些文件"))
+	if got := m.ai.prompt.Text(); got != "请核对\n这些文件" {
+		t.Fatalf("typing lost the draft or multiline behavior: %q", got)
+	}
+
+	root := t.TempDir()
+	dropped, pasted := filepath.Join(root, "dropped.txt"), filepath.Join(root, "pasted.txt")
+	check(os.WriteFile(dropped, []byte("drop attachment"), 0600))
+	check(os.WriteFile(pasted, []byte("paste attachment"), 0600))
+	prompt, err = s.Locate("AI 指令")
+	check(err)
+	accepted, err := s.Drop(gfx.FileDropEvent{Phase: gfx.FileDropDrop,
+		X: prompt.Bounds.X + prompt.Bounds.Width/2, Y: prompt.Bounds.Y + prompt.Bounds.Height/2,
+		Paths: []string{dropped},
+	})
+	check(err)
+	if !accepted || len(m.ai.attachments) != 1 || m.ai.attachments[0].path != dropped || m.tabAtPath(dropped) != nil {
+		t.Fatal("the dropped file did not stay in the composer")
+	}
+	s.Driver().SetClipboardFiles([]string{pasted})
+	paste := func() {
+		handled, err := s.Driver().ShortcutChord(testPrimary, 'v')
+		check(err)
+		if !handled {
+			t.Fatal("paste did not reach the composer")
+		}
+	}
+	paste()
+	paste()
+	if len(m.ai.attachments) != 2 || m.ai.attachments[1].path != pasted || m.ai.prompt.Text() != "请核对\n这些文件" {
+		t.Fatal("clipboard file paste lost the draft or duplicated an attachment")
+	}
+	s.Driver().SetClipboard("正文")
+	paste()
+	if !strings.HasSuffix(m.ai.prompt.Text(), "正文") {
+		t.Fatal("plain text paste stopped working")
+	}
+	check(s.Keys("cmd+a"))
+	check(s.Type("/file"))
+	check(s.Driver().QueueOpenFiles([]string{pasted}, nil))
+	check(s.Keys("enter"))
+	if len(m.ai.attachments) != 2 || m.ai.prompt.Text() != "" {
+		t.Fatal("the file command did not use the native attachment picker")
+	}
+	check(s.Type("/model"))
+	check(s.Keys("enter"))
+	if !m.appSettings.open {
+		t.Fatal("the model command did not open setup when a model was unavailable")
+	}
+	check(s.ClickLabel("关闭设置"))
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		m.setLightMode(true)
+		check(s.Frame())
+		check(s.Screenshot(filepath.Join(preview, "ide-ai-composer-light.png")))
 	}
 }
 
@@ -151,6 +263,29 @@ func TestAIMessageBubblesAndSelection(t *testing.T) {
 		m.setLightMode(true)
 		check(s.Frame())
 		check(s.Screenshot(filepath.Join(target, "ai-message-wrap-light.png")))
+	}
+}
+
+func assertAIThreeLinePrompt(t *testing.T, m *editorApp) {
+	t.Helper()
+	area := m.ai.prompt.GetArea()
+	if area == nil || area.LineHeight == 0 || math.Abs(float64(area.Content.Height-3*area.LineHeight)) > 1 {
+		t.Fatalf("default composer does not fit exactly three text lines: %+v", area)
+	}
+}
+
+func TestAIPromptRestoresCustomSizeAndUpdatesOldDefault(t *testing.T) {
+	for _, tc := range []struct{ saved, want float32 }{
+		{0.92, aiTranscriptRatio},
+		{0.76, aiTranscriptRatio},
+		{0.68, 0.68},
+	} {
+		m := newEditorApp()
+		m.dataDirectory = t.TempDir()
+		m.restoreSession(windowSession{AIPromptRatio: tc.saved, AI: &aiWindowSession{Version: 1, Open: true}})
+		if m.aiPromptSplit.Ratio != tc.want {
+			t.Fatalf("saved split %g restored to %g, want %g", tc.saved, m.aiPromptSplit.Ratio, tc.want)
+		}
 	}
 }
 
@@ -294,7 +429,7 @@ func TestWorkspacePanelsShareCornersAndPromptHasNoOutline(t *testing.T) {
 			if isInput && shape.Color == m.theme.Primary {
 				t.Fatalf("the focused prompt painted its old outline in light=%t", light)
 			}
-			if isInput && shape.Color == m.theme.Card && shape.Radius == m.theme.Metrics.RadiusControl {
+			if isInput && shape.Color == m.theme.CardElevated && shape.Radius == m.theme.Metrics.RadiusControl {
 				promptFill = true
 			}
 			if shape.Color != m.theme.Background {
@@ -369,19 +504,32 @@ func TestAIProviderLogosAndGroupedModelSearch(t *testing.T) {
 	check(s.Type("请解释这两个配置项的作用"))
 	model, err := s.Locate("切换模型配置")
 	check(err)
-	mode, err := s.Locate("选择 AI 模式")
-	check(err)
+	if _, err := s.Locate("选择 AI 模式"); err == nil {
+		t.Fatal("the composer still has a mode picker")
+	}
 	send, err := s.Locate("发送给模型")
 	check(err)
-	if model.Bounds.X-mode.Bounds.X-mode.Bounds.Width < 5 ||
-		send.Bounds.X-model.Bounds.X-model.Bounds.Width > 8 ||
-		model.Bounds.X+model.Bounds.Width > send.Bounds.X {
-		t.Fatalf("model picker overlaps the mode selector or is not adjacent to send: mode=%+v model=%+v send=%+v", mode.Bounds, model.Bounds, send.Bounds)
+	approval, err := s.Locate("改动审批")
+	check(err)
+	attach, err := s.Locate("添加文件上下文")
+	check(err)
+	for i, controls := 0, []gfx.Rect{attach.Bounds, approval.Bounds, model.Bounds, send.Bounds}; i < len(controls)-1; i++ {
+		left, right := controls[i], controls[i+1]
+		if left.X+left.Width > right.X || left.Y+left.Height <= right.Y || right.Y+right.Height <= left.Y {
+			t.Fatalf("composer controls overlap or wrap: %+v", controls)
+		}
 	}
 	if target := os.Getenv("VIVA_PREVIEW_DIR"); target != "" {
 		check(s.Screenshot(filepath.Join(target, "ai-composer-dark.png")))
 	}
 	check(s.ClickLabel("切换模型配置"))
+	if _, err := s.Locate("推理等级"); err != nil {
+		t.Fatal("model options did not expose reasoning directly", err)
+	}
+	if target := os.Getenv("VIVA_PREVIEW_DIR"); target != "" {
+		check(s.Screenshot(filepath.Join(target, "ai-model-options-dark.png")))
+	}
+	check(s.ClickLabel("模型列表"))
 	search, err := s.Locate("搜索模型")
 	check(err)
 	if search.Bounds.Y+search.Bounds.Height > model.Bounds.Y {
@@ -394,7 +542,8 @@ func TestAIProviderLogosAndGroupedModelSearch(t *testing.T) {
 	if target := os.Getenv("VIVA_PREVIEW_DIR"); target != "" {
 		check(s.Screenshot(filepath.Join(target, "ai-model-picker-dark.png")))
 	}
-	check(s.ClickLabel("思考水平"))
+	check(s.ClickLabel("返回模型选项"))
+	check(s.ClickLabel("推理等级"))
 	firstLevel, err := s.Locate("radio:服务默认")
 	check(err)
 	high, err := s.Locate("radio:高")
@@ -407,6 +556,7 @@ func TestAIProviderLogosAndGroupedModelSearch(t *testing.T) {
 	if m.ai.effort != "high" || m.ai.modelPicker.reasoning {
 		t.Fatal("choosing a reasoning level did not return to model selection")
 	}
+	check(s.ClickLabel("模型列表"))
 	check(s.ClickLabel("DeepSeek 模型"))
 	if _, err := s.Locate("选择配置 DeepSeek"); err == nil {
 		t.Fatal("collapsing a provider left its models visible")
@@ -425,20 +575,8 @@ func TestAIProviderLogosAndGroupedModelSearch(t *testing.T) {
 	if m.ai.profileID != 5 || m.ai.profileMenu {
 		t.Fatal("selecting a search result did not close the picker and switch models")
 	}
-	check(s.ClickLabel("选择 AI 模式"))
-	check(s.ClickLabel("tab:Ask"))
-	check(s.Keys("tab"))
-	check(s.Keys("home"))
-	check(s.Keys("down"))
-	check(s.Keys("enter"))
-	if m.ai.modeMenu || m.ai.mode != aiExplain || m.ai.prompt.Text() != "请解释这两个配置项的作用" {
-		t.Fatal("selecting an Ask action did not preserve the draft and close the picker")
-	}
-	check(s.ClickLabel("选择 AI 模式"))
-	check(s.ClickLabel("tab:Agent"))
-	check(s.ClickLabel("menuitem:新建草稿"))
-	if m.ai.mode != aiDraft || m.ai.prompt.Text() != "请解释这两个配置项的作用" {
-		t.Fatal("mode switch lost the draft")
+	if m.ai.prompt.Text() != "请解释这两个配置项的作用" {
+		t.Fatal("model and reasoning changes lost the draft")
 	}
 	check(s.ClickLabel("切换模型配置"))
 	check(s.Keys("escape"))

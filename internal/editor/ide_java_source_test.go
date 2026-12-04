@@ -203,12 +203,12 @@ func TestJavaSourceShortcutsDoNotStartJVM(t *testing.T) {
 	m.load(from)
 	s := openTestSession(t, m)
 	source := files["web/Controller.java"]
-	for _, action := range []string{"F12", "Ctrl+T"} {
+	for _, action := range []string{"F12", "Ctrl+Alt+I"} {
 		m.load(from)
 		pane := m.active.source
 		offset := strings.Index(source, "service.fetch") + len("service.fe")
 		pane.text.MoveTo(pane.text.RuneIndex(offset), false)
-		if action == "Ctrl+T" {
+		if action == "Ctrl+Alt+I" {
 			pane.view.Code.Reveal(offset)
 			if err := s.Frame(); err != nil {
 				t.Fatal(err)
@@ -220,8 +220,8 @@ func TestJavaSourceShortcutsDoNotStartJVM(t *testing.T) {
 			if err := s.Click(caret.X, caret.Y+caret.Height/2); err != nil {
 				t.Fatal(err)
 			}
-			if handled, err := s.Driver().ShortcutChord(testPrimary, 't'); err != nil || !handled {
-				t.Fatalf("Ctrl+T handled=%v error=%v focused=%v blocked=%v", handled, err, pane.focused, m.interactionBlocked())
+			if handled, err := s.Driver().ShortcutChord(testPrimary|gfx.ModifierAlt, 'i'); err != nil || !handled {
+				t.Fatalf("Ctrl+Alt+I handled=%v error=%v focused=%v blocked=%v", handled, err, pane.focused, m.interactionBlocked())
 			}
 		} else {
 			m.ideJavaKey(gfx.KeyEvent{Key: gfx.KeyF12})

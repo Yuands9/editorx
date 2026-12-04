@@ -526,7 +526,7 @@ func (m *editorApp) focusActiveSource() {
 }
 
 func (m *editorApp) fail(err error) {
-	m.debug.record("editor.error", err)
+	m.recordDiagnostic("editor.error", err)
 	m.errorText, m.showError = err.Error(), true
 }
 
@@ -815,7 +815,10 @@ func (m *editorApp) tabAtPath(path string) *editorTab {
 	return nil
 }
 
-func (m *editorApp) load(path string) { m.loadWithEncoding(path, "") }
+func (m *editorApp) load(path string) {
+	m.recordDiagnostic("document.open.request", nil)
+	m.loadWithEncoding(path, "")
+}
 
 func (m *editorApp) loadWithEncoding(path string, enc textEncoding) {
 	if m.ideWorkspaceFile(path, enc) {
@@ -942,7 +945,7 @@ func (m *editorApp) openLoadedFileInTab(file openedEditorFile, reuse *editorTab)
 		m.rememberPath(path, false)
 	}
 	m.status = uiText("已打开 ") + tab.title()
-	m.debug.record("document.open", nil)
+	m.recordDiagnostic("document.open", nil)
 	return tab
 }
 
@@ -1356,6 +1359,9 @@ func (m *editorApp) otherInteractionsBlocked() bool {
 func (m *editorApp) dropFiles(event gfx.FileDropEvent) gfx.EventResult {
 	if m.interactionBlocked() {
 		return gfx.EventResult{}
+	}
+	if result := m.aiAttachmentDrop(event); result.Handled {
+		return result
 	}
 	if m.todoXAttachmentDrop(event) {
 		return gfx.EventResult{Handled: true}

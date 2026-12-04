@@ -43,7 +43,7 @@ func appServer() {
  }
  response := func(id int, result any) { _ = encoder.Encode(map[string]any{"id":id,"result":result}) }
  notify := func(method string, params any) { _ = encoder.Encode(map[string]any{"method":method,"params":params}) }
- translate := false
+ translate, route := false, false
  for {
   var req request
   if decoder.Decode(&req) != nil { return }
@@ -60,9 +60,16 @@ func appServer() {
    var start struct { DeveloperInstructions string }
    if json.Unmarshal(req.Params, &start) != nil || start.DeveloperInstructions == "" { os.Exit(17) }
    translate = strings.HasPrefix(start.DeveloperInstructions, "Translate the user message")
+   route = strings.HasPrefix(start.DeveloperInstructions, "为 EditorX 选择用户要求的任务")
    if !translate && !strings.Contains(params, "viva-fast") { os.Exit(19) }
    response(req.ID, map[string]any{"thread":map[string]string{"id":"test-thread"},"model":"viva-fast"})
   case "turn/start":
+   if route {
+    response(req.ID, map[string]any{})
+    notify("item/completed", map[string]any{"item":map[string]string{"type":"agentMessage","text":"answer"}})
+    notify("turn/completed", map[string]any{"turn":map[string]string{"status":"completed"}})
+    continue
+   }
    if translate {
     var turn struct { Input []struct { Text string } }
     if json.Unmarshal(req.Params, &turn) != nil || len(turn.Input) != 1 || turn.Input[0].Text != "editorx git test\nSave {count} files." { os.Exit(18) }
@@ -218,6 +225,7 @@ func main() {
 		t.Fatal("the model picker did not show the CLI default")
 	}
 	click("切换模型配置")
+	click("模型列表")
 	catalogDeadline := time.Now().Add(8 * time.Second)
 	for !s.HasText("viva-fast") && time.Now().Before(catalogDeadline) {
 		time.Sleep(10 * time.Millisecond)

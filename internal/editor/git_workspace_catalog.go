@@ -21,6 +21,16 @@ type gitWorkspaceRepository struct {
 	issue                             string
 }
 
+func (repo gitWorkspaceRepository) canSync(action gitAction) bool {
+	if repo.root == "" {
+		return false
+	}
+	if action == gitFetch {
+		return len(repo.remotes) > 0
+	}
+	return repo.head != "" && !repo.detached && repo.tracking != "" && repo.aheadBehind != "<>" && repo.operation == ""
+}
+
 type gitWorkspaceState struct {
 	open, focus, refresh   bool
 	common                 bool

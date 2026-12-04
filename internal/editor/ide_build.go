@@ -352,7 +352,10 @@ func (m *editorApp) updateIDEBuild(c ui.C) {
 		}
 		if build.discovery != nil {
 			ui.Effect(c.Part("discovery"), build.discovery, 0)
-			if targets, _, done := build.discovery.Take(); done {
+			if targets, err, done := build.discovery.Take(); done {
+				if err != nil {
+					m.recordDiagnostic("build.discover", err)
+				}
 				build.targets, build.discovery = targets, nil
 				if !slices.Contains(targets, build.selected) {
 					build.selected = ideBuildTarget{}
@@ -377,6 +380,7 @@ func (m *editorApp) updateIDEBuild(c ui.C) {
 	}
 	m.updateIDENodeScripts(c.Part("node-scripts"))
 	if build.finishTask() {
+		m.recordDiagnosticOutcome("build.complete", build.failed)
 		m.rememberIDETests(build.tests)
 	}
 	if build.open && build.ideBuildOutput.updateOutput() && m.ideToolVisible(ideBuild) && !build.mavenConsole {
@@ -384,6 +388,7 @@ func (m *editorApp) updateIDEBuild(c ui.C) {
 	}
 	for _, tab := range build.mavenTabs {
 		if tab.finishTask() {
+			m.recordDiagnosticOutcome("build.complete", tab.failed)
 			m.rememberIDETests(tab.tests)
 		}
 	}
@@ -520,8 +525,10 @@ func (m *editorApp) startIDEBuild(build *ideBuildOutput, commands []mavenTask, o
 	script := options.script
 	target, action := commands[0].target, commands[0].goals
 	python := target.tool == "Python"
+	m.recordDiagnostic("build.start", nil)
 	build.statusPython, build.failed = python, true
 	if title := m.unsavedBuildFile(commands); title != "" {
+		m.recordDiagnostic("build.unsaved-tabs", errDiagnosticUnavailable)
 		message := "请先保存构建目录中有改动的文件"
 		if python {
 			message = "请先保存项目中有改动的文件"

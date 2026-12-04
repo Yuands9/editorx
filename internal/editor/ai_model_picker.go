@@ -2,6 +2,7 @@ package editor
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ type aiModelPickerState struct {
 	manualModel ui.Field
 	focusInput  bool
 	reasoning   bool
+	modelList   bool
 	resetScroll bool
 	lastQuery   string
 }
@@ -76,35 +78,39 @@ func (m *editorApp) aiProfilePicker(c ui.C, blocked bool) {
 	if profile.ID != 0 {
 		a.effort = profile.effectiveReasoning(a.effort)
 	}
-	label, tooltip := "切换模型配置", uiText("切换模型 · ")+model+" · "+profile.Name+uiText(" · 思考 ")+aiReasoningLabel(a.effort)
-	if profile.ID == 0 {
-		label, tooltip, model = "选择模型", uiText("添加模型配置"), "选择模型"
+	label, tooltip := uiText("选择模型"), uiText("添加模型配置")
+	reasoning := uiText(aiReasoningLabel(a.effort))
+	window := profile.taskContextWindow()
+	budget := fmt.Sprintf("%d", window)
+	if window%1024 == 0 {
+		budget = fmt.Sprintf("%dK", window/1024)
 	}
-	button := m.aiPickerPill(c, label, tooltip, blocked).PadX(5).MinWidth(0).MaxWidth(218).Clip()
-	if profile.ID == 0 {
-		button.MinWidth(84).Shrink(0)
+	if profile.ID != 0 {
+		label = uiText("切换模型配置")
+		tooltip = fmt.Sprintf(uiText("%s · 上下文 %s · 思考 %s"), model, budget, reasoning)
+	} else {
+		model = label
 	}
+	button := m.aiPickerPill(c, label, tooltip, blocked).PadX(5).Justify(ui.End).Grow(1).MinWidth(75).Clip()
 	button.Children(func() {
-		if profile.ID != 0 {
+		if profile.ID != 0 && !profile.usesCLI() {
 			m.aiProviderMark(c, profile.Provider, 16)
 		}
-		ui.Text(c, model).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
+		ui.Text(c, model).FontSize(12).MinWidth(0).Shrink(1).Ellipsis()
+		if profile.ID != 0 && a.effort != "" {
+			ui.Text(c, reasoning).FontSize(11).Muted().MinWidth(0).Ellipsis()
+		}
 		ui.Icon(c, chevronDownIcon).Size(10, 10).Shrink(0).Color(m.theme.MutedForeground)
 	})
 	if button.Clicked() {
-		if profile.ID == 0 {
-			c.After(m.openAISettings)
-		} else {
-			a.profileMenu = !a.profileMenu
-			a.profileSearch.SetText("")
-			picker.manualID, picker.reasoning, picker.resetScroll = 0, false, true
-			if a.profileMenu {
-				c.After(m.fetchVisibleCLIModels)
-			}
-		}
+		c.After(func() { m.openAIModelPicker(!a.profileMenu) })
+	}
+	width := float32(274)
+	if picker.modelList {
+		width = 382
 	}
 	ui.PopoverWith(c, button, ui.PopoverSpec{
-		Side: ui.PopoverTop, Align: ui.End, Width: min(382, c.Bounds().Width-20),
+		Side: ui.PopoverTop, Align: ui.End, Width: min(width, c.Bounds().Width-20),
 		Offset: 8, Padding: 9, Radius: 14, Instant: true,
 	}, &a.profileMenu, func() {
 		if picker.manualID != 0 {
@@ -117,27 +123,60 @@ func (m *editorApp) aiProfilePicker(c ui.C, blocked bool) {
 			m.aiReasoningChoices(c.Part("reasoning"), profile)
 			return
 		}
-		m.aiModelInput(c.Part("model-search"), &a.profileSearch, "搜索模型", "搜索模型、配置或服务商").Icon(searchIcon)
-		m.aiModelOptions(c.Part("model-options"), profile)
-		ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
-		ui.Row(c.Part("footer")).FillWidth().Gap(5).Items(ui.Center).Children(func() {
-			row := ui.Row(c.Part("reasoning-link")).Grow(1).MinWidth(0).Height(33).PadX(8).Gap(7).Radius(8).Items(ui.Center)
-			row.HitWith(ui.ID(c.Part("reasoning-link")), uiText("思考水平"), gfx.HitOptions{
-				Role: gfx.RoleButton, Value: aiReasoningLabel(a.effort),
-			}).Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Ring(1, m.theme.Ring))
-			row.Children(func() {
-				ui.Icon(c, chevronRightIcon).Size(11, 11).Color(m.theme.MutedForeground).Shrink(0)
-				ui.Text(c, uiText("思考水平")).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
-				ui.Text(c, aiReasoningLabel(a.effort)).FontSize(11).Muted()
+		if picker.modelList {
+			ui.Row(c.Part("model-header")).FillWidth().Height(32).Gap(6).Items(ui.Center).Children(func() {
+				if ui.Button(c, uiText("返回模型选项")).Icon(chevronLeftIcon).IconOnly().Ghost().Size(30, 30).Clicked() {
+					picker.modelList = false
+				}
+				m.aiModelInput(c.Part("model-search"), &a.profileSearch, "搜索模型", "搜索模型、配置或服务商").Grow(1).MinWidth(0).Icon(searchIcon)
 			})
-			if row.Clicked() {
+			m.aiModelOptions(c.Part("model-options"), profile)
+			return
+		}
+		ui.Column(c.Part("quick-options")).FillWidth().Gap(3).FocusGroup(ui.FocusVertical).Children(func() {
+			if m.aiModelMenuRow(c.Part("select-model"), "模型列表", model) {
+				c.After(func() {
+					picker.modelList, picker.resetScroll = true, true
+					a.profileSearch.SetText("")
+					m.fetchVisibleCLIModels()
+				})
+			}
+			if m.aiModelMenuRow(c.Part("reasoning-link"), "推理等级", reasoning) {
 				c.After(func() { picker.reasoning = true })
 			}
-			if ui.Button(c.Part("settings"), uiText("模型设置")).Ghost().Height(32).FontSize(12).Clicked() {
-				c.After(m.openAISettings)
-			}
+			ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
+			ui.Row(c.Part("footer")).FillWidth().Gap(5).Items(ui.Center).Children(func() {
+				ui.Text(c, fmt.Sprintf(uiText("请求上下文 · %s"), budget)).FontSize(11).Muted().PadX(8).Grow(1)
+				if ui.Button(c.Part("settings"), uiText("模型设置")).Ghost().Height(32).FontSize(12).Clicked() {
+					c.After(m.openAISettings)
+				}
+			})
 		})
 	})
+}
+
+func (m *editorApp) aiModelMenuRow(c ui.C, name, value string) bool {
+	label := uiText(name)
+	row := ui.Row(c).FillWidth().Height(33).PadX(8).Gap(8).Radius(7).Items(ui.Center)
+	row.HitWith(ui.ID(c), label, gfx.HitOptions{Role: gfx.RoleButton, Value: value}).
+		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Ring(1, m.theme.Ring))
+	row.Children(func() {
+		ui.Text(c, label).FontSize(12).Grow(1)
+		ui.Text(c, value).FontSize(12).Muted().MaxWidth(220).MinWidth(0).Ellipsis()
+		ui.Icon(c, chevronRightIcon).Size(11, 11).Shrink(0).Color(m.theme.MutedForeground)
+	})
+	return row.Clicked()
+}
+
+func (m *editorApp) openAIModelPicker(open bool) {
+	a := &m.ai
+	if open && a.profiles.active(a.profileID).ID == 0 {
+		m.openAISettings()
+		return
+	}
+	a.profileMenu = open
+	a.profileSearch.SetText("")
+	a.modelPicker.manualID, a.modelPicker.reasoning, a.modelPicker.modelList = 0, false, false
 }
 
 func (m *editorApp) aiModelInput(c ui.C, field *ui.Field, label, placeholder string) ui.Box {
@@ -146,10 +185,10 @@ func (m *editorApp) aiModelInput(c ui.C, field *ui.Field, label, placeholder str
 
 func (m *editorApp) aiReasoningChoices(c ui.C, profile aiSettings) {
 	ui.Row(c.Part("heading")).FillWidth().Height(32).Gap(6).Items(ui.Center).Children(func() {
-		if ui.Button(c, uiText("返回模型列表")).Icon(chevronLeftIcon).IconOnly().Ghost().Size(30, 30).Tooltip(uiText("返回模型列表")).Clicked() {
+		if ui.Button(c, uiText("返回模型选项")).Icon(chevronLeftIcon).IconOnly().Ghost().Size(30, 30).Tooltip(uiText("返回模型选项")).Clicked() {
 			c.After(func() { m.ai.modelPicker.reasoning = false })
 		}
-		ui.Text(c, uiText("思考水平")).FontSize(13).Bold()
+		ui.Text(c, uiText("推理等级")).FontSize(13).Bold()
 	})
 	ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
 	for index, level := range profile.reasoningLevels() {
@@ -157,7 +196,7 @@ func (m *editorApp) aiReasoningChoices(c ui.C, profile aiSettings) {
 		selected := m.ai.effort == level
 		place := c.KeyInt(index)
 		row := ui.Row(place).FillWidth().Height(32).PadX(9).Gap(8).Radius(8).Items(ui.Center)
-		row.HitWith(ui.ID(place), label, gfx.HitOptions{Role: gfx.RoleRadio, Checked: selected, Description: "思考水平"}).
+		row.HitWith(ui.ID(place), label, gfx.HitOptions{Role: gfx.RoleRadio, Checked: selected, Description: "推理等级"}).
 			Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Ring(1, m.theme.Ring))
 		if selected {
 			row.Background(m.theme.Selection)

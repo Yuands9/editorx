@@ -226,7 +226,9 @@ func (m *editorApp) openProjectGit(path string) {
 
 func (m *editorApp) startGit(action gitAction, input string, paths []string) {
 	git := &m.tools.git
+	event := "git." + string(action)
 	if git.request != nil || git.directory == "" || git.review != nil && git.review.apply != nil {
+		m.recordDiagnostic(event+".start", errDiagnosticUnavailable)
 		return
 	}
 	if action != gitRefresh {
@@ -245,6 +247,7 @@ func (m *editorApp) startGit(action gitAction, input string, paths []string) {
 				continue
 			}
 			if requiresSavedFiles && tab.doc.path != "" && (tab.modified() || tab.hasResultDraft()) {
+				m.recordDiagnostic(event+".unsaved-tabs", errDiagnosticUnavailable)
 				git.issue = uiText("请先保存或关闭有未保存修改的标签：") + tab.title()
 				return
 			}
@@ -255,6 +258,9 @@ func (m *editorApp) startGit(action gitAction, input string, paths []string) {
 		}
 	}
 	git.requestAction = action
+	if action != gitRefresh {
+		m.recordDiagnostic(event+".start", nil)
+	}
 	if action == gitListMessages {
 		git.commitProblem = ""
 	} else {
@@ -344,8 +350,12 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 	fileHashes := git.fileHashes
 	git.fileHashes = nil
 	if err != nil {
+		m.recordDiagnostic("git."+string(git.requestAction)+".complete", err)
 		git.issue = err.Error()
 		return
+	}
+	if result.action != gitRefresh || result.fail != "" {
+		m.recordDiagnosticOutcome("git."+string(result.action)+".complete", result.fail != "")
 	}
 	if result.action == gitListMessages {
 		git.commitProblem = result.fail

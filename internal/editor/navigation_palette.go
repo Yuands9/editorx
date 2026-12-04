@@ -274,6 +274,18 @@ func (m *editorApp) navigationCommandEnabled(action editorShortcut) bool {
 		return m.projectEntryToRename(gfx.ID{}) != nil
 	case shortcutJavaSymbols:
 		return m.javaSymbolRoot() != ""
+	case shortcutJavaImplementation:
+		return m.ide != nil && m.javaTab(tab)
+	case shortcutGitOperations:
+		return m.ide != nil && m.currentToolbarProject() != ""
+	case shortcutGitFetch, shortcutGitUpdate:
+		state := &m.workspaceToolbar.git
+		repo := state.repository(state.root)
+		gitAction := gitPull
+		if action == shortcutGitFetch {
+			gitAction = gitFetch
+		}
+		return m.ide != nil && m.tools.git.request == nil && repo.canSync(gitAction)
 	case shortcutGitPush, shortcutGitNewBranch:
 		state := &m.workspaceToolbar.git
 		repo := state.repository(state.root)

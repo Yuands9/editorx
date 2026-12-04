@@ -13,6 +13,13 @@ import (
 
 func (m *editorApp) windowShortcut(event gfx.KeyEvent) gfx.EventResult {
 	defer m.useWindowLanguage()()
+	if m.diagnosticLog().enabled && !event.Release {
+		if chord, ok := keymap.FromEvent(event); ok {
+			if action := m.keyBindings.actionFor(chord); action != shortcutNone {
+				m.recordDiagnostic("key."+editorShortcutSpecs[action].id, nil)
+			}
+		}
+	}
 	if result := m.recordShortcut(event); result.Handled {
 		return result
 	}
@@ -66,10 +73,6 @@ func (m *editorApp) windowShortcut(event gfx.KeyEvent) gfx.EventResult {
 						m.requestPython("completion")
 						return gfx.EventResult{Handled: true, Repaint: true}
 					}
-				}
-				if event.Modifiers == keymap.Primary && chord.Char == 't' && m.javaTab(m.active) && m.keyBindings.actionFor(chord) == shortcutNone {
-					m.requestJava("implementation")
-					return gfx.EventResult{Handled: true, Repaint: true}
 				}
 			}
 			if result := pane.completionKey(event); result.Handled {

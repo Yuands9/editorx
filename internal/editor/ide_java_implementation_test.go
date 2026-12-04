@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 )
 
@@ -45,13 +46,13 @@ func TestIDEJavaImplementationFromController(t *testing.T) {
 	pane.text.MoveTo(pane.text.RuneIndex(strings.Index(source, "fetch")+2), false)
 	pane.focused = true
 	start := time.Now()
-	if handled, err := s.Driver().ShortcutChord(testPrimary, 't'); err != nil || !handled {
-		t.Fatalf("Ctrl+T was not handled: %v, %v", handled, err)
+	if handled, err := s.Driver().ShortcutChord(testPrimary|gfx.ModifierAlt, 'i'); err != nil || !handled {
+		t.Fatalf("Ctrl+Alt+I was not handled: %v, %v", handled, err)
 	}
 	if err := s.WaitFor(func(app.Snapshot) bool { return m.active.doc.path == impl }, 120*time.Second); err != nil {
 		t.Fatalf("did not open the ServiceImpl from Controller: %v; status=%s", err, m.ide.java.status)
 	}
-	t.Logf("Ctrl+T opened ServiceImpl.java in %s", time.Since(start).Round(time.Millisecond))
+	t.Logf("Ctrl+Alt+I opened ServiceImpl.java in %s", time.Since(start).Round(time.Millisecond))
 	method := m.active
 	call := strings.Index(implementation, "normalize") + 2
 	ctrlClickSourceText(t, s, method, call)

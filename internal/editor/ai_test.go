@@ -32,6 +32,9 @@ func TestAISelectionPreviewAndUndo(t *testing.T) {
 			http.Error(w, "unexpected request", http.StatusBadRequest)
 			return
 		}
+		if writeAITestRoute(w, request.Messages, "edit") {
+			return
+		}
 		requests <- request.Messages
 		reply := fmt.Sprintf(`{"changes":[{"id":%d,"text":"修改完成"}]}`, tab.id)
 		writeTestAIResponse(w, reply)
@@ -54,8 +57,6 @@ func TestAISelectionPreviewAndUndo(t *testing.T) {
 	check(s.Type("test-viva"))
 	check(s.ClickLabel("保存配置"))
 	check(s.ClickLabel("关闭设置"))
-	check(s.ClickLabel("选择 AI 模式"))
-	check(s.ClickLabel("menuitem:修改文件"))
 	m.ai.approval = aiApprovalReview
 	check(s.ClickLabel("AI 指令"))
 	check(s.Type("润色选中的文字"))
@@ -99,9 +100,15 @@ func TestAIComposerSelectsModelsWithinCurrentProfile(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"data":[{"id":"saved-model"},{"id":"service-fast"},{"id":"service-pro"}]}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions":
-			var request struct{ Model string }
+			var request struct {
+				Model    string
+				Messages []aiMessage
+			}
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				http.Error(w, "invalid request", http.StatusBadRequest)
+				return
+			}
+			if writeAITestRoute(w, request.Messages, "answer") {
 				return
 			}
 			requests <- request.Model
@@ -156,6 +163,7 @@ func TestAIComposerSelectsModelsWithinCurrentProfile(t *testing.T) {
 	const draft = "请解释这条配置"
 	check(s.Type(draft))
 	click("切换模型配置")
+	click("模型列表")
 	if len(requests) != 0 {
 		t.Fatal("opening the picker made a request")
 	}
@@ -171,6 +179,7 @@ func TestAIComposerSelectsModelsWithinCurrentProfile(t *testing.T) {
 	expectRequest("service-fast")
 
 	click("切换模型配置")
+	click("模型列表")
 	click("手动输入 ID")
 	check(s.Type("manual-model"))
 	check(s.Keys("enter"))
@@ -183,6 +192,7 @@ func TestAIComposerSelectsModelsWithinCurrentProfile(t *testing.T) {
 	expectRequest("manual-model")
 
 	click("切换模型配置")
+	click("模型列表")
 	click("选择配置 本地模型")
 	settings, err := readAIProfiles(m.dataDirectory)
 	check(err)

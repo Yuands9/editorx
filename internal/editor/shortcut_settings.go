@@ -26,8 +26,11 @@ func (edit shortcutEditState) recording() bool {
 var shortcutSearchKey = strings.NewReplacer(" ", "", "\t", "", "control", "ctrl", "↑", "up", "↓", "down", "←", "left", "→", "right")
 
 func (m *editorApp) shortcutMatches(action editorShortcut, query string) bool {
-	if m.ide == nil && (action == shortcutJavaSymbols || action == shortcutGitPush || action == shortcutGitNewBranch) {
-		return false
+	if m.ide == nil {
+		switch action {
+		case shortcutJavaSymbols, shortcutJavaImplementation, shortcutGitFetch, shortcutGitUpdate, shortcutGitOperations, shortcutGitPush, shortcutGitNewBranch:
+			return false
+		}
 	}
 	if query == "" {
 		return true

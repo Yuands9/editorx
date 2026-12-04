@@ -15,11 +15,14 @@ type aiAttachment struct {
 }
 
 type aiRequestContext struct {
-	reviewOnly bool
-	references []aiReference
-	files      []aiTarget
-	folders    []string
-	drafts     map[string]aiTarget
+	approval            aiApprovalMode
+	project, activeFile string
+	projectCatalog      *projectFileCatalog
+	projectRepositories string
+	references          []aiReference
+	files               []aiTarget
+	folders             []string
+	drafts              map[string]aiTarget
 }
 
 var errAINonTextFile = errors.New("AI 助手支持 UTF-8 文本文件")
@@ -80,41 +83,38 @@ func (m *editorApp) removeAIAttachment(item aiAttachment) {
 	}
 }
 
-func (m *editorApp) aiDefaultFolder(path string) string {
-	if m.workspace == nil {
-		return ""
+// Resolve the application's current project at send time in both window modes.
+func (m *editorApp) aiCurrentProject() string {
+	return m.currentToolbarProject()
+}
+
+func (m *editorApp) aiAttachmentInScope(item aiAttachment, project string) bool {
+	if !item.automatic || project == "" {
+		return true
 	}
-	var folder string
-	for _, root := range m.workspace.roots {
-		if _, inside := aiRelativeTo(root.path, path); inside && len(root.path) > len(folder) {
-			folder = root.path
-		}
-	}
-	if path == "" && m.active == nil && len(m.workspace.roots) == 1 {
-		return m.workspace.roots[0].path
-	}
-	return folder
+	_, inside := aiRelativeTo(project, m.aiAttachmentPath(item))
+	return inside
 }
 
 func (m *editorApp) setAIDefaultContext(tab *editorTab, path string, directory bool) {
 	m.ai.attachments = slices.DeleteFunc(m.ai.attachments, func(item aiAttachment) bool { return item.automatic })
 	if directory {
-		m.addAIAttachment(aiAttachment{path: path, directory: true, automatic: true})
+		if m.workspace != nil && m.workspace.project(path) != nil {
+			m.chooseToolbarProject(path)
+		} else {
+			m.addAIAttachment(aiAttachment{path: path, directory: true, automatic: true})
+		}
 		return
 	}
 	if tab == nil && path != "" {
 		tab = m.tabAtPath(path)
 	}
 	if tab != nil {
-		path = tab.doc.path
 		if aiTextTab(tab) {
 			m.addAIAttachment(aiAttachment{tabID: tab.id, automatic: true})
 		}
 	} else if path != "" && aiTextPath(path) {
 		m.addAIAttachment(aiAttachment{path: path, automatic: true})
-	}
-	if folder := m.aiDefaultFolder(path); folder != "" {
-		m.addAIAttachment(aiAttachment{path: folder, directory: true, automatic: true})
 	}
 }
 
@@ -140,10 +140,33 @@ func aiTabTarget(tab *editorTab, useSelection bool) (aiTarget, error) {
 	}, nil
 }
 
+func (snapshot aiRequestContext) contentFolders() []string {
+	if snapshot.project == "" || slices.ContainsFunc(snapshot.folders, func(folder string) bool {
+		return strings.EqualFold(folder, snapshot.project)
+	}) {
+		return snapshot.folders
+	}
+	return append(slices.Clone(snapshot.folders), snapshot.project)
+}
+
 // Capture open editors on the UI thread. Folder traversal and disk reads run with the model request.
 func (m *editorApp) captureAIContext() (aiRequestContext, error) {
-	snapshot := aiRequestContext{references: slices.Clone(m.ai.references)}
+	snapshot := aiRequestContext{
+		approval: m.ai.approval, references: slices.Clone(m.ai.references), project: m.aiCurrentProject(),
+	}
+	if snapshot.project != "" {
+		snapshot.projectCatalog = m.watchedProjectCatalog(snapshot.project)
+		snapshot.projectRepositories = strings.Join(m.tools.repositories.byProject[snapshot.project], "\x00")
+	}
+	if snapshot.project != "" && m.active != nil {
+		if relative, inside := aiRelativeTo(snapshot.project, m.active.doc.path); inside && aiWorkspaceFile(relative) {
+			snapshot.activeFile = filepath.ToSlash(relative)
+		}
+	}
 	for _, item := range m.ai.attachments {
+		if !m.aiAttachmentInScope(item, snapshot.project) {
+			continue
+		}
 		if item.directory {
 			snapshot.folders = append(snapshot.folders, item.path)
 			continue
@@ -164,7 +187,8 @@ func (m *editorApp) captureAIContext() (aiRequestContext, error) {
 			snapshot.files = append(snapshot.files, aiTarget{path: item.path})
 		}
 	}
-	if len(snapshot.folders) == 0 {
+	folders := snapshot.contentFolders()
+	if len(folders) == 0 {
 		return snapshot, nil
 	}
 	snapshot.drafts = make(map[string]aiTarget)
@@ -172,11 +196,19 @@ func (m *editorApp) captureAIContext() (aiRequestContext, error) {
 		if !aiTextTab(tab) || tab.doc.path == "" {
 			continue
 		}
-		for _, folder := range snapshot.folders {
-			if _, inside := aiRelativeTo(folder, tab.doc.path); !inside {
+		for _, folder := range folders {
+			relative, inside := aiRelativeTo(folder, tab.doc.path)
+			if !inside {
 				continue
 			}
-			target, err := aiTabTarget(tab, false)
+			selected := tab.source.text.Selection()
+			useSelection := folder == snapshot.project && tab == m.active && selected.Start != selected.End &&
+				tab.source.text.SelectionCount() == 1
+			if folder == snapshot.project && (!aiWorkspaceFile(relative) || tab.source.text.CompositionActive() ||
+				!tab.modified() && !useSelection) {
+				continue
+			}
+			target, err := aiTabTarget(tab, useSelection)
 			if err != nil {
 				return aiRequestContext{}, err
 			}

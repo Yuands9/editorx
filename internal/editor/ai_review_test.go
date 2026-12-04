@@ -168,7 +168,6 @@ func TestAIReferenceEntriesPreviewBeforeSend(t *testing.T) {
 	if m.ai.referencePreview != nil {
 		t.Fatal("Escape did not close the preview")
 	}
-	m.ai.mode = aiAsk
 	m.ai.prompt.SetText("帮我看下这几个地方有什么关系")
 	check(session.Frame())
 	check(session.ClickLabel("button:发送给模型"))

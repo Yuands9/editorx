@@ -2,7 +2,9 @@ package editor
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -10,12 +12,16 @@ import (
 )
 
 func (m *editorApp) aiAttachmentChips(c ui.C, blocked bool) {
-	if len(m.ai.attachments) == 0 {
+	project := m.aiCurrentProject()
+	if !slices.ContainsFunc(m.ai.attachments, func(item aiAttachment) bool { return m.aiAttachmentInScope(item, project) }) {
 		return
 	}
 	ui.Scroll(c).Sideways().Scrollbars().FillWidth().Height(30).Children(func() {
 		ui.Row(c).Gap(5).Items(ui.Center).Children(func() {
 			for i, item := range m.ai.attachments {
+				if !m.aiAttachmentInScope(item, project) {
+					continue
+				}
 				place := c.KeyInt(i)
 				label, detail, selection := aiPathName(item.path), item.path, false
 				icon := fileIcon
@@ -55,8 +61,8 @@ func (m *editorApp) aiAttachmentChips(c ui.C, blocked bool) {
 
 func (m *editorApp) aiContextPicker(c ui.C, blocked bool) {
 	a := &m.ai
-	add := ui.Button(c, uiText("添加文件上下文")).Icon(plusIcon).IconOnly().Ghost().Size(27, 28).Shrink(0).Radius(6).
-		Tooltip(uiText("添加文件或文件夹")).Disabled(blocked)
+	add := ui.Button(c, uiText("添加文件上下文")).Icon(plusIcon).IconOnly().Ghost().Size(31, 31).Shrink(0).Radius(9).
+		Tooltip(uiText("添加、拖入或粘贴文件")).Disabled(blocked)
 	if add.Clicked() {
 		a.contextMenu = !a.contextMenu
 	}
@@ -126,17 +132,26 @@ func (m *editorApp) pickAIAttachments(directory bool) {
 		a.message = err.Error()
 		return
 	}
-	a.message = ""
+	m.addAIAttachmentPaths(paths)
+}
+
+func (m *editorApp) addAIAttachmentPaths(paths []string) {
+	m.ai.message = ""
 	for _, selected := range paths {
 		path, err := filepath.Abs(selected)
 		if err != nil {
-			a.message = err.Error()
+			m.ai.message = err.Error()
 			continue
 		}
-		item := aiAttachment{path: path, directory: directory}
-		if !directory {
+		info, err := os.Stat(path)
+		if err != nil {
+			m.ai.message = err.Error()
+			continue
+		}
+		item := aiAttachment{path: path, directory: info.IsDir()}
+		if !item.directory {
 			if !aiTextPath(path) {
-				a.message = uiText("AI 助手支持 UTF-8 文本文件 · ") + filepath.Base(path)
+				m.ai.message = uiText("AI 助手支持 UTF-8 文本文件 · ") + filepath.Base(path)
 				continue
 			}
 			if tab := m.tabAtPath(path); aiTextTab(tab) {
@@ -145,4 +160,22 @@ func (m *editorApp) pickAIAttachments(directory bool) {
 		}
 		m.addAIAttachment(item)
 	}
+}
+
+func (m *editorApp) aiAttachmentDrop(event gfx.FileDropEvent) gfx.EventResult {
+	a := &m.ai
+	if !a.open || m.appSettings.open || a.reviewOpen || a.referencePreview != nil ||
+		event.Target.IsZero() || event.Target != a.prompt.ID && event.Target != a.composerDropID {
+		return gfx.EventResult{}
+	}
+	if event.Phase == gfx.FileDropDrop && len(event.Paths) > 0 {
+		if a.responding() {
+			a.message = uiText("请等当前请求完成，再添加附件")
+		} else {
+			m.addAIAttachmentPaths(event.Paths)
+		}
+		a.focusPrompt = true
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
+	return gfx.EventResult{Handled: event.Phase == gfx.FileDropOver || event.Phase == gfx.FileDropDrop}
 }

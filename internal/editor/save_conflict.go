@@ -21,7 +21,7 @@ func (m *editorApp) reportSaveError(tab *editorTab, path string, err error) {
 		m.fail(fmt.Errorf(uiText("保存 %s 失败\n%w"), path, err))
 		return
 	}
-	m.debug.record("document.save", err)
+	m.recordDiagnostic("document.save", err)
 	conflict := &saveConflictState{open: true, tab: tab, path: path}
 	errors.As(err, &conflict.version)
 	m.saveConflict = conflict

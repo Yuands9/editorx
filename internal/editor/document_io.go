@@ -193,7 +193,7 @@ func (m *editorApp) queueTextSave(t *editorTab, path, value string, doc document
 }
 
 func (m *editorApp) finishTextSave(t *editorTab, path string, automatic bool) {
-	m.debug.record("document.save", nil)
+	m.recordDiagnostic("document.save", nil)
 	m.markDiskSaved(t)
 	m.noteSavedProjectFile(path)
 	if filepath.Base(path) == ".editorconfig" {

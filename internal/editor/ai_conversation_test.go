@@ -19,8 +19,15 @@ func TestAIConversationFromTablessHome(t *testing.T) {
 			Messages []aiMessage
 		}
 		if r.URL.Path != "/v1/chat/completions" || json.NewDecoder(r.Body).Decode(&request) != nil || len(request.Messages) != 2 ||
-			!strings.Contains(request.Messages[1].Content, "配置怎么写") || !strings.Contains(request.Messages[1].Content, "\"files\":[]") {
+			!strings.Contains(request.Messages[1].Content, "配置怎么写") {
 			http.Error(w, "unexpected conversation request", http.StatusBadRequest)
+			return
+		}
+		if writeAITestRoute(w, request.Messages, "answer") {
+			return
+		}
+		if !strings.Contains(request.Messages[1].Content, "\"files\":[]") {
+			http.Error(w, "unexpected file context", http.StatusBadRequest)
 			return
 		}
 		writeTestAIResponse(w, reply)
@@ -119,6 +126,9 @@ func TestAINewConversationWhileRepliesArePending(t *testing.T) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" || json.NewDecoder(r.Body).Decode(&payload) != nil ||
 			len(payload.Messages) != 2 || json.Unmarshal([]byte(payload.Messages[1].Content), &request) != nil {
 			http.Error(w, "invalid conversation request", http.StatusBadRequest)
+			return
+		}
+		if writeAITestRoute(w, payload.Messages, "answer") {
 			return
 		}
 		var ready <-chan struct{}
@@ -259,6 +269,9 @@ func TestAIHistoryEditingAndResumeAfterRestart(t *testing.T) {
 			http.Error(w, "unexpected continuation request", http.StatusBadRequest)
 			return
 		}
+		if writeAITestRoute(w, request.Messages, "answer") {
+			return
+		}
 		requests <- request
 		writeTestAIResponse(w, originalReply)
 	}))
@@ -323,7 +336,7 @@ func TestAIHistoryEditingAndResumeAfterRestart(t *testing.T) {
 	}
 
 	click("切换模型配置")
-	click("思考水平")
+	click("推理等级")
 	if output := os.Getenv("VIVA_PREVIEW_DIR"); output != "" {
 		check(s.Screenshot(filepath.Join(output, "ai-reasoning-picker.png")))
 	}
@@ -397,7 +410,7 @@ func TestAIHistoryRestoresReviewAgainstOriginalDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.ai.mode, m.ai.open = aiEdit, true
+	m.ai.open = true
 	m.ai.turns = []*aiTurn{{prompt: "调整端口", changes: suggestion.changes}}
 	m.ai.attachments = []aiAttachment{{tabID: tab.id}}
 	if err = store.save(); err != nil {

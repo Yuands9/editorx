@@ -554,10 +554,14 @@ func (m *editorApp) javaCodeMenu(c ui.C, menu *ui.MenuItems) {
 	s := &m.ide.java
 	enabled := m.javaTab(m.active) && s.request == nil
 	for _, action := range []struct{ label, kind string }{
-		{"Java 补全", "completion"}, {"跳转到 Java 定义", "definition"}, {"查找 Java 引用", "references"}, {"跳转到 Java 实现 · Ctrl+T", "implementation"}, {"跳到 Spring 注入实现", "spring-injection"},
+		{"Java 补全", "completion"}, {"跳转到 Java 定义", "definition"}, {"查找 Java 引用", "references"}, {"跳转到 Java 实现", "implementation"}, {"跳到 Spring 注入实现", "spring-injection"},
 		{"快速修复", "quick-fix"}, {"方法参数", "parameters"}, {"快速文档", "documentation"}, {"跳到父方法", "super"}, {"调用层次", "hierarchy"},
 	} {
-		if menu.Item(uiText(action.label)).Disabled(!enabled).Clicked() {
+		item := menu.Item(uiText(action.label)).Disabled(!enabled)
+		if action.kind == "implementation" {
+			item = m.shortcutMenu(item, shortcutJavaImplementation)
+		}
+		if item.Clicked() {
 			c.After(func() { m.requestJava(action.kind) })
 		}
 	}

@@ -27,6 +27,13 @@ type aiSettings struct {
 	cliDirectory  string
 }
 
+func (settings aiSettings) taskContextWindow() int {
+	if settings.ContextWindow > 0 {
+		return settings.ContextWindow
+	}
+	return 128 * 1024
+}
+
 type aiProviderPreset struct {
 	label, baseURL string
 	protocol       aiProtocol
@@ -79,15 +86,13 @@ func aiServiceModelLabel(profile aiSettings) string {
 }
 
 type aiProfiles struct {
-	DefaultID   int          `json:"default_id,omitempty"`
-	DefaultMode int          `json:"default_mode"`
-	ChatFont    int          `json:"chat_font_size,omitempty"`
-	Profiles    []aiSettings `json:"profiles"`
+	DefaultID int          `json:"default_id,omitempty"`
+	ChatFont  int          `json:"chat_font_size,omitempty"`
+	Profiles  []aiSettings `json:"profiles"`
 }
 
 func readAIProfiles(directory string) (aiProfiles, error) {
-	// Older settings omitted a zero-valued default. An explicitly saved Ask is 0.
-	file := aiProfiles{DefaultMode: aiAgentAuto}
+	var file aiProfiles
 	data, err := os.ReadFile(filepath.Join(directory, "ai-settings.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return file, nil
@@ -97,9 +102,6 @@ func readAIProfiles(directory string) (aiProfiles, error) {
 	}
 	if err := json.Unmarshal(data, &file); err != nil {
 		return aiProfiles{}, errors.New(uiText("AI 设置文件无法读取"))
-	}
-	if !slices.Contains(aiModes, file.DefaultMode) {
-		file.DefaultMode = aiAgentAuto
 	}
 	if file.ChatFont < 12 || file.ChatFont > 20 {
 		file.ChatFont = 0

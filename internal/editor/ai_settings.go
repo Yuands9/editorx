@@ -237,11 +237,15 @@ func (m *editorApp) toggleAIPanel() {
 		return
 	}
 	if !a.open {
-		m.openAIAt(m.active, "", false)
+		if m.aiCurrentProject() != "" {
+			m.openAIAt(nil, "", false)
+		} else {
+			m.openAIAt(m.active, "", false)
+		}
 		return
 	}
 	a.open, a.focusPrompt = false, false
-	a.profileMenu, a.contextMenu, a.historyMenu, a.modeMenu = false, false, false, false
+	a.profileMenu, a.contextMenu, a.historyMenu, a.approvalMenu = false, false, false, false
 	m.focusActiveSource()
 }
 
@@ -257,13 +261,10 @@ func (m *editorApp) openAIAt(tab *editorTab, path string, directory bool) {
 		if err := m.reloadAIProfiles(); err != nil {
 			a.message = err.Error()
 		}
-		if !a.conversationStarted {
-			a.mode, a.conversationStarted = a.profiles.DefaultMode, true
-		}
 	}
 	m.setAIDefaultContext(tab, path, directory)
 	a.open, a.focusPrompt = true, true
-	a.profileMenu, a.contextMenu, a.historyMenu, a.modeMenu = false, false, false, false
+	a.profileMenu, a.contextMenu, a.historyMenu, a.approvalMenu = false, false, false, false
 }
 
 func (m *editorApp) openAISettings() {
@@ -293,16 +294,11 @@ func (m *editorApp) editAISettings(profile aiSettings) {
 	m.ai.settingsEditing = true
 }
 
-func (m *editorApp) saveAIChatPreferences(mode, size int) {
+func (m *editorApp) saveAIChatPreferences(size int) {
 	a := &m.ai
 	profiles, err := readAIProfiles(m.dataDirectory)
 	if err == nil {
-		if mode != a.profiles.DefaultMode {
-			profiles.DefaultMode = mode
-		}
-		if size != a.profiles.chatFontSize() {
-			profiles.ChatFont = size
-		}
+		profiles.ChatFont = size
 		err = profiles.save(m.dataDirectory)
 	}
 	if err != nil {
@@ -313,7 +309,6 @@ func (m *editorApp) saveAIChatPreferences(mode, size int) {
 	if m.desktop != nil {
 		for _, window := range m.desktop.store.windows {
 			if !window.windowClosed {
-				window.ai.profiles.DefaultMode = profiles.DefaultMode
 				window.ai.profiles.ChatFont = profiles.ChatFont
 				window.invalidator.Invalidate()
 			}

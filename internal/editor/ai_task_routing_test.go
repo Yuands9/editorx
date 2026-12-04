@@ -141,7 +141,7 @@ func TestAIAutoExplainsMissingTaskInputs(t *testing.T) {
 		snapshot aiRequestContext
 		want     []string
 	}{
-		{"这个帮我弄一下", "clarify", aiRequestContext{}, []string{"暂未识别任务类型", "选择模式"}},
+		{"这个帮我弄一下", "clarify", aiRequestContext{}, []string{"暂未识别任务类型", "请说明你想问问题"}},
 		{"这个改一下，别只给我意见", `{"action":"edit","needs_details":true}`, aiRequestContext{references: []aiReference{{Kind: "Git 差异", Text: "+changed"}}},
 			[]string{"已识别任务为「修改文件」", "添加要修改的文件或文件夹", "说明想改什么"}},
 		{"把这段话精简一下", "edit", aiRequestContext{}, []string{"已识别任务为「修改文件」", "添加要修改的文件或文件夹"}},
@@ -181,7 +181,7 @@ func TestAIProjectMissingLocationIsShownInConversation(t *testing.T) {
 	defer server.Close()
 	m := newEditorApp()
 	m.dataDirectory = t.TempDir()
-	profiles := aiProfiles{DefaultID: 1, DefaultMode: aiAgentAuto, Profiles: []aiSettings{{
+	profiles := aiProfiles{DefaultID: 1, Profiles: []aiSettings{{
 		ID: 1, Provider: "ollama", Name: "test", BaseURL: server.URL, Model: "test", Protocol: aiChat,
 	}}}
 	if err := profiles.save(m.dataDirectory); err != nil {

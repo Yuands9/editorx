@@ -269,7 +269,7 @@ func (m *editorApp) configurationImportDialog(c ui.C) {
 				}
 				if m.persistAllApplicationSettings(mergeSettingsExport(current, *preferences, scope)) {
 					settings.transferNotice = m.menuText(notice)
-					m.debug.record(event, nil)
+					m.recordDiagnostic(event, nil)
 				}
 			})
 		}
@@ -280,7 +280,7 @@ func (m *editorApp) configurationImportDialog(c ui.C) {
 }
 
 func (m *editorApp) configurationTransferResult(event, success, failure string, err error) {
-	m.debug.record(event, err)
+	m.recordDiagnostic(event, err)
 	settings := &m.appSettings
 	settings.problem, settings.transferNotice = "", ""
 	if err != nil {

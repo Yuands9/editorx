@@ -195,7 +195,6 @@
   "Python 补全 · Ctrl+空格": "Complete Python · Ctrl+Space",
   "跳转到 Python 定义 · F12": "Go to Python Definition · F12",
   "查找 Python 引用 · Shift+F12": "Find Python References · Shift+F12",
-  "跳转到 Java 实现 · Ctrl+T": "Go to Java Implementation · Ctrl+T",
   "安装 Python 开发组件": "Install Python Development Tools",
   "正在安装 Python 开发组件…": "Installing Python development tools…",
   "正在另一个窗口安装 Python 开发组件": "Python development tools are being installed in another window.",

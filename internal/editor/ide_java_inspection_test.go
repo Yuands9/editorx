@@ -177,16 +177,16 @@ func TestIDEMyBatisMapperNavigation(t *testing.T) {
 			s := openTestSession(t, m)
 			caret := strings.Index(source, "cleanPhone") + 2
 			tab.source.text.MoveTo(tab.source.text.RuneIndex(caret), false)
-			if err := s.Keys(testPrimaryKeys("Ctrl+T")); err != nil {
+			if err := s.Keys(testPrimaryKeys("Ctrl+Alt+I")); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.WaitFor(func(app.Snapshot) bool { return m.active != nil && m.active.doc.path == xmlFile }, 6*time.Second); err != nil {
-				t.Fatalf("Ctrl+T did not open MyBatis XML: %v (%s)", err, m.ide.java.status)
+				t.Fatalf("Ctrl+Alt+I did not open MyBatis XML: %v (%s)", err, m.ide.java.status)
 			}
 			text := m.active.source.text
 			line := lspPositionAt(text.CommittedString(), text.ByteOffset(text.Caret())).Line
 			if !strings.Contains(strings.Split(text.CommittedString(), "\n")[line], `<update id="cleanPhone"`) {
-				t.Fatal("Ctrl+T did not land on the mapped statement", line)
+				t.Fatal("Ctrl+Alt+I did not land on the mapped statement", line)
 			}
 			snapshot, err := newProjectFileCatalog(root).current(context.Background())
 			if err != nil || slices.Contains(snapshot.paths, generated) {

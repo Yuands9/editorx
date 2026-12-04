@@ -76,6 +76,10 @@ const (
 	shortcutCalculateSelection
 	shortcutInsertDate
 	shortcutConvertDate
+	shortcutGitUpdate
+	shortcutGitFetch
+	shortcutGitOperations
+	shortcutJavaImplementation
 	editorShortcutCount
 )
 
@@ -91,6 +95,13 @@ var controlY = keymap.Chord{Modifiers: keymap.Primary, Char: 'y'}
 
 // Keep Option+Shift+arrows available for native word selection on macOS.
 const columnModifiers = ui.Alt | ui.Shift | (keymap.Primary & gfx.ModifierMeta)
+
+func gitOperationsChord() keymap.Chord {
+	if keymap.Primary == gfx.ModifierMeta {
+		return keymap.Chord{Modifiers: ui.Ctrl, Char: 'v'}
+	}
+	return keymap.Chord{Modifiers: ui.Alt, Char: '`'}
+}
 
 var editorShortcutSpecs = [editorShortcutCount]struct {
 	id, label string
@@ -149,6 +160,10 @@ var editorShortcutSpecs = [editorShortcutCount]struct {
 	shortcutJavaSymbols:        {"javaSymbols", "搜索 Java 类和方法", keymap.Chord{Modifiers: keymap.Primary | ui.Alt, Char: 'n'}},
 	shortcutOutline:            {"outline", "文档大纲 / 文件结构", keymap.Chord{Modifiers: keymap.Primary | ui.Alt, Char: 'b'}},
 	shortcutGit:                {"git", "Git", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 'g'}},
+	shortcutGitUpdate:          {"gitUpdate", "Git 更新项目 / 拉取", keymap.Chord{Modifiers: keymap.Primary, Char: 't'}},
+	shortcutGitFetch:           {"gitFetch", "获取远程更新", keymap.Chord{Modifiers: keymap.Primary | ui.Alt | ui.Shift, Char: 'f'}},
+	shortcutGitOperations:      {"gitOperations", "Git 操作", gitOperationsChord()},
+	shortcutJavaImplementation: {"javaImplementation", "跳转到 Java 实现", keymap.Chord{Modifiers: keymap.Primary | ui.Alt, Char: 'i'}},
 	shortcutGitPush:            {"gitPush", "推送 Git 分支", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 'k'}},
 	shortcutGitNewBranch:       {"gitNewBranch", "新建 Git 分支", keymap.Chord{Modifiers: keymap.Primary | ui.Alt | ui.Shift, Char: 'n'}},
 	shortcutGitCommit:          {"gitCommit", "打开 Git 提交面板", keymap.Chord{Modifiers: keymap.Primary, Char: 'k'}},
@@ -348,7 +363,17 @@ func (m *editorApp) functionShortcut(event gfx.KeyEvent) gfx.EventResult {
 	return gfx.EventResult{Handled: handled, Repaint: handled}
 }
 
-func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
+func (m *editorApp) runEditorShortcut(action editorShortcut) (handled bool) {
+	if action != shortcutNone && m.diagnosticLog().enabled {
+		defer func() {
+			event := "shortcut." + editorShortcutSpecs[action].id
+			if !handled {
+				m.recordDiagnostic(event, errDiagnosticUnavailable)
+			} else {
+				m.recordDiagnostic(event, nil)
+			}
+		}()
+	}
 	if action == shortcutNone || m.interactionBlocked() {
 		return false
 	}
@@ -427,6 +452,37 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) bool {
 		m.useTool("Git")
 	case shortcutGitCommit:
 		m.openGitCommitPanel()
+	case shortcutJavaImplementation:
+		if m.ide == nil || !m.javaTab(m.active) {
+			return false
+		}
+		m.requestJava("implementation")
+	case shortcutGitOperations:
+		if m.ide == nil || m.currentToolbarProject() == "" {
+			return false
+		}
+		m.toggleGitWorkspaceOperations()
+	case shortcutGitFetch, shortcutGitUpdate:
+		if m.ide == nil {
+			return false
+		}
+		state := &m.workspaceToolbar.git
+		repo := state.repository(state.root)
+		gitAction := gitPull
+		if action == shortcutGitFetch {
+			gitAction = gitFetch
+		}
+		if !repo.canSync(gitAction) {
+			if !state.open && m.currentToolbarProject() != "" {
+				m.toggleGitWorkspaceOperations()
+				return true
+			}
+			return false
+		}
+		if !m.bindToolbarGit(repo) {
+			return false
+		}
+		m.startGit(gitAction, "", nil)
 	case shortcutGitPush, shortcutGitNewBranch:
 		state := &m.workspaceToolbar.git
 		repo := state.repository(state.root)
