@@ -150,11 +150,11 @@ const outlineProbeStart = `(async () => {
 	const panel = document.querySelector("#document-outline");
 	const status = document.querySelector("#outline-status");
 	const titles = () => [...panel.querySelectorAll(".outline-entry")];
-	const waitFor = async (condition) => {
+	const waitFor = async (condition, failure = "outline wait timed out") => {
 		const deadline = Date.now() + 6500;
 		while (!condition()) {
 			if (Date.now() >= deadline) {
-				throw new Error("outline wait timed out: " + status.textContent + " [" + titles().map(button => button.textContent).join(", ") + "]");
+				throw new Error(failure + ": " + status.textContent + " [" + titles().map(button => button.textContent).join(", ") + "]");
 			}
 			await new Promise(resolve => setTimeout(resolve, 25));
 		}
@@ -193,15 +193,17 @@ const checkPDFOutlineJS = `
 		second.click();
 		await waitFor(() => document.querySelector("#page").value === "2" &&
 			second.getAttribute("aria-current") === "location");
-		const bodyText = () => document.querySelector('.page[data-page-number="2"] .textLayer span[role="presentation"]');
-		await waitFor(() => bodyText()?.textContent === "Outline details");
-		const range = document.createRange();
-		range.selectNodeContents(bodyText());
 		const selection = getSelection();
-		selection.addRange(range);
-		if (getComputedStyle(bodyText()).userSelect === "none" || selection.toString() !== "Outline details") {
-			throw new Error("PDF text layer is not selectable");
-		}
+		const range = document.createRange();
+		await waitFor(() => {
+			const span = document.querySelector('.page[data-page-number="2"] .textLayer span[role="presentation"]');
+			if (span?.textContent !== "Outline details" || !span.getBoundingClientRect().width ||
+				getComputedStyle(span).userSelect === "none") return false;
+			selection.removeAllRanges();
+			range.selectNodeContents(span);
+			selection.addRange(range);
+			return selection.toString() === "Outline details";
+		}, "PDF text layer is not selectable");
 		selection.removeAllRanges();
 		toggle.click();
 		if (!panel.hidden) throw new Error("PDF outline did not close");
