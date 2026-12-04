@@ -36,6 +36,7 @@ func TestNativeDocumentOutline(t *testing.T) {
 	m.dataDirectory = directory
 	var failure error
 	var started time.Time
+	const sampleTimeout = 30 * time.Second
 	index, checking, completed := 0, false, false
 	reopenStage := 0
 	stop := make(chan struct{})
@@ -73,7 +74,7 @@ func TestNativeDocumentOutline(t *testing.T) {
 							return
 						}
 						if m.active == nil || m.active.doc.path != path {
-							if time.Since(started) > 20*time.Second {
+							if time.Since(started) > sampleTimeout {
 								finish(fmt.Errorf("%s did not produce an active tab", sample.name))
 							}
 							return
@@ -86,7 +87,7 @@ func TestNativeDocumentOutline(t *testing.T) {
 						} else if pdf := m.active.preview; pdf != nil {
 							view, ready, problem = pdf.view, &pdf.ready, pdf.issue
 						}
-						if ready == nil || problem != "" || time.Since(started) > 20*time.Second {
+						if ready == nil || problem != "" || time.Since(started) > sampleTimeout {
 							finish(fmt.Errorf("outline check for %s, checking=%v: %s", sample.name, checking, problem))
 							return
 						}

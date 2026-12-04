@@ -503,9 +503,8 @@ func TestIDEGitSyncShortcuts(t *testing.T) {
 	upstream := run(remote, "rev-parse", "HEAD")
 
 	cmd := m.keyBindings.chord(shortcutGitOperations)
-	if _, err := s.Driver().ShortcutChord(cmd.Modifiers, rune(cmd.Char)); err != nil {
-		t.Fatal(err)
-	}
+	// Deliver Control+V through the window shortcut route used by AppKit.
+	check(s.Driver().Chord(cmd.Modifiers, string(cmd.Char)))
 	if !state.open || !s.HasText("更新项目") {
 		t.Fatal("Git operations shortcut did not open the menu")
 	}
