@@ -205,9 +205,10 @@ func TestIDEProjectTabsSettingsAndRuntimeFolder(t *testing.T) {
 	check(session.Keys("Escape"))
 	check(session.WaitFor(func(app.Snapshot) bool { return m.palette == nil }, 5*time.Second))
 	clickProject("one-project")
+	// The Java index progress row moves the settings button while indexing.
 	check(session.WaitFor(func(app.Snapshot) bool {
-		_, err := session.Locate("button:设置")
-		return err == nil
+		gear, err := session.Locate("button:设置")
+		return err == nil && !gear.Disabled && m.ide.java.warmRoot == first && m.ide.java.warmProgress == nil
 	}, 5*time.Second))
 	check(session.ClickLabel("button:设置"))
 	check(session.WaitFor(func(app.Snapshot) bool {
