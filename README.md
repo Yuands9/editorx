@@ -4,40 +4,49 @@
     <img src="internal/editor/assets/icon.png" width="64" height="64" alt="EditorX 图标">
   </picture>
   <h1>EditorX</h1>
-  <p>基于 Go 和 Viva 的文本编辑器与轻量 IDE，支持文本、配置、日志和常用文档格式。</p>
+  <p>面向代码、配置、日志和文档的桌面编辑器与轻量 IDE</p>
   <p>简体中文 · <a href="README.en.md">English</a></p>
   <p><a href="#下载与安装"><strong>下载与安装</strong></a></p>
   <p><a href="https://github.com/Yuands9/editorx">GitHub</a> · <a href="https://cnb.cool/yuands9/editorx/-/releases">CNB 镜像下载</a> · <a href="https://github.com/Yuands9/editorx/releases">版本记录</a></p>
 </div>
 
-![EditorX 同时打开配置和文本文件，正在编辑一份备忘录](docs/images/editorx.png)
+![EditorX 当前版的 Markdown 分屏编辑、预览与大纲](docs/images/editorx.png)
 
 ## 下载与安装
 
-| 系统 | GitHub 最新正式版 |
-| --- | --- |
-| Windows 10/11 · Intel 或 AMD（x64） | [EditorX.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) · [EditorX-windows-x64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-x64.zip) |
-| Windows 11 · ARM64 | [EditorX-arm64.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe) · [EditorX-windows-arm64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-arm64.zip) |
-| macOS 13 及以上 · Apple 芯片 | [EditorX-macos-arm64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-arm64.zip) |
-| macOS 13 及以上 · Intel | [EditorX-macos-amd64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-amd64.zip) |
+| 系统 | 精简 EXE | 完整 ZIP |
+| --- | --- | --- |
+| Windows 10/11 · Intel 或 AMD（x64） | [下载 EXE](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) | [下载离线 ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-x64.zip) |
+| Windows 11 · ARM64 | [下载 EXE](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe) | [下载离线 ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-arm64.zip) |
+| macOS 13 及以上 · Apple 芯片 | — | [下载 Apple 芯片版](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-arm64.zip) |
+| macOS 13 及以上 · Intel | — | [下载 Intel 版](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-amd64.zip) |
 
-Windows 的「设置 → 系统 → 关于」会显示系统类型。通过 CNB 下载时，在最新正式版中选择表里对应的同名文件。[CNB 发布页](https://cnb.cool/yuands9/editorx/-/releases)
+- **Windows 精简 EXE**直接运行。首次使用 Excel 编辑、PDF 预览或 Markdown 导出 PDF 时，分别提示下载安装所需组件，安装后可离线使用。
+- **Windows 完整 ZIP**适合离线环境。完整解压，并保留 EXE 同目录的 `document-components` 文件夹。HTML、PDF 和 Excel 使用已安装的 Microsoft Edge WebView2。ARM64 上的可选离线 OCR 和翻译组件使用 Windows 的 x64 模拟。
+- **macOS**解压对应芯片的 ZIP，将 `EditorX.app` 拖入「应用程序」。Excel、PDF 和中文导出字体随应用提供，预览使用系统 WKWebView。发布包使用 ad-hoc 签名。 [macOS 安装说明](docs/macos.md)
+
+Windows 的「设置 → 系统 → 关于」会显示系统类型。 [GitHub 发布记录](https://github.com/Yuands9/editorx/releases) · [CNB 镜像发布页](https://cnb.cool/yuands9/editorx/-/releases)
+
+<details>
+<summary>首次下载组件的界面</summary>
+
+![Markdown 导出中文 PDF 前的字体组件下载提示](docs/images/document-component.png)
+
+</details>
 
 ## 开始使用
 
-Windows 10/11 的 Intel 和 AMD 电脑使用 `EditorX.exe`。Windows 11 ARM 电脑使用 `EditorX-arm64.exe`。HTML、PDF 和 Excel 需要已安装 Microsoft Edge WebView2。ARM64 上的可选离线 OCR 和翻译组件会使用 Windows 的 x64 模拟。macOS 13 或更新版本解压对应芯片的 ZIP，将 `EditorX.app` 拖入「应用程序」。把文件或文件夹拖进窗口即可打开。Windows 用 Ctrl+O 打开文件、Ctrl+Shift+O 添加项目、Ctrl+P 搜索文件、Ctrl+Shift+P 打开命令面板；Mac 对应使用 ⌘。欢迎页「更多」可以打开链接文件，顶栏「IDE」可打开独立的项目开发窗口。
+把文件或文件夹拖进窗口即可打开。Windows 用 Ctrl+O 打开文件、Ctrl+Shift+O 添加项目、Ctrl+P 快速打开文件、Ctrl+Shift+P 打开命令面板。macOS 的常用组合键使用 ⌘。顶栏「IDE」可打开独立的项目开发窗口。
 
-应用界面支持简体中文和英文，可在「设置 → 外观 → 界面语言」即时切换。发现新版时侧栏会提示，也可在「设置 → 更新」手动检查，并选择 GitHub 或 CNB 下载源。HTML、PDF 和 Excel 在 Windows 使用 Microsoft Edge WebView2，在 Mac 使用系统 WKWebView。Mac 在所选发布页下载新版并替换应用。
-
-Windows 独立 EXE 会在首次打开 Excel、预览 PDF 或从 Markdown 导出 PDF 时提示下载对应组件。下载完成后可离线使用。断网环境请解压完整 Windows ZIP，并保留 EXE 同目录的 `document-components` 文件夹。Windows 仍需预装 WebView2 才能使用 Excel 和 PDF 预览。
+「设置 → 外观 → 界面语言」可在简体中文和英文之间切换。「设置 → 更新」可手动检查版本，并选择 GitHub 或 CNB 下载源。
 
 ## 编辑与文档
 
 - 多标签、标签分组、多窗口和分屏编辑。可设置标签换行显示和最大打开数量，项目树支持拖拽移动文件与文件夹。
 - 多光标、列选择、空选区复制整行、注释、折叠、函数与文档词补全。提供 EditorX、VS Code、IntelliJ IDEA、PyCharm、Notepad++、Sublime Text 和 EditPlus 快捷键预设，支持搜索和自定义。
 - Alt+Shift+U 轮换大小写与命名格式，Alt+Shift+R 重命名项目文件或文件夹，Alt+Shift+D 插入包含时分秒的当前时间。文档工具还提供四则运算、日期和时间戳转换。
-- 当前文件、选区、已打开文件及项目目录查找替换，支持正则、多行、结果预览和撤销。支持常用编码与换行转换、大文件分页浏览和日志跟随。
-- JSON 格式化、压缩、键排序、转换和双栏对比，左右面板可独立展开或收起。Markdown 提供分屏预览、标题大纲、同步滚动和 Obsidian 风格的页内标题链接。
+- 当前文件、选区、已打开文件及项目目录查找替换，支持正则、多行、结果预览和撤销。大文本支持分页浏览、完整编辑、全文查找和保存，运行中的日志可以跟随追加。
+- JSON 格式化、压缩、键排序、转换和双栏对比。Markdown 支持分屏编辑预览、点击预览表格进入编辑、大纲、同步滚动、Obsidian 风格的标题链接与 Mermaid 图表，可导出 HTML、DOCX 和含中文字体的 PDF。
 - 预览 HTML、PDF、XMind 和图片，编辑 CSV、TSV 与 Excel 工作簿。文本预览支持鼠标选择和复制，后台预览闲置后按需回收。
 - 本地历史、文本差异与逐块合并、模板、宏、自定义本机工具，以及可选的 AI 翻译、离线中英翻译和图片文字识别。
 
@@ -46,6 +55,10 @@ Windows 独立 EXE 会在首次打开 Excel、预览 PDF 或从 Markdown 导出 
 ## EditorX IDE
 
 IDE 提供多项目工作区、项目树、Git、终端、问题列表、测试结果、构建和调试面板。支持 Maven、Gradle 和 Go 构建任务，以及按项目保存的运行配置。
+
+在 Windows IDE 模式下按 **Ctrl+H**，可搜索所有已打开项目里的文件内容，也可按指定项目、模块、目录或范围缩小搜索。搜索可以边扫描边显示结果，并复用已有扫描结果。Git 视图汇总当前项目的仓库，提交前可审阅改动，提交、切分支和刷新时会按需更新相关仓库。
+
+![EditorX IDE 跨项目内容搜索，包含范围选项、匹配列表和源码预览](docs/images/ide-search.png)
 
 Java 通过原生源码索引提供补全、定义与实现跳转、查找引用、文件结构、Spring 接口查询和 MyBatis 双向导航。Ctrl+单击方法、字段或局部变量可跳到定义，再次 Ctrl+单击目标名称可返回调用处。直接打开 Service 文件时，Ctrl+单击方法声明可查找调用方，多处调用会列出候选。编辑与源码导航按需建立索引，显式构建和调试使用项目的 JDK。
 
@@ -90,7 +103,7 @@ cd editorx
 git clone https://cnb.cool/yuands9/editorx.git
 ```
 
-默认构建本机架构。使用 `-Architecture amd64` 或 `-Architecture arm64` 可指定架构，产物分别为 `dist/EditorX.exe` 和 `dist/EditorX-arm64.exe`。构建脚本使用 `-mod=vendor`，从 `office-ui/package-lock.json` 安装锁定的前端依赖，并生成内嵌资源。首次准备前端依赖需要访问 npm 源。Git、JDK、Maven、Gradle、Python 等工具按所用功能安装。
+默认构建本机架构。使用 `-Architecture amd64` 或 `-Architecture arm64` 可指定架构。公开构建在 `dist` 生成精简 EXE、完整离线 ZIP 和三个 `EditorX-component-*.zip`。发布精简版时应将这三个组件作为同一版本的 GitHub Release 附件上传。构建使用固定的 Go 依赖和前端锁文件，首次准备前端依赖需要访问 npm 源。Git、JDK、Maven、Gradle、Python 等工具按所用功能安装。
 
 ## 在 macOS 上构建
 
@@ -99,7 +112,7 @@ git clone https://cnb.cool/yuands9/editorx.git
 ```sh
 ./dev-macos.sh test
 ./dev-macos.sh build     # 构建本机架构
-./dev-macos.sh release   # 打包 Apple Silicon 和 Intel 通用版本
+./dev-macos.sh release   # 分别打包 Apple 芯片版和 Intel 版
 ```
 
 发布包为 `dist/EditorX-macos-arm64.zip` 和 `dist/EditorX-macos-amd64.zip`，应用使用本地 ad-hoc 签名，未经 Apple 公证。详见 [macOS 使用和验证说明](docs/macos.md)。

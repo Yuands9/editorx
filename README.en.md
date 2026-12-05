@@ -10,34 +10,43 @@
   <p><a href="https://github.com/Yuands9/editorx">GitHub</a> · <a href="https://cnb.cool/yuands9/editorx/-/releases">CNB downloads</a> · <a href="https://github.com/Yuands9/editorx/releases">Releases</a></p>
 </div>
 
-![EditorX editing a memo with configuration and text files open](docs/images/editorx.png)
+![EditorX showing side-by-side Markdown editing, preview, and outline](docs/images/editorx.png)
 
 ## Download and install
 
-| System | Latest stable GitHub download |
-| --- | --- |
-| Windows 10/11 · Intel or AMD (x64) | [EditorX.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) · [EditorX-windows-x64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-x64.zip) |
-| Windows 11 · ARM64 | [EditorX-arm64.exe](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe) · [EditorX-windows-arm64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-arm64.zip) |
-| macOS 13 or later · Apple Silicon | [EditorX-macos-arm64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-arm64.zip) |
-| macOS 13 or later · Intel | [EditorX-macos-amd64.zip](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-amd64.zip) |
+| System | Slim EXE | Complete ZIP |
+| --- | --- | --- |
+| Windows 10/11 · Intel or AMD (x64) | [Download EXE](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) | [Download offline ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-x64.zip) |
+| Windows 11 · ARM64 | [Download EXE](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe) | [Download offline ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-arm64.zip) |
+| macOS 13 or later · Apple Silicon | — | [Download Apple Silicon ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-arm64.zip) |
+| macOS 13 or later · Intel | — | [Download Intel ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-amd64.zip) |
 
-On Windows, check System type under Settings → System → About. If you download from CNB, choose the matching filename in its latest stable release. [CNB releases](https://cnb.cool/yuands9/editorx/-/releases)
+- The **slim Windows EXE** downloads Excel editing, PDF viewing, and the Markdown PDF export font separately on first use. Installed components work offline.
+- The **complete Windows ZIP** is ready for offline setup. Extract the whole archive and keep `document-components` beside the EXE. HTML, Excel, and PDF previews use the installed WebView2 runtime. Optional OCR and translation components use x64 emulation on Windows Arm.
+- **macOS** bundles Excel, PDF, and the export font, with previews using the system WKWebView. Extract the ZIP for your Mac, then drag `EditorX.app` into Applications. [macOS installation](docs/macos.md)
+
+On Windows, check System type under Settings → System → About. [GitHub releases](https://github.com/Yuands9/editorx/releases) · [CNB releases](https://cnb.cool/yuands9/editorx/-/releases)
+
+<details>
+<summary>First-use component download prompt</summary>
+
+![EditorX prompting to download the Chinese PDF export font](docs/images/document-component.png)
+
+</details>
 
 ## Getting started
 
-On Windows 10 or 11 on an Intel or AMD PC, run `EditorX.exe`. On Windows 11 on Arm, run `EditorX-arm64.exe`. HTML, PDF and Excel use Microsoft Edge WebView2. The optional offline OCR and translation components use Windows x64 emulation on Arm. On macOS 13 or later, unzip the archive for your processor and drag `EditorX.app` into Applications. Drop files or folders into the window. Use Ctrl+O to open a file, Ctrl+Shift+O to add a project, Ctrl+P to find a file, or Ctrl+Shift+P for the command palette. On Mac, use ⌘ for these shortcuts. The welcome page can open files from URLs, and the IDE button opens a project development window.
+Drop files or folders into the window. On Windows, use Ctrl+O to open a file, Ctrl+Shift+O to add a project, Ctrl+P to find a file, and Ctrl+Shift+P for the command palette. The corresponding Mac shortcuts use ⌘. The IDE button opens a dedicated project window.
 
-The interface supports Simplified Chinese and English, with immediate switching under Settings → Appearance → Interface language. The sidebar shows available updates. Settings → Updates also provides manual checks and a choice of GitHub or CNB downloads. Windows uses Microsoft Edge WebView2 for HTML, PDF and Excel. Mac uses the system WKWebView. On Mac, open the selected release page to download and replace the application.
-
-The standalone Windows EXE offers to download separate components the first time you edit Excel, preview a PDF, or export Markdown to PDF. Installed components work offline. For offline setup, extract the full Windows ZIP and keep the `document-components` folder alongside the EXE. Excel and PDF preview still require an existing WebView2 installation on Windows.
+Switch between Simplified Chinese and English under Settings → Appearance → Interface language. Check for updates and choose GitHub or CNB under Settings → Updates.
 
 ## Editing and documents
 
 - Tabs, tab groups, multiple windows, and split editing. Configure wrapped tab rows and a maximum number of open files. Move files and folders by dragging them in the project tree.
 - Multiple cursors, column selection, copying the current line with an empty selection, comments, folding, and function and document-word completion. Choose EditorX, VS Code, IntelliJ IDEA, PyCharm, Notepad++, Sublime Text, or EditPlus keyboard presets, then search and customize individual shortcuts.
 - Alt+Shift+U cycles through case and naming formats, Alt+Shift+R renames a project file or folder, and Alt+Shift+D inserts the current date and time, including seconds. Document tools also provide arithmetic, date conversion, and timestamp conversion.
-- Find and replace in the current file, selection, open files, or project directories, with regular expressions, multiline input, result previews, and undo. Convert common encodings and line endings, browse large files in pages, and follow growing logs.
-- Format, minify, sort keys, convert, and compare JSON. Open or close either JSON pane independently. Markdown provides split preview, an outline, synchronized scrolling, and Obsidian-style links to headings in the current document.
+- Find and replace in the current file, selection, open files, or project directories, with regular expressions, multiline input, result previews, and undo. Browse large text files in pages, edit and save them, search the full file, or follow a growing log.
+- Format, minify, sort keys, convert, and compare JSON. Markdown provides split editing and preview, editable preview tables, an outline, synchronized scrolling, Obsidian-style heading links, and Mermaid diagrams. Export to HTML, DOCX, or PDF with embedded Chinese text.
 - Preview HTML, PDF, XMind, and images, and edit CSV, TSV, and Excel workbooks. Select and copy text in document previews. Idle background previews release their renderers and reload when needed.
 - Local history, text diffs and individual change merging, templates, macros, custom local tools, and optional AI translation, offline Chinese–English translation, and image text recognition.
 
@@ -46,6 +55,10 @@ The standalone Windows EXE offers to download separate components the first time
 ## EditorX IDE
 
 The IDE provides workspaces with multiple projects, a project tree, Git, terminals, diagnostics, test results, builds, and debugging panels. It supports Maven, Gradle, and Go build tasks, with project-specific run configurations.
+
+In the Windows IDE, **Ctrl+H** searches the contents of all open projects, with filters for a project, module, directory, or scope. Results appear during scanning and the IDE can reuse earlier scans. Git shows the active project's repositories, supports reviewing changes before a commit, and refreshes affected repositories after Git operations.
+
+![IDE content search showing scope, matches, and a source preview](docs/images/ide-search.png)
 
 Java uses a native source index for completion, definition and implementation navigation, references, file structure, Spring endpoint lookup, and navigation between MyBatis Java and XML files. Ctrl-click a method, field, or local variable to open its definition, then Ctrl-click the destination name again to return to the call site. When a Service file is opened directly, Ctrl-click its method declaration to find callers, with a list of candidates when there are several. Editing and source navigation build indexes as needed. Explicit builds and debugging use the project's JDK.
 
@@ -90,7 +103,7 @@ The same repository is available from CNB.
 git clone https://cnb.cool/yuands9/editorx.git
 ```
 
-The build defaults to the host architecture. Use `-Architecture amd64` or `-Architecture arm64` to choose between `dist/EditorX.exe` and `dist/EditorX-arm64.exe`. The script uses `-mod=vendor`, installs locked frontend dependencies from `office-ui/package-lock.json`, and generates embedded assets. Initial frontend setup requires access to the npm registry. Install Git, a JDK, Maven, Gradle, Python, and other tools for the features you use.
+The build defaults to the host architecture. Use `-Architecture amd64` or `-Architecture arm64` to select a target. A public build writes the slim EXE, the complete offline ZIP, and three `EditorX-component-*.zip` files to `dist`. Attach all three components to the same GitHub release as the slim EXE. The build uses pinned Go and frontend dependencies. Initial frontend setup requires access to npm. Install Git, a JDK, Maven, Gradle, Python, and other tools for the features you use.
 
 ## Building on macOS
 
@@ -102,7 +115,7 @@ Install Go 1.26, Xcode Command Line Tools, Python 3, Node.js 22.13 or newer, and
 ./dev-macos.sh release   # Build and zip both CPU architectures
 ```
 
-The release archives are `dist/EditorX-macos-arm64.zip` and `dist/EditorX-macos-amd64.zip`. The app has an ad-hoc signature and has not been notarized by Apple. See the [Mac build and verification notes](docs/macos-development.md).
+The release archives are `dist/EditorX-macos-arm64.zip` and `dist/EditorX-macos-amd64.zip`. The app has an ad-hoc signature. See the [Mac build and verification notes](docs/macos.md).
 
 | Directory | Contents |
 | --- | --- |
