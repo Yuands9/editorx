@@ -647,7 +647,7 @@ func saveLargeEdit(ctx context.Context, doc document, path string, r *largeEditR
 		replace = func(temporary, target string) error {
 			// Track the file being published by its own handle. Looking up the
 			// target after the rename could observe someone else's replacement.
-			file := openStableLargeText(nil, temporary)
+			file := openLargeSaveVersionTarget(temporary)
 			if file == nil {
 				return replaceFile(temporary, target)
 			}
@@ -656,9 +656,7 @@ func saveLargeEdit(ctx context.Context, doc document, path string, r *largeEditR
 				return err
 			}
 			if info, err := file.Stat(); err == nil {
-				if version := largeTextVersion(file, info); version != (largeFileVersion{}) {
-					saved = &largeSavedVersion{file: info, version: version}
-				}
+				saved = captureLargeSaveVersion(file, info)
 			}
 			return nil
 		}

@@ -9,12 +9,12 @@ The static instance was produced with fontTools 4.68.0:
 
 ```sh
 fonttools varLib.instancer 'NotoSansSC[wght].ttf' wght=400 --static --update-name-table --no-recalc-timestamp -o NotoSansSC-Regular.ttf
-gzip -n -k NotoSansSC-Regular.ttf
+zstd -21 --ultra -o NotoSansSC-Regular.ttf.zst NotoSansSC-Regular.ttf
 ```
 
 The resulting TTF is 10,595,876 bytes, SHA-256
 `26305be85f5378dc7d53f3dfa6c852a7e46621b226423400c1821aca9fc01c41`.
-The gzip asset is 6,318,677 bytes. The primary family name is Noto Sans SC,
+The bundled Zstandard asset is 4,959,592 bytes. The primary family name is Noto Sans SC,
 not the license's reserved name `Source`. This modified font remains under the
 SIL Open Font License 1.1 in `OFL.txt`; the unsigned macOS package also places
-the full notice in `Contents/Resources/PDF-Font-OFL.txt`.
+the full notice in `Contents/Resources/MARKDOWN-THIRD-PARTY-NOTICES.txt`.

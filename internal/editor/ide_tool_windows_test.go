@@ -210,7 +210,8 @@ func TestIDEToolWindowsRetainStateAndEditorSpace(t *testing.T) {
 	}
 
 	openSearchForTest(t, session, "editor")
-	click("查找当前文档全部")
+	click("查找范围")
+	check(session.ClickLabel("查找当前文档全部"))
 	if !m.ideToolVisible(ideFind) || m.results.total != 1 || !session.HasText("搜索结果") {
 		t.Fatal("document search results did not open in the Find tool window")
 	}
