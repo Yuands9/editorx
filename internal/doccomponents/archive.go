@@ -35,29 +35,32 @@ func (spec Spec) Filename(kind string) string {
 }
 
 type Archive struct {
-	source *bytes.Reader
-	zip    *zip.Reader
-	files  map[string]*zip.File
+	data  []byte
+	zip   *zip.Reader
+	files map[string]*zip.File
 }
 
 func Read(reader io.Reader, spec Spec) (*Archive, error) {
 	if !spec.Valid() {
 		return nil, errors.New("invalid document component manifest")
 	}
-	data, err := io.ReadAll(io.LimitReader(reader, spec.Bytes+1))
-	if err != nil {
+	data := make([]byte, spec.Bytes)
+	if _, err := io.ReadFull(reader, data); err != nil {
 		return nil, err
+	}
+	var extra [1]byte
+	if _, err := io.ReadFull(reader, extra[:]); err != io.EOF {
+		return nil, errors.New("document component has trailing data")
 	}
 	digest := sha256.Sum256(data)
-	if int64(len(data)) != spec.Bytes || hex.EncodeToString(digest[:]) != spec.SHA256 {
+	if hex.EncodeToString(digest[:]) != spec.SHA256 {
 		return nil, errors.New("document component checksum mismatch")
 	}
-	source := bytes.NewReader(data)
-	zipped, err := zip.NewReader(source, int64(len(data)))
+	zipped, err := zip.NewReader(bytes.NewReader(data), spec.Bytes)
 	if err != nil {
 		return nil, err
 	}
-	archive := &Archive{source: source, zip: zipped, files: make(map[string]*zip.File, len(zipped.File))}
+	archive := &Archive{data: data, zip: zipped, files: make(map[string]*zip.File, len(zipped.File))}
 	for _, file := range zipped.File {
 		if !fs.ValidPath(file.Name) || strings.ContainsAny(file.Name, "\\:") ||
 			file.Method != zip.Store || file.CompressedSize64 != file.UncompressedSize64 ||
@@ -74,18 +77,35 @@ func (a *Archive) Open(name string) (fs.File, error) {
 	if file == nil {
 		return a.zip.Open(name)
 	}
-	offset, err := file.DataOffset()
+	data, err := a.Asset(name)
 	if err != nil {
 		return nil, err
 	}
 	return &storedFile{
-		SectionReader: io.NewSectionReader(a.source, offset, int64(file.UncompressedSize64)),
-		info:          file.FileInfo(),
+		Reader: bytes.NewReader(data),
+		info:   file.FileInfo(),
 	}, nil
 }
 
+// Asset returns a read-only view of a stored file within the verified archive.
+func (a *Archive) Asset(name string) ([]byte, error) {
+	file := a.files[name]
+	if file == nil {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	offset, err := file.DataOffset()
+	if err != nil {
+		return nil, err
+	}
+	size := int64(file.UncompressedSize64)
+	if offset < 0 || size < 0 || offset > int64(len(a.data))-size {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return a.data[offset : offset+size : offset+size], nil
+}
+
 type storedFile struct {
-	*io.SectionReader
+	*bytes.Reader
 	info fs.FileInfo
 }
 

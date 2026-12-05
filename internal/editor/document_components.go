@@ -105,7 +105,7 @@ func (m *editorApp) viewerAssets(kind string) (fs.FS, error) {
 }
 
 func documentPDFFont(archive *doccomponents.Archive) ([]byte, error) {
-	compressed, err := fs.ReadFile(archive, doccomponents.FontFile)
+	compressed, err := archive.Asset(doccomponents.FontFile)
 	if err != nil {
 		return nil, err
 	}
