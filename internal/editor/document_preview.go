@@ -473,4 +473,9 @@ func (m *editorApp) documentPreviewView(c ui.C, t *editorTab, blocked bool) {
 		message = preview.issue
 	}
 	ui.Wrap(c, message).FillWidth().Pad(20).Muted()
+	if externalDocumentComponents && preview.kind == "PDF" && preview.issue != "" && !blocked {
+		if ui.Button(c, uiText("重试打开文档")).MarginX(20).Clicked() {
+			c.After(func() { preview.issue = ""; m.openDocumentPreview(t) })
+		}
+	}
 }

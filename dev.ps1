@@ -48,7 +48,23 @@ try {
             $fileName = if ($Architecture -eq 'arm64') { 'EditorX-arm64.exe' } else { 'EditorX.exe' }
             $exe = Join-Path $output $fileName
             $buildDate = Get-Date -Format 'yyyy-MM-dd'
-            & $go build @goOptions -trimpath -ldflags "-s -w -H windowsgui -X github.com/Yuands9/editorx/internal/version.BuildDate=$buildDate" -o $exe ./cmd/editorx
+            $linker = "-s -w -H windowsgui -X github.com/Yuands9/editorx/internal/version.BuildDate=$buildDate"
+            $buildOptions = @($goOptions)
+            if ($PublicRelease) {
+                $stage = Join-Path $env:GOTMPDIR ('document-release-' + [Guid]::NewGuid().ToString('N'))
+                $componentFolder = Join-Path $stage 'document-components'
+                New-Item -ItemType Directory -Path $componentFolder -Force | Out-Null
+                $env:GOARCH = $hostArchitecture
+                $manifest = & $go run -mod=vendor ./tools/document-components "internal/editor/assets/$officeAssetDirectory" $componentFolder
+                if ($LASTEXITCODE -ne 0 -or $manifest -cnotmatch '^[A-Za-z0-9_-]+$') { throw 'Document component packaging failed.' }
+                $env:GOARCH = $Architecture
+                $linker += " -X github.com/Yuands9/editorx/internal/editor.documentComponentManifest=$manifest"
+                $buildOptions = @('-mod=vendor', '-tags', 'editorx_public,editorx_ondemand')
+                Get-ChildItem -LiteralPath $componentFolder -File | ForEach-Object {
+                    Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $output $_.Name) -Force
+                }
+            }
+            & $go build @buildOptions -trimpath -ldflags $linker -o $exe ./cmd/editorx
             if ($LASTEXITCODE -ne 0) { throw 'Go build failed.' }
             $env:GOARCH = $hostArchitecture
             & $go run -mod=vendor ./tools/package $exe
@@ -98,6 +114,7 @@ try {
                 $packageFiles += Join-Path $output 'TODOX-THIRD-PARTY-NOTICES.txt'
                 $packageFiles += Join-Path $output 'MARKDOWN-THIRD-PARTY-NOTICES.txt'
                 $packageFiles += Join-Path $output 'register-open-with.ps1'
+                $packageFiles += $componentFolder
                 Compress-Archive -LiteralPath $packageFiles -DestinationPath $archive -CompressionLevel Optimal -Force
             }
             if ($Action -eq 'run') {

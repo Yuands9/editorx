@@ -64,7 +64,7 @@ function Install-CompressedOfficeAssets([string]$source) {
     [IO.Directory]::Move($temporary, $packed)
 }
 
-$expected = @('main.js', 'xlsx.html', 'pdf.html', 'pdf-resources\pdf.worker.min.mjs', 'THIRD-PARTY-NOTICES.txt')
+$expected = @('main.js', 'xlsx.html', 'pdf.html', 'pdf-resources\pdf.worker.min.mjs', 'THIRD-PARTY-NOTICES.txt', '.document-components.json')
 $buildOptions = @('--target=windows')
 if ($PublicRelease) {
     $buildOptions += '--public-release'

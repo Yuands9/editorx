@@ -230,6 +230,7 @@ func (m *editorApp) page(c ui.C) {
 	m.markdownCellDialog(c.Part("markdown-cell"))
 	m.markdownImageAuditDialog(c.Part("markdown-images-audit"))
 	m.markdownPDFDialog(c.Part("markdown-pdf"))
+	m.documentComponentDialog(c.Part("document-component"))
 }
 
 func (m *editorApp) editorPage(c ui.C, blocked bool) {

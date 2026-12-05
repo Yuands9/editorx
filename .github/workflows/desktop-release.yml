@@ -133,6 +133,7 @@ jobs:
           path: |
             dist/${{ matrix.exe }}
             dist/${{ matrix.zip }}
+            dist/EditorX-component-*.zip
           if-no-files-found: error
 
   macos:

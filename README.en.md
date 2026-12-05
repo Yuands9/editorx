@@ -29,6 +29,8 @@ On Windows 10 or 11 on an Intel or AMD PC, run `EditorX.exe`. On Windows 11 on A
 
 The interface supports Simplified Chinese and English, with immediate switching under Settings → Appearance → Interface language. The sidebar shows available updates. Settings → Updates also provides manual checks and a choice of GitHub or CNB downloads. Windows uses Microsoft Edge WebView2 for HTML, PDF and Excel. Mac uses the system WKWebView. On Mac, open the selected release page to download and replace the application.
 
+The standalone Windows EXE offers to download separate components the first time you edit Excel, preview a PDF, or export Markdown to PDF. Installed components work offline. For offline setup, extract the full Windows ZIP and keep the `document-components` folder alongside the EXE. Excel and PDF preview still require an existing WebView2 installation on Windows.
+
 ## Editing and documents
 
 - Tabs, tab groups, multiple windows, and split editing. Configure wrapped tab rows and a maximum number of open files. Move files and folders by dragging them in the project tree.

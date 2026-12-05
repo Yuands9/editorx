@@ -1,4 +1,4 @@
-//go:build !editorx_public
+//go:build !editorx_public && !editorx_ondemand
 
 package editor
 
@@ -10,3 +10,5 @@ const (
 
 //go:embed assets/office/packed
 var officeAssets embed.FS
+
+const externalDocumentComponents = false

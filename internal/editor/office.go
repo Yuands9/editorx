@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Yuands9/editorx/internal/doccomponents"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 )
@@ -34,6 +35,8 @@ type officeSession struct {
 	NativeTable bool `json:",omitempty"`
 }
 type officeDocument struct {
+	componentDeferred bool
+
 	grid             *workbookGrid
 	state            officeSession
 	workbook         func() (*officeWorkbook, error)
@@ -123,6 +126,14 @@ func (office *officeDocument) output() ([]byte, error) {
 	return writeWorkbook(office.state.Original, baseline, &current)
 }
 func (office *officeDocument) serve(name string) error {
+	assets, err := fs.Sub(officeAssets, officeAssetDirectory)
+	if err != nil {
+		return err
+	}
+	return office.serveWithAssets(name, assets)
+}
+
+func (office *officeDocument) serveWithAssets(name string, assets fs.FS) error {
 	office.mu.Lock()
 	office.serverContent, office.serverClosed = office.state.Snapshot, false
 	office.mu.Unlock()
@@ -131,7 +142,6 @@ func (office *officeDocument) serve(name string) error {
 		Dirty    bool   `json:"dirty"`
 		Revision int    `json:"revision"`
 	}{Name: name, Dirty: office.state.Dirty}
-	assets, _ := fs.Sub(officeAssets, officeAssetDirectory)
 	server, address, err := serveLocalDocument(assets, func(w http.ResponseWriter, r *http.Request, route string) bool {
 		// All Office code and document resources stay on this loopback origin.
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'")
@@ -228,14 +238,21 @@ func (office *officeDocument) setLightMode(light bool) {
 
 func (m *editorApp) openOffice(t *editorTab) {
 	office := t.office
-	if !m.webReady || office == nil || office.view != nil || office.grid != nil {
+	if !m.webReady || office == nil || office.view != nil || office.grid != nil || office.componentDeferred {
 		return
 	}
 	if office.state.Kind != "xlsx" {
 		return
 	}
 	if office.server == nil {
-		if err := office.serve(t.title()); err != nil {
+		assets, err := m.viewerAssets(doccomponents.Excel)
+		if err != nil {
+			if m.active == t && !m.interactionBlocked() {
+				m.requestDocumentComponent(doccomponents.Excel, err, func() { m.openOffice(t) }, func() { office.componentDeferred = true })
+			}
+			return
+		}
+		if err := office.serveWithAssets(t.title(), assets); err != nil {
 			office.errorText = err.Error()
 			return
 		}
@@ -552,7 +569,13 @@ func (m *editorApp) officeView(c ui.C, t *editorTab, blocked bool) {
 		}
 		return
 	}
-	if m.webReady && office.view == nil && office.errorText == "" {
+	if office.componentDeferred && !blocked {
+		if ui.Button(c, uiText("下载 Excel 编辑组件…")).MarginX(24).Clicked() {
+			c.After(func() { office.componentDeferred = false; m.openOffice(t) })
+		}
+		return
+	}
+	if m.webReady && office.view == nil && office.errorText == "" && !blocked {
 		c.After(func() { m.openOffice(t) })
 	}
 	if office.view != nil && !blocked {

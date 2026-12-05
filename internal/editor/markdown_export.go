@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Yuands9/editorx/internal/doccomponents"
 	"github.com/Yuands9/editorx/internal/markdownoutput/exportdocx"
 	"github.com/Yuands9/editorx/internal/markdownoutput/exporthtml"
 	"github.com/Yuands9/editorx/internal/markdownoutput/exportpdf"
@@ -95,6 +96,17 @@ func (m *editorApp) startMarkdownExport(tab *editorTab, format string, options *
 		tab.format() != "Markdown" || tab.protection != nil || tab.source.text.CompositionActive() {
 		return
 	}
+	loadFont := exportpdf.BundledFont
+	if format == "PDF" && externalDocumentComponents {
+		archive, err := m.documentComponent(doccomponents.PDFFont)
+		if err != nil {
+			m.requestDocumentComponent(doccomponents.PDFFont, err, func() {
+				m.startMarkdownExport(tab, format, options)
+			}, func() {})
+			return
+		}
+		loadFont = func() ([]byte, error) { return documentPDFFont(archive) }
+	}
 	source := tab.source.text.CommittedString()
 	documentPath, root := tab.doc.path, m.projectRoot(tab.doc.path)
 	var pdfOptions exportpdf.Options
@@ -129,12 +141,12 @@ func (m *editorApp) startMarkdownExport(tab *editorTab, format string, options *
 		return
 	}
 	m.markdownExport = ui.NewEffect[string, int](func(ctx context.Context) (string, error) {
-		data, err := renderMarkdownExport(format, source, func(destination string) ([]byte, error) {
+		data, err := renderMarkdownExportWithFont(format, source, func(destination string) ([]byte, error) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 			return readMarkdownImage(documentPath, root, destination)
-		}, pdfOptions)
+		}, pdfOptions, loadFont)
 		if err != nil {
 			return "", err
 		}
@@ -162,11 +174,15 @@ func sameMarkdownExportFile(source, destination string) bool {
 }
 
 func renderMarkdownExport(format, source string, loadImage func(string) ([]byte, error), pdfOptions exportpdf.Options) ([]byte, error) {
+	return renderMarkdownExportWithFont(format, source, loadImage, pdfOptions, exportpdf.BundledFont)
+}
+
+func renderMarkdownExportWithFont(format, source string, loadImage func(string) ([]byte, error), pdfOptions exportpdf.Options, loadFont func() ([]byte, error)) ([]byte, error) {
 	switch format {
 	case "HTML":
 		return exporthtml.RenderMarkdown([]byte(source), loadImage)
 	case "PDF":
-		font, err := exportpdf.BundledFont()
+		font, err := loadFont()
 		if err != nil {
 			return nil, err
 		}

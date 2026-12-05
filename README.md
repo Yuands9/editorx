@@ -29,6 +29,8 @@ Windows 10/11 的 Intel 和 AMD 电脑使用 `EditorX.exe`。Windows 11 ARM 电�
 
 应用界面支持简体中文和英文，可在「设置 → 外观 → 界面语言」即时切换。发现新版时侧栏会提示，也可在「设置 → 更新」手动检查，并选择 GitHub 或 CNB 下载源。HTML、PDF 和 Excel 在 Windows 使用 Microsoft Edge WebView2，在 Mac 使用系统 WKWebView。Mac 在所选发布页下载新版并替换应用。
 
+Windows 独立 EXE 会在首次打开 Excel、预览 PDF 或从 Markdown 导出 PDF 时提示下载对应组件。下载完成后可离线使用。断网环境请解压完整 Windows ZIP，并保留 EXE 同目录的 `document-components` 文件夹。Windows 仍需预装 WebView2 才能使用 Excel 和 PDF 预览。
+
 ## 编辑与文档
 
 - 多标签、标签分组、多窗口和分屏编辑。可设置标签换行显示和最大打开数量，项目树支持拖拽移动文件与文件夹。

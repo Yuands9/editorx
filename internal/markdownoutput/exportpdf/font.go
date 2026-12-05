@@ -13,13 +13,10 @@ import (
 const bundledFontSize = 10595876
 const bundledFontDigest = "26305be85f5378dc7d53f3dfa6c852a7e46621b226423400c1821aca9fc01c41"
 
-//go:embed font/NotoSansSC-Regular.ttf.zst
-var compressedFont []byte
-
 //go:embed font/OFL.txt
 var bundledFontLicense string
 
-func BundledFont() ([]byte, error) {
+func DecodeBundledFont(compressedFont []byte) ([]byte, error) {
 	decoder, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1),
 		zstd.WithDecoderMaxMemory(32<<20), zstd.WithDecodeAllCapLimit(true))
 	if err != nil {

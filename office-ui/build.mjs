@@ -112,4 +112,31 @@ if (publicRelease) {
   }
 }
 await writeFile(join(output, "THIRD-PARTY-NOTICES.txt"), notices.join("\n"));
+const outputs = new Map(Object.entries(metafile.outputs).map(([name, info]) => [resolve(name), info]));
+function viewerFiles(entries, page) {
+  const included = new Set([page, "THIRD-PARTY-NOTICES.txt"]);
+  function visit(name) {
+    const relative = name.slice(output.length + 1).replaceAll("\\", "/");
+    if (included.has(relative)) return;
+    const info = outputs.get(name);
+    if (!info) throw new Error("Missing viewer build output: " + name);
+    included.add(relative);
+    if (info.cssBundle) visit(resolve(info.cssBundle));
+    for (const imported of info.imports) {
+      if (!imported.external) visit(resolve(imported.path));
+    }
+  }
+  for (const [name, info] of outputs) {
+    if (entries.includes(info.entryPoint)) visit(name);
+  }
+  return [...included].sort();
+}
+const excelFiles = viewerFiles(["src/main.js", "src/xlsx.js"], "xlsx.html");
+const pdfFiles = viewerFiles(["src/pdf.js"], "pdf.html");
+for (const entry of await readdir(pdfResources, { withFileTypes: true, recursive: true })) {
+  if (entry.isFile()) {
+    pdfFiles.push(join(entry.parentPath, entry.name).slice(output.length + 1).replaceAll("\\", "/"));
+  }
+}
+await writeFile(join(output, ".document-components.json"), JSON.stringify({excel: excelFiles, pdf: pdfFiles.sort()}));
 await writeFile(join(output, ".web-target"), target);

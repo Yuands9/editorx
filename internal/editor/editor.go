@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Yuands9/editorx/internal/doccomponents"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
@@ -242,6 +243,9 @@ type editorApp struct {
 	wikiOpen             *markdownWikiOpenJob
 	markdownPDF          *markdownPDFDialog
 	markdownExport       *ui.EffectState[string, int]
+
+	documentResources         map[string]*doccomponents.Archive
+	documentComponentDownload *documentComponentRequest
 
 	todoX              todoXLauncher
 	todoXDownload      downloadFallback
@@ -1387,7 +1391,7 @@ func (m *editorApp) interactionBlocked() bool {
 }
 
 func (m *editorApp) otherInteractionsBlocked() bool {
-	if m.markdownCell != nil || m.markdownPDF != nil || m.markdownImageAudit != nil {
+	if m.markdownCell != nil || m.markdownPDF != nil || m.markdownImageAudit != nil || m.documentComponentDownload != nil {
 		return true
 	}
 	if m.ide != nil && (m.ide.springRun != nil || m.ide.springGroup != nil || m.ide.testFailure != nil || m.ide.contentSearch != nil && m.ide.contentSearch.open) {
@@ -1486,6 +1490,7 @@ func (m *editorApp) releaseWindowState() {
 	m.windowClosed = true
 	m.stopPreviewReclaim()
 	m.backgroundPreviews = nil
+	m.documentComponentDownload, m.documentResources = nil, nil
 	m.debug = editorDebugLog{}
 	m.closeFileWatches()
 	m.closeProjectWatches()

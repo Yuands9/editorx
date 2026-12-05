@@ -1,0 +1,235 @@
+package editor
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/Yuands9/editorx/internal/doccomponents"
+	"github.com/Yuands9/editorx/internal/markdownoutput/exportpdf"
+	"github.com/Yuands9/editorx/internal/version"
+	"github.com/vivaui/viva/ui"
+)
+
+// Set by the release packer. The executable pins the complete archive digests.
+var documentComponentManifest string
+
+var documentComponents = sync.OnceValue(func() map[string]doccomponents.Spec {
+	raw, err := base64.RawURLEncoding.DecodeString(documentComponentManifest)
+	if err != nil {
+		return nil
+	}
+	var specs map[string]doccomponents.Spec
+	if json.Unmarshal(raw, &specs) != nil {
+		return nil
+	}
+	return specs
+})
+
+type documentComponentRequest struct {
+	kind, label, problem string
+	spec                 doccomponents.Spec
+	open                 bool
+	resume, dismiss      func()
+	progress             dictionaryProgress
+	task                 *ui.EffectState[*doccomponents.Archive, int]
+}
+
+func documentComponentLabel(kind string) string {
+	switch kind {
+	case doccomponents.Excel:
+		return uiText("Excel 编辑")
+	case doccomponents.PDF:
+		return uiText("PDF 预览")
+	default:
+		return uiText("中文 PDF 导出字体")
+	}
+}
+
+func readDocumentComponent(path string, spec doccomponents.Spec) (*doccomponents.Archive, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return doccomponents.Read(file, spec)
+}
+
+func (m *editorApp) documentComponent(kind string) (*doccomponents.Archive, error) {
+	if archive := m.documentResources[kind]; archive != nil {
+		return archive, nil
+	}
+	spec := documentComponents()[kind]
+	if !spec.Valid() {
+		return nil, errors.New(uiText("此版本缺少文档组件清单"))
+	}
+	name := spec.Filename(kind)
+	archive, localErr := readDocumentComponent(filepath.Join(m.dataDirectory, doccomponents.Folder, name), spec)
+	if archive == nil {
+		if exe, err := os.Executable(); err == nil {
+			if bundled, err := readDocumentComponent(filepath.Join(filepath.Dir(exe), doccomponents.Folder, name), spec); err == nil {
+				archive = bundled
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				localErr = err
+			}
+		}
+	}
+	if archive != nil {
+		m.cacheDocumentComponent(kind, archive)
+		return archive, nil
+	}
+	return nil, localErr
+}
+
+func (m *editorApp) cacheDocumentComponent(kind string, archive *doccomponents.Archive) {
+	if m.documentResources == nil {
+		m.documentResources = make(map[string]*doccomponents.Archive)
+	}
+	m.documentResources[kind] = archive
+}
+
+func (m *editorApp) viewerAssets(kind string) (fs.FS, error) {
+	if !externalDocumentComponents {
+		return fs.Sub(officeAssets, officeAssetDirectory)
+	}
+	return m.documentComponent(kind)
+}
+
+func documentPDFFont(archive *doccomponents.Archive) ([]byte, error) {
+	compressed, err := fs.ReadFile(archive, doccomponents.FontFile)
+	if err != nil {
+		return nil, err
+	}
+	return exportpdf.DecodeBundledFont(compressed)
+}
+
+func (m *editorApp) requestDocumentComponent(kind string, problem error, resume, dismiss func()) {
+	if m.documentComponentDownload != nil {
+		return
+	}
+	spec := documentComponents()[kind]
+	if !spec.Valid() {
+		dismiss()
+		m.fail(problem)
+		return
+	}
+	request := &documentComponentRequest{
+		kind: kind, label: documentComponentLabel(kind), spec: spec, open: true,
+		resume: resume, dismiss: dismiss,
+	}
+	if !errors.Is(problem, fs.ErrNotExist) {
+		request.problem = uiText("本地组件无法读取，可重新下载。")
+	}
+	m.documentComponentDownload = request
+	m.invalidator.Invalidate()
+}
+
+func documentComponentSource() (string, *http.Client) {
+	// A loopback mirror is useful for an offline installer or release verification.
+	if local, err := url.Parse(os.Getenv("EDITORX_COMPONENT_SOURCE")); err == nil &&
+		local.Scheme == "http" && local.Hostname() == "127.0.0.1" && local.User == nil &&
+		local.RawQuery == "" && local.Fragment == "" && (local.Path == "" || local.Path == "/") {
+		return "http://" + local.Host + "/", &http.Client{
+			Timeout:       editorUpdateHTTP.Timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+	}
+	return editorRepositoryURL + "/releases/download/v" + version.Number + "/", editorUpdateHTTP
+}
+
+func installDocumentComponent(ctx context.Context, directory, kind string, spec doccomponents.Spec, progress *dictionaryProgress) (*doccomponents.Archive, error) {
+	if !spec.Valid() {
+		return nil, errors.New(uiText("此版本缺少文档组件清单"))
+	}
+	directory = filepath.Join(directory, doccomponents.Folder)
+	name := spec.Filename(kind)
+	target := filepath.Join(directory, name)
+	if archive, err := readDocumentComponent(target, spec); err == nil {
+		return archive, nil
+	}
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		return nil, err
+	}
+	temporary, err := os.MkdirTemp(directory, ".download-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(temporary)
+	path := filepath.Join(temporary, name)
+	base, client := documentComponentSource()
+	if err := downloadOfflineArchive(ctx, client, offlineArchive{URL: base + name, SHA256: spec.SHA256, Bytes: spec.Bytes}, path, progress); err != nil {
+		return nil, err
+	}
+	archive, err := readDocumentComponent(path, spec)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := replaceSavedFile(path, target); err != nil {
+		if installed, readErr := readDocumentComponent(target, spec); readErr == nil {
+			return installed, nil
+		}
+		return nil, err
+	}
+	return archive, nil
+}
+
+func (m *editorApp) documentComponentDialog(c ui.C) {
+	request := m.documentComponentDownload
+	if request == nil {
+		return
+	}
+	if request.task != nil {
+		ui.Effect(c.Part("download"), request.task, 0)
+		if archive, err, done := request.task.Take(); done {
+			request.task = nil
+			if err == nil {
+				m.documentComponentDownload = nil
+				m.cacheDocumentComponent(request.kind, archive)
+				c.After(request.resume)
+				return
+			}
+			request.problem = err.Error()
+		}
+	}
+	ui.ModalWith(c, &request.open, request.label, ui.ModalSpec{Width: 405}, func() {
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			ui.Wrap(c, fmt.Sprintf(uiText("首次使用需要下载 %.2f MiB。下载后可离线使用。"), float64(request.spec.Bytes)/(1<<20))).FillWidth()
+			if request.task != nil {
+				ui.Progress(c, min(1, float32(request.progress.received.Load())/float32(request.spec.Bytes))).FillWidth()
+			}
+			if request.problem != "" {
+				ui.Wrap(c, request.problem).FillWidth().Color(m.theme.Danger)
+			}
+		})
+	}, func() {
+		if ui.Button(c, uiText("取消")).Ghost().Clicked() {
+			request.open = false
+		}
+		if ui.Button(c, uiText("下载并继续")).Disabled(request.task != nil).Clicked() {
+			request.problem = ""
+			request.progress = dictionaryProgress{invalidate: m.invalidator.Invalidate}
+			directory := m.dataDirectory
+			request.task = ui.NewEffect[*doccomponents.Archive, int](func(ctx context.Context) (*doccomponents.Archive, error) {
+				ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+				defer cancel()
+				return installDocumentComponent(ctx, directory, request.kind, request.spec, &request.progress)
+			})
+		}
+	})
+	if !request.open {
+		m.documentComponentDownload = nil
+		request.dismiss()
+	}
+}

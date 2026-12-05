@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,11 +13,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Yuands9/editorx/internal/doccomponents"
 	"github.com/vivaui/viva/app"
 )
 
 func (m *editorApp) openPDFPreview(t *editorTab) {
 	preview := t.preview
+	assets, err := m.viewerAssets(doccomponents.PDF)
+	if err != nil {
+		if !m.interactionBlocked() {
+			m.requestDocumentComponent(doccomponents.PDF, err, func() { m.openDocumentPreview(t) }, func() {
+				preview.issue = uiText("PDF 预览组件尚未安装。")
+			})
+		}
+		return
+	}
 	var source io.ReaderAt
 	var size int64
 	var modified time.Time
@@ -39,7 +48,6 @@ func (m *editorApp) openPDFPreview(t *editorTab) {
 		preview.pdf = file
 		source, size, modified = file, info.Size(), info.ModTime()
 	}
-	assets, _ := fs.Sub(officeAssets, officeAssetDirectory)
 	server, address, err := serveLocalDocument(assets, func(w http.ResponseWriter, r *http.Request, path string) bool {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' blob: data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
