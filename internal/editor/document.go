@@ -21,6 +21,7 @@ type document struct {
 	encoding    textEncoding
 	eol         string
 	diskHash    [32]byte
+	largeSave   *largeSavedVersion
 }
 
 var (
@@ -50,6 +51,14 @@ func decodeDocument(path string, data []byte) (document, error) {
 }
 
 func decodeDocumentAs(path string, data []byte, requested textEncoding) (document, error) {
+	doc, err := decodeDocumentContent(data, requested)
+	if err == nil {
+		doc.path, doc.diskHash = path, sha256.Sum256(data)
+	}
+	return doc, err
+}
+
+func decodeDocumentContent(data []byte, requested textEncoding) (document, error) {
 	if hasProtectedMagic(data) {
 		return document{}, errFileProtected
 	}
@@ -57,7 +66,7 @@ func decodeDocumentAs(path string, data []byte, requested textEncoding) (documen
 	if err != nil {
 		return document{}, err
 	}
-	doc := document{path: path, diskHash: sha256.Sum256(data), eol: "LF", encoding: enc, bom: bom}
+	doc := document{eol: "LF", encoding: enc, bom: bom}
 	if bom {
 		data = data[len(enc.bomPrefix()):]
 	}
@@ -66,15 +75,20 @@ func decodeDocumentAs(path string, data []byte, requested textEncoding) (documen
 		return document{}, err
 	}
 	value := string(decoded)
-	crlf, cr, lf := strings.Count(value, "\r\n"), strings.Count(value, "\r"), strings.Count(value, "\n")
+	cr := strings.Count(value, "\r")
+	if cr == 0 {
+		doc.saved = value
+		return doc, nil
+	}
+	crlf, lf := strings.Count(value, "\r\n"), strings.Count(value, "\n")
 	switch {
 	case crlf > 0 && cr == crlf && lf == crlf:
 		doc.eol = "CRLF"
 		value = strings.ReplaceAll(value, "\r\n", "\n")
-	case cr > 0 && lf == 0:
+	case lf == 0:
 		doc.eol = "CR"
 		value = strings.ReplaceAll(value, "\r", "\n")
-	case cr > 0:
+	default:
 		doc.eol = "混合"
 	}
 	doc.saved = value
@@ -122,7 +136,7 @@ func (doc *document) saveWithHistory(ctx context.Context, path, value string, hi
 	if err != nil {
 		return err
 	}
-	digest, err := writeDocumentWithHistory(ctx, path, original, history, automatic, func(output io.Writer) error {
+	digest, err := writeDocumentWithHistory(ctx, path, original, history, automatic, replaceSavedFile, func(output io.Writer) error {
 		_, err := output.Write(data)
 		return err
 	})
@@ -196,6 +210,10 @@ func writeFileAtomically(path string, write func(io.Writer) error) error {
 			path = target
 		}
 	}
+	return writeFileAtomicallyWith(path, replaceSavedFile, write)
+}
+
+func writeFileAtomicallyWith(path string, replace func(string, string) error, write func(io.Writer) error) error {
 	file, err := os.CreateTemp(filepath.Dir(path), ".viva-save-*")
 	if err != nil {
 		return err
@@ -213,5 +231,5 @@ func writeFileAtomically(path string, write func(io.Writer) error) error {
 	if err = file.Close(); err != nil {
 		return err
 	}
-	return replaceSavedFile(tempPath, path)
+	return replace(tempPath, path)
 }

@@ -23,11 +23,16 @@ const largeEditIndexStride = 16 << 10
 // The scratch file is append-only. A revision owns only piece offsets and line
 // counts, so a search or undo can keep a revision without copying the document.
 type largeEditStorage struct {
-	file   *os.File
-	mu     sync.RWMutex
-	size   int64
-	breaks int
-	index  []int
+	file           *os.File
+	original       *os.File
+	originalInfo   os.FileInfo
+	originalDigest [sha256.Size]byte
+	originalSize   int64
+	mu             sync.RWMutex
+	closed         bool
+	size           int64
+	breaks         int
+	index          []int
 }
 
 type largeEditPiece struct {
@@ -67,13 +72,40 @@ func newLargeEditStorage() (*largeEditStorage, error) {
 	return &largeEditStorage{file: file, index: []int{0}}, nil
 }
 
-func (s *largeEditStorage) close() { _ = s.file.Close() }
+func (s *largeEditStorage) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.closed = true
+	_ = s.file.Close()
+	if s.original != nil {
+		_ = s.original.Close()
+	}
+}
+
+// The original and the append-only file share one offset space. This also
+// holds for ranges that cross from the last original byte into a new edit.
+func (s *largeEditStorage) readAt(dst []byte, offset int64) (int, error) {
+	read := 0
+	if offset < s.originalSize {
+		n := int(min(int64(len(dst)), s.originalSize-offset))
+		var err error
+		read, err = s.original.ReadAt(dst[:n], offset)
+		if err != nil || read == len(dst) {
+			return read, err
+		}
+	}
+	n, err := s.file.ReadAt(dst[read:], offset+int64(read)-s.originalSize)
+	return read + n, err
+}
 
 func (s *largeEditStorage) append(data []byte) (largeEditPiece, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := largeEditPiece{start: s.size, size: int64(len(data))}
-	if _, err := s.file.WriteAt(data, s.size); err != nil {
+	if _, err := s.file.WriteAt(data, s.size-s.originalSize); err != nil {
 		return largeEditPiece{}, err
 	}
 	for len(data) > 0 {
@@ -103,7 +135,7 @@ func (s *largeEditStorage) countBefore(offset int64) (int, error) {
 		return count, nil
 	}
 	var data [largeEditIndexStride]byte
-	if _, err := s.file.ReadAt(data[:length], block*largeEditIndexStride); err != nil {
+	if _, err := s.readAt(data[:length], block*largeEditIndexStride); err != nil {
 		return 0, err
 	}
 	return count + bytes.Count(data[:length], []byte{'\n'}), nil
@@ -117,7 +149,7 @@ func (s *largeEditStorage) afterBreak(n int) (int64, error) {
 	start := int64(block) * largeEditIndexStride
 	var data [largeEditIndexStride]byte
 	buffer := data[:min(s.size-start, largeEditIndexStride)]
-	if _, err := s.file.ReadAt(buffer, start); err != nil {
+	if _, err := s.readAt(buffer, start); err != nil {
 		return 0, err
 	}
 	pos := 0
@@ -127,8 +159,8 @@ func (s *largeEditStorage) afterBreak(n int) (int64, error) {
 	return start + int64(pos), nil
 }
 
-func loadLargeEdit(ctx context.Context, store *largeEditStorage, path string, requested textEncoding, initialStart int64) (largeEditLoad, error) {
-	file, err := os.Open(path)
+func loadLargeEdit(ctx context.Context, store *largeEditStorage, path string, requested textEncoding, initialStart int64, cached *largeUTF8Index) (largeEditLoad, error) {
+	file, err := openSharedTextFile(path)
 	if err != nil {
 		return largeEditLoad{}, err
 	}
@@ -147,8 +179,22 @@ func loadLargeEdit(ctx context.Context, store *largeEditStorage, path string, re
 	}
 
 	doc := document{path: path, encoding: enc, bom: bom, eol: "LF"}
+	if enc == utf8Encoding && size >= largeTextThresholdFor(path) {
+		if loaded, ok, err := loadStableUTF8(ctx, store, file, info, doc, initialStart, cached); ok || err != nil {
+			return loaded, err
+		}
+	}
 	hash := sha256.New()
-	raw := make([]byte, largeTextPageBytes+4096)
+	chunkBytes := largeTextPageBytes
+	pipeline := enc == utf8Encoding && size >= largeTextThresholdFor(path)
+	if pipeline {
+		// Staging is sequential. Larger transfers reduce source probes and
+		// scratch writes while still keeping the buffer independent of file size.
+		chunkBytes = largeTextScanBytes
+	}
+	raw := make([]byte, chunkBytes+4096)
+	var hashing sync.WaitGroup
+	defer hashing.Wait()
 	var start int64
 	var crlf int
 	var trailingCR bool
@@ -157,7 +203,7 @@ func loadLargeEdit(ctx context.Context, store *largeEditStorage, path string, re
 		if err := ctx.Err(); err != nil {
 			return largeEditLoad{}, err
 		}
-		limit := offset + largeTextPageBytes
+		limit := offset + int64(chunkBytes)
 		reached := initialPending && initialStart <= limit
 		if reached {
 			limit = initialStart
@@ -178,7 +224,13 @@ func loadLargeEdit(ctx context.Context, store *largeEditStorage, path string, re
 		if _, err := file.ReadAt(chunk, offset); err != nil {
 			return largeEditLoad{}, err
 		}
-		_, _ = hash.Write(chunk)
+		if pipeline {
+			// Hash the same immutable input while validating and staging it.
+			block := chunk
+			hashing.Go(func() { _, _ = hash.Write(block) })
+		} else {
+			_, _ = hash.Write(chunk)
+		}
 		if offset == 0 && bom {
 			chunk = chunk[len(enc.bomPrefix()):]
 		}
@@ -196,6 +248,7 @@ func loadLargeEdit(ctx context.Context, store *largeEditStorage, path string, re
 		if _, err := store.append(decoded); err != nil {
 			return largeEditLoad{}, err
 		}
+		hashing.Wait()
 		if reached {
 			initialPending = false
 			start = store.size
@@ -219,6 +272,90 @@ func loadLargeEdit(ctx context.Context, store *largeEditStorage, path string, re
 	revision := &largeEditRevision{store: store}
 	revision.addPiece(largeEditPiece{size: store.size, breaks: store.breaks})
 	return largeEditLoad{doc: doc, revision: revision, start: start}, nil
+}
+
+func loadStableUTF8(ctx context.Context, store *largeEditStorage, source *os.File, info os.FileInfo, doc document, initialStart int64, cached *largeUTF8Index) (largeEditLoad, bool, error) {
+	version := largeTextVersion(source, info)
+	file := openStableLargeText(source, doc.path)
+	if file == nil {
+		return largeEditLoad{}, false, nil
+	}
+	adopted := false
+	defer func() {
+		if !adopted {
+			file.Close()
+		}
+	}()
+	original, err := file.Stat()
+	if err != nil {
+		return largeEditLoad{}, false, err
+	}
+	fresh, err := source.Stat()
+	if err != nil {
+		return largeEditLoad{}, false, err
+	}
+	if original.Size() != info.Size() || !sameTextFile(info, fresh) ||
+		version != largeTextVersion(source, fresh) || runtime.GOOS == "windows" && !sameTextFile(info, original) {
+		return largeEditLoad{}, false, errors.New(uiText("文件在打开期间发生变化，请重试"))
+	}
+	_, bom, err := inspectTextEncoding(file, original.Size(), utf8Encoding)
+	if err != nil {
+		return largeEditLoad{}, false, err
+	}
+	doc.bom = bom
+	if !cached.matches(info, version) {
+		cached = nil
+	}
+	index := cached
+	if index == nil || !index.verified && index.textError == nil {
+		index, err = scanLargeUTF8(ctx, file, original, cached, sha256.New(), nil)
+		if err != nil {
+			return largeEditLoad{}, false, err
+		}
+	}
+	if index.textError != nil {
+		return largeEditLoad{}, false, index.textError
+	}
+	current, err := os.Stat(doc.path)
+	if err != nil {
+		return largeEditLoad{}, false, err
+	}
+	if !sameTextFile(info, current) || version != largeTextVersion(source, current) {
+		return largeEditLoad{}, false, errors.New(uiText("文件在打开期间发生变化，请重试"))
+	}
+	start, err := largeEditReadBoundary(file, 0, initialStart, original.Size(), utf8Encoding, nil)
+	if err != nil {
+		return largeEditLoad{}, false, err
+	}
+	var base int64
+	if doc.bom {
+		base = int64(len(utf8Encoding.bomPrefix()))
+	}
+	if index.crlf > 0 {
+		doc.eol = "混合"
+		if index.crlf == index.total {
+			doc.eol = "CRLF"
+		}
+	}
+	doc.diskHash = index.digest
+
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.closed {
+		return largeEditLoad{}, false, os.ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return largeEditLoad{}, false, err
+	}
+	store.original, store.originalInfo, store.originalSize = file, original, original.Size()
+	store.originalDigest = index.digest
+	store.size, store.breaks = store.originalSize, index.total
+	// Share the immutable original index until the store appends a checkpoint.
+	store.index = index.breaks[:len(index.breaks):len(index.breaks)]
+	adopted = true
+	revision := &largeEditRevision{store: store}
+	revision.addPiece(largeEditPiece{start: base, size: store.size - base, breaks: store.breaks})
+	return largeEditLoad{doc: doc, revision: revision, start: max(0, start-base)}, true, nil
 }
 
 func largeEditReadBoundary(file io.ReaderAt, start, offset, size int64, enc textEncoding, scratch []byte) (int64, error) {
@@ -316,7 +453,7 @@ func (r *largeEditRevision) ReadAt(dst []byte, offset int64) (int, error) {
 		p := r.pieces[i]
 		skip := offset - (p.end - p.size)
 		n := int(min(int64(len(dst)-written), p.size-skip))
-		got, err := r.store.file.ReadAt(dst[written:written+n], p.start+skip)
+		got, err := r.store.readAt(dst[written:written+n], p.start+skip)
 		written += got
 		if err != nil {
 			return written, err
@@ -463,27 +600,86 @@ func (r largeEditContextReader) Read(data []byte) (int, error) {
 	return r.Reader.Read(data)
 }
 
-func saveLargeEdit(ctx context.Context, doc document, path string, r *largeEditRevision, history *localHistoryStore) (document, error) {
-	original, err := doc.checkDisk(ctx, path)
-	if err != nil {
-		return doc, err
+type largeSavedVersion struct {
+	file    os.FileInfo
+	version largeFileVersion
+	digest  [sha256.Size]byte
+}
+
+func (doc document) verifiedLargeSaveTarget(path string) (*os.File, os.FileInfo) {
+	saved := doc.largeSave
+	if saved == nil || saved.digest != doc.diskHash || !strings.EqualFold(filepath.Clean(doc.path), filepath.Clean(path)) {
+		return nil, nil
 	}
-	digest, err := writeDocumentAtomically(ctx, path, original, history, func(output io.Writer) error {
+	file := openStableLargeText(nil, path)
+	if file == nil {
+		return nil, nil
+	}
+	info, err := file.Stat()
+	if err != nil || !sameTextFile(info, saved.file) || largeTextVersion(file, info) != saved.version {
+		file.Close()
+		return nil, nil
+	}
+	return file, info
+}
+
+func saveLargeEdit(ctx context.Context, doc document, path string, r *largeEditRevision, history *localHistoryStore) (document, error) {
+	replace := replaceSavedFile
+	guard, original := doc.verifiedLargeSaveTarget(path)
+	if guard != nil {
+		defer guard.Close()
+		replace = replaceLargeEditFile
+	} else {
+		var err error
+		original, err = r.checkSaveTarget(ctx, doc, path)
+		if err != nil {
+			return doc, err
+		}
+		if backing := r.store.originalInfo; backing != nil {
+			if target, err := os.Stat(path); err == nil && os.SameFile(backing, target) {
+				replace = replaceLargeEditFile
+			}
+		}
+	}
+	var saved *largeSavedVersion
+	if runtime.GOOS == "windows" && documentFormat(path) != "日志" {
+		replaceFile := replace
+		replace = func(temporary, target string) error {
+			// Track the file being published by its own handle. Looking up the
+			// target after the rename could observe someone else's replacement.
+			file := openStableLargeText(nil, temporary)
+			if file == nil {
+				return replaceFile(temporary, target)
+			}
+			defer file.Close()
+			if err := replaceFile(temporary, target); err != nil {
+				return err
+			}
+			if info, err := file.Stat(); err == nil {
+				if version := largeTextVersion(file, info); version != (largeFileVersion{}) {
+					saved = &largeSavedVersion{file: info, version: version}
+				}
+			}
+			return nil
+		}
+	}
+	digest, err := writeDocumentWithHistory(ctx, path, original, history, false, replace, func(output io.Writer) error {
 		if doc.bom {
 			if _, err := output.Write(doc.encoding.bomPrefix()); err != nil {
 				return err
 			}
 		}
 		input := largeEditContextReader{ctx, io.NewSectionReader(r, 0, r.size)}
+		buffer := make([]byte, largeTextPageBytes)
 		if codec := doc.encoding.charset(); codec != nil {
 			writer := transform.NewWriter(output, codec.NewEncoder())
-			if _, err := io.Copy(writer, input); err != nil {
+			if _, err := io.CopyBuffer(writer, input, buffer); err != nil {
 				return err
 			}
 			if err := writer.Close(); err != nil {
 				return err
 			}
-		} else if _, err := io.Copy(output, input); err != nil {
+		} else if _, err := io.CopyBuffer(output, input, buffer); err != nil {
 			return err
 		}
 		return ctx.Err()
@@ -491,6 +687,23 @@ func saveLargeEdit(ctx context.Context, doc document, path string, r *largeEditR
 	if err != nil {
 		return doc, err
 	}
-	doc.path, doc.diskHash = path, digest
+	if saved != nil {
+		saved.digest = digest
+	}
+	doc.path, doc.diskHash, doc.largeSave = path, digest, saved
 	return doc, nil
+}
+
+func (r *largeEditRevision) checkSaveTarget(ctx context.Context, doc document, path string) (os.FileInfo, error) {
+	// The Windows backing handle excludes writable handles and mappings.
+	// After an atomic replacement the pathname refers to a different file,
+	// so subsequent saves fall back to verifying its full digest.
+	store := r.store
+	if runtime.GOOS == "windows" && store.originalInfo != nil && doc.diskHash == store.originalDigest &&
+		strings.EqualFold(filepath.Clean(doc.path), filepath.Clean(path)) {
+		if target, err := os.Stat(path); err == nil && sameTextFile(store.originalInfo, target) {
+			return target, ctx.Err()
+		}
+	}
+	return doc.checkDisk(ctx, path)
 }

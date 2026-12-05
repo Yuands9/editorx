@@ -266,7 +266,7 @@ func (m *editorApp) updateJavaInspections(c ui.C) {
 	}
 	var docs []javaInspectionDocument
 	for _, tab := range m.tabs {
-		if m.javaTab(tab) && gitPathWithin(root, tab.doc.path) {
+		if tab.pendingText == nil && m.javaTab(tab) && gitPathWithin(root, tab.doc.path) {
 			docs = append(docs, javaInspectionDocument{tab, tab.doc.path, tab.source.text.TrackEdits()})
 		}
 	}

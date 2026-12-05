@@ -15,6 +15,37 @@ import (
 	"github.com/vivaui/viva/app"
 )
 
+func TestGitStatusReportsLinkedWorktreeOperationFromSubfolder(t *testing.T) {
+	root, git := gitReviewFixture(t)
+	git("commit", "--allow-empty", "-m", "base")
+	linked := filepath.Join(t.TempDir(), "linked")
+	git("worktree", "add", "-b", "linked", linked)
+	nested := filepath.Join(linked, "nested")
+	if err := os.Mkdir(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	executable, err := exec.LookPath("git.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	marker, err := runGitCommand(ctx, executable, nested, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(strings.TrimSpace(marker), []byte(git("rev-parse", "HEAD")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	status, err := readGitStatus(ctx, executable, nested)
+	if err != nil || !strings.EqualFold(status.root, linked) || status.branch != "linked" || status.operation != "merge" {
+		t.Fatalf("linked worktree status: %+v, %v", status, err)
+	}
+	status, err = readGitStatus(ctx, executable, root)
+	if err != nil || status.operation != "" {
+		t.Fatalf("main worktree should have no merge: %+v, %v", status, err)
+	}
+}
+
 func TestGitWatchAndConflictResolution(t *testing.T) {
 	root, git := gitReviewFixture(t)
 	path := filepath.Join(root, "conflict.txt")

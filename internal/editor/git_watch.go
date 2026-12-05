@@ -11,11 +11,13 @@ import (
 )
 
 type gitWatchState struct {
-	root              string
-	working, metadata *app.DirectoryWatch
-	location          *ui.EffectState[string, int]
-	delay             *ui.EffectState[bool, int]
-	dirty, attempted  bool
+	root                            string
+	working, metadata               *app.DirectoryWatch
+	location                        *ui.EffectState[string, int]
+	delay                           *ui.EffectState[bool, int]
+	dirtyAt                         time.Time
+	dirty, metadataDirty, attempted bool
+	refreshing, refreshingMetadata  bool
 }
 
 func (s *gitWatchState) close() {
@@ -26,6 +28,38 @@ func (s *gitWatchState) close() {
 		s.metadata.Close()
 	}
 	*s = gitWatchState{}
+}
+
+func gitWorkspaceMetadataChanged(name string) bool {
+	path := strings.ToLower(strings.ReplaceAll(name, "\\", "/"))
+	if strings.HasSuffix(path, ".lock") {
+		return false
+	}
+	switch path {
+	case "head", "config", "config.worktree", "packed-refs", "merge_head", "rebase-merge", "rebase-apply":
+		return true
+	}
+	return path == "refs" || strings.HasPrefix(path, "refs/heads/") || strings.HasPrefix(path, "refs/remotes/") ||
+		path == "refs/heads" || path == "refs/remotes"
+}
+
+func (s *gitWatchState) markDirty() {
+	s.dirty, s.dirtyAt = true, time.Now()
+}
+
+func (s *gitWatchState) acceptStatus(started time.Time) {
+	// Keep changes received during the status read. A hook or an external edit
+	// can have changed a path after Git started looking at the worktree.
+	if !started.IsZero() && s.dirty && !s.dirtyAt.After(started) {
+		s.delay, s.dirty, s.metadataDirty = nil, false, false
+	}
+}
+
+func gitPanelMetadataChanged(name string) bool {
+	path := strings.ToLower(strings.ReplaceAll(name, "\\", "/"))
+	base := path[strings.LastIndexByte(path, '/')+1:]
+	return base != "commit_editmsg" && !strings.HasPrefix(base, "editorx-commit-index-") &&
+		!strings.HasPrefix(base, "next-index-") && !strings.HasSuffix(base, ".lock")
 }
 
 func (m *editorApp) updateGitWatch(c ui.C) {
@@ -62,12 +96,31 @@ func (m *editorApp) updateGitWatch(c ui.C) {
 			}
 		}
 	}
-	for _, watch := range []*app.DirectoryWatch{s.working, s.metadata} {
-		if watch == nil {
-			continue
+	if s.working != nil {
+		changes := s.working.Changes(nil)
+		if changes.Resync || len(changes.Names) > 0 {
+			s.markDirty()
 		}
-		changes := watch.Changes(nil)
-		s.dirty = s.dirty || changes.Resync || len(changes.Names) > 0
+	}
+	if s.metadata != nil {
+		changes := s.metadata.Changes(nil)
+		if changes.Resync {
+			s.markDirty()
+		} else {
+			for _, name := range changes.Names {
+				if gitPanelMetadataChanged(name) {
+					s.markDirty()
+					break
+				}
+			}
+		}
+		s.metadataDirty = s.metadataDirty || changes.Resync
+		for _, name := range changes.Names {
+			if gitWorkspaceMetadataChanged(name) {
+				s.metadataDirty = true
+				break
+			}
+		}
 	}
 	if s.dirty && s.delay == nil {
 		s.delay = ui.NewEffect[bool, int](func(ctx context.Context) (bool, error) {
@@ -88,7 +141,10 @@ func (m *editorApp) updateGitWatch(c ui.C) {
 				s.delay, s.dirty = nil, false
 				if ready {
 					m.startGit(gitRefresh, "", nil)
+					s.refreshing = git.request != nil
+					s.refreshingMetadata = s.metadataDirty
 				}
+				s.metadataDirty = false
 			}
 		}
 	}

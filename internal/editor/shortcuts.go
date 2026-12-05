@@ -237,8 +237,29 @@ func assignableEditorShortcut(action editorShortcut, chord keymap.Chord) bool {
 	return chord.Char != 'z'
 }
 
-func (m *editorApp) shortcutPressed(c ui.C, action editorShortcut) bool {
+func (m *editorApp) projectContentSearchShortcut() keymap.Chord {
+	chord := keymap.Chord{Modifiers: ui.Ctrl, Char: 'h'}
+	action := m.keyBindings.actionFor(chord)
+	if m.ide != nil && (action == shortcutNone || action == shortcutReplace) {
+		return chord
+	}
+	return keymap.Chord{}
+}
+
+func (m *editorApp) editorShortcutBinding(action editorShortcut) keymap.Chord {
 	chord := m.keyBindings.chord(action)
+	if action == shortcutReplace && chord.Valid() && chord == m.projectContentSearchShortcut() {
+		local := editorShortcutSpecs[shortcutReplace].chord
+		if m.keyBindings.actionFor(local) == shortcutNone {
+			return local
+		}
+		return keymap.Chord{}
+	}
+	return chord
+}
+
+func (m *editorApp) shortcutPressed(c ui.C, action editorShortcut) bool {
+	chord := m.editorShortcutBinding(action)
 	return chord.Valid() && ui.Shortcut(c.Part(editorShortcutSpecs[action].id), chord.Modifiers, chord.Name())
 }
 
@@ -252,7 +273,7 @@ func (m *editorApp) applyShortcutBindings(bindings shortcutOverrides, preset str
 
 func (m *editorApp) shortcutHint(label string, action editorShortcut) string {
 	label = m.menuText(label)
-	if binding := m.keyBindings.chord(action).Label(); binding != "" {
+	if binding := m.editorShortcutBinding(action).Label(); binding != "" {
 		if alternate := m.alternateSearchShortcut(action); alternate.Valid() {
 			binding += " / " + alternate.Label()
 		}
@@ -262,7 +283,7 @@ func (m *editorApp) shortcutHint(label string, action editorShortcut) string {
 }
 
 func (m *editorApp) shortcutMenu(item ui.MenuItem, action editorShortcut) ui.MenuItem {
-	if chord := m.keyBindings.chord(action); chord.Valid() {
+	if chord := m.editorShortcutBinding(action); chord.Valid() {
 		return item.Keys(chord.Modifiers, chord.Name())
 	}
 	return item
@@ -272,6 +293,9 @@ func (m *editorApp) alternateSearchShortcut(action editorShortcut) keymap.Chord 
 	chord := keymap.Chord{Modifiers: keymap.Primary, Char: 'h'}
 	switch action {
 	case shortcutReplace:
+		if m.ide != nil {
+			return keymap.Chord{}
+		}
 	case shortcutDirectoryReplace:
 		chord.Modifiers |= ui.Shift
 	default:
@@ -284,6 +308,9 @@ func (m *editorApp) alternateSearchShortcut(action editorShortcut) keymap.Chord 
 }
 
 func (m *editorApp) editorShortcuts(c ui.C) {
+	if chord := m.projectContentSearchShortcut(); chord.Valid() && ui.Shortcut(c.Part("project-content"), chord.Modifiers, chord.Name()) {
+		c.After(func() { m.openProjectContentSearch(true) })
+	}
 	for _, action := range []editorShortcut{shortcutReplace, shortcutDirectoryReplace} {
 		chord := m.alternateSearchShortcut(action)
 		if chord.Valid() && ui.Shortcut(c.Key(editorShortcutSpecs[action].id), chord.Modifiers, chord.Name()) {

@@ -107,10 +107,12 @@ type gitResult struct {
 	branches                     []gitBranchRef
 	branchComparison             gitBranchComparison
 	switched                     []string
+	affectedRepositories         []string
 	items                        []string
 	fail                         string
 	committed                    bool
 	statusValid                  bool
+	statusReadAt                 time.Time
 	commitProblem, commitWarning string
 }
 
@@ -181,6 +183,10 @@ func gitResolvedRoot(root, directory string) string {
 }
 
 func readGitStatus(ctx context.Context, git, directory string) (gitStatus, error) {
+	return readGitStatusAt(ctx, git, directory, gitCommitLocation{})
+}
+
+func readGitStatusAt(ctx context.Context, git, directory string, location gitCommitLocation) (gitStatus, error) {
 	var status gitStatus
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -201,38 +207,38 @@ func readGitStatus(ctx context.Context, git, directory string) (gitStatus, error
 		remotes <- statusOutput{text: output, err: err}
 	}()
 
-	paths, err := gitOperationPaths(ctx, git, directory, "--show-toplevel")
-	if err != nil {
-		if strings.Contains(err.Error(), "not a git repository") {
-			return status, nil
+	status.root = location.root
+	operationPaths := location.operations
+	if status.root == "" {
+		paths, err := gitOperationPaths(ctx, git, directory, "--show-toplevel")
+		if err != nil {
+			if strings.Contains(err.Error(), "not a git repository") {
+				return status, nil
+			}
+			return status, err
 		}
-		return status, err
+		if len(paths) != 4 {
+			return status, errors.New(uiText("无法读取 Git 工作树位置"))
+		}
+		status.root, operationPaths = gitResolvedRoot(paths[0], directory), paths[1:]
 	}
-	status.root = gitResolvedRoot(paths[0], directory)
-	status.operation = gitOperationAt(status.root, paths[1:])
 	output := <-changes
 	if output.err != nil {
 		return status, output.err
 	}
-	entries := strings.Split(output.text, "\x00")
-	if len(entries) > 0 && strings.HasPrefix(entries[0], "## ") {
-		heading := strings.TrimPrefix(entries[0], "## ")
-		status.hasCommit = !strings.HasPrefix(heading, "No commits yet on ") && !strings.HasPrefix(heading, "Initial commit on ")
-		heading = strings.TrimPrefix(heading, "No commits yet on ")
-		heading = strings.TrimPrefix(heading, "Initial commit on ")
-		status.branch, status.tracking, _ = strings.Cut(heading, "...")
-		status.tracking, _, _ = strings.Cut(status.tracking, " ")
-		entries = entries[1:]
+	header, entries, _ := strings.Cut(output.text, "\x00")
+	if !status.readHeading(header) {
+		entries = output.text
 	}
-	for i := 0; i < len(entries); i++ {
-		entry := entries[i]
+	for entries != "" {
+		var entry string
+		entry, entries, _ = strings.Cut(entries, "\x00")
 		if len(entry) < 4 || entry[2] != ' ' {
 			continue
 		}
 		change := gitChange{status: entry[:2], path: entry[3:]}
-		if strings.ContainsAny(change.status, "RC") && i+1 < len(entries) {
-			i++
-			change.original = entries[i]
+		if strings.ContainsAny(change.status, "RC") {
+			change.original, entries, _ = strings.Cut(entries, "\x00")
 		}
 		status.changes = append(status.changes, change)
 	}
@@ -241,7 +247,21 @@ func readGitStatus(ctx context.Context, git, directory string) (gitStatus, error
 		return status, remote.err
 	}
 	status.remotes = strings.Fields(remote.text)
+	status.operation = gitOperationAt(status.root, operationPaths)
 	return status, nil
+}
+
+func (status *gitStatus) readHeading(header string) bool {
+	heading, present := strings.CutPrefix(header, "## ")
+	if !present {
+		return false
+	}
+	status.hasCommit = !strings.HasPrefix(heading, "No commits yet on ") && !strings.HasPrefix(heading, "Initial commit on ")
+	heading = strings.TrimPrefix(heading, "No commits yet on ")
+	heading = strings.TrimPrefix(heading, "Initial commit on ")
+	status.branch, status.tracking, _ = strings.Cut(heading, "...")
+	status.tracking, _, _ = strings.Cut(status.tracking, " ")
+	return true
 }
 
 func gitPathWithin(root, file string) bool {
@@ -255,7 +275,57 @@ func gitPathWithin(root, file string) bool {
 // Commit selection is local UI state until the user submits. Git's --only
 // transaction commits each selected working-tree file while retaining unrelated
 // staged entries. An alternate index keeps the real index unchanged on failure.
-func commitSelectedGitFiles(ctx context.Context, git, root, message string, paths []string, amend, hasCommit bool) (bool, error) {
+type gitCommitLocation struct {
+	root, index string
+	operations  []string
+}
+
+func readGitCommitLocation(ctx context.Context, git, directory string) (gitCommitLocation, error) {
+	output, err := runGitCommand(ctx, git, directory, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index",
+		"--git-path", "rebase-merge", "--git-path", "rebase-apply/rebasing", "--git-path", "MERGE_HEAD")
+	if err != nil {
+		if strings.Contains(err.Error(), "not a git repository") {
+			return gitCommitLocation{}, nil
+		}
+		return gitCommitLocation{}, err
+	}
+	paths := strings.Split(strings.TrimRight(output, "\r\n"), "\n")
+	if len(paths) != 5 {
+		return gitCommitLocation{}, errors.New(uiText("无法读取 Git 工作树位置"))
+	}
+	for i, path := range paths {
+		paths[i] = filepath.Clean(strings.TrimSuffix(path, "\r"))
+		if !filepath.IsAbs(paths[i]) {
+			return gitCommitLocation{}, errors.New(uiText("无法读取 Git 工作树位置"))
+		}
+	}
+	return gitCommitLocation{root: gitResolvedRoot(paths[0], directory), index: paths[1], operations: paths[2:]}, nil
+}
+
+func runSelectedGitCommit(ctx context.Context, git, directory string, location gitCommitLocation, action gitAction, message string, paths []string) gitResult {
+	result := gitResult{action: action, status: gitStatus{root: location.root}}
+	var err error
+	result.committed, err = commitSelectedGitFiles(ctx, git, location, message, paths, action == gitAmendSelected)
+	if err != nil {
+		result.fail = err.Error()
+	}
+	statusLocation := gitCommitLocation{}
+	if result.committed && err == nil {
+		statusLocation = location
+		result.statusReadAt = time.Now()
+	}
+	refresh, refreshErr := readGitStatusAt(ctx, git, directory, statusLocation)
+	result.statusValid = refreshErr == nil
+	if refreshErr == nil {
+		result.status = refresh
+	} else if result.fail == "" {
+		result.fail = "操作完成，刷新状态失败：" + refreshErr.Error()
+	}
+	return result
+}
+
+func commitSelectedGitFiles(ctx context.Context, git string, location gitCommitLocation, message string, paths []string, amend bool) (bool, error) {
+	root, indexPath := location.root, location.index
 	if strings.TrimSpace(message) == "" || len(paths) == 0 && !amend {
 		return false, errors.New(uiText("请选择文件并填写提交说明"))
 	}
@@ -264,11 +334,6 @@ func commitSelectedGitFiles(ctx context.Context, git, root, message string, path
 			return false, errors.New(uiText("Git 路径不属于当前仓库"))
 		}
 	}
-	value, err := runGitCommand(ctx, git, root, "rev-parse", "--path-format=absolute", "--git-path", "index")
-	if err != nil {
-		return false, err
-	}
-	indexPath := strings.TrimSpace(value)
 	lock, err := os.OpenFile(indexPath+".lock", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return false, fmt.Errorf("%s: %w", uiText("无法锁定 Git 暂存区，请等待其他 Git 操作完成"), err)
@@ -311,20 +376,25 @@ func commitSelectedGitFiles(ctx context.Context, git, root, message string, path
 		}
 	}
 	environment := []string{"GIT_INDEX_FILE=" + temporaryPath}
-	previousHead := ""
-	if hasCommit {
-		previousHead, err = runGitCommand(ctx, git, root, "rev-parse", "--verify", "HEAD")
-		if err != nil {
+	var indexReady <-chan bool
+	if original != nil {
+		indexReady = checkSelectedGitIndex(ctx, git, root, paths, environment)
+	}
+	previousHead, err := runGitCommand(ctx, git, root, "rev-parse", "--verify", "--quiet", "HEAD")
+	if err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 			return false, err
 		}
 	}
 	pathspec := strings.Join(paths, "\x00") + "\x00"
-	if len(paths) > 0 {
+	ready := indexReady != nil && <-indexReady
+	if len(paths) > 0 && !ready {
 		// Restore HEAD entries only in the temporary index before adding. An
 		// already-staged deletion or rename no longer has its old path in index.
-		if hasCommit {
+		if previousHead != "" {
 			if _, err := runGitCommandEnvironment(ctx, git, root, pathspec, 4<<20, environment,
-				"reset", "-q", "HEAD", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+				"reset", "-q", "--no-refresh", "HEAD", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 				return false, err
 			}
 		}
@@ -353,14 +423,11 @@ func commitSelectedGitFiles(ctx context.Context, git, root, message string, path
 			return false, commitErr
 		}
 	}
-	updated, err := os.Open(temporaryPath)
-	if err != nil {
-		return true, fmt.Errorf("%s: %w", uiText("提交已完成，但暂存区同步失败，请刷新后检查"), err)
-	}
-	_, err = io.Copy(lock, updated)
-	_ = updated.Close()
+	err = lock.Close()
 	if err == nil {
-		err = lock.Close()
+		// Replace the still-held lock with Git's completed index, then publish
+		// it like a regular Git index transaction.
+		err = os.Rename(temporaryPath, indexPath+".lock")
 	}
 	if err == nil {
 		err = os.Rename(indexPath+".lock", indexPath)
@@ -375,6 +442,55 @@ func commitSelectedGitFiles(ctx context.Context, git, root, message string, path
 	return true, nil
 }
 
+func checkSelectedGitIndex(ctx context.Context, git, root string, paths, environment []string) <-chan bool {
+	if len(paths) == 0 {
+		return nil
+	}
+	expected := make(map[string]bool, len(paths))
+	argumentBytes := 0
+	for _, name := range paths {
+		argumentBytes += len(name) + 3
+		if argumentBytes > 8000 {
+			// Keep argv safely below the Windows process limit. Preparation
+			// through the NUL-delimited pathspec still supports long selections.
+			return nil
+		}
+		info, err := os.Lstat(filepath.Join(root, name))
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		expected[filepath.ToSlash(filepath.Clean(name))] = true
+	}
+	ready := make(chan bool, 1)
+	go func() {
+		unchanged := make(chan bool, 1)
+		go func() {
+			args := append([]string{"diff-index", "--cached", "--quiet", "--ita-visible-in-index", "HEAD", "--"}, paths...)
+			_, err := runGitCommandEnvironment(ctx, git, root, "", 4<<20, environment, args...)
+			unchanged <- err == nil
+		}()
+		args := append([]string{"ls-files", "-v", "--stage", "-z", "--"}, paths...)
+		output, err := runGitCommandEnvironment(ctx, git, root, "", 4<<20, environment, args...)
+		isUnchanged := <-unchanged
+		if err != nil || !isUnchanged {
+			ready <- false
+			return
+		}
+		for record := range strings.SplitSeq(strings.TrimSuffix(output, "\x00"), "\x00") {
+			info, path, ok := strings.Cut(record, "\t")
+			if !ok || !expected[path] ||
+				!(strings.HasPrefix(info, "H 100644 ") || strings.HasPrefix(info, "H 100755 ")) ||
+				!strings.HasSuffix(info, " 0") {
+				ready <- false
+				return
+			}
+			delete(expected, path)
+		}
+		ready <- len(expected) == 0
+	}()
+	return ready
+}
+
 func runProjectGit(ctx context.Context, directory string, action gitAction, input string, paths, openFiles []string) gitResult {
 	result := gitResult{action: action}
 	git, err := exec.LookPath(toolName("git.exe"))
@@ -384,7 +500,18 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	if action == gitRefresh || action == gitPull || action == gitPush || action == gitCommitSelected || action == gitAmendSelected {
+	if action == gitCommitSelected || action == gitAmendSelected {
+		location, err := readGitCommitLocation(ctx, git, directory)
+		if err != nil {
+			result.fail = err.Error()
+		} else if location.root == "" {
+			result.fail = "此目录还没有 Git 仓库"
+		} else {
+			return runSelectedGitCommit(ctx, git, directory, location, action, input, paths)
+		}
+		return result
+	}
+	if action == gitRefresh {
 		result.status, err = readGitStatus(ctx, git, directory)
 		result.statusValid = err == nil
 	} else {
@@ -401,8 +528,17 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		result.fail = "此目录还没有 Git 仓库"
 		return result
 	}
-	branch := result.status.branch
 	repo := result.status.root
+	if action == gitPull || action == gitPush {
+		output, err := runGitCommand(ctx, git, repo, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--branch", "--untracked-files=no", "--no-ahead-behind")
+		if err != nil {
+			result.fail = err.Error()
+			return result
+		}
+		header, _, _ := strings.Cut(output, "\x00")
+		result.status.readHeading(header)
+	}
+	branch := result.status.branch
 	switch action {
 	case gitListIgnored, gitListMessages, gitListStashes:
 		var args []string
@@ -447,19 +583,6 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 	}
 	var args, follow []string
 	switch action {
-	case gitCommitSelected, gitAmendSelected:
-		result.committed, err = commitSelectedGitFiles(ctx, git, repo, input, paths, action == gitAmendSelected, result.status.hasCommit)
-		if err != nil {
-			result.fail = err.Error()
-		}
-		refresh, refreshErr := readGitStatus(ctx, git, directory)
-		result.statusValid = refreshErr == nil
-		if refreshErr == nil {
-			result.status = refresh
-		} else if result.fail == "" {
-			result.fail = "操作完成，刷新状态失败：" + refreshErr.Error()
-		}
-		return result
 	case gitInit:
 		if result.status.root == "" {
 			args = []string{"init"}

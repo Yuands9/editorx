@@ -8,9 +8,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -41,7 +43,7 @@ func TestLargeEditPreservesEncodingAndMixedLineEndings(t *testing.T) {
 			}
 			defer store.close()
 			ctx := context.Background()
-			loaded, err := loadLargeEdit(ctx, store, path, enc, 0)
+			loaded, err := loadLargeEdit(ctx, store, path, enc, 0, nil)
 			if err != nil || loaded.doc.eol != "混合" || loaded.doc.encoding != enc || loaded.doc.bom != doc.bom {
 				t.Fatalf("metadata or load: %v %+v", err, loaded.doc)
 			}
@@ -187,6 +189,12 @@ func TestLargeEditViewportKeyboardIMEAndDraft(t *testing.T) {
 	if ed.revision.breaks != 1800 || len(tab.source.text.String()) > largeEditWindowBytes {
 		t.Fatal("editor did not bound its visible text")
 	}
+	check(session.Frame())
+	editor, beforeScroll := tab.source.text, ed.top
+	check(session.Scroll(gfx.ScrollEvent{X: ed.bounds.X + 120, Y: ed.bounds.Y + 120, DeltaY: 40, Precise: true}))
+	if tab.source.text != editor || ed.top <= beforeScroll {
+		t.Fatal("small scroll did not reuse the current editor window")
+	}
 	startWindow := ed.viewport.start
 	for i := 0; i < 12; i++ {
 		check(session.Scroll(gfx.ScrollEvent{X: ed.bounds.X + 120, Y: ed.bounds.Y + 120, DeltaY: 330, Precise: true}))
@@ -196,6 +204,7 @@ func TestLargeEditViewportKeyboardIMEAndDraft(t *testing.T) {
 	}
 	if ed.barBounds.Width > 0 {
 		check(session.Driver().Click(ed.barBounds.X+6, ed.barBounds.Bottom()-3))
+		check(session.WaitFor(func(app.Snapshot) bool { return ed.scrollJob == nil && !ed.scrollPending }, 3*time.Second))
 		line, err := ed.revision.lineAt(ed.top)
 		check(err)
 		if line < 1600 {
@@ -208,6 +217,22 @@ func TestLargeEditViewportKeyboardIMEAndDraft(t *testing.T) {
 	check(session.Frame())
 	start := ed.position.caret
 	original := ed.revision
+	editor = tab.source.text
+	check(session.Type("甲"))
+	if tab.source.text != editor || ed.position.caret != start+int64(len("甲")) {
+		t.Fatal("single-line insert did not reuse the current editor")
+	}
+	edited := ed.viewport
+	windowBytes, err := ed.revision.read(edited.start, edited.end)
+	check(err)
+	expectedWindow := newLargeEditWindow(edited.start, edited.line, windowBytes)
+	if edited.value != expectedWindow.value || editor.String() != expectedWindow.value || !slices.Equal(edited.crlf, expectedWindow.crlf) {
+		t.Fatal("in-place insert did not update the viewport and its CRLF offsets")
+	}
+	check(session.Driver().Key(gfx.KeyBackspace, 0))
+	if tab.source.text != editor || tab.modified() || ed.viewport.value != editor.String() {
+		t.Fatal("backspace did not restore the unchanged viewport")
+	}
 	check(session.Driver().Compose("zhong"))
 	if tab.modified() || ed.revision != original || !strings.Contains(tab.source.text.String(), "zhong") {
 		t.Fatal("IME preview did not stay in the viewport")
@@ -244,6 +269,17 @@ func TestLargeEditViewportKeyboardIMEAndDraft(t *testing.T) {
 	if len(session.Driver().Clipboard()) != int(ed.revision.size) {
 		t.Fatal("copy did not include offscreen text")
 	}
+	position, revision := ed.position, ed.revision
+	ed.position = largeEditPosition{anchor: ed.position.caret - largeEditCopyLimit - 1, caret: ed.position.caret}
+	oversized, clipboard := ed.position, session.Driver().Clipboard()
+	if m.copyEditorSelection(tab, tab.source) || tab.largeText.problem == "" {
+		t.Fatal("copy accepted an oversized selection")
+	}
+	shortcut('x')
+	if ed.revision != revision || ed.position != oversized || session.Driver().Clipboard() != clipboard {
+		t.Fatal("oversized cut changed the selection, document, or clipboard")
+	}
+	ed.position = position
 	tab.moveLargeEditCaret(start, false)
 	check(session.Frame())
 	tab.handleLargeEditText(window.TextEvent{Kind: window.TextSetMarked, CompositionPhase: text.CompositionUpdate, Text: "ni", MarkedSelection: window.TextRange{Start: 2, End: 2}})
@@ -310,6 +346,118 @@ func TestLargeEditViewportKeyboardIMEAndDraft(t *testing.T) {
 	}
 }
 
+func TestLargeEditSaveKeepsLaterChangesDirty(t *testing.T) {
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "save.out")
+	check(os.WriteFile(path, []byte("原文\r\n"), 0600))
+	page, err := readLargeTextPage(path, 0, -1, "", "")
+	check(err)
+	m := newEditorApp()
+	tab := m.addTab(document{path: path}, "save")
+	tab.startLargeText(page)
+	defer tab.largeText.close()
+	s := openTestSession(t, m)
+	check(s.ClickLabel("button:打开完整编辑"))
+	check(s.WaitFor(func(app.Snapshot) bool { return tab.hasLargeEdit() }, 3*time.Second))
+	edit := tab.largeText.editing
+	tab.handleLargeEditText(window.TextEvent{Kind: window.TextInsert, Text: "甲"})
+	m.saveTab(tab, false)
+	first := edit.revision
+	if tab.largeText.saving == nil || tab.largeText.savingRevision != first {
+		t.Fatal("save did not capture the current revision")
+	}
+	tab.handleLargeEditText(window.TextEvent{Kind: window.TextInsert, Text: "乙"})
+	later := edit.revision
+	if later == first {
+		t.Fatal("typing was blocked during a regular save")
+	}
+	check(s.WaitFor(func(app.Snapshot) bool { return tab.largeText.saving == nil }, 3*time.Second))
+	data, err := os.ReadFile(path)
+	check(err)
+	if m.showError || string(data) != "甲原文\r\n" || edit.saved != first || edit.revision != later || !tab.modified() {
+		t.Fatalf("first save lost its snapshot or later edit: disk %q, error %q", data, m.errorText)
+	}
+	draft := tab.snapshotLargeEdit(m.dataDirectory)
+	if len(draft.Changes) != 1 || draft.Changes[0].Text != "乙" || draft.BaseHash != tab.doc.diskHash {
+		t.Fatalf("draft is not based on the saved revision: %+v", draft)
+	}
+	tab.undoLargeEdit(false)
+	if edit.revision != first || tab.modified() {
+		t.Fatal("undo did not return to the saved revision")
+	}
+	tab.undoLargeEdit(true)
+	m.saveTab(tab, false)
+	check(s.WaitFor(func(app.Snapshot) bool { return tab.largeText.saving == nil }, 3*time.Second))
+	data, err = os.ReadFile(path)
+	check(err)
+	if m.showError || string(data) != "甲乙原文\r\n" || tab.modified() {
+		t.Fatalf("second save missed the remaining changes: disk %q, error %q", data, m.errorText)
+	}
+}
+
+func TestLargeEditHorizontalScrollAcrossLongLine(t *testing.T) {
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "long.json")
+	raw := `{"value":"` + strings.Repeat("a中文", largeEditWindowBytes/2) + "\"}\r\nend"
+	check(os.WriteFile(path, []byte(raw), 0600))
+	page, err := readLargeTextPage(path, 0, -1, "", "")
+	check(err)
+	m := newEditorApp()
+	tab := m.addTab(document{path: path}, "long")
+	tab.startLargeText(page)
+	defer tab.largeText.close()
+	s := openTestSession(t, m)
+	check(s.Resize(1060, 650))
+	check(s.ClickLabel("button:打开完整编辑"))
+	check(s.WaitFor(func(app.Snapshot) bool { return tab.hasLargeEdit() }, 3*time.Second))
+	edit, code := tab.largeText.editing, &tab.source.view.Code
+	position := largeEditPosition{anchor: 10, caret: 101}
+	tab.moveLargeEdit(position, false)
+	check(s.Frame())
+	scroll := func(dx, dy float32, mods gfx.Modifiers) {
+		t.Helper()
+		check(s.Scroll(gfx.ScrollEvent{
+			X: edit.bounds.X + 150, Y: edit.bounds.Y + 32,
+			DeltaX: dx, DeltaY: dy, Precise: true, Modifiers: mods,
+		}))
+		check(s.Frame())
+	}
+	first := edit.viewport
+	code.SetScrollX(code.MaxScrollX())
+	at, _, ok := code.ScrollXOffset(0)
+	if !ok {
+		t.Fatal("test could not locate the horizontal edge")
+	}
+	scroll(100, 0, 0)
+	next := edit.viewport
+	if next.start <= first.start || next.end <= first.end || edit.position != position {
+		t.Fatal("scrolling right did not advance the window or preserve the selection")
+	}
+	visible, _, ok := code.ScrollXOffset(0)
+	advance := next.absolute(visible) - first.absolute(at)
+	if !ok || advance <= 0 || advance > 512 {
+		t.Fatalf("viewport transition jumped over visible text: %d bytes", advance)
+	}
+	if next.value != raw[next.start:next.end] || !utf8.ValidString(next.value) {
+		t.Fatal("horizontal shift loaded the wrong byte range or split UTF-8")
+	}
+	code.SetScrollX(0)
+	scroll(0, -100, gfx.ModifierShift)
+	if edit.viewport.start >= next.start || edit.position != position || tab.modified() {
+		t.Fatal("shift-wheel did not move back without editing the document")
+	}
+}
+
 func TestLargeEditStreamsSessionDraft(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -323,7 +471,7 @@ func TestLargeEditStreamsSessionDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer largeStore.close()
-	loaded, err := loadLargeEdit(ctx, largeStore, path, "", 0)
+	loaded, err := loadLargeEdit(ctx, largeStore, path, "", 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,10 +584,10 @@ func TestLargeEditReturnsToBrowsing(t *testing.T) {
 		t.Fatal("jump to end still showed its tooltip")
 	}
 	check(s.ClickLabel("button:到末尾"))
-	if tab.largeText.index != largeTextPageCount(int64(len(original)))-1 {
-		t.Fatal("jump to end did not navigate to the last page")
-	}
+	last := largeTextPageCount(int64(len(original))) - 1
+	check(s.WaitFor(func(app.Snapshot) bool { return tab.largeText.index == last }, 3*time.Second))
 	check(s.ClickLabel("button:上一页"))
+	check(s.WaitFor(func(app.Snapshot) bool { return tab.largeText.index == last-1 }, 3*time.Second))
 	browsePage := tab.largeText.index
 
 	startEdit := func() *os.File {

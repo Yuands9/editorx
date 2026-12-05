@@ -1,0 +1,211 @@
+diff --git a/vendor/github.com/vivaui/viva/components/markdown.go b/vendor/github.com/vivaui/viva/components/markdown.go
+index 4445d09..c91b9e8 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown.go
++++ b/vendor/github.com/vivaui/viva/components/markdown.go
+@@ -23,6 +23,8 @@ type MarkdownStyle struct {
+ 	// CodeInset keeps this much of the right side of every code block free of
+ 	// text: room for a button the application paints over the block.
+ 	CodeInset float32
++	// CodeHeader reserves a strip above a fenced block for application controls.
++	CodeHeader float32
+ 	// Highlight, when set, is asked for the colored stretches of every line of a
+ 	// fenced block: language is the block's info string ("bash", "go", ""), line
+ 	// one line of its code. It appends to dst the runs it wants colored, in
+@@ -47,6 +49,11 @@ type MarkdownStyle struct {
+ 	// document's text, for search and copy, while an image itself has no caret or
+ 	// selection highlight.
+ 	Image func(destination string) (gfx.Bitmap, bool)
++	// CodePreview can replace a fenced block with an application-painted preview.
++	// An empty result keeps the ordinary code block.
++	CodePreview func(canvas *gfx.Canvas, info, source string, width float32) MarkdownCodePreview
++	// TableCells records cell geometry for TableCellAt.
++	TableCells bool
+ }
+ 
+ // MarkdownCodeClass says what a stretch of code is, which MarkdownLook.Code turns
+@@ -138,6 +145,24 @@ func snapRune(text []byte, offset int) int {
+ type MarkdownCode struct {
+ 	Bounds gfx.Rect // relative to the origin the document is painted at
+ 	Text   string
++	Info   string
++}
++
++// MarkdownCodePreview gives a custom code block its layout height and painter.
++type MarkdownCodePreview struct {
++	Height float32
++	Draw   func(*gfx.Canvas, gfx.Rect, MarkdownLook)
++}
++
++// MarkdownTableCell identifies a rendered cell by its source block and coordinates.
++type MarkdownTableCell struct {
++	SourceStart, Row, Column int
++	bounds                   gfx.Rect
++}
++
++type markdownCodePreview struct {
++	bounds gfx.Rect
++	draw   func(*gfx.Canvas, gfx.Rect, MarkdownLook)
+ }
+ 
+ // MarkdownPaint says where and how to paint a MarkdownView.
+@@ -183,6 +208,8 @@ type MarkdownView struct {
+ 	boxes      []mdBox
+ 	links      []mdLink
+ 	codes      []MarkdownCode
++	previews   []markdownCodePreview
++	tableCells []MarkdownTableCell
+ 	images     []mdImage
+ 	anchors    []MarkdownAnchor
+ 	atoms      []mdAtom
+@@ -203,6 +230,21 @@ type MarkdownView struct {
+ // Height is the height of the laid-out document.
+ func (v *MarkdownView) Height() float32 { return v.height }
+ 
++// TableCellAt maps a window point to the cell at the last paint position.
++func (v *MarkdownView) TableCellAt(point gfx.Point) (MarkdownTableCell, bool) {
++	if v.painted {
++		point.X -= v.paintX
++		point.Y -= v.paintY
++		for _, cell := range v.tableCells {
++			rect := cell.bounds
++			if point.X >= rect.X && point.X < rect.X+rect.Width && point.Y >= rect.Y && point.Y < rect.Y+rect.Height {
++				return cell, true
++			}
++		}
++	}
++	return MarkdownTableCell{}, false
++}
++
+ // TextLen is the length in bytes of the rendered text that can be selected.
+ func (v *MarkdownView) TextLen() int { return len(v.plain) }
+ 
+@@ -551,6 +593,9 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 		style.LineHeight = float32(int(style.Size*1.55 + 0.5))
+ 	}
+ 	v.images = v.images[:0]
++	clear(v.previews)
++	v.previews = v.previews[:0]
++	v.tableCells = v.tableCells[:0]
+ 	v.pieces, v.boxes, v.links, v.codes, v.anchors, v.numbers, v.runs, v.tabs, v.tabBound, v.plain, v.spanBase = v.pieces[:0], v.boxes[:0], v.links[:0], v.codes[:0], v.anchors[:0], v.numbers[:0], v.runs[:0], v.tabs[:0], v.tabBound[:0], v.plain[:0], v.spanBase[:0]
+ 	v.bars = [markdownMaxQuote + 1]int32{}
+ 	v.face = style.MonoFace
+@@ -707,6 +752,16 @@ func (l *mdLayout) marker(b *markdown.Block, x, y float32, t mdFont) {
+ // code lays out a fenced block.
+ func (l *mdLayout) code(b *markdown.Block, x, width, y float32) float32 {
+ 	v, style := l.v, l.style
++	if style.CodePreview != nil {
++		preview := style.CodePreview(l.canvas, b.Info, b.Text, width)
++		if preview.Height > 0 && preview.Draw != nil {
++			v.previews = append(v.previews, markdownCodePreview{
++				bounds: gfx.Rect{X: x, Y: y, Width: width, Height: preview.Height}, draw: preview.Draw,
++			})
++			v.plain = append(v.plain, b.Text...)
++			return y + preview.Height
++		}
++	}
+ 	size := max(style.Size-1, 9)
+ 	cell, height := l.canvas.MonoCellSize(size, style.MonoFace)
+ 	if cell <= 0 {
+@@ -714,7 +769,7 @@ func (l *mdLayout) code(b *markdown.Block, x, width, y float32) float32 {
+ 	}
+ 	cols := max(int((width-2*markdownCodePadX-style.CodeInset)/cell), 4)
+ 	top := y
+-	y += markdownCodePadY
++	y += markdownCodePadY + style.CodeHeader
+ 	text := b.Text
+ 	for lineIndex := 0; ; lineIndex++ {
+ 		source, rest, more := cutLine(text)
+@@ -770,7 +825,7 @@ func (l *mdLayout) code(b *markdown.Block, x, width, y float32) float32 {
+ 	y += markdownCodePadY
+ 	rect := gfx.Rect{X: x, Y: top, Width: width, Height: y - top}
+ 	v.boxes = append(v.boxes, mdBox{kind: mdBoxCode, x: rect.X, y: rect.Y, w: rect.Width, h: rect.Height})
+-	v.codes = append(v.codes, MarkdownCode{Bounds: rect, Text: b.Text})
++	v.codes = append(v.codes, MarkdownCode{Bounds: rect, Text: b.Text, Info: b.Info})
+ 	return y
+ }
+ 
+@@ -1033,6 +1088,16 @@ func (l *mdLayout) table(b *markdown.Block, x, width, y float32, t mdFont) float
+ 			rowBottom = max(rowBottom, end+markdownCellPadY)
+ 			cx += widths[c]
+ 		}
++		if l.style.TableCells {
++			cx = x
++			for c := 0; c < columns; c++ {
++				v.tableCells = append(v.tableCells, MarkdownTableCell{
++					SourceStart: b.Start, Row: r, Column: c,
++					bounds: gfx.Rect{X: cx, Y: rowTop, Width: widths[c], Height: rowBottom - rowTop},
++				})
++				cx += widths[c]
++			}
++		}
+ 		y = rowBottom
+ 		if r == 0 {
+ 			v.boxes = append(v.boxes, mdBox{kind: mdBoxHead, x: x, y: rowTop, w: tableW, h: rowBottom - rowTop})
+@@ -1672,6 +1737,14 @@ func (v *MarkdownView) Paint(canvas *gfx.Canvas, p MarkdownPaint) {
+ 			canvas.DrawBitmap(image.bitmap, rect)
+ 		}
+ 	}
++	for _, preview := range v.previews {
++		rect := preview.bounds
++		rect.X += p.X
++		rect.Y += p.Y
++		if visible(rect.Y, rect.Height) {
++			preview.draw(canvas, rect, look)
++		}
++	}
+ 	start, end := p.Selection.Range(v.plain)
+ 	if start < end && look.Selection.Alpha > 0 {
+ 		for index := range v.pieces {
+diff --git a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+index a25efee..4d2c4f8 100644
+--- a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
++++ b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+@@ -133,12 +133,13 @@ type State struct {
+ }
+ 
+ // layoutKey is the input that decides the document's layout, apart from the
+-// parsed source and the two callbacks whose function values cannot be compared.
++// parsed source and callbacks whose function values cannot be compared.
+ type layoutKey struct {
+-	width               float32
+-	size, line, inset   float32
+-	face                gfx.MonoFace
+-	highlight, imageSet bool
++	width                     float32
++	size, line, inset, header float32
++	face                      gfx.MonoFace
++	highlight, imageSet       bool
++	codePreview, tableCells   bool
+ }
+ 
+ // View declares the Markdown document at c. Give it a height: the control lays
+@@ -184,6 +185,18 @@ func (m *State) CaretAt(offset int) (gfx.Rect, bool) { return m.View.CaretAt(off
+ // control's top-left less Offset.
+ func (m *State) Codes() []components.MarkdownCode { return m.View.Codes() }
+ 
++// CodePart returns an application action ID for a rendered fenced block.
++func (m *State) CodePart(index int) gfx.ID {
++	return m.handlers.Parts().At(m.View.LinkCount() + index)
++}
++
++// CodePartIndex reports which fenced block owns a CodePart action.
++func (m *State) CodePartIndex(target gfx.ID) (int, bool) {
++	part, ok := target.In(m.handlers.Parts())
++	part -= m.View.LinkCount()
++	return part, ok && part >= 0 && part < len(m.View.Codes())
++}
++
+ // LinkCount is how many link fragments the document has.
+ func (m *State) LinkCount() int { return m.View.LinkCount() }
+ 
+@@ -274,8 +287,9 @@ func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
+ 	}
+ 	key := layoutKey{
+ 		width: width, size: m.Style.Size, line: m.Style.LineHeight,
+-		inset: m.Style.CodeInset, face: m.Style.MonoFace,
++		inset: m.Style.CodeInset, header: m.Style.CodeHeader, face: m.Style.MonoFace,
+ 		highlight: m.Style.Highlight != nil, imageSet: m.Style.Image != nil,
++		codePreview: m.Style.CodePreview != nil, tableCells: m.Style.TableCells,
+ 	}
+ 	if m.dirty || !m.laidOut || key != m.layout {
+ 		m.View.Layout(canvas, m.Style, &m.doc, width)

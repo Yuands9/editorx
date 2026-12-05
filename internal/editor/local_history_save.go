@@ -31,10 +31,10 @@ func documentWriteLock(path string) *sync.Mutex {
 // The old contents are staged before replacement and become visible in history
 // only after the document has been saved successfully.
 func writeDocumentAtomically(ctx context.Context, path string, original os.FileInfo, history *localHistoryStore, write func(io.Writer) error) ([sha256.Size]byte, error) {
-	return writeDocumentWithHistory(ctx, path, original, history, false, write)
+	return writeDocumentWithHistory(ctx, path, original, history, false, replaceSavedFile, write)
 }
 
-func writeDocumentWithHistory(ctx context.Context, path string, original os.FileInfo, history *localHistoryStore, automatic bool, write func(io.Writer) error) ([sha256.Size]byte, error) {
+func writeDocumentWithHistory(ctx context.Context, path string, original os.FileInfo, history *localHistoryStore, automatic bool, replace func(string, string) error, write func(io.Writer) error) ([sha256.Size]byte, error) {
 	var digest [sha256.Size]byte
 	// Separate EditorX windows can save the same file at once. Keep the
 	// version check and replacement in one writer's critical section.
@@ -51,7 +51,7 @@ func writeDocumentWithHistory(ctx context.Context, path string, original os.File
 	var historyErr error
 	outputHash := sha256.New()
 
-	err := writeFileAtomically(path, func(output io.Writer) error {
+	err := writeFileAtomicallyWith(path, replace, func(output io.Writer) error {
 		if err := write(io.MultiWriter(output, outputHash)); err != nil {
 			return err
 		}

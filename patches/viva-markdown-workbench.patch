@@ -1,0 +1,168 @@
+diff --git a/vendor/github.com/vivaui/viva/components/markdown.go b/vendor/github.com/vivaui/viva/components/markdown.go
+index c91b9e8..1d3d4f7 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown.go
++++ b/vendor/github.com/vivaui/viva/components/markdown.go
+@@ -621,6 +621,7 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 			t.color = mdColMuted
+ 		}
+ 		l.blockBreak()
++		plainStart := len(v.plain)
+ 		switch b.Kind {
+ 		case markdown.Paragraph:
+ 			indent := float32(0)
+@@ -647,7 +648,13 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 			y = l.table(b, x0, w, y, t)
+ 		}
+ 		l.quoteBars(b.Quote, top, y)
+-		v.anchors = append(v.anchors, MarkdownAnchor{Start: b.Start, End: b.End, Top: top, Bottom: y})
++		plainEnd := len(v.plain)
++		for plainEnd > plainStart && v.plain[plainEnd-1] == '\n' {
++			plainEnd--
++		}
++		v.anchors = append(v.anchors, MarkdownAnchor{
++			Start: b.Start, End: b.End, Top: top, Bottom: y, plainStart: plainStart, plainEnd: plainEnd,
++		})
+ 		prev = b
+ 	}
+ 	v.height = y
+diff --git a/vendor/github.com/vivaui/viva/components/markdown_anchor.go b/vendor/github.com/vivaui/viva/components/markdown_anchor.go
+index ede51b0..5ee27e3 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown_anchor.go
++++ b/vendor/github.com/vivaui/viva/components/markdown_anchor.go
+@@ -3,6 +3,8 @@ package components
+ import (
+ 	"strings"
+ 	"unicode/utf8"
++
++	"github.com/vivaui/viva/gfx"
+ )
+ 
+ // MarkdownAnchor ties one block of a laid-out document to the text it came
+@@ -10,8 +12,9 @@ import (
+ // markdown.Block) and the vertical extent Top to Bottom the block took, relative
+ // to the origin the document is painted at.
+ type MarkdownAnchor struct {
+-	Start, End  int
+-	Top, Bottom float32
++	Start, End           int
++	Top, Bottom          float32
++	plainStart, plainEnd int
+ }
+ 
+ // Anchors lists the blocks of the laid-out document in reading order. The
+@@ -20,6 +23,75 @@ type MarkdownAnchor struct {
+ // the blocks that were laid out. The slice is valid until the next Layout.
+ func (v *MarkdownView) Anchors() []MarkdownAnchor { return v.anchors }
+ 
++// SourceForWholeBlockSelection returns the source range when the selection
++// covers complete rendered blocks. The separators between blocks are optional.
++func (v *MarkdownView) SourceForWholeBlockSelection(selection MarkdownSelection) (start, end int, ok bool) {
++	left, right := selection.Range(v.plain)
++	for left < right && v.plain[left] == '\n' {
++		left++
++	}
++	for right > left && v.plain[right-1] == '\n' {
++		right--
++	}
++	if left == right {
++		return 0, 0, false
++	}
++	first := -1
++	for index, block := range v.anchors {
++		if first < 0 && block.plainStart == left && block.plainEnd > left {
++			first = index
++		}
++		if first >= 0 && block.plainEnd >= right {
++			if block.plainEnd == right {
++				return v.anchors[first].Start, block.End, true
++			}
++			break
++		}
++	}
++	return 0, 0, false
++}
++
++// MarkdownSelectionRun is a portion of selected text in the preview's inline style.
++type MarkdownSelectionRun struct {
++	Text, Link                 string
++	Bold, Italic, Strike, Code bool
++}
++
++// SelectionRuns includes the plain separators between styled runs.
++func (v *MarkdownView) SelectionRuns(selection MarkdownSelection) []MarkdownSelectionRun {
++	start, end := selection.Range(v.plain)
++	cursor := start
++	var runs []MarkdownSelectionRun
++	for _, piece := range v.pieces {
++		if piece.plainLo < 0 {
++			continue
++		}
++		left, right := max(cursor, int(piece.plainLo)), min(end, int(piece.plainHi))
++		if left >= right {
++			continue
++		}
++		if cursor < left {
++			runs = append(runs, MarkdownSelectionRun{Text: string(v.plain[cursor:left])})
++		}
++		run := MarkdownSelectionRun{
++			Text: string(v.plain[left:right]), Bold: piece.weight >= gfx.WeightSemibold,
++			Italic: piece.italic, Strike: piece.strike, Code: piece.mono,
++		}
++		if piece.link >= 0 && int(piece.link) < len(v.links) {
++			run.Link = v.links[piece.link].dest
++		}
++		runs = append(runs, run)
++		cursor = right
++		if cursor == end {
++			break
++		}
++	}
++	if cursor < end {
++		runs = append(runs, MarkdownSelectionRun{Text: string(v.plain[cursor:end])})
++	}
++	return runs
++}
++
+ // YAtSource is the vertical position, relative to the origin the document is
+ // painted at, that corresponds to the byte offset of source, the text the
+ // document was parsed from. It is a position in the rendering of the line the
+diff --git a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+index 2cb117c..763d224 100644
+--- a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
++++ b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+@@ -279,15 +279,7 @@ func (m *State) draw(d *ui.DrawContext) {
+ // style or width changed. Both caches belong to the wrapper, so a repaint with
+ // the same input does no parse, no measurement and no allocation.
+ func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
+-	if !m.parsed || m.Source != m.parsedSource || m.WikiHeadingLinks != m.doc.WikiHeadingLinks {
+-		m.doc.WikiHeadingLinks = m.WikiHeadingLinks
+-		m.doc.WikiFileLink = m.WikiFileLink
+-		m.doc.LocalLink = m.LocalLink
+-		m.doc.Parse(m.Source)
+-		m.parsedSource = m.Source
+-		m.parsed = true
+-		m.dirty = true
+-	}
++	m.ParsedDocument()
+ 	key := layoutKey{
+ 		width: width, size: m.Style.Size, line: m.Style.LineHeight,
+ 		inset: m.Style.CodeInset, header: m.Style.CodeHeader, face: m.Style.MonoFace,
+@@ -301,3 +293,18 @@ func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
+ 		m.dirty = false
+ 	}
+ }
++
++// ParsedDocument shares the view's read-only parse with features such as an
++// outline. Its contents are valid until Source is parsed again.
++func (m *State) ParsedDocument() *markdown.Document {
++	if !m.parsed || m.Source != m.parsedSource || m.WikiHeadingLinks != m.doc.WikiHeadingLinks {
++		m.doc.WikiHeadingLinks = m.WikiHeadingLinks
++		m.doc.WikiFileLink = m.WikiFileLink
++		m.doc.LocalLink = m.LocalLink
++		m.doc.Parse(m.Source)
++		m.parsedSource = m.Source
++		m.parsed = true
++		m.dirty = true
++	}
++	return &m.doc
++}

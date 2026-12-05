@@ -3,8 +3,10 @@ package editor
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"os"
 	"sort"
 	"strings"
@@ -16,8 +18,11 @@ import (
 
 type largeLineIndex struct {
 	file os.FileInfo
-	// Values count the line breaks before each page. The last entry is for EOF.
+	// Values count the line breaks before each page.
 	breaks []int
+	total  int
+	tail   []byte
+	utf8   *largeUTF8Index
 }
 
 func sameTextFile(a, b os.FileInfo) bool {
@@ -25,6 +30,14 @@ func sameTextFile(a, b os.FileInfo) bool {
 }
 
 func indexLargeText(ctx context.Context, path string, enc textEncoding) (largeLineIndex, error) {
+	return indexLargeTextVersion(ctx, path, enc, false)
+}
+
+func indexLargeTextVersion(ctx context.Context, path string, enc textEncoding, following bool) (largeLineIndex, error) {
+	return indexLargeTextWithCache(ctx, path, enc, following, "")
+}
+
+func indexLargeTextWithCache(ctx context.Context, path string, enc textEncoding, following bool, cacheDirectory string) (largeLineIndex, error) {
 	file, err := openSharedTextFile(path)
 	if err != nil {
 		return largeLineIndex{}, err
@@ -40,7 +53,49 @@ func indexLargeText(ctx context.Context, path string, enc textEncoding) (largeLi
 		return largeLineIndex{}, err
 	}
 	count := largeTextPageCount(size)
-	index := largeLineIndex{file: info, breaks: make([]int, count+1)}
+	index := largeLineIndex{file: info, breaks: make([]int, count)}
+	if enc == utf8Encoding {
+		index.tail, err = largeLogTailSample(file, size)
+		if err != nil {
+			return largeLineIndex{}, err
+		}
+		var appendTail []byte
+		if following {
+			appendTail = index.tail
+		}
+		var digest hash.Hash
+		var cache largeIndexCache
+		if prepareUTF8WhileIndexing(path, enc, following) {
+			version := largeTextVersion(file, info)
+			if version != (largeFileVersion{}) {
+				digest = sha256.New()
+				cache = openLargeIndexCache(cacheDirectory, path, file, info, version)
+				index.utf8 = cache.load(info, version)
+				if index.utf8 != nil && cache != openLargeIndexCache(cacheDirectory, path, file, info, version) {
+					index.utf8 = nil
+				}
+			}
+		}
+		if index.utf8 == nil {
+			index.utf8, err = scanLargeUTF8(ctx, file, info, nil, digest, appendTail)
+			if err != nil {
+				return largeLineIndex{}, err
+			}
+			if cache.path != "" && cache == openLargeIndexCache(cacheDirectory, path, file, info, index.utf8.version) {
+				cache.save(index.utf8)
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return largeLineIndex{}, err
+		}
+		// Moving a UTF-8 page boundary back to after the last LF, to a
+		// character start, or before a split CRLF crosses no LF.
+		for page := int64(1); page < count; page++ {
+			index.breaks[page] = index.utf8.breaks[page*(largeTextPageBytes/largeEditIndexStride)]
+		}
+		index.total = index.utf8.total
+		return index, nil
+	}
 	buffer := make([]byte, largeTextPageBytes+4096)
 	order := enc.utf16Order()
 	start := int64(0)
@@ -68,7 +123,10 @@ func indexLargeText(ctx context.Context, path string, enc textEncoding) (largeLi
 				}
 			}
 		}
-		index.breaks[page+1] = index.breaks[page] + lines
+		index.total += lines
+		if page+1 < count {
+			index.breaks[page+1] = index.total
+		}
 		start = end
 	}
 	current, err := file.Stat()
@@ -81,14 +139,14 @@ func indexLargeText(ctx context.Context, path string, enc textEncoding) (largeLi
 	return index, nil
 }
 
-func (index largeLineIndex) goToLine(path string, enc textEncoding, line int) (largeTextPage, int, error) {
+func (index largeLineIndex) goToLine(path string, enc textEncoding, line int, known largeTextPage) (largeTextPage, int, error) {
 	wanted := line - 1
-	last := len(index.breaks) - 1
-	if wanted < 0 || last < 1 || wanted > index.breaks[last] {
+	count := len(index.breaks)
+	if wanted < 0 || count == 0 || wanted > index.total {
 		return largeTextPage{}, 0, errors.New(uiText("行号超出文件范围"))
 	}
-	pageIndex := sort.Search(last, func(i int) bool { return index.breaks[i+1] >= wanted })
-	page, err := readLargeTextPage(path, int64(pageIndex), -1, "", enc)
+	pageIndex := sort.Search(count, func(i int) bool { return i+1 == count || index.breaks[i+1] >= wanted })
+	page, err := readLargeTextPageWithCache(path, int64(pageIndex), -1, "", enc, known)
 	if err != nil {
 		return largeTextPage{}, 0, err
 	}
@@ -96,8 +154,8 @@ func (index largeLineIndex) goToLine(path string, enc textEncoding, line int) (l
 		return largeTextPage{}, 0, errors.New(uiText("文件已变化，请重新读取"))
 	}
 	offset := text.OffsetAt(page.value, text.Position{Line: wanted - index.breaks[pageIndex]})
-	if offset == len(page.value) && pageIndex+1 < last {
-		page, err = readLargeTextPage(path, int64(pageIndex+1), -1, "", enc)
+	if offset == len(page.value) && pageIndex+1 < count {
+		page, err = readLargeTextPageWithCache(path, int64(pageIndex+1), -1, "", enc, page)
 		if err == nil && !sameTextFile(index.file, page.file) {
 			err = errors.New(uiText("文件已变化，请重新读取"))
 		}
@@ -317,12 +375,12 @@ func (m *editorApp) chooseLargeSearchResult(group *searchResultGroup, index int)
 		m.status = fmt.Sprintf(uiText("已定位 %s · 行 %d，列 %d"), tab.title(), hit.line, hit.column)
 		return
 	}
-	page, err := readLargeTextPage(tab.doc.path, hit.page, -1, "", tab.doc.encoding)
+	page, err := readLargeTextPageWithCache(tab.doc.path, hit.page, -1, "", tab.doc.encoding, tab.largeText.page)
 	if err == nil && !sameTextFile(group.stream.file, page.file) {
 		err = errors.New(uiText("文件已变化，请重新查找"))
 	}
 	if err == nil && hit.span.End > len(page.value) {
-		next, nextErr := readLargeTextPage(tab.doc.path, hit.page+1, -1, "", tab.doc.encoding)
+		next, nextErr := readLargeTextPageWithCache(tab.doc.path, hit.page+1, -1, "", tab.doc.encoding, page)
 		if nextErr != nil || !sameTextFile(page.file, next.file) || hit.span.End-len(page.value) > len(next.value) {
 			err = errors.New(uiText("文件已变化，请重新查找"))
 		} else {

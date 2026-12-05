@@ -365,7 +365,7 @@ func (m *editorApp) requestFrontend(action string) {
 	docs := []lspDocument{{uri, source, revision}}
 	remaining := (8 << 20) - len(source)
 	for _, other := range m.tabs {
-		if other == tab || len(docs) >= 64 || !m.frontendTab(other) || !gitPathWithin(root, other.doc.path) ||
+		if other == tab || other.pendingText != nil || len(docs) >= 64 || !m.frontendTab(other) || !gitPathWithin(root, other.doc.path) ||
 			(action == "diagnostics" && !other.modified()) {
 			continue
 		}

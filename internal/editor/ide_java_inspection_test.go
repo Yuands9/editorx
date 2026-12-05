@@ -135,7 +135,7 @@ func TestIDECompactSearchAndDiagnosticUnderline(t *testing.T) {
 	if _, err := s.Locate("textfield:搜索内容"); err != nil {
 		t.Fatal("Ctrl+F did not open Find", err)
 	}
-	check(s.Keys(testPrimaryKeys("Ctrl+H")))
+	check(s.Keys(testPrimaryKeys("Ctrl+R")))
 	find, err := s.Locate("textfield:搜索内容")
 	check(err)
 	replace, err := s.Locate("textfield:替换为")

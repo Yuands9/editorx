@@ -53,6 +53,10 @@ func editorCacheOwner(path string) string {
 		if matchesEditorCachePattern(name, editorPreviewCachePattern) || matchesEditorCachePattern(name, editorPreviewWritePattern) {
 			return path
 		}
+	case largeIndexCacheDirectory:
+		if matchesEditorCachePattern(name, largeIndexCachePattern) {
+			return path
+		}
 	case editorCLICacheDirectory:
 		job, _, nested := strings.Cut(name, "/")
 		if nested && matchesEditorCachePattern(job, editorCLICachePattern) {

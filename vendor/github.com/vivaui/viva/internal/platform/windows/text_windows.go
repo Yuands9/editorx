@@ -38,6 +38,8 @@ type textServices struct {
 	monoMainWeight, monoBoldWeight uint32
 }
 type labelTexture struct {
+	runHash       uint64
+	runHashReady  bool
 	label         platform.TextLabel
 	picture       *labelPicture
 	runs          []gfx.TextRun // the label's own copy of its runs
@@ -198,6 +200,7 @@ func (services *textServices) close() {
 func (label *labelTexture) close() {
 	label.dropTexture()
 	label.label = platform.TextLabel{}
+	label.runHashReady = false
 	label.runs = label.runs[:0]
 	label.scale = 0
 	label.width, label.height = 0, 0
@@ -300,6 +303,7 @@ func gridInkWidth(runs []gfx.TextRun, cellWidth, scale float32) int {
 
 func (label *labelTexture) update(next platform.TextLabel) {
 	if labelContentChanged(label.label, next) {
+		label.runHashReady = false
 		label.stale = true
 	}
 	// The runs belong to the caller's frame; keep a copy for the next comparison.
@@ -361,18 +365,17 @@ func (renderer *renderer) rasterize(label *labelTexture, scale float32) error {
 			return err
 		}
 	} else {
-		if renderer.direct == nil {
-			if renderer.direct, err = newDirectRasterizer(); err != nil {
-				return err
-			}
+		direct, directErr := renderer.directRasterizer()
+		if directErr != nil {
+			return directErr
 		}
 		// ClearType blends per channel with what is under the text: a window's back
 		// buffer is opaque unless it is composed over a native material.
-		pixels, label.lcd, err = renderer.direct.rasterize(label.label, scale, width, height, (renderer.window != 0 && !renderer.usesComposition()) || renderer.color.Alpha >= 1, skip)
+		pixels, label.lcd, err = direct.rasterize(label.label, scale, width, height, (renderer.window != 0 && !renderer.usesComposition()) || renderer.color.Alpha >= 1, skip)
 		if err != nil {
 			return err
 		}
-		label.spans = append(label.spans, renderer.direct.spans...)
+		label.spans = append(label.spans, direct.spans...)
 	}
 	return renderer.uploadLabel(label, pixels, scale, skip, width, height)
 }
@@ -382,7 +385,9 @@ func (renderer *renderer) rasterize(label *labelTexture, scale float32) error {
 // lcd and spans are already set by the caller that made the pixels.
 func (renderer *renderer) uploadLabel(label *labelTexture, pixels []byte, scale float32, skip, width, height int) error {
 	if key, eligible := renderer.pictureKey(label, scale, skip, width, height); eligible {
-		return renderer.uploadLabelPicture(label, key, pixels, width, height)
+		if cached := renderer.labelPictures.entries[key]; cached == nil || sameRuns(cached.runs, label.label.Runs) {
+			return renderer.uploadLabelPicture(label, key, pixels, width, height)
+		}
 	}
 	if label.picture != nil {
 		label.dropTexture()

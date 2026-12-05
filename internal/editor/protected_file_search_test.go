@@ -86,9 +86,13 @@ func TestProtectedFileSearchAndReplace(t *testing.T) {
 			if s.Driver().Clipboard() != "existing clipboard" {
 				t.Fatal("the private query reached the clipboard")
 			}
-			shortcut('h')
+			replaceKey := 'h'
+			if ide {
+				replaceKey = 'r'
+			}
+			shortcut(replaceKey)
 			if !tab.search.replacing {
-				t.Fatal("Ctrl+H did not open replace")
+				t.Fatal("the local shortcut did not open replace")
 			}
 			check(s.ClickLabel("textfield:替换为"))
 			check(s.Type(replacement))

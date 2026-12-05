@@ -61,6 +61,8 @@ type Span struct {
 	// whatever its scheme, and empty for text; Text is then the alt text. The
 	// package never reads it: a view asks the application for the bitmap.
 	Image string
+	// Source fields are byte offsets plus one. Zero means no inline object.
+	Source, LinkSource, ImageSource int32
 }
 
 // Newline is the Text of the Span that separates two lines of a block.
@@ -77,9 +79,22 @@ const (
 
 // Cell is one cell of a Table. Read its text with Document.CellSpans.
 type Cell struct {
-	Align  Align
-	lo, hi int32
+	Align Align
+	// Start and End are the cell text range, excluding the surrounding padding.
+	// Start is -1 for a cell synthesized to pad a short row.
+	Start, End       int
+	RawStart, RawEnd int
+	lo, hi           int32
 }
+
+// TaskState is the state of an item's optional task marker.
+type TaskState uint8
+
+const (
+	NotTask TaskState = iota
+	TaskUnchecked
+	TaskChecked
+)
 
 // Block is one block of a Document, in reading order.
 type Block struct {
@@ -93,11 +108,19 @@ type Block struct {
 	Quote int
 	// Number is the value of an ordered Item's marker, and 0 for a bullet.
 	Number int
+	// ItemTextStart is the source byte where an Item's inline text begins.
+	ItemTextStart int
+	Task          TaskState
+	// TaskOffset is the byte inside the brackets when Task is not NotTask.
+	TaskOffset int
 	// Info is the text after the opening fence of a Code block: usually a
 	// language name.
 	Info string
 	// Text is the content of a Code block, without the final line break.
 	Text string
+	// FenceClose is the source byte at the start of a Code block's closing
+	// fence line, or -1 if the fence is unclosed.
+	FenceClose int
 	// Columns is the number of columns of a Table.
 	Columns int
 	// Start and End are the byte range of the block in the text given to
@@ -116,14 +139,19 @@ type Document struct {
 	Blocks []Block
 	// WikiHeadingLinks enables [[#Heading]] and [[#Heading|label]].
 	WikiHeadingLinks bool
+	// WikiFileLink maps a [[file]] target to an application destination.
+	WikiFileLink func(string) string
 	// LocalLink optionally recognizes application-specific destinations.
 	LocalLink func(string) bool
+	// EditBlankQuotes keeps quote markers on otherwise empty, editable lines.
+	EditBlankQuotes bool
 
-	spans []Span
-	cells []Cell
-	stack []int // marker indents of the open list levels
-	code  []byte
-	work  int // inline scanning left, see inline.go
+	spans   []Span
+	objects []InlineObject
+	cells   []Cell
+	stack   []int // marker indents of the open list levels
+	code    []byte
+	work    int // inline scanning left, see inline.go
 }
 
 // Spans returns the inline content of a Paragraph, Heading or Item. It is valid
@@ -160,6 +188,7 @@ const (
 func (d *Document) Parse(src string) {
 	d.Blocks = d.Blocks[:0]
 	d.spans = d.spans[:0]
+	d.objects = d.objects[:0]
 	d.cells = d.cells[:0]
 	d.stack = d.stack[:0]
 
@@ -202,10 +231,11 @@ func (d *Document) Parse(src string) {
 		if code {
 			body := line
 			if fenceQuote > 0 {
-				_, body = stripQuote(line)
+				_, body = stripQuoteUpTo(line, fenceQuote)
 			}
 			d.Blocks[len(d.Blocks)-1].End = lineEnd
 			if trimmed, indent := trimIndent(body); indent <= 3 && closesFence(trimmed, fence, fenceLen) {
+				d.Blocks[len(d.Blocks)-1].FenceClose = lineStart
 				finishCode()
 				continue
 			}
@@ -223,7 +253,12 @@ func (d *Document) Parse(src string) {
 
 		quote, line := stripQuote(line)
 		trimmed, indent := trimIndent(line)
+		trimmedStart := lineEnd - len(strings.TrimLeft(line, " \t"))
 		if trimmed == "" {
+			if quote > 0 && d.EditBlankQuotes {
+				at := int32(len(d.spans))
+				d.Blocks = append(d.Blocks, Block{Kind: Paragraph, Quote: quote, Start: lineStart, End: lineEnd, lo: at, hi: at})
+			}
 			open = -1
 			continue
 		}
@@ -233,7 +268,7 @@ func (d *Document) Parse(src string) {
 				raw = quote == 0 && indent == 0
 				codeStart, codeEnd = pos, pos
 				d.code = d.code[:0]
-				d.Blocks = append(d.Blocks, Block{Kind: Code, Quote: quote, Info: info, Start: lineStart, End: lineEnd})
+				d.Blocks = append(d.Blocks, Block{Kind: Code, Quote: quote, Info: info, FenceClose: -1, Start: lineStart, End: lineEnd})
 				d.stack = d.stack[:0]
 				open = -1
 				continue
@@ -246,14 +281,14 @@ func (d *Document) Parse(src string) {
 			}
 			if level, text, ok := heading(trimmed); ok {
 				lo := int32(len(d.spans))
-				d.inline(text, 0, "", 0)
+				d.inline(text, trimmedStart+level+strings.Index(trimmed[level:], text), 0, "", 0, 0)
 				d.Blocks = append(d.Blocks, Block{Kind: Heading, Level: level, Quote: quote, Start: lineStart, End: lineEnd, lo: lo, hi: int32(len(d.spans))})
 				d.stack = d.stack[:0]
 				open = -1
 				continue
 			}
 		}
-		if number, text, ok := listItem(trimmed); ok {
+		if number, markerEnd, ok := listItem(trimmed); ok {
 			// The levels of a list are told apart by how far its markers are indented.
 			for len(d.stack) > 0 && d.stack[len(d.stack)-1] > indent {
 				d.stack = d.stack[:len(d.stack)-1]
@@ -261,18 +296,42 @@ func (d *Document) Parse(src string) {
 			if len(d.stack) == 0 || d.stack[len(d.stack)-1] < indent {
 				d.stack = append(d.stack, indent)
 			}
-			lo := int32(len(d.spans))
-			d.inline(text, 0, "", 0)
-			d.Blocks = append(d.Blocks, Block{
+			block := Block{
 				Kind: Item, Level: min(len(d.stack)-1, maxLevel), Quote: quote, Number: number,
-				Start: lineStart, End: lineEnd, lo: lo, hi: int32(len(d.spans)),
-			})
+				Start: lineStart, End: lineEnd, lo: int32(len(d.spans)), ItemTextStart: lineEnd,
+			}
+			text := strings.TrimSpace(trimmed[markerEnd:])
+			if text != "" {
+				block.ItemTextStart = trimmedStart + markerEnd +
+					strings.Index(trimmed[markerEnd:], text)
+			}
+			if len(text) >= 3 && text[0] == '[' && text[2] == ']' &&
+				(len(text) == 3 || text[3] == ' ' || text[3] == '\t') {
+				switch text[1] {
+				case ' ':
+					block.Task = TaskUnchecked
+				case 'x', 'X':
+					block.Task = TaskChecked
+				}
+				if block.Task != NotTask {
+					block.TaskOffset = block.ItemTextStart + 1
+					body := strings.TrimLeft(text[3:], " \t")
+					block.ItemTextStart += len(text) - len(body)
+					if body == "" {
+						block.ItemTextStart = lineEnd
+					}
+					text = body
+				}
+			}
+			d.inline(text, block.ItemTextStart, 0, "", 0, 0)
+			block.hi = int32(len(d.spans))
+			d.Blocks = append(d.Blocks, block)
 			open = len(d.Blocks) - 1
 			continue
 		}
 		if pos < len(src) && strings.IndexByte(trimmed, '|') >= 0 {
 			if columns := tableSeparator(src[pos:]); columns > 0 {
-				pos = d.table(trimmed, src, pos, quote, columns)
+				pos = d.table(trimmed, src, trimmedStart, pos, quote, columns)
 				// The table ends where its last row does, before that row's break.
 				table := &d.Blocks[len(d.Blocks)-1]
 				table.Start, table.End = lineStart, pos
@@ -290,7 +349,7 @@ func (d *Document) Parse(src string) {
 		if open >= 0 && d.Blocks[open].Quote == quote {
 			// Another line of the same paragraph or item.
 			d.spans = append(d.spans, Span{Text: Newline})
-			d.inline(trimmed, 0, "", 0)
+			d.inline(trimmed, trimmedStart, 0, "", 0, 0)
 			d.Blocks[open].hi = int32(len(d.spans))
 			d.Blocks[open].End = lineEnd
 			continue
@@ -306,7 +365,7 @@ func (d *Document) Parse(src string) {
 			d.stack = d.stack[:0]
 		}
 		lo := int32(len(d.spans))
-		d.inline(trimmed, 0, "", 0)
+		d.inline(trimmed, trimmedStart, 0, "", 0, 0)
 		d.Blocks = append(d.Blocks, Block{Kind: Paragraph, Level: min(level, maxLevel), Quote: quote, Start: lineStart, End: lineEnd, lo: lo, hi: int32(len(d.spans))})
 		open = len(d.Blocks) - 1
 	}
@@ -316,13 +375,29 @@ func (d *Document) Parse(src string) {
 }
 
 // stripQuote removes the block quote markers at the start of line and counts them.
+// QuotePrefix returns the byte length of the leading quote markers on a line.
+func QuotePrefix(line string) int {
+	return QuotePrefixUpTo(line, maxQuote)
+}
+
+// QuotePrefixUpTo returns the byte length of up to depth leading quote
+// markers, leaving any further '>' characters in the content.
+func QuotePrefixUpTo(line string, depth int) int {
+	_, rest := stripQuoteUpTo(line, depth)
+	return len(line) - len(rest)
+}
+
 func stripQuote(line string) (depth int, rest string) {
-	for depth < maxQuote {
+	return stripQuoteUpTo(line, maxQuote)
+}
+
+func stripQuoteUpTo(line string, limit int) (depth int, rest string) {
+	for depth < limit {
 		trimmed, indent := trimIndent(line)
 		if indent > 3 || trimmed == "" || trimmed[0] != '>' {
 			break
 		}
-		line = strings.TrimPrefix(trimmed[1:], " ")
+		line = strings.TrimPrefix(strings.TrimLeft(line, " \t")[1:], " ")
 		depth++
 	}
 	return depth, line
@@ -422,30 +497,23 @@ func heading(trimmed string) (level int, text string, ok bool) {
 }
 
 // listItem recognizes "- ", "* ", "+ " and "1. " or "1) " markers.
-func listItem(trimmed string) (number int, text string, ok bool) {
+func listItem(trimmed string) (number, markerEnd int, ok bool) {
+	markerEnd = 1
 	switch trimmed[0] {
 	case '-', '*', '+':
-		if len(trimmed) == 1 {
-			return 0, "", true
+	default:
+		digits := 0
+		for digits < len(trimmed) && digits < 9 && trimmed[digits] >= '0' && trimmed[digits] <= '9' {
+			number = number*10 + int(trimmed[digits]-'0')
+			digits++
 		}
-		if trimmed[1] == ' ' || trimmed[1] == '\t' {
-			return 0, strings.TrimSpace(trimmed[2:]), true
+		if digits == 0 || digits >= len(trimmed) || (trimmed[digits] != '.' && trimmed[digits] != ')') {
+			return 0, 0, false
 		}
-		return 0, "", false
+		markerEnd = digits + 1
 	}
-	digits := 0
-	for digits < len(trimmed) && digits < 9 && trimmed[digits] >= '0' && trimmed[digits] <= '9' {
-		number = number*10 + int(trimmed[digits]-'0')
-		digits++
+	if markerEnd < len(trimmed) && trimmed[markerEnd] != ' ' && trimmed[markerEnd] != '\t' {
+		return 0, 0, false
 	}
-	if digits == 0 || digits >= len(trimmed) || (trimmed[digits] != '.' && trimmed[digits] != ')') {
-		return 0, "", false
-	}
-	if digits+1 == len(trimmed) {
-		return number, "", true
-	}
-	if trimmed[digits+1] != ' ' && trimmed[digits+1] != '\t' {
-		return 0, "", false
-	}
-	return number, strings.TrimSpace(trimmed[digits+2:]), true
+	return number, markerEnd, true
 }

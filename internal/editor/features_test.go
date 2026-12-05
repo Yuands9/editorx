@@ -617,10 +617,21 @@ func TestEdgePanelsAndCompositionAfterResize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	syncScroll, err := s.Locate("同步滚动")
-	if err != nil || outlineToggle.Bounds.Y != syncScroll.Bounds.Y || outlineToggle.Bounds.X+outlineToggle.Bounds.Width >= syncScroll.Bounds.X {
-		t.Fatalf("outline toggle should start the Markdown toolbar: outline=%+v sync=%+v %v", outlineToggle, syncScroll, err)
+	more, err := s.Locate("button:更多")
+	if err != nil || outlineToggle.Bounds.Y != more.Bounds.Y || outlineToggle.Bounds.Right() >= more.Bounds.X {
+		t.Fatalf("outline toggle should start the Markdown toolbar: outline=%+v more=%+v %v", outlineToggle, more, err)
 	}
+	if _, err := s.Locate("button:同步滚动"); err == nil {
+		t.Fatal("Markdown sync scroll should be in the more menu")
+	}
+	syncBefore := tab.scroll.enabled
+	if err := s.ClickLabel("button:更多"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClickLabel("menuitem:同步滚动"); err != nil || tab.scroll.enabled == syncBefore {
+		t.Fatalf("the Markdown menu could not toggle sync at a narrow width: %v", err)
+	}
+	tab.scroll.enabled, tab.scroll.ready = syncBefore, false
 	before, err := s.Locate("textfield:代码编辑区")
 	if err != nil {
 		t.Fatal(err)

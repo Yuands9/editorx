@@ -12,6 +12,30 @@ import (
 	"github.com/vivaui/viva/app"
 )
 
+func TestDirectorySearchFoldedAndUnicodeColumns(t *testing.T) {
+	root := t.TempDir()
+	inputs := map[string]string{"ascii.txt": "x Key kEy keyboard", "unicode.txt": "汉字 Key Key keyboard"}
+	for name, value := range inputs {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	query, err := (searchOptions{WholeWord: true}).compile("key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := searchDirectory(context.Background(), root, query, nil, nil)
+	if err != nil || len(result.hits) != 4 {
+		t.Fatalf("hits: %+v, %v", result.hits, err)
+	}
+	for i, column := range []int{3, 7, 4, 8} {
+		hit := result.hits[i]
+		if hit.line != 1 || hit.column != column {
+			t.Fatalf("hit %d: %+v, want column %d", i, hit, column)
+		}
+	}
+}
+
 func TestDirectoryReplacementPreservesDraftEncodingAndConflict(t *testing.T) {
 	root := t.TempDir()
 	openPath, closedPath, conflictPath := filepath.Join(root, "open.txt"), filepath.Join(root, "utf16.txt"), filepath.Join(root, "conflict.txt")

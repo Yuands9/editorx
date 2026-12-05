@@ -2,6 +2,29 @@
 
 自动化测试使用生成的样例和本地服务。手工验证时使用独立的 EXE 和 `VIVA_EDITOR_DATA_DIR`，样例、日志及 WebView2 用户数据放在项目的 `.dev` 下。早期记录中的 `.dev` 路径指当次验证产物，已清理的试用包或临时文件可用下列命令重新生成。现行发布证据以当次清单为准。
 
+## 当前工作树专项回归
+
+这些用例对应 `D:\codexProjects\editorx` 的未提交开发。发布版 v0.54.2 的构建、验证和工作树见[开发交接](handoff.md)。
+
+| 场景 | 步骤与验收 | 自动化入口 |
+| --- | --- | --- |
+| 稳定原文与外部修改 | 打开超过 64 MiB 的 UTF-8 纯文本，进入完整编辑并连续保存两次，确认撤销和后续编辑可用。用另一个进程替换原文件，确认陈旧的校验结果失效并进入保存冲突流程。 | `TestLargeUTF8StableSourceSaveAndContinueEditing`、`TestLargeUTF8IgnoresPreparedVerificationAfterSourceChanges` |
+| 索引进行中进入编辑 | 在行索引仍在运行时进入完整编辑，确认完成后能正常进入。在包含无效 UTF-8 的样例中，分页浏览的行索引仍可使用。 | `TestLargeEditWaitsForRunningUTF8Index`、`TestLargeUTF8BrowseIndexSurvivesTextValidationError` |
+| 日志追加与轮转 | 跟随 UTF-8 日志，在外部追加数行，再截断或替换文件。确认追加后全局行号连续，轮转后显示新文件的行号和内容。 | `TestLargeLogFollowExtendsIndexAndHandlesRotation` |
+| 大文件反向查找 | 对重复文本执行前后查找，编辑一处命中后继续搜索，确认使用当前修订和选区中的结果。 | `TestLargeEditReverseSearchReusesBoundedMatches` |
+| Markdown 图片和表格 | 在已保存 Markdown 中粘贴图片并预览，替换链接后检查状态刷新。在表格中用中文输入法编辑，检查键盘导航和撤销。 | `TestMarkdownClipboardImageAndLocalPreview`、`TestMarkdownPolishImageStatusFollowsTheCurrentSource`、`TestMarkdownRenderedTableCellIMEAndUndo`、`TestMarkdownPolishCellNavigationAndPDFOptions` |
+| Markdown 图表和导出 | 使用含标题、Mermaid、表格、代码块和本地图片的样例。检查大纲搜索与代码块复制，导出 HTML、PDF、DOCX 后打开结果，核对图片、中文、链接和页面选项。尝试导出到同一源文件，确认没有覆盖。 | `TestMarkdownMermaidAndExportMenu`、`TestMarkdownPolishExportReferences`、`TestMarkdownPolishCopyAndOutlineSearch` |
+| 面板和模式切换 | 在编辑器和 IDE 中最大化并还原面板，核对原编辑文档和面板状态。关闭另一种模式的入口后检查顶栏按钮，从设置重新开启。 | `TestWorkbenchPanelMaximizeAndRestore`、`TestCompanionModeSettingsControlLaunchEntrypoints` |
+
+在当前工作树执行以下 Windows 专项命令。手工用例使用临时文件和隔离的数据目录。
+
+```powershell
+. .\tools\dev-env.ps1
+$go = Initialize-VivaDevEnvironment $PWD.Path
+$cases = '^(TestLargeUTF8.*|TestLargeEditWaitsForRunningUTF8Index|TestLargeEditReverseSearchReusesBoundedMatches|TestLargeLogFollowExtendsIndexAndHandlesRotation|TestMarkdown(ClipboardImageAndLocalPreview|RenderedTableCellIMEAndUndo|MermaidAndExportMenu|Polish.*)|TestWorkbenchPanelMaximizeAndRestore|TestCompanionModeSettingsControlLaunchEntrypoints)$'
+& $go test -mod=vendor -tags editorx_public -count=1 -timeout 6m -v ./internal/editor -run $cases
+```
+
 ## IDE 日常开发回归
 
 | 场景 | 自动化入口与验收 |

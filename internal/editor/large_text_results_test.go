@@ -117,7 +117,7 @@ func TestEncodedLargeFindAllAndLineIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page, offset, err := idx.goToLine(path, utf16BEEncoding, lines+1)
+	page, offset, err := idx.goToLine(path, utf16BEEncoding, lines+1, largeTextPage{})
 	if err != nil || page.value[offset:] != "终点" {
 		t.Fatalf("UTF-16 line lookup failed: %v", err)
 	}

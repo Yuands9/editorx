@@ -79,3 +79,34 @@ func TestAIProjectDestinationUsesCurrentInstruction(t *testing.T) {
 		t.Fatalf("lost project route in Qwen response: %+v", route)
 	}
 }
+
+func TestAIProjectDestinationAcceptsSpokenFolder(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows drive notation")
+	}
+	const prompt = "帮我在D盘tmp文件夹下创建一个sprinboot项目"
+	for _, location := range []string{`D:\tmp`, `d:/TMP`, "D盘tmp", "D盘tmp文件夹", "D盘tmp文件夹下", "D盘", `D:\`, ""} {
+		parent, name, err := aiProjectDestination(prompt, aiTaskRoute{Destination: location, Kind: "parent"}, nil)
+		if err != nil || parent != `D:\tmp` || name != "" {
+			t.Errorf("model returned %q: got (%q, %q, %v), want D:\\tmp as parent", location, parent, name, err)
+		}
+	}
+	for _, tt := range []struct {
+		prompt, modelPath, parent string
+	}{
+		{"在D盘tmp文件夹下创建项目", `D:\tmp\other`, ""},
+		{"在D盘tmp文件夹下创建项目", `C:\tmp`, ""},
+		{"在 D 盘的「项目目录 资料」目录里创建项目", `D:\项目目录 资料`, `D:\项目目录 资料`},
+		{"在D盘tmp/sub目录下创建项目", "", `D:\tmp\sub`},
+		{"在D盘tmp文件夹和C盘docs文件夹下创建项目", `D:\tmp`, ""},
+		{"在D盘../escape文件夹下创建项目", "", ""},
+		{"在D盘tmp:ads文件夹下创建项目", "", ""},
+		{"在D盘tmp文件夹以外创建项目", "", ""},
+		{"在D盘创建项目，稍后打开日志文件夹", "D盘", `D:\`},
+	} {
+		parent, name, err := aiProjectDestination(tt.prompt, aiTaskRoute{Destination: tt.modelPath}, nil)
+		if parent != tt.parent || name != "" || (err != nil) != (tt.parent == "") {
+			t.Errorf("%q: got (%q, %q, %v), want parent %q", tt.prompt, parent, name, err, tt.parent)
+		}
+	}
+}

@@ -22,6 +22,7 @@ type ideWindowState struct {
 	showGit           bool
 	commit            bool
 	dock              ideToolWindows
+	contentSearch     *projectContentSearch
 	structureSplit    ui.SplitterState
 	build             ideBuildState
 	tests             ideTestExplorer

@@ -70,6 +70,12 @@ cp internal/editor/assets/ai-providers/LICENSE.txt "$app/Resources/Licenses/AI-P
 cp internal/editor/assets/ai-providers/DBX-LICENSE.txt "$app/Resources/Licenses/"
 cp internal/editor/assets/terminal/*LICENSE.txt "$app/Resources/Licenses/"
 cp vendor/github.com/vivaui/viva/{LICENSE,NOTICE,THIRD_PARTY_NOTICES.md} "$app/Resources/Licenses/"
+for file in internal/markdownoutput/{NOTICE,LICENSE} internal/markdownoutput/exportpdf/font/OFL.txt \
+    vendor/github.com/go-pdf/fpdf/LICENSE vendor/github.com/yuin/goldmark/LICENSE \
+    vendor/github.com/klauspost/compress/LICENSE; do
+    printf '\n%s\n\n' "$file"
+    cat "$file"
+done > "$app/Resources/MARKDOWN-THIRD-PARTY-NOTICES.txt"
 notice="internal/editor/assets/office-public/packed/THIRD-PARTY-NOTICES.txt"
 if [[ -e "$notice.gz" ]]; then gzip -dc "$notice.gz" > "$app/Resources/THIRD-PARTY-NOTICES.txt"; else cp "$notice" "$app/Resources/"; fi
 build_arch=$(go env GOARCH)

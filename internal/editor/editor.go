@@ -33,6 +33,7 @@ type editorTab struct {
 	httpRequest       ideHTTPDocument
 	jsonPreview       *jsonPreviewJob
 	jsonRestore       *paneSession
+	pendingText       *tabSession
 	id                int
 	name              string
 	displayName       string
@@ -86,10 +87,15 @@ type editorTab struct {
 	resultKind        string
 	markdown          uimarkdown.State
 	markdownInput     markdownPreviewInput
+	markdownTextEdit  *markdownTextEdit
 	markdownMode      string
+	markdownPreviewAt time.Duration
+	markdownImages    markdownImageCache
+	markdownMenu      bool
 	headings          []heading
 	outlineSource     string
 	outlineCollapsed  map[int]bool
+	outlineFilter     ui.Field
 	previewHeight     float32
 	previewJump       int
 	search            documentSearch
@@ -206,6 +212,9 @@ func (t *editorTab) modified() bool {
 	if t.table != nil && t.table.editing && t.table.field.Text() != t.table.original {
 		return true
 	}
+	if edit := t.markdownTextEdit; edit != nil && edit.field.Text() != edit.initial {
+		return true
+	}
 	if state := t.largeText; state != nil {
 		if edit := state.editing; edit != nil {
 			return edit.revision != edit.saved
@@ -215,11 +224,25 @@ func (t *editorTab) modified() bool {
 	if t.office != nil {
 		return t.office.state.Dirty
 	}
-	return !t.readOnlyPreview() && (t.source.text.String() != t.doc.saved || t.doc.formatDirty ||
+	source := t.source.text.String()
+	if t.markdownInput.live.ownsComposition() {
+		source = t.source.text.CommittedString()
+	}
+	return !t.readOnlyPreview() && (source != t.doc.saved || t.doc.formatDirty ||
 		t.format() == "JSON" && !t.jsonCompare && t.jsonLiveResult() && !t.hasResultDraft() && t.result.text.CommittedString() != t.resultOutput)
 }
 
 type editorApp struct {
+	markdownCell         *markdownCellEdit
+	backlinks            *markdownBacklinkPanel
+	backlinksPinned      bool
+	backlinksShowOutline bool
+	markdownCopy         *ui.EffectState[markdownClipboard, int]
+	markdownImageAudit   *markdownImageAuditPanel
+	wikiOpen             *markdownWikiOpenJob
+	markdownPDF          *markdownPDFDialog
+	markdownExport       *ui.EffectState[string, int]
+
 	todoX              todoXLauncher
 	todoXDownload      downloadFallback
 	todoXEnabled       bool
@@ -358,11 +381,16 @@ func newEditorApp() *editorApp {
 }
 
 func (m *editorApp) addTab(doc document, name string) *editorTab {
+	t := m.appendTab(doc, name)
+	m.activate(t)
+	return t
+}
+
+func (m *editorApp) appendTab(doc document, name string) *editorTab {
 	m.nextID++
 	t := &editorTab{}
 	m.initializeTab(t, doc, name, m.nextID)
 	m.tabs = append(m.tabs, t)
-	m.activate(t)
 	return t
 }
 
@@ -390,10 +418,11 @@ func (m *editorApp) initializeTab(t *editorTab, doc document, name string, id in
 	t.scroll.enabled = true
 	t.markdown.Style = uimarkdown.Style{Size: 16, LineHeight: 27}
 	t.markdown.WikiHeadingLinks = true
+	t.markdown.WikiFileLink = markdownWikiDestination
 	t.markdown.LocalLink = func(destination string) bool {
 		return strings.HasPrefix(destination, "#") || markdownRelativeLink(destination) != nil
 	}
-	t.markdownInput.link = func(event gfx.PointerEvent) gfx.EventResult { return m.followMarkdownHeadingLink(t, event) }
+	t.markdownInput.link = func(event gfx.PointerEvent) gfx.EventResult { return m.followMarkdownLink(t, event) }
 	t.markdown.Scroll = func(event gfx.ScrollEvent) gfx.EventResult {
 		t.markdown.Offset = max(0, min(t.markdown.Offset+event.StepY(48), max(0, t.markdown.Height()-t.previewHeight)))
 		return gfx.EventResult{Handled: true, Repaint: true}
@@ -429,6 +458,7 @@ func nextUntitledName(usedNames map[string]bool) string {
 
 func (m *editorApp) activate(t *editorTab) {
 	if t != nil {
+		m.loadRestoredTextTab(t)
 		m.maximizedPanel = panelNone
 	}
 	if s := m.editorSplit; s != nil && t != nil {
@@ -460,14 +490,23 @@ func (m *editorApp) activate(t *editorTab) {
 		m.active.result.text.CancelComposition()
 		m.active.comparison.text.CancelComposition()
 		m.active.search.query.CancelComposition()
+		if edit := m.active.markdownTextEdit; edit != nil {
+			edit.field.GetEditor().CancelComposition()
+			edit.focus = true
+		}
 	}
 	previous := m.active
 	m.active = t
 	if previous != t {
+		m.backlinks = nil
+		m.wikiOpen = nil
 		m.caseCycle = nil
 		m.openingMore, m.outlinePopup, m.newFileMenu = false, false, false
 		if previous != nil {
 			previous.refreshMenu = false
+			if completion := previous.source.completion; completion != nil && completion.wiki != nil {
+				previous.source.completion = nil
+			}
 		}
 		m.trackBackgroundPreview(previous)
 	}
@@ -809,6 +848,7 @@ func (m *editorApp) tabAtPath(path string) *editorTab {
 	key := protectedPathID(path)
 	for _, tab := range m.tabs {
 		if tab.doc.path != "" && (tab.doc.path == path || protectedPathID(tab.doc.path) == key) {
+			m.loadRestoredTextTab(tab)
 			return tab
 		}
 	}
@@ -950,6 +990,7 @@ func (m *editorApp) openLoadedFileInTab(file openedEditorFile, reuse *editorTab)
 }
 
 func (m *editorApp) saveTab(t *editorTab, saveAs bool) bool {
+	m.loadRestoredTextTab(t)
 	if t.protection != nil {
 		return m.saveProtectedFile(t, saveAs)
 	}
@@ -1346,7 +1387,10 @@ func (m *editorApp) interactionBlocked() bool {
 }
 
 func (m *editorApp) otherInteractionsBlocked() bool {
-	if m.ide != nil && (m.ide.springRun != nil || m.ide.springGroup != nil || m.ide.testFailure != nil) {
+	if m.markdownCell != nil || m.markdownPDF != nil || m.markdownImageAudit != nil {
+		return true
+	}
+	if m.ide != nil && (m.ide.springRun != nil || m.ide.springGroup != nil || m.ide.testFailure != nil || m.ide.contentSearch != nil && m.ide.contentSearch.open) {
 		return true
 	}
 	return m.todoX.open || m.todoXEnablePrompt != nil || m.todoXDownload.open || m.protectedDialog != nil || m.ide != nil && (m.ide.restore != nil || m.ide.java.config != nil || m.ide.java.debugTools != nil || m.ide.java.debug.conditionDialog != nil || m.ide.mavenConfig != nil || m.ide.maven.batch != nil || m.ide.build.pythonConfig != nil || m.ide.runtime != nil || m.ide.java.assistance != nil || m.ide.java.refactor != nil || m.ide.maven.goalInput != nil || len(m.ide.openProjects) > 0 || m.ide.recentOpen) || m.comparePicker != nil || m.workflow != nil || m.directorySearch != nil && m.directorySearch.open || m.palette != nil || m.savingAll || m.windowClosed || m.windowClosePending || m.linkedFile.open || m.imageOCR != nil || m.imageAI != nil || m.confirm || m.showError || m.saveConflict != nil || m.showHistory || m.rename.open || m.gotoLine.open || m.update.open ||
@@ -1419,6 +1463,9 @@ func (m *editorApp) releaseWindowState() {
 			defer releaseUnusedEditorMemory()
 		}
 		m.ide.cancelBuilds()
+		if m.ide.contentSearch != nil {
+			m.ide.contentSearch.cache.close()
+		}
 		m.ide.java.stop()
 		m.ide.python.stopLanguage()
 		m.ide.frontend.stop()

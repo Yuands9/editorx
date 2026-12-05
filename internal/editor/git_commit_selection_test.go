@@ -67,6 +67,61 @@ func TestGitSelectedCommitPreservesUnselectedIndex(t *testing.T) {
 	assertGitSelectionTemporaryFilesRemoved(t, root)
 }
 
+func TestGitSelectedCommitReusesUnchangedSelectedIndex(t *testing.T) {
+	root, git := gitReviewFixture(t)
+	write := func(name, value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("chosen.txt", "base")
+	write("unselected.txt", "base")
+	git("add", ".")
+	git("commit", "-m", "base")
+	write("unselected.txt", "staged")
+	git("add", "unselected.txt")
+	write("chosen.txt", "working")
+	executable, err := exec.LookPath(toolName("git.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{"chosen.txt"}
+	ctx := context.Background()
+	if ready := checkSelectedGitIndex(ctx, executable, root, paths, nil); ready == nil || !<-ready {
+		t.Fatal("a plain tracked file with an unchanged index entry should skip preparation")
+	}
+	write("new.txt", "new")
+	git("add", "-N", "new.txt")
+	if ready := checkSelectedGitIndex(ctx, executable, root, []string{"new.txt"}, nil); ready != nil && <-ready {
+		t.Fatal("an intent-to-add path should still be prepared")
+	}
+	result := runProjectGit(ctx, root, gitCommitSelected, "fast selection", paths, nil)
+	if result.fail != "" || !result.committed || !result.statusValid {
+		t.Fatalf("selected commit failed: %+v", result)
+	}
+	if git("show", "HEAD:chosen.txt") != "working" || git("show", "HEAD:unselected.txt") != "base" ||
+		git("show", ":unselected.txt") != "staged" {
+		t.Fatal("commit changed the unrelated index entry or did not use selected working content")
+	}
+	assertGitSelectionTemporaryFilesRemoved(t, root)
+}
+
+func TestGitCommitStatusKeepsNewerWatchEvents(t *testing.T) {
+	var watch gitWatchState
+	readStarted := time.Now()
+	watch.dirty, watch.metadataDirty, watch.dirtyAt = true, true, readStarted.Add(-time.Millisecond)
+	watch.acceptStatus(readStarted)
+	if watch.dirty || watch.metadataDirty {
+		t.Fatal("post-commit status did not cover earlier notifications")
+	}
+	watch.dirty, watch.metadataDirty, watch.dirtyAt = true, true, readStarted.Add(time.Millisecond)
+	watch.acceptStatus(readStarted)
+	if !watch.dirty || !watch.metadataDirty {
+		t.Fatal("post-commit status discarded a newer notification")
+	}
+}
+
 func TestGitSelectedCommitInitialAndAmend(t *testing.T) {
 	root, git := gitReviewFixture(t)
 	for _, name := range []string{"chosen.txt", "unselected.txt"} {
@@ -97,6 +152,33 @@ func TestGitSelectedCommitInitialAndAmend(t *testing.T) {
 		t.Fatal("amend lost unselected index entry")
 	}
 	assertGitSelectionTemporaryFilesRemoved(t, root)
+}
+
+func TestGitSelectedCommitFromLinkedWorktreeSubfolder(t *testing.T) {
+	root, git := gitReviewFixture(t)
+	if err := os.WriteFile(filepath.Join(root, "chosen.txt"), []byte("base"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "chosen.txt")
+	git("commit", "-m", "base")
+	head := git("rev-parse", "HEAD")
+	linked := filepath.Join(t.TempDir(), "linked")
+	git("worktree", "add", "-b", "linked-commit", linked)
+	subfolder := filepath.Join(linked, "nested")
+	if err := os.Mkdir(subfolder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(linked, "chosen.txt"), []byte("linked edit"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := runProjectGit(context.Background(), subfolder, gitCommitSelected, "linked selection", []string{"chosen.txt"}, nil)
+	if result.fail != "" || !result.committed || !result.statusValid || !strings.EqualFold(result.status.root, linked) {
+		t.Fatalf("linked worktree commit failed: %+v", result)
+	}
+	if git("rev-parse", "HEAD") != head || git("show", ":chosen.txt") != "base" ||
+		git("show", "linked-commit:chosen.txt") != "linked edit" {
+		t.Fatal("selected commit did not use the linked worktree index and branch")
+	}
 }
 
 func TestGitSelectedCommitFailurePreservesIndex(t *testing.T) {
@@ -223,7 +305,11 @@ done
 			}
 		}
 	}()
-	committed, err := commitSelectedGitFiles(ctx, executable, root, "committed before interruption", []string{"chosen.txt"}, false, true)
+	location, err := readGitCommitLocation(ctx, executable, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed, err := commitSelectedGitFiles(ctx, executable, location, "committed before interruption", []string{"chosen.txt"}, false)
 	if !committed || !errors.Is(err, context.Canceled) {
 		t.Fatalf("completed commit not recognized after hook interruption: committed=%v, err=%v", committed, err)
 	}

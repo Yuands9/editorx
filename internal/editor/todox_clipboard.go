@@ -15,7 +15,7 @@ import (
 	"github.com/vivaui/viva/window"
 )
 
-// AI and TodoX accept clipboard files and images alongside Viva's native text paste.
+// Markdown source, AI and TodoX support native clipboard attachments alongside text paste.
 func (m *editorApp) withTodoXPaste(config app.Config) app.Config {
 	textInput := config.TextInput
 	config.TextInput = func(ctx window.TextInputContext) *window.TextInput {
@@ -25,7 +25,11 @@ func (m *editorApp) withTodoXPaste(config app.Config) app.Config {
 			return input
 		}
 		var pasteAttachment func() bool
-		if m.ai.open && ctx.ID == m.ai.prompt.ID {
+		imageOnly := false
+		if tab := m.active; tab != nil && tab.format() == "Markdown" && ctx.ID == tab.source.id {
+			pasteAttachment = func() bool { return m.pasteMarkdownImage(tab) }
+			imageOnly = true
+		} else if m.ai.open && ctx.ID == m.ai.prompt.ID {
 			pasteAttachment = m.pasteAIAttachment
 		} else if p != nil && p.detail != nil {
 			f := p.detail
@@ -42,7 +46,7 @@ func (m *editorApp) withTodoXPaste(config app.Config) app.Config {
 		wrapped.Editor, wrapped.State = nil, app.TextStateOf(editor)
 		wrapped.OnEvent = func(event window.TextEvent) (window.TextState, error) {
 			paste := event.Kind == window.TextPaste || event.Kind == window.TextPasteNoText
-			if paste && !editor.CompositionActive() && pasteAttachment() {
+			if paste && (!imageOnly || event.Text == "") && !editor.CompositionActive() && pasteAttachment() {
 				state := app.TextStateOf(editor)
 				state.Redraw = true
 				return state, nil

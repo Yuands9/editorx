@@ -110,7 +110,7 @@ func TestCommitReviewDetectsWorkingAndStagedChanges(t *testing.T) {
 		if action == gitCommit {
 			git("add", ".")
 		}
-		if problem, _ := checkGitCommit(context.Background(), attempt, nil, true); problem != uiText("提交内容已变化，请重新审阅。") {
+		if _, problem, _ := checkGitCommit(context.Background(), toolName("git.exe"), attempt, nil, true); problem != uiText("提交内容已变化，请重新审阅。") {
 			t.Fatalf("%s passed stale review: %q", action, problem)
 		}
 	}

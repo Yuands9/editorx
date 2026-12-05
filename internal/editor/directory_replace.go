@@ -98,7 +98,11 @@ func (m *editorApp) previewDirectoryReplacement() {
 	}
 	buffers := map[string]string{}
 	for _, tab := range m.tabs {
-		if historyEditableTab(tab) && seen[strings.ToLower(tab.doc.path)] {
+		if seen[strings.ToLower(tab.doc.path)] {
+			m.loadRestoredTextTab(tab)
+			if !historyEditableTab(tab) {
+				continue
+			}
 			if tab.format() == "JSON" {
 				tab.updateResult()
 			}

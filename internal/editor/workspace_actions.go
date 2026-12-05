@@ -166,7 +166,7 @@ func (m *editorApp) saveModifiedTab(tab *editorTab, complete func(bool)) {
 	}
 	if state := tab.largeText; state != nil && state.editing == nil {
 		state.resumeEdit = false
-		if state.edit == nil && !m.startLargeTextEdit(tab, tab.doc.encoding) {
+		if !state.openingEdit() && !m.startLargeTextEdit(tab, tab.doc.encoding) {
 			complete(false)
 			return
 		}

@@ -8,9 +8,13 @@ import (
 )
 
 func replaceSavedFile(temporary, target string) error {
+	return replaceWindowsFile(temporary, target, os.Rename)
+}
+
+func replaceWindowsFile(temporary, target string, rename func(string, string) error) error {
 	// Windows can report either error while a reader briefly holds a handle without delete sharing.
 	const sharingViolation = syscall.Errno(32)
-	err := os.Rename(temporary, target)
+	err := rename(temporary, target)
 	if !errors.Is(err, sharingViolation) && !errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
 		return err
 	}
@@ -25,7 +29,7 @@ func replaceSavedFile(temporary, target string) error {
 			current.Mode() != original.Mode() || !current.ModTime().Equal(original.ModTime()) {
 			return err
 		}
-		err = os.Rename(temporary, target)
+		err = rename(temporary, target)
 		if !errors.Is(err, sharingViolation) && !errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
 			return err
 		}

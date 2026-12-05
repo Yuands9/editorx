@@ -3,6 +3,8 @@ package components
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/vivaui/viva/gfx"
 )
 
 // MarkdownAnchor ties one block of a laid-out document to the text it came
@@ -10,8 +12,14 @@ import (
 // markdown.Block) and the vertical extent Top to Bottom the block took, relative
 // to the origin the document is painted at.
 type MarkdownAnchor struct {
-	Start, End  int
-	Top, Bottom float32
+	Start, End           int
+	Top, Bottom          float32
+	plainStart, plainEnd int
+	pieceStart, pieceEnd int
+	cellStart, cellEnd   int
+	imageStart, imageEnd int
+	editStart            int
+	editX                float32
 }
 
 // Anchors lists the blocks of the laid-out document in reading order. The
@@ -19,6 +27,75 @@ type MarkdownAnchor struct {
 // are sorted. A document longer than the layout's line limit has anchors only for
 // the blocks that were laid out. The slice is valid until the next Layout.
 func (v *MarkdownView) Anchors() []MarkdownAnchor { return v.anchors }
+
+// SourceForWholeBlockSelection returns the source range when the selection
+// covers complete rendered blocks. The separators between blocks are optional.
+func (v *MarkdownView) SourceForWholeBlockSelection(selection MarkdownSelection) (start, end int, ok bool) {
+	left, right := selection.Range(v.plain)
+	for left < right && v.plain[left] == '\n' {
+		left++
+	}
+	for right > left && v.plain[right-1] == '\n' {
+		right--
+	}
+	if left == right {
+		return 0, 0, false
+	}
+	first := -1
+	for index, block := range v.anchors {
+		if first < 0 && block.plainStart == left && block.plainEnd > left {
+			first = index
+		}
+		if first >= 0 && block.plainEnd >= right {
+			if block.plainEnd == right {
+				return v.anchors[first].Start, block.End, true
+			}
+			break
+		}
+	}
+	return 0, 0, false
+}
+
+// MarkdownSelectionRun is a portion of selected text in the preview's inline style.
+type MarkdownSelectionRun struct {
+	Text, Link                 string
+	Bold, Italic, Strike, Code bool
+}
+
+// SelectionRuns includes the plain separators between styled runs.
+func (v *MarkdownView) SelectionRuns(selection MarkdownSelection) []MarkdownSelectionRun {
+	start, end := selection.Range(v.plain)
+	cursor := start
+	var runs []MarkdownSelectionRun
+	for _, piece := range v.pieces {
+		if piece.plainLo < 0 {
+			continue
+		}
+		left, right := max(cursor, int(piece.plainLo)), min(end, int(piece.plainHi))
+		if left >= right {
+			continue
+		}
+		if cursor < left {
+			runs = append(runs, MarkdownSelectionRun{Text: string(v.plain[cursor:left])})
+		}
+		run := MarkdownSelectionRun{
+			Text: string(v.plain[left:right]), Bold: piece.weight >= gfx.WeightSemibold,
+			Italic: piece.italic, Strike: piece.strike, Code: piece.mono,
+		}
+		if piece.link >= 0 && int(piece.link) < len(v.links) {
+			run.Link = v.links[piece.link].dest
+		}
+		runs = append(runs, run)
+		cursor = right
+		if cursor == end {
+			break
+		}
+	}
+	if cursor < end {
+		runs = append(runs, MarkdownSelectionRun{Text: string(v.plain[cursor:end])})
+	}
+	return runs
+}
 
 // YAtSource is the vertical position, relative to the origin the document is
 // painted at, that corresponds to the byte offset of source, the text the

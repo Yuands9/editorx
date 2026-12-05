@@ -244,6 +244,7 @@ func (m *editorApp) mergeRestoredWindow(restored *editorApp, conversations *aiWi
 	var active *editorTab
 	for index, tab := range restored.tabs {
 		if existing := m.tabAtPath(tab.doc.path); existing != nil {
+			restored.loadRestoredTextTab(tab)
 			sameContent := tab.source.text.CommittedString() == existing.source.text.CommittedString()
 			if tab.readOnlyPreview() && !tab.modified() || (sameContent && !tab.modified() && !tab.hasResultDraft()) {
 				tab.largeText.close()
@@ -399,6 +400,14 @@ func (m *editorApp) snapshotSession() windowSession {
 		if tab.picture != nil {
 			item.ImageZoom, item.ImagePan = tab.picture.zoom, tab.picture.pan
 		}
+		if saved := tab.pendingText; saved != nil {
+			item.Source, item.Saved = saved.Source, saved.Saved
+			item.SavedMatchesSource = saved.SavedMatchesSource
+			if item.SavedMatchesSource {
+				item.Saved = ""
+			}
+			item.LargeTextPage, item.LargeEdit = saved.LargeTextPage, saved.LargeEdit
+		}
 		state.Tabs = append(state.Tabs, item)
 	}
 	return state
@@ -425,6 +434,46 @@ func restorePanePosition(p *editorPane, state paneSession) {
 
 func (m *editorApp) restoreSession(state windowSession) {
 	_ = m.restoreSessionWithProgress(context.Background(), state, nil)
+}
+
+func (m *editorApp) loadRestoredTextTab(tab *editorTab) {
+	if tab == nil || tab.pendingText == nil {
+		return
+	}
+	item, path := tab.pendingText, tab.doc.path
+	tab.pendingText = nil
+	if protectedFileOnDisk(path) {
+		m.installProtectedTab(tab, document{path: path})
+		return
+	}
+	if item.LargeTextPage != nil || largeTextFile(path) {
+		var index int64
+		if item.LargeTextPage != nil {
+			index = *item.LargeTextPage
+		}
+		page, err := readLargeTextPage(path, index, -1, "", item.Encoding)
+		if err == nil || item.LargeTextPage != nil {
+			tab.restoreLargeTextTab(page, *item, index, err)
+			return
+		}
+	}
+	source := item.Source
+	doc, err := readDocumentAs(path, item.Encoding)
+	if errors.Is(err, errFileProtected) {
+		m.installProtectedTab(tab, document{path: path})
+		return
+	}
+	if err == nil {
+		tab.doc = doc
+		source.Content = doc.saved
+	} else {
+		tab.doc.saved = item.Saved
+		m.status = fmt.Sprintf(uiText("已恢复会话；%d 个文件或目录暂时无法读取，文本副本已保留"), 1)
+	}
+	restorePane(tab.source, source)
+	tab.syncBookmarks()
+	tab.search.ready = false
+	tab.search.refresh()
 }
 
 func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state windowSession, restoredTab func()) error {
@@ -480,13 +529,22 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		groups[group.ID] = &group
 		m.nextGroupID = max(m.nextGroupID, group.ID)
 	}
-	for _, item := range state.Tabs {
+	activeIndex := min(state.Active, len(state.Tabs)-1)
+	if activeIndex < 0 && (m.ide == nil || state.IDEActiveProject == "") {
+		activeIndex = 0
+	}
+	for index, item := range state.Tabs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if item.Protected || protectedFileOnDisk(item.Path) {
+		protected := item.Protected
+		var diskErr error
+		if !protected {
+			protected, diskErr = probeProtectedFile(item.Path)
+		}
+		if protected {
 			doc := document{path: item.Path}
-			tab := m.addTab(doc, item.Name)
+			tab := m.appendTab(doc, item.Name)
 			tab.displayName, tab.pinned, tab.group = item.DisplayName, item.Pinned, groups[item.GroupID]
 			m.installProtectedTab(tab, doc)
 			if restoredTab != nil {
@@ -499,8 +557,18 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		}
 		doc := document{formatDirty: item.FormatDirty, path: item.Path, saved: item.Saved, eol: item.EOL, bom: item.BOM, encoding: item.Encoding, diskHash: item.DiskHash}
 		previewKind := previewFormat(item.Path)
-		if item.LargeTextPage != nil || previewKind == "" && !item.Picture && item.Office == nil &&
-			!item.FormatDirty && item.Source.Content == item.Saved && largeTextFile(item.Path) {
+		cleanText := item.Path != "" && previewKind == "" && !item.Picture && item.Office == nil &&
+			!item.FormatDirty && item.Source.Content == item.Saved && !item.JSONCompare && item.JSONResultKind == "" &&
+			(item.LargeEdit == nil || !item.LargeEdit.hasChanges() && item.LargeEdit.BasePath == "")
+		var pending *tabSession
+		// Show the session copy immediately if the original cannot be opened.
+		if index != activeIndex && cleanText && diskErr == nil {
+			saved := item
+			pending = &saved
+			doc.saved, item.Source.Content = "", ""
+		}
+		if pending == nil && (item.LargeTextPage != nil || previewKind == "" && !item.Picture && item.Office == nil &&
+			!item.FormatDirty && item.Source.Content == item.Saved && largeTextFile(item.Path)) {
 			index := int64(0)
 			if item.LargeTextPage != nil {
 				index = *item.LargeTextPage
@@ -511,7 +579,7 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 			}
 			page, err := readLargeTextPage(path, index, -1, "", item.Encoding)
 			if err == nil || item.LargeTextPage != nil {
-				tab := m.addTab(document{path: item.Path, encoding: item.Encoding, bom: item.BOM}, item.Name)
+				tab := m.appendTab(document{path: item.Path, encoding: item.Encoding, bom: item.BOM}, item.Name)
 				tab.displayName, tab.pinned, tab.group = item.DisplayName, item.Pinned, groups[item.GroupID]
 				tab.restoreLargeTextTab(page, item, index, err)
 				if err != nil {
@@ -523,7 +591,7 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 				continue
 			}
 		}
-		if item.Path != "" && previewKind == "" && !item.Picture && item.Office == nil && !item.FormatDirty && item.Source.Content == item.Saved {
+		if pending == nil && item.Path != "" && previewKind == "" && !item.Picture && item.Office == nil && !item.FormatDirty && item.Source.Content == item.Saved {
 			if current, err := readDocumentAs(item.Path, item.Encoding); err == nil {
 				doc = current
 				item.Source.Content = current.saved
@@ -531,8 +599,12 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 				issues++
 			}
 		}
-		tab := m.addTab(doc, item.Name)
+		tab := m.appendTab(doc, item.Name)
 		tab.displayName = item.DisplayName
+		tab.pendingText = pending
+		if pending != nil && item.LargeTextPage != nil {
+			tab.startLargeText(largeTextPage{index: *item.LargeTextPage, encoding: item.Encoding, bom: item.BOM})
+		}
 		if supportedSyntaxLanguage(item.LanguageOverride) {
 			tab.languageOverride = item.LanguageOverride
 		}
@@ -574,9 +646,11 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		if tab.source.text.CommittedString() != item.Source.Content {
 			tab.source.setResult(item.Source.Content)
 		}
-		restorePanePosition(tab.source, item.Source)
 		tab.bookmarks.lines = item.Bookmarks
-		tab.syncBookmarks()
+		if pending == nil {
+			restorePanePosition(tab.source, item.Source)
+			tab.syncBookmarks()
+		}
 		tab.split = ui.SplitterState{Pos: item.SplitPos, Ratio: item.SplitRatio}
 		if item.JSONAction != "" {
 			tab.jsonAction = item.JSONAction
@@ -652,7 +726,9 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		}
 		tab.search.options, tab.search.wrap, tab.search.bounds = options, item.SearchWrap, item.SearchBounds
 		tab.search.open = item.SearchOpen && !tab.readOnlyPreview() && item.Office == nil
-		tab.search.refresh()
+		if pending == nil {
+			tab.search.refresh()
+		}
 		if restoredTab != nil {
 			restoredTab()
 		}

@@ -24,12 +24,18 @@ func (m *editorApp) directoryResultsPanel(c ui.C, blocked bool) {
 		ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
 			ui.Text(c, fmt.Sprintf(uiText("目录搜索 · %d 个匹配"), len(s.result.hits))).FontSize(12).Bold()
 			scope := s.root.Text()
-			if s.allProjects {
+			if s.projectContentScope != "" {
+				scope = s.projectContentScope
+			} else if s.allProjects {
 				scope = uiText("所有已打开项目")
 			}
 			ui.Text(c, scope).FontSize(11).Muted().Grow(1).MinWidth(0).Ellipsis()
 			if ui.Button(c, uiText("搜索选项")).Icon(searchIcon).Ghost().Height(26).Disabled(busy || blocked).Clicked() {
 				c.After(func() {
+					if m.ide != nil && s.projectContentScope != "" {
+						m.openProjectContentSearch(false)
+						return
+					}
 					allProjects := s.allProjects
 					m.openDirectorySearch(s.root.Text())
 					s.allProjects = allProjects
@@ -49,29 +55,31 @@ func (m *editorApp) directoryResultsPanel(c ui.C, blocked bool) {
 				}
 			}
 		})
-		ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
-			ui.TextField(c.Part("replacement"), &s.replacement, uiText("目录替换内容"), uiText("替换为（可留空；正则支持 $1）")).Grow(1).MinWidth(80).Height(28).Disabled(busy || blocked)
-			if ui.Button(c, uiText("预览替换")).Ghost().Height(28).Disabled(busy || blocked || len(s.result.hits) == 0).Clicked() {
-				c.After(m.previewDirectoryReplacement)
-			}
-			if s.plan != nil && s.plan.template == s.replacement.Text() {
-				count := 0
-				for _, file := range s.plan.files {
-					if file.selected {
-						count++
+		if s.projectContentScope == "" {
+			ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
+				ui.TextField(c.Part("replacement"), &s.replacement, uiText("目录替换内容"), uiText("替换为（可留空；正则支持 $1）")).Grow(1).MinWidth(80).Height(28).Disabled(busy || blocked)
+				if ui.Button(c, uiText("预览替换")).Ghost().Height(28).Disabled(busy || blocked || len(s.result.hits) == 0).Clicked() {
+					c.After(m.previewDirectoryReplacement)
+				}
+				if s.plan != nil && s.plan.template == s.replacement.Text() {
+					count := 0
+					for _, file := range s.plan.files {
+						if file.selected {
+							count++
+						}
+					}
+					if ui.Button(c, fmt.Sprintf(uiText("替换所选 %d 个文件"), count)).Height(28).Disabled(busy || blocked || count == 0).Clicked() {
+						c.After(m.startDirectoryReplacement)
 					}
 				}
-				if ui.Button(c, fmt.Sprintf(uiText("替换所选 %d 个文件"), count)).Height(28).Disabled(busy || blocked || count == 0).Clicked() {
-					c.After(m.startDirectoryReplacement)
+				if busy && ui.Button(c, uiText("停止")).Ghost().Height(28).Clicked() {
+					if s.cancel != nil {
+						s.cancel()
+					}
+					s.replacing = false // The in-flight file finishes atomically; later files are not started.
 				}
-			}
-			if busy && ui.Button(c, uiText("停止")).Ghost().Height(28).Clicked() {
-				if s.cancel != nil {
-					s.cancel()
-				}
-				s.replacing = false // The in-flight file finishes atomically; later files are not started.
-			}
-		})
+			})
+		}
 		if s.plan != nil && s.plan.template == s.replacement.Text() {
 			area := ui.List(c.Part("plan"), &s.plan.list, len(s.plan.files), func(row ui.ListRow) {
 				file := &s.plan.files[row.Index]

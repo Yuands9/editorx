@@ -20,7 +20,7 @@ func findLargeEdit(ctx context.Context, r *largeEditRevision, query string, from
 	}
 	needle := []byte(query)
 	if direction >= 0 {
-		err := walkLargeEditLiteral(ctx, r, from, needle, nil, false, func(span text.Span) bool {
+		err := walkLargeEditLiteral(ctx, r, from, needle, nil, false, false, func(span text.Span, _ largeEditSearchBlock) bool {
 			result = int64(span.Start)
 			return false
 		})
@@ -47,11 +47,11 @@ func findLargeEdit(ctx context.Context, r *largeEditRevision, query string, from
 func collectLargeEditResults(ctx context.Context, r *largeEditRevision, query largeEditQuery, limit int) (largeSearchResults, error) {
 	result := largeSearchResults{revision: r}
 	var readErr error
-	var cachedLine int
-	var cachedStart, previousMatch int64
-	var column int
+	var line int
+	var lineStart, previousMatch int64
+	column := 1
 	countBuffer := make([]byte, 32<<10)
-	err := query.walk(ctx, r, 0, func(span text.Span, _ []int) bool {
+	err := query.walkMatches(ctx, r, 0, true, func(span text.Span, _ []int, block largeEditSearchBlock) bool {
 		if len(result.hits) >= limit {
 			result.truncated = true
 			return false
@@ -61,59 +61,96 @@ func collectLargeEditResults(ctx context.Context, r *largeEditRevision, query la
 			return false
 		}
 		start, end := int64(span.Start), int64(span.End)
-		line, err := r.lineAt(start)
-		if err != nil {
-			readErr = err
-			return false
-		}
 		match := len(result.hits)
-		firstOnLine := match == 0 || cachedLine != line
-		if firstOnLine {
-			cachedStart, err = r.lineStart(line)
+		previousLine := line
+		if data := block.bytes(previousMatch, start); data != nil {
+			if lastBreak := bytes.LastIndexByte(data, '\n'); lastBreak >= 0 {
+				line += bytes.Count(data, []byte{'\n'})
+				lineStart = previousMatch + int64(lastBreak+1)
+				data, column = data[lastBreak+1:], 1
+			}
+			column += largeEditColumnWidth(data)
+		} else {
+			var err error
+			line, err = r.lineAt(start)
 			if err != nil {
 				readErr = err
 				return false
 			}
-			cachedLine, previousMatch, column = line, cachedStart, 1
-		}
-		for previousMatch < start {
-			data := countBuffer[:min(int64(len(countBuffer)), start-previousMatch)]
-			if _, err := r.ReadAt(data, previousMatch); err != nil {
-				readErr = err
-				return false
-			}
-			for _, b := range data {
-				if utf8.RuneStart(b) {
-					column++
+			if line != previousLine {
+				lineStart, err = r.lineStart(line)
+				if err != nil {
+					readErr = err
+					return false
 				}
+				previousMatch, column = lineStart, 1
 			}
-			previousMatch += int64(len(data))
+			// A gap between buffers can skip whole lines. Use the index above
+			// and only count characters on the line containing the match.
+			for previousMatch < start {
+				next := min(start, previousMatch+int64(len(countBuffer)))
+				data := block.bytes(previousMatch, next)
+				if data == nil {
+					data = countBuffer[:next-previousMatch]
+					if _, err := r.ReadAt(data, previousMatch); err != nil {
+						readErr = err
+						return false
+					}
+				}
+				column += largeEditColumnWidth(data)
+				previousMatch = next
+			}
 		}
-		if firstOnLine {
-			// Read once per displayed line, including when a large line has many hits.
-			left := cachedStart
+		previousMatch = start
+		if match == 0 || previousLine != line {
+			left := lineStart
 			if start-left >= searchResultExcerptBytes {
 				left = start - 120
 			}
 			right := min(r.size, start+searchResultExcerptBytes+utf8.UTFMax)
-			for !r.boundary(left) {
-				left++
-			}
-			for !r.boundary(right) {
-				right--
-			}
-			value, err := r.read(left, right)
+			value, left, err := largeEditSearchExcerpt(r, block, left, right)
 			if err != nil {
 				readErr = err
 				return false
 			}
-			result.lines = append(result.lines, newSearchResultLine(line+1, column, match, start, value[:start-left], value[start-left:], left > cachedStart))
+			result.lines = append(result.lines, newSearchResultLine(line+1, column, match, start, value[:start-left], value[start-left:], left > lineStart))
 		}
 		result.lines[len(result.lines)-1].addHit(match, start, end)
 		result.hits = append(result.hits, largeSearchHit{span: span, line: line + 1, column: column})
 		return true
 	})
 	return result, errors.Join(err, readErr)
+}
+
+func largeEditColumnWidth(data []byte) int {
+	width := 0
+	for _, b := range data {
+		if utf8.RuneStart(b) {
+			width++
+		}
+	}
+	return width
+}
+
+func largeEditSearchExcerpt(r *largeEditRevision, block largeEditSearchBlock, left, right int64) (string, int64, error) {
+	if data := block.bytes(left, min(r.size, right+1)); data != nil {
+		start, end := 0, int(right-left)
+		for start < end && !utf8.RuneStart(data[start]) {
+			start++
+		}
+		for end < len(data) && !utf8.RuneStart(data[end]) {
+			end--
+		}
+		return string(data[start:end]), left + int64(start), nil
+	}
+	for !r.boundary(left) {
+		left++
+	}
+	for !r.boundary(right) {
+		right--
+	}
+	value, err := r.read(left, right)
+	return value, left, err
 }
 
 type largeEditReplacement struct {
@@ -235,7 +272,7 @@ func (t *editorTab) reportLargeEditReplacement(result largeEditReplacement, err 
 	if result.count > 0 {
 		previous := t.largeText.editing.revision
 		scoped := s.selectionOnly && s.validLargeScope(previous)
-		t.noteLargeEdit(result.revision, largeEditPosition{result.first, result.first}, false)
+		t.noteLargeEdit(result.revision, largeEditPosition{result.first, result.first}, false, nil)
 		if scoped {
 			s.largeScope = t.largeText.editing.revision
 			s.largeSpan.End += int(s.largeScope.size - previous.size)

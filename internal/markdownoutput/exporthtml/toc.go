@@ -1,0 +1,186 @@
+package exporthtml
+
+import (
+	"bytes"
+	"fmt"
+	"html"
+	"strings"
+
+	"github.com/Yuands9/editorx/internal/markdownoutput/markdownsyntax"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/util"
+	htmlnode "golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+)
+
+type pdfContentsNode struct{ ast.BaseBlock }
+
+var kindPDFContents = ast.NewNodeKind("MarkStackPDFContents")
+
+func (*pdfContentsNode) Kind() ast.NodeKind { return kindPDFContents }
+
+func (node *pdfContentsNode) Dump(source []byte, level int) {
+	ast.DumpHelper(node, source, level, nil, nil)
+}
+
+func markPDFContents(root ast.Node, source []byte) {
+	for node := root.FirstChild(); node != nil; {
+		next := node.NextSibling()
+		if node.Kind() == ast.KindParagraph && node.Lines().Len() == 1 && bytes.EqualFold(bytes.TrimSpace(node.Lines().Value(source)), []byte("[TOC]")) {
+			root.ReplaceChild(root, node, &pdfContentsNode{})
+		}
+		node = next
+	}
+}
+
+func renderPDFContents(writer util.BufWriter, _ []byte, _ ast.Node, entering bool) (ast.WalkStatus, error) {
+	if !entering {
+		return ast.WalkContinue, nil
+	}
+	_, err := writer.WriteString("<markstack-toc></markstack-toc>")
+	return ast.WalkSkipChildren, err
+}
+
+type htmlHeading struct {
+	id    string
+	title string
+	level int
+}
+
+func htmlHeadingLevel(node *htmlnode.Node) int {
+	if node == nil || node.Type != htmlnode.ElementNode {
+		return 0
+	}
+	switch node.DataAtom {
+	case atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6:
+		return int(node.Data[1] - '0')
+	}
+	return 0
+}
+
+func htmlVisibleText(node *htmlnode.Node) string {
+	var parts strings.Builder
+	var walk func(*htmlnode.Node)
+	walk = func(current *htmlnode.Node) {
+		if current.Type == htmlnode.TextNode {
+			parts.WriteString(current.Data)
+			return
+		}
+		if current.DataAtom == atom.Br {
+			parts.WriteByte(' ')
+			return
+		}
+		for child := current.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(node)
+	return strings.Join(strings.Fields(parts.String()), " ")
+}
+
+func collectHTMLHeadings(container *htmlnode.Node) []htmlHeading {
+	var headings []htmlHeading
+	var anchors markdownsyntax.HeadingAnchors
+	var walk func(*htmlnode.Node)
+	walk = func(parent *htmlnode.Node) {
+		for child := parent.FirstChild; child != nil; child = child.NextSibling {
+			if level := htmlHeadingLevel(child); level > 0 {
+				title := htmlVisibleText(child)
+				if title != "" {
+					id := anchors.Add(title)
+					headings = append(headings, htmlHeading{id: id, title: title, level: level})
+					anchor := &htmlnode.Node{
+						Type: htmlnode.ElementNode, DataAtom: atom.A, Data: "a",
+						Attr: []htmlnode.Attribute{{Key: "class", Val: "markstack-anchor"}, {Key: "id", Val: id}},
+					}
+					parent.InsertBefore(anchor, child)
+				}
+				continue
+			}
+			if child.Type == htmlnode.ElementNode {
+				walk(child)
+			}
+		}
+	}
+	walk(container)
+	return headings
+}
+
+func resolveHTMLHeadingLinks(container *htmlnode.Node, headings []htmlHeading) {
+	targets := make(map[string]string, len(headings))
+	for _, heading := range headings {
+		for _, key := range []string{heading.id, strings.ToLower(strings.TrimSpace(heading.title))} {
+			if targets[key] == "" {
+				targets[key] = heading.id
+			}
+		}
+	}
+	var walk func(*htmlnode.Node)
+	walk = func(parent *htmlnode.Node) {
+		for child := parent.FirstChild; child != nil; child = child.NextSibling {
+			if child.DataAtom == atom.A {
+				if fragment, ok := markdownsyntax.HeadingFragment(attribute(child, "href")); ok {
+					id := targets[strings.ToLower(fragment)]
+					if id == "" {
+						child.DataAtom, child.Data, child.Attr = atom.Span, "span", nil
+					} else {
+						child.Attr = []htmlnode.Attribute{{Key: "href", Val: "#" + id}}
+					}
+				}
+			}
+			walk(child)
+		}
+	}
+	walk(container)
+}
+
+func expandInlineHTMLTOC(container *htmlnode.Node, headings []htmlHeading) {
+	for child := container.FirstChild; child != nil; {
+		next := child.NextSibling
+		if child.Type == htmlnode.ElementNode && child.Data == "markstack-toc" {
+			nav := &htmlnode.Node{
+				Type: htmlnode.ElementNode, DataAtom: atom.Nav, Data: "nav",
+				Attr: []htmlnode.Attribute{{Key: "class", Val: "markstack-toc-inline"}, {Key: "aria-label", Val: "目录"}},
+			}
+			title := &htmlnode.Node{
+				Type: htmlnode.ElementNode, DataAtom: atom.Div, Data: "div",
+				Attr: []htmlnode.Attribute{{Key: "class", Val: "markstack-toc-title"}},
+			}
+			title.AppendChild(&htmlnode.Node{Type: htmlnode.TextNode, Data: "目录"})
+			nav.AppendChild(title)
+			list := &htmlnode.Node{
+				Type: htmlnode.ElementNode, DataAtom: atom.Div, Data: "div",
+				Attr: []htmlnode.Attribute{{Key: "class", Val: "markstack-toc-list"}},
+			}
+			if len(headings) == 0 {
+				empty := &htmlnode.Node{Type: htmlnode.ElementNode, DataAtom: atom.Span, Data: "span"}
+				empty.AppendChild(&htmlnode.Node{Type: htmlnode.TextNode, Data: "无标题"})
+				list.AppendChild(empty)
+			} else {
+				for _, entry := range headings {
+					link := &htmlnode.Node{
+						Type: htmlnode.ElementNode, DataAtom: atom.A, Data: "a",
+						Attr: []htmlnode.Attribute{
+							{Key: "class", Val: fmt.Sprintf("markstack-toc-link level-%d", entry.level)},
+							{Key: "href", Val: "#" + entry.id},
+						},
+					}
+					link.AppendChild(&htmlnode.Node{Type: htmlnode.TextNode, Data: entry.title})
+					list.AppendChild(link)
+				}
+			}
+			nav.AppendChild(list)
+			container.InsertBefore(nav, child)
+			container.RemoveChild(child)
+		}
+		child = next
+	}
+}
+
+func writeHTMLOutlineSidebar(output *bytes.Buffer, headings []htmlHeading) {
+	output.WriteString(`<aside class="markstack-outline" aria-label="目录"><details open><summary>目录</summary><nav class="markstack-toc-list">`)
+	for _, entry := range headings {
+		fmt.Fprintf(output, `<a class="markstack-toc-link level-%d" href="#%s">%s</a>`, entry.level, entry.id, html.EscapeString(entry.title))
+	}
+	output.WriteString(`</nav></details></aside>`)
+}

@@ -13,13 +13,32 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
+type largeTextPageTurn struct {
+	index  int64
+	bottom bool
+	read   *ui.EffectState[largeTextPage, int]
+}
+
+type largeTextSearchPage struct {
+	page   largeTextPage
+	offset int64
+}
+
 type largeTextView struct {
 	following          bool
 	index, size, start int64
 	file               os.FileInfo
+	page               largeTextPage
+	adjacent           [2]largeTextPage
+	pageDirection      int64
+	prefetch           *ui.EffectState[largeTextPage, int]
+	prefetchStarted    bool
+	pageTurn           *largeTextPageTurn
 	lines              largeLineIndex
 	indexing           *ui.EffectState[largeLineIndex, int]
 	indexError         string
+	indexingForEdit    bool
+	editAfterIndex     func(*largeUTF8Index)
 	allMatches         *ui.EffectState[largeSearchResults, int]
 	highlight          string
 	found              int64
@@ -28,7 +47,7 @@ type largeTextView struct {
 	lastQuery, problem string
 	searchOpen, focus  bool
 	selecting          bool
-	search             *ui.EffectState[int64, int]
+	search             *ui.EffectState[largeTextSearchPage, int]
 	edit               *ui.EffectState[largeEditOpening, int]
 	afterOpen          func(bool)
 	loadStore          *largeEditStorage
@@ -36,37 +55,41 @@ type largeTextView struct {
 	editSession        *largeEditSession
 	resumeEdit         bool
 	saving             *ui.EffectState[document, int]
+	savingRevision     *largeEditRevision
 	afterSave          func(bool)
 	savePath           string
 	replacing          *ui.EffectState[largeEditReplacement, int]
 }
 
 func (t *editorTab) startLargeText(page largeTextPage) {
-	t.largeText = &largeTextView{found: -1, selectedResult: -1}
+	t.largeText = &largeTextView{found: -1, selectedResult: -1, pageDirection: 1}
 	pane := t.source
 	pane.readOnly, pane.view.Snapshot.ReadOnly, pane.view.Snapshot.LineNumbers = true, true, false
 	pane.view.Snapshot.Wrap, pane.view.Snapshot.MatchBrackets = false, false
 	pane.view.Pointer = t.selectLargeText
-	pane.view.Scroll = func(event gfx.ScrollEvent) gfx.EventResult {
-		if event.DeltaY == 0 || event.DeltaX != 0 || event.Modifiers != 0 {
-			return gfx.EventResult{}
-		}
-		direction := int64(1)
-		if event.DeltaY < 0 {
-			direction = -1
-		}
-		changed := t.stepLargeText(direction, true)
-		return gfx.EventResult{Handled: changed, Repaint: changed}
-	}
+	pane.view.Scroll = t.scrollLargeTextPage
 	t.applyLargeTextPage(page)
 }
 
 func (t *editorTab) applyLargeTextPage(page largeTextPage) {
 	state := t.largeText
+	previous, adjacent := state.page, state.adjacent
 	state.index, state.size, state.start, state.problem = page.index, page.size, page.start, ""
 	state.selecting = false
-	if !sameTextFile(state.file, page.file) || page.encoding != t.doc.encoding {
-		state.lines, state.indexing, state.indexError = largeLineIndex{}, nil, ""
+	state.page, state.adjacent = page, [2]largeTextPage{}
+	state.prefetch, state.prefetchStarted = nil, false
+	state.pageTurn = nil
+	versionChanged := previous.version != (largeFileVersion{}) && page.version != (largeFileVersion{}) && previous.version != page.version
+	if !sameTextFile(state.file, page.file) || versionChanged || page.encoding != t.doc.encoding {
+		state.lines, state.indexError = largeLineIndex{}, ""
+		if !state.following || page.encoding != t.doc.encoding || !growingLargeLog(state.file, page.file) {
+			state.indexing = nil
+		}
+	} else {
+		state.cacheAdjacent(previous)
+		for _, neighbor := range adjacent {
+			state.cacheAdjacent(neighbor)
+		}
 	}
 	state.file = page.file
 	if page.encoding != "" {
@@ -84,14 +107,103 @@ func (t *editorTab) applyLargeTextPage(page largeTextPage) {
 	}
 }
 
+func (t *editorTab) updateLargeTextIndex(c ui.C, visible bool, cacheDirectory string) {
+	state := t.largeText
+	if !visible && state.editAfterIndex == nil {
+		state.indexing, state.indexingForEdit = nil, false
+		return
+	}
+	if state.indexing == nil && (!state.following || t.doc.encoding == utf8Encoding && state.size >= largeTextThresholdFor(t.doc.path)) &&
+		state.editing == nil && !state.openingEdit() && state.file != nil && state.lines.file == nil && state.indexError == "" {
+		path, enc, following := t.doc.path, t.doc.encoding, state.following
+		state.indexingForEdit = prepareUTF8WhileIndexing(path, enc, following)
+		state.indexing = ui.NewEffect[largeLineIndex, int](func(ctx context.Context) (largeLineIndex, error) {
+			return indexLargeTextWithCache(ctx, path, enc, following, cacheDirectory)
+		})
+	}
+	job := state.indexing
+	if job == nil {
+		return
+	}
+	ui.Effect(c, job, 0)
+	index, err, ready := job.Take()
+	if !ready {
+		return
+	}
+	state.indexing, state.indexingForEdit = nil, false
+	switch {
+	case err != nil:
+		state.indexError = err.Error()
+	case sameTextFile(index.file, state.file):
+		state.lines = index
+	case state.following && index.tail != nil && growingLargeLog(index.file, state.file) && t.diskChange != nil:
+		state.lines = index
+		t.diskChange.pending = true
+	default:
+		state.indexError = "文件已变化，请重新读取"
+	}
+	if start := state.editAfterIndex; start != nil {
+		state.editAfterIndex = nil
+		start(state.lines.utf8)
+	}
+}
+
+func (state *largeTextView) cacheAdjacent(page largeTextPage) {
+	direction := page.index - state.index
+	if (direction == -1 || direction == 1) && page.selectionStart == page.selectionEnd &&
+		page.encoding == state.page.encoding && sameTextFile(page.file, state.page.file) {
+		state.adjacent[(direction+1)/2] = page
+	}
+}
+
 func (t *editorTab) moveLargeText(index int64, bottom bool) {
 	state := t.largeText
+	if state.busyEditing() {
+		return
+	}
 	state.following = false
 	state.found, state.search, state.selectedResult = -1, nil, -1
-	page, err := readLargeTextPage(t.doc.path, index, -1, "", t.doc.encoding)
-	if err != nil {
-		state.problem = err.Error()
-		return
+	state.problem = ""
+	target := index
+	if target < 0 {
+		target = largeTextPageCount(state.size) - 1
+	}
+	known := state.page
+	direction := target - state.index
+	if direction == -1 || direction == 1 {
+		cached := state.adjacent[(direction+1)/2]
+		if cached.file != nil {
+			known = cached
+		}
+	}
+	path, encoding := t.doc.path, t.doc.encoding
+	state.pageTurn = &largeTextPageTurn{index: index, bottom: bottom,
+		read: ui.NewEffect[largeTextPage, int](func(ctx context.Context) (largeTextPage, error) {
+			if err := ctx.Err(); err != nil {
+				return largeTextPage{}, err
+			}
+			return readLargeTextPageWithCache(path, index, -1, "", encoding, known)
+		}),
+	}
+}
+
+func (state *largeTextView) requestedPage() int64 {
+	if turn := state.pageTurn; turn != nil {
+		if turn.index < 0 {
+			return largeTextPageCount(state.size) - 1
+		}
+		return turn.index
+	}
+	return state.index
+}
+
+func (t *editorTab) showLargeTextPage(page largeTextPage, bottom bool) {
+	state := t.largeText
+	if page.index != state.index {
+		state.pageDirection = 1
+		if page.index < state.index {
+			state.pageDirection = -1
+		}
 	}
 	t.applyLargeTextPage(page)
 	if bottom {
@@ -100,11 +212,70 @@ func (t *editorTab) moveLargeText(index int64, bottom bool) {
 	}
 }
 
+func (t *editorTab) scrollLargeTextPage(event gfx.ScrollEvent) gfx.EventResult {
+	if event.DeltaY == 0 || event.DeltaX != 0 || event.Modifiers != 0 {
+		return gfx.EventResult{}
+	}
+	state := t.largeText
+	if state.busyEditing() || state.following && event.DeltaY > 0 {
+		return gfx.EventResult{Handled: true}
+	}
+	paused := state.following
+	state.following = false
+	if moved := t.source.view.Code.Scroll(event); moved.Handled {
+		state.pageTurn = nil
+		return moved
+	}
+	direction := int64(1)
+	if event.DeltaY < 0 {
+		direction = -1
+	}
+	target := state.index + direction
+	if target < 0 || target >= largeTextPageCount(state.size) {
+		return gfx.EventResult{Handled: paused, Repaint: paused}
+	}
+	if state.pageTurn == nil || state.pageTurn.index != target || state.pageTurn.bottom != (direction < 0) {
+		t.moveLargeText(target, direction < 0)
+	}
+	return gfx.EventResult{Handled: true, Repaint: true}
+}
+
+func (t *editorTab) prefetchLargeTextPage(c ui.C) {
+	state := t.largeText
+	if state.following || state.editing != nil || state.openingEdit() || state.file == nil {
+		return
+	}
+	if state.prefetch == nil && !state.prefetchStarted {
+		state.prefetchStarted = true
+		direction := state.pageDirection
+		next := state.index + direction
+		if direction == 0 || next < 0 || next >= largeTextPageCount(state.size) || state.adjacent[(direction+1)/2].file != nil {
+			return
+		}
+		path, encoding, known := t.doc.path, t.doc.encoding, state.page
+		state.prefetch = ui.NewEffect[largeTextPage, int](func(ctx context.Context) (largeTextPage, error) {
+			if err := ctx.Err(); err != nil {
+				return largeTextPage{}, err
+			}
+			return readLargeTextPageWithCache(path, next, -1, "", encoding, known)
+		})
+	}
+	if state.prefetch != nil {
+		ui.Effect(c, state.prefetch, 0)
+		if page, err, done := state.prefetch.Take(); done {
+			state.prefetch = nil
+			if err == nil {
+				state.cacheAdjacent(page)
+			}
+		}
+	}
+}
+
 func (t *editorTab) stepLargeText(direction int64, fromEdge bool) bool {
 	state := t.largeText
 	state.following = false
-	index := state.index + direction
-	if state.edit != nil || index < 0 || index >= largeTextPageCount(state.size) {
+	index := state.requestedPage() + direction
+	if state.busyEditing() || index < 0 || index >= largeTextPageCount(state.size) {
 		return false
 	}
 	t.moveLargeText(index, fromEdge && direction < 0)
@@ -156,7 +327,7 @@ func (t *editorTab) largeTextKey(event gfx.KeyEvent) gfx.EventResult {
 	if t.largeText.editing != nil {
 		return t.largeEditKey(event)
 	}
-	if t.largeText.edit != nil {
+	if t.largeText.openingEdit() {
 		return gfx.EventResult{}
 	}
 	wordModifier := gfx.ModifierControl
@@ -223,26 +394,35 @@ func (t *editorTab) findInLargeText(direction int) {
 	} else if direction < 0 && from == 0 {
 		from = state.size
 	}
-	path, enc := t.doc.path, t.doc.encoding
+	path, enc, known := t.doc.path, t.doc.encoding, state.page
 	if query != state.lastQuery {
 		state.found = -1
 	}
 	state.lastQuery, state.problem = query, ""
+	state.pageTurn = nil
 	state.allMatches, state.highlight = nil, query
 	t.markLargeTextMatches()
-	state.search = ui.NewEffect[int64, int](func(ctx context.Context) (int64, error) {
-		return findLargeText(ctx, path, query, from, direction, enc)
+	state.search = ui.NewEffect[largeTextSearchPage, int](func(ctx context.Context) (largeTextSearchPage, error) {
+		offset, err := findLargeText(ctx, path, query, from, direction, enc)
+		if err != nil || offset < 0 {
+			return largeTextSearchPage{offset: offset}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return largeTextSearchPage{}, err
+		}
+		page, err := readLargeTextPageWithCache(path, known.index, offset, query, enc, known)
+		return largeTextSearchPage{page, offset}, err
 	})
 }
 
 func (t *editorTab) markLargeTextMatches() {
 	snapshot := &t.source.view.Snapshot
 	snapshot.Marks = snapshot.Marks[:0]
-	value := t.source.text.String()
 	if t.hasLargeEdit() {
 		s := &t.search
 		// A viewport alone cannot establish document-wide regexp boundaries.
 		if s.compiled != nil && s.options.mode != searchRegexp {
+			value := t.source.text.String()
 			bounds := text.Span{End: len(value)}
 			if s.selectionOnly {
 				edit := t.largeText.editing
@@ -265,6 +445,7 @@ func (t *editorTab) markLargeTextMatches() {
 	if query == "" {
 		return
 	}
+	value := t.source.text.String()
 	for position := 0; len(snapshot.Marks) < find.DefaultLimit; {
 		next := strings.Index(value[position:], query)
 		if next < 0 {
@@ -291,6 +472,7 @@ func (t *editorTab) findAllLargeText() {
 		return
 	}
 	state.search, state.found, state.problem, state.highlight, state.selectedResult = nil, -1, "", query, -1
+	state.pageTurn = nil
 	t.markLargeTextMatches()
 	path, enc := t.doc.path, t.doc.encoding
 	state.allMatches = ui.NewEffect[largeSearchResults, int](func(ctx context.Context) (largeSearchResults, error) {
@@ -318,25 +500,19 @@ func (m *editorApp) updateLargeFindAll(c ui.C, tab *editorTab) {
 
 func (m *editorApp) largeTextView(c ui.C, tab *editorTab, blocked bool) {
 	state := tab.largeText
-	if !state.following && state.editing == nil && state.edit == nil && state.file != nil && state.lines.file == nil && state.indexing == nil && state.indexError == "" {
-		path, enc := tab.doc.path, tab.doc.encoding
-		state.indexing = ui.NewEffect[largeLineIndex, int](func(ctx context.Context) (largeLineIndex, error) {
-			return indexLargeText(ctx, path, enc)
-		})
-	}
-	if state.indexing != nil {
-		ui.Effect(c.Part("line-index"), state.indexing, 0)
-		if index, err, ready := state.indexing.Take(); ready {
-			state.indexing = nil
+	if turn := state.pageTurn; turn != nil && !state.busyEditing() && !state.following {
+		ui.Effect(c.Part("scroll-page"), turn.read, 0)
+		if page, err, ready := turn.read.Take(); ready {
+			state.pageTurn = nil
 			if err != nil {
-				state.indexError = err.Error()
-			} else if sameTextFile(index.file, state.file) {
-				state.lines = index
+				state.problem = err.Error()
 			} else {
-				state.indexError = "文件已变化，请重新读取"
+				state.found, state.search, state.selectedResult = -1, nil, -1
+				tab.showLargeTextPage(page, turn.bottom)
 			}
 		}
 	}
+	tab.prefetchLargeTextPage(c.Part("prefetch-page"))
 	snapshot := &tab.source.view.Snapshot
 	path := tab.doc.path
 	if state.editing != nil && path == "" {
@@ -345,7 +521,7 @@ func (m *editorApp) largeTextView(c ui.C, tab *editorTab, blocked bool) {
 	snapshot.Language = documentFormat(path)
 	if state.editing == nil {
 		snapshot.LineNumbers, snapshot.LineNumberOffset = state.index == 0, 0
-		if int(state.index) < len(state.lines.breaks)-1 {
+		if int(state.index) < len(state.lines.breaks) && sameTextFile(state.lines.file, state.file) {
 			snapshot.LineNumbers = true
 			snapshot.LineNumberOffset = state.lines.breaks[state.index]
 		}
@@ -353,21 +529,16 @@ func (m *editorApp) largeTextView(c ui.C, tab *editorTab, blocked bool) {
 
 	if state.search != nil {
 		ui.Effect(c.Part("find-file"), state.search, 0)
-		if offset, err, ready := state.search.Take(); ready {
+		if result, err, ready := state.search.Take(); ready {
 			state.search = nil
 			switch {
 			case err != nil:
 				state.problem = err.Error()
-			case offset < 0:
+			case result.offset < 0:
 				state.problem = uiText("此方向没有更多匹配")
 			default:
-				page, err := readLargeTextPage(tab.doc.path, state.index, offset, state.lastQuery, tab.doc.encoding)
-				if err != nil {
-					state.problem = err.Error()
-				} else {
-					tab.applyLargeTextPage(page)
-					state.found = offset
-				}
+				tab.applyLargeTextPage(result.page)
+				state.found = result.offset
 			}
 		}
 	}
@@ -407,10 +578,10 @@ func (m *editorApp) largeTextView(c ui.C, tab *editorTab, blocked bool) {
 				c.After(func() { m.toggleLogFollow(tab) })
 			}
 			label := "打开完整编辑"
-			if state.edit != nil {
+			if state.openingEdit() {
 				label = "正在打开…"
 			}
-			if ui.Button(c, uiText(label)).Ghost().FontSize(12).Height(28).Disabled(disabled).Clicked() {
+			if ui.Button(c, uiText(label)).Ghost().FontSize(12).Height(28).Disabled(disabled || state.pageTurn != nil).Clicked() {
 				c.After(func() { state.following = false; m.startLargeTextEdit(tab, tab.doc.encoding) })
 			}
 		})
@@ -448,6 +619,8 @@ func (m *editorApp) largeTextView(c ui.C, tab *editorTab, blocked bool) {
 		ui.Text(c, uiText("正在替换…")).Muted().FontSize(12).PadX(12)
 	} else if state.search != nil || state.allMatches != nil {
 		ui.Text(c, uiText("正在查找…")).Muted().FontSize(12).PadX(12)
+	} else if state.pageTurn != nil {
+		ui.Text(c, uiText("正在打开…")).Muted().FontSize(12).PadX(12)
 	} else if state.problem != "" {
 		ui.Wrap(c, state.problem).FillWidth().PadX(12).FontSize(12).Color(m.theme.Danger)
 	}

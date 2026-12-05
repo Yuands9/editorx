@@ -28,6 +28,7 @@ type editorCompletion struct {
 	start, caret, end, selected int
 	items                       []string
 	lspEdits                    []lspCompletionItem
+	wiki                        *markdownWikiCompletion
 	buttons                     [completionVisibleRows]gfx.ID
 	automatic, justOpened       bool
 }
@@ -268,7 +269,8 @@ func (p *editorPane) completionKey(event gfx.KeyEvent) gfx.EventResult {
 	return gfx.EventResult{Handled: true, Repaint: true}
 }
 
-func (p *editorPane) updateTypingCompletion(canvas *gfx.Canvas) {
+func (p *editorPane) updateTypingCompletion(c ui.C) {
+	canvas := c.Canvas()
 	tracker := &p.completionTyping
 	editor, revision := p.text, p.text.TrackEdits()
 	if tracker.editor != editor {
@@ -277,10 +279,17 @@ func (p *editorPane) updateTypingCompletion(canvas *gfx.Canvas) {
 	}
 	if editor.CompositionActive() {
 		tracker.readyAt, tracker.composing = 0, true
+		if s := p.completion; s != nil && s.wiki != nil && s.wiki.request != nil {
+			ui.Effect(c, s.wiki.request, 0)
+		}
 		return
 	}
 	previous, composed := tracker.revision, tracker.composing
 	tracker.revision, tracker.composing = revision, false
+	if p.updateMarkdownWikiCompletion(c, previous, revision) {
+		tracker.readyAt = 0
+		return
+	}
 	if !p.completionSelectionEmpty() || p.completion != nil && !p.completion.automatic {
 		tracker.readyAt = 0
 		return
@@ -341,12 +350,15 @@ func (p *editorPane) completionView(c ui.C, editorID gfx.ID, available bool) {
 	}
 	focused := canvas.Focused() == editorID
 	if focused && p.automaticCompletion && p.input.Editor != nil && canvas.HasClock() {
-		p.updateTypingCompletion(canvas)
+		p.updateTypingCompletion(c)
 	} else {
 		p.completionTyping = completionTyping{}
 	}
 	s := p.completion
 	if s == nil {
+		return
+	}
+	if focused && s.wiki != nil && p.text.CompositionActive() {
 		return
 	}
 	buttonFocused := !canvas.Focused().IsZero() && slices.Contains(s.buttons[:], canvas.Focused())
@@ -382,13 +394,20 @@ func (p *editorPane) completionView(c ui.C, editorID gfx.ID, available bool) {
 	ui.Overlay(c, ui.OverlaySpec{Band: ui.LayerPaneChrome, Bounds: bounds}).Children(func() {
 		ui.Column(c).Fill().Pad(4).Radius(6).Background(c.Theme().Popover).Border(1, c.Theme().Border).Clip().Children(func() {
 			if len(s.items) == 0 {
-				ui.Text(c, uiText("没有匹配的文档词或关键字")).FontSize(12).Muted()
+				message := uiText("没有匹配的文档词或关键字")
+				if s.wiki != nil {
+					message = s.wiki.emptyMessage()
+				}
+				ui.Text(c, message).FillWidth().Ellipsis().FontSize(12).Muted()
 				return
 			}
 			clear(s.buttons[:])
 			start := max(0, s.selected-completionVisibleRows+1)
 			for i := start; i < min(start+completionVisibleRows, len(s.items)); i++ {
 				item := s.items[i]
+				if s.wiki != nil {
+					item = s.wiki.labels[i]
+				}
 				row := ui.Row(c).FillWidth().Height(27).PadX(8).Gap(8).Items(ui.Center).Radius(4).
 					HitWith(ui.ID(c.KeyInt(i)), item, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand, SkipTab: true}).
 					Hover(ui.Look{}.Background(c.Theme().Hover))

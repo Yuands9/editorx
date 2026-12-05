@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/vivaui/viva/ui"
 )
@@ -28,7 +30,16 @@ func (s *largeEditSession) hasChanges() bool {
 }
 
 func (s *largeTextView) busyEditing() bool {
-	return s.edit != nil || s.saving != nil || s.afterSave != nil || s.replacing != nil
+	return s.saving != nil || s.blocksEditInput()
+}
+
+func (s *largeTextView) blocksEditInput() bool {
+	// Saves with a continuation can close the tab or leave full editing.
+	return s.openingEdit() || s.afterSave != nil || s.replacing != nil
+}
+
+func (s *largeTextView) openingEdit() bool {
+	return s.edit != nil || s.editAfterIndex != nil
 }
 
 func (s *largeTextView) close() {
@@ -106,7 +117,7 @@ func (m *editorApp) startLargeTextEdit(t *editorTab, encoding textEncoding) bool
 			anchor = pane.text.ByteOffset(selection.End)
 		}
 		top, _ = pane.view.Code.OffsetAtY(pane.view.Code.ScrollY())
-		browsePage = pane.text.String()
+		browsePage = state.page.value
 	}
 	if state.editing != nil {
 		start = 0
@@ -114,29 +125,38 @@ func (m *editorApp) startLargeTextEdit(t *editorTab, encoding textEncoding) bool
 	if draft != nil && draft.BasePath != "" {
 		path = draft.BasePath
 	}
-	state.search, state.allMatches, state.indexing, state.problem = nil, nil, nil, ""
+	state.pageTurn = nil
+	state.search, state.allMatches, state.problem = nil, nil, ""
 	state.loadStore = store
-	state.edit = ui.NewEffect[largeEditOpening, int](func(ctx context.Context) (largeEditOpening, error) {
-		loaded, err := loadLargeEdit(ctx, store, path, encoding, start)
-		if err != nil {
-			return largeEditOpening{}, err
-		}
-		result, err := restoreLargeEditOpening(ctx, loaded, draft)
-		if err == nil && browsePage != "" && max(top, anchor, caret) > 0 {
-			r := loaded.revision
-			value, readErr := r.read(loaded.start, min(r.size, loaded.start+2*int64(len(browsePage))+2))
-			if readErr != nil {
-				return largeEditOpening{}, readErr
+	open := func(cachedIndex *largeUTF8Index) {
+		state.edit = ui.NewEffect[largeEditOpening, int](func(ctx context.Context) (largeEditOpening, error) {
+			loaded, err := loadLargeEdit(ctx, store, path, encoding, start, cachedIndex)
+			if err != nil {
+				return largeEditOpening{}, err
 			}
-			window := newLargeEditWindow(loaded.start, 0, value)
-			// If the file changed after browsing, start at the new page boundary.
-			if strings.HasPrefix(window.value, browsePage) {
-				result.top = window.absolute(top)
-				result.position = largeEditPosition{window.absolute(anchor), window.absolute(caret)}
+			result, err := restoreLargeEditOpening(ctx, loaded, draft)
+			if err == nil && browsePage != "" && max(top, anchor, caret) > 0 {
+				r := loaded.revision
+				value, readErr := r.read(loaded.start, min(r.size, loaded.start+2*int64(len(browsePage))+2))
+				if readErr != nil {
+					return largeEditOpening{}, readErr
+				}
+				window := newLargeEditWindow(loaded.start, 0, value)
+				// If the file changed after browsing, start at the new page boundary.
+				if strings.HasPrefix(window.value, browsePage) {
+					result.top = window.absolute(top)
+					result.position = largeEditPosition{window.absolute(anchor), window.absolute(caret)}
+				}
 			}
-		}
-		return result, err
-	})
+			return result, err
+		})
+	}
+	if state.indexing != nil && state.indexingForEdit && path == t.doc.path && encoding == t.doc.encoding {
+		state.editAfterIndex = open
+	} else {
+		state.indexing = nil
+		open(state.lines.utf8)
+	}
 	return true
 }
 
@@ -275,6 +295,8 @@ func (m *editorApp) updateLargeTextEdit(c ui.C, t *editorTab) func() {
 	if state == nil {
 		return nil
 	}
+	visible := t == m.active && !m.appSettings.open && !m.vaultActive()
+	t.updateLargeTextIndex(c.Part("line-index"), visible, m.dataDirectory)
 	if state.resumeEdit && t == m.active && !m.appSettings.open && !m.vaultActive() {
 		state.resumeEdit = false
 		m.startLargeTextEdit(t, t.doc.encoding)
@@ -300,6 +322,7 @@ func (m *editorApp) updateLargeTextEdit(c ui.C, t *editorTab) func() {
 		}
 	}
 	if state.editing != nil {
+		t.updateLargeEditScroll(c.Part("document-scroll"))
 		t.updateLargeEditSearch(c.Part("find"))
 	}
 	if state.replacing != nil {
@@ -314,7 +337,8 @@ func (m *editorApp) updateLargeTextEdit(c ui.C, t *editorTab) func() {
 		if doc, err, ready := state.saving.Take(); ready {
 			after := state.afterSave
 			path := state.savePath
-			state.saving, state.savePath = nil, ""
+			saved := state.savingRevision
+			state.saving, state.savingRevision, state.savePath = nil, nil, ""
 			edit := state.editing
 			if err != nil {
 				m.reportSaveError(t, path, err)
@@ -322,12 +346,15 @@ func (m *editorApp) updateLargeTextEdit(c ui.C, t *editorTab) func() {
 				t.doc = doc
 				m.markDiskSaved(t)
 				edit.basePath = doc.path
-				edit.saved = edit.revision
+				edit.saved = saved
+				if slices.Equal(saved.pieces, edit.revision.pieces) {
+					edit.saved = edit.revision
+				}
 				edit.draftRevision, edit.draft = nil, largeEditSession{}
 				state.problem = ""
 				m.rememberPath(doc.path, false)
 				m.status = uiText("已保存 ") + filepath.Base(doc.path)
-				if t == m.active {
+				if after != nil && t == m.active {
 					t.source.focus = true
 				}
 			}
@@ -377,12 +404,20 @@ func (m *editorApp) startLargeEditSave(t *editorTab, saveAs bool, after func(boo
 
 func (m *editorApp) saveLargeEditTo(t *editorTab, path string, overwrite *[32]byte, after func(bool)) {
 	state := t.largeText
+	if state.busyEditing() {
+		m.status = uiText("请等待当前大文件操作完成")
+		if after != nil {
+			after(false)
+		}
+		return
+	}
 	doc, r := t.doc, state.editing.revision
 	if overwrite != nil {
 		doc.diskHash = *overwrite
 	}
 	history := m.documentHistory()
-	state.afterSave, state.savePath = after, path
+	state.afterSave, state.savePath, state.savingRevision = after, path, r
+	state.editing.lastType = time.Time{}
 	state.saving = ui.NewEffect[document, int](func(ctx context.Context) (document, error) {
 		return saveLargeEdit(ctx, doc, path, r, history)
 	})

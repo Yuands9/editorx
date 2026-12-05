@@ -61,38 +61,54 @@ func (m *editorApp) startGitCommit(attempt *gitCommitAttempt, localOnly bool) {
 	git.commitAI = gitCommitAIState{}
 	git.issue, git.message = "", ""
 	git.request = ui.NewEffect[gitResult, int](func(ctx context.Context) (gitResult, error) {
+		executable, err := exec.LookPath(toolName("git.exe"))
+		if err != nil {
+			return gitResult{action: action, commitProblem: err.Error()}, nil
+		}
 		check, cancel := context.WithTimeout(ctx, 30*time.Second)
-		problem, warning := checkGitCommit(check, *attempt, files, localOnly)
+		location, problem, warning := checkGitCommit(check, executable, *attempt, files, localOnly)
 		cancel()
 		if problem != "" || warning != "" {
 			return gitResult{action: action, commitProblem: problem, commitWarning: warning}, nil
+		}
+		if action == gitCommitSelected || action == gitAmendSelected {
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			return runSelectedGitCommit(ctx, executable, attempt.directory, location, action, attempt.message, attempt.paths), nil
 		}
 		return runProjectGit(ctx, attempt.directory, action, attempt.message, attempt.paths, nil), nil
 	})
 }
 
-func checkGitCommit(ctx context.Context, attempt gitCommitAttempt, files []gitCommitFile, localOnly bool) (problem, warning string) {
-	git, err := exec.LookPath(toolName("git.exe"))
-	if err != nil {
-		return err.Error(), ""
-	}
-	root, err := gitRepositoryRoot(ctx, git, attempt.directory)
-	if err != nil || !strings.EqualFold(root, attempt.root) {
-		return uiText("仓库已变化，请刷新后重新提交。"), ""
-	}
+func checkGitCommit(ctx context.Context, git string, attempt gitCommitAttempt, files []gitCommitFile, localOnly bool) (location gitCommitLocation, problem, warning string) {
 	branch := attempt.branch
 	if strings.HasPrefix(branch, "HEAD ") {
 		branch = ""
 	}
-	current, err := runGitCommand(ctx, git, root, "branch", "--show-current")
-	if err != nil || strings.TrimSpace(current) != branch {
-		return uiText("当前分支已变化，请刷新后重新提交。"), ""
+	// Both checks read live repository state. Report a changed worktree first
+	// if it no longer matches the one where this attempt was prepared.
+	branchChecked := make(chan bool, 1)
+	go func() {
+		current, err := runGitCommand(ctx, git, attempt.root, "branch", "--show-current")
+		branchChecked <- err == nil && strings.TrimSpace(current) == branch
+	}()
+	var err error
+	if attempt.action == gitCommitSelected || attempt.action == gitAmendSelected {
+		location, err = readGitCommitLocation(ctx, git, attempt.directory)
+	} else {
+		location.root, err = gitRepositoryRoot(ctx, git, attempt.directory)
+	}
+	if err != nil || !strings.EqualFold(location.root, attempt.root) {
+		return gitCommitLocation{}, uiText("仓库已变化，请刷新后重新提交。"), ""
+	}
+	if !<-branchChecked {
+		return gitCommitLocation{}, uiText("当前分支已变化，请刷新后重新提交。"), ""
 	}
 	if !localOnly && branch != "" {
-		warning = checkGitUpstream(ctx, git, root, branch, attempt.pushRemote)
-		current, err = runGitCommand(ctx, git, root, "branch", "--show-current")
+		warning = checkGitUpstream(ctx, git, location.root, branch, attempt.pushRemote)
+		current, err := runGitCommand(ctx, git, location.root, "branch", "--show-current")
 		if err != nil || strings.TrimSpace(current) != branch {
-			return uiText("当前分支已变化，请刷新后重新提交。"), ""
+			return gitCommitLocation{}, uiText("当前分支已变化，请刷新后重新提交。"), ""
 		}
 	}
 	for _, file := range files {
@@ -108,22 +124,22 @@ func checkGitCommit(ctx context.Context, attempt gitCommitAttempt, files []gitCo
 			changed = err == nil && (current.missing || current.digest != file.hash)
 		}
 		if changed || errors.Is(err, os.ErrNotExist) {
-			return fmt.Sprintf(uiText("「%s」的磁盘内容已变化，请先比对或重新读取后再提交。"), filepath.Base(file.path)), ""
+			return gitCommitLocation{}, fmt.Sprintf(uiText("「%s」的磁盘内容已变化，请先比对或重新读取后再提交。"), filepath.Base(file.path)), ""
 		}
 		if err != nil {
-			return fmt.Sprintf(uiText("无法检查「%s」的磁盘内容：%s"), filepath.Base(file.path), err.Error()), ""
+			return gitCommitLocation{}, fmt.Sprintf(uiText("无法检查「%s」的磁盘内容：%s"), filepath.Base(file.path), err.Error()), ""
 		}
 	}
 	if attempt.reviewedVersion != nil {
 		version, err := readGitCommitReviewVersion(ctx, git, attempt)
 		if err != nil {
-			return err.Error(), ""
+			return gitCommitLocation{}, err.Error(), ""
 		}
 		if version != *attempt.reviewedVersion {
-			return uiText("提交内容已变化，请重新审阅。"), ""
+			return gitCommitLocation{}, uiText("提交内容已变化，请重新审阅。"), ""
 		}
 	}
-	return "", warning
+	return location, "", warning
 }
 
 func checkGitUpstream(ctx context.Context, git, root, branch, pushRemote string) string {

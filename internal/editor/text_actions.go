@@ -23,7 +23,7 @@ func (m *editorApp) openGotoLine() {
 	if tab == nil || !tab.canFind() {
 		return
 	}
-	if tab.largeText != nil && tab.largeText.edit != nil {
+	if tab.largeText != nil && tab.largeText.openingEdit() {
 		return
 	}
 	m.gotoLine = gotoLineState{open: true}
@@ -43,8 +43,8 @@ func (m *editorApp) gotoLineDialog(c ui.C) {
 		total = state.lines
 	} else if large.editing != nil {
 		total = large.editing.revision.breaks + 1
-	} else if len(large.lines.breaks) > 0 {
-		total = large.lines.breaks[len(large.lines.breaks)-1] + 1
+	} else if len(large.lines.breaks) > 0 && sameTextFile(large.lines.file, large.file) {
+		total = large.lines.total + 1
 	} else if large.indexError != "" {
 		hint = large.indexError
 	}
@@ -136,7 +136,7 @@ func (m *editorApp) revealTextPosition(tab *editorTab, line, column int) error {
 			m.status = fmt.Sprintf(uiText("已跳到第 %d 行"), line)
 			return nil
 		}
-		page, position, err := state.lines.goToLine(tab.doc.path, tab.doc.encoding, line)
+		page, position, err := state.lines.goToLine(tab.doc.path, tab.doc.encoding, line, state.page)
 		if err != nil {
 			return err
 		}

@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"time"
 	"unsafe"
 
 	"github.com/vivaui/viva/gfx"
@@ -124,6 +125,8 @@ func rectangleScissor(batch compositingBatch, scale float32, width, height int) 
 }
 
 type renderer struct {
+	lastTextRaster time.Time
+	gridTextCounts map[string]uint8
 	compositionState
 	window, device, context, swap, target                        uintptr
 	devicePool                                                   *renderDevicePool
@@ -432,6 +435,20 @@ func (renderer *renderer) apply(frame platform.Frame) error {
 // whole screen again. Labels without an identity keep the old positional match.
 // Slots no label uses this frame are closed and made available to later labels.
 func (renderer *renderer) storeLabels(labels []platform.TextLabel) {
+	clear(renderer.gridTextCounts)
+	if !renderer.noLabelPictures {
+		for _, label := range labels {
+			if !cacheableGridLabel(label) {
+				continue
+			}
+			if renderer.gridTextCounts == nil {
+				renderer.gridTextCounts = make(map[string]uint8)
+			}
+			if renderer.gridTextCounts[label.Value] < 2 {
+				renderer.gridTextCounts[label.Value]++
+			}
+		}
+	}
 	if len(renderer.labelUsed) < len(renderer.labels) {
 		renderer.labelUsed = append(renderer.labelUsed, make([]bool, len(renderer.labels)-len(renderer.labelUsed))...)
 	} else {
@@ -485,6 +502,12 @@ func (renderer *renderer) storeLabels(labels []platform.TextLabel) {
 
 // newLabelSlot returns a label slot no label in this frame uses: a closed one
 // from the free list, or a new one.
+// Cache repeated on-screen code rows. Unique rows keep their mutable textures.
+func cacheableGridLabel(label platform.TextLabel) bool {
+	return label.Mono && len(label.Value) != 0 && len(label.Value) <= 4096 &&
+		len(label.Runs) > 0 && len(label.Runs) <= 256 && len(label.Bitmap) == 0
+}
+
 func (renderer *renderer) newLabelSlot() int {
 	if count := len(renderer.labelFree); count > 0 {
 		slot := renderer.labelFree[count-1]
@@ -703,13 +726,11 @@ func (renderer *renderer) draw(width, height int, scale float32) error {
 }
 
 func (renderer *renderer) close() {
+	renderer.gridTextCounts = nil
 	for index := range renderer.labels {
 		renderer.labels[index].close()
 	}
-	if renderer.direct != nil {
-		renderer.direct.close()
-		renderer.direct = nil
-	}
+	renderer.releaseTextRasterizer()
 	renderer.labels = nil
 	renderer.labelOrder = nil
 	renderer.labelFrame = nil

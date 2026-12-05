@@ -1,0 +1,110 @@
+diff --git a/vendor/github.com/vivaui/viva/markdown/inline.go b/vendor/github.com/vivaui/viva/markdown/inline.go
+index 6c4f4c3..9a19039 100644
+--- a/vendor/github.com/vivaui/viva/markdown/inline.go
++++ b/vendor/github.com/vivaui/viva/markdown/inline.go
+@@ -86,8 +86,20 @@ func (d *Document) inline(s string, style Style, link string, depth int) {
+ 					text = i
+ 					continue
+ 				}
+-				if d.WikiHeadingLinks {
+-					if label, target, end := d.findWikiHeadingLink(s, i); end >= 0 {
++				if (d.WikiHeadingLinks || d.WikiFileLink != nil) && i+1 < len(s) && s[i+1] == '[' {
++					label, target, end := ParseWikiLink(s, i)
++					if target != "" {
++						if target[0] == '#' {
++							if !d.WikiHeadingLinks {
++								target = ""
++							}
++						} else if d.WikiFileLink != nil {
++							target = d.WikiFileLink(target)
++						} else {
++							target = ""
++						}
++					}
++					if target != "" {
+ 						d.emit(s[text:i], style, link)
+ 						d.emit(label, style, target)
+ 						i = end
+@@ -266,25 +278,30 @@ func (d *Document) findLink(s string, i int) (labelEnd int, dest string, end int
+ 	return labelEnd, dest, k + 1
+ }
+ 
+-// findWikiHeadingLink recognizes a same-document heading link and preserves
+-// the original block offsets. Code spans and escaped brackets are handled by inline.
+-func (d *Document) findWikiHeadingLink(s string, start int) (label, target string, end int) {
+-	if !strings.HasPrefix(s[start:], "[[#") || start > 0 && (s[start-1] == '!' || s[start-1] == '[') {
++// ParseWikiLink reads a [[target|label]] at a known unescaped bracket and
++// returns the first byte after it. The caller handles Markdown code and escapes.
++func ParseWikiLink(s string, start int) (label, target string, end int) {
++	if !strings.HasPrefix(s[start:], "[[") || start > 0 && (s[start-1] == '!' || s[start-1] == '[') {
+ 		return "", "", -1
+ 	}
+-	from := start + 3
++	from := start + 2
+ 	for i := from; i+1 < len(s) && i-from <= maxLink; i++ {
+-		if !d.spend(1) || s[i] == '[' {
++		if s[i] == '[' || s[i] == '\n' || s[i] == '\r' {
+ 			break
+ 		}
+ 		if s[i] != ']' {
+ 			continue
+ 		}
+-		if s[i+1] != ']' {
++		if s[i+1] != ']' || i+2 < len(s) && s[i+2] == '(' {
+ 			break
+ 		}
+-		title, alias, _ := strings.Cut(s[from:i], "|")
+-		title = strings.TrimSpace(title)
++		target, alias, _ := strings.Cut(s[from:i], "|")
++		target = strings.TrimSpace(target)
++		title := target
++		if strings.HasPrefix(target, "#") {
++			title = strings.TrimSpace(target[1:])
++			target = "#" + title
++		}
+ 		if title == "" || title[0] == '#' || title[0] == '^' {
+ 			break
+ 		}
+@@ -292,7 +309,7 @@ func (d *Document) findWikiHeadingLink(s string, start int) (label, target strin
+ 		if label == "" {
+ 			label = title
+ 		}
+-		return label, "#" + title, i + 2
++		return label, target, i + 2
+ 	}
+ 	return "", "", -1
+ }
+diff --git a/vendor/github.com/vivaui/viva/markdown/markdown.go b/vendor/github.com/vivaui/viva/markdown/markdown.go
+index 8b17344..b3ac372 100644
+--- a/vendor/github.com/vivaui/viva/markdown/markdown.go
++++ b/vendor/github.com/vivaui/viva/markdown/markdown.go
+@@ -116,6 +116,8 @@ type Document struct {
+ 	Blocks []Block
+ 	// WikiHeadingLinks enables [[#Heading]] and [[#Heading|label]].
+ 	WikiHeadingLinks bool
++	// WikiFileLink maps a [[file]] target to an application destination.
++	WikiFileLink func(string) string
+ 	// LocalLink optionally recognizes application-specific destinations.
+ 	LocalLink func(string) bool
+ 
+diff --git a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+index 4d2c4f8..2cb117c 100644
+--- a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
++++ b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+@@ -87,6 +87,8 @@ type State struct {
+ 	Source string
+ 	// WikiHeadingLinks makes [[#Heading]] links available to Pointer.
+ 	WikiHeadingLinks bool
++	// WikiFileLink maps a [[file]] target to an application destination.
++	WikiFileLink func(string) string
+ 	// LocalLink optionally recognizes local destinations. Set it before first paint.
+ 	LocalLink func(string) bool
+ 	// Style sizes the text. It is applied on the next layout; a change to Size,
+@@ -279,6 +281,7 @@ func (m *State) draw(d *ui.DrawContext) {
+ func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
+ 	if !m.parsed || m.Source != m.parsedSource || m.WikiHeadingLinks != m.doc.WikiHeadingLinks {
+ 		m.doc.WikiHeadingLinks = m.WikiHeadingLinks
++		m.doc.WikiFileLink = m.WikiFileLink
+ 		m.doc.LocalLink = m.LocalLink
+ 		m.doc.Parse(m.Source)
+ 		m.parsedSource = m.Source

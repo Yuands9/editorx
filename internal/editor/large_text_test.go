@@ -1,7 +1,9 @@
 package editor
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,156 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 )
+
+func TestLargeTextThresholdByFileType(t *testing.T) {
+	dir := t.TempDir()
+	for _, item := range []struct {
+		name string
+		size int64
+		want bool
+	}{
+		{"small.txt", plainTextThreshold - 1, false},
+		{"sample.txt", plainTextThreshold, true},
+		{"sample.LOG", plainTextThreshold, true},
+		{"sample.out", plainTextThreshold, true},
+		{"smaller.json", largeTextThreshold - 1, false},
+		{"large.json", largeTextThreshold, true},
+		{"sample.csv", largeTextThreshold, false},
+	} {
+		path := filepath.Join(dir, item.name)
+		file, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := file.Truncate(item.size); err != nil {
+			file.Close()
+			t.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if got := largeTextFile(path); got != item.want {
+			t.Errorf("%s: large-file path = %t, want %t", item.name, got, item.want)
+		}
+	}
+}
+
+func TestLargeTextPageCacheRejectsSameTimeRewrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cached.txt")
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(os.WriteFile(path, []byte("old"+"payload\n"), 0600))
+	first, err := readLargeTextPage(path, 0, -1, "", utf8Encoding)
+	check(err)
+	time.Sleep(20 * time.Millisecond)
+	check(os.WriteFile(path, []byte("\ufeffnewdata\n"), 0600))
+	check(os.Chtimes(path, first.file.ModTime(), first.file.ModTime()))
+	page, err := readLargeTextPageWithCache(path, 0, -1, "", utf8Encoding, first)
+	check(err)
+	if !page.bom || page.value != "newdata\n" {
+		t.Fatalf("cached page survived the rewrite: %+v", page)
+	}
+}
+
+func TestLargeTextPageTurnsUseLatestRequest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pages.txt")
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(os.WriteFile(path, []byte(strings.Repeat("one line of text\n", largeTextPageBytes/4)), 0600))
+	first, err := readLargeTextPage(path, 0, -1, "", "")
+	check(err)
+	m := newEditorApp()
+	tab := m.openLoadedFile(openedEditorFile{doc: document{path: path}, largeText: &first})
+	tab.moveLargeText(1, false)
+	if !tab.stepLargeText(1, false) || tab.largeText.requestedPage() != 2 || tab.largeText.index != 0 {
+		t.Fatal("pending page turns did not advance from the requested target")
+	}
+	s := openTestSession(t, m)
+	check(s.WaitFor(func(app.Snapshot) bool { return tab.largeText.index == 2 }, 3*time.Second))
+	tab.moveLargeText(-1, true)
+	tab.moveLargeText(0, false)
+	check(s.Frame())
+	check(s.WaitFor(func(app.Snapshot) bool { return tab.largeText.pageTurn == nil }, 3*time.Second))
+	if tab.largeText.index != 0 {
+		t.Fatal("an earlier page turn overwrote a newer jump")
+	}
+}
+
+func TestLargeSourceUsesPagedOpeningAndParallelIndex(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sample.jsonl")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	// Split UTF-8 and CRLF at different scan block boundaries.
+	block := bytes.Repeat([]byte{'a'}, largeTextScanBytes)
+	count := largeTextThreshold / len(block)
+	for i := range count {
+		copy(block[:4], "aaaa")
+		copy(block[len(block)-4:], "aaaa")
+		switch i % 4 {
+		case 0:
+			copy(block[len(block)-2:], "😀"[:2])
+		case 1:
+			copy(block, "😀"[2:])
+			block[len(block)-1] = '\r'
+		case 2:
+			block[0] = '\n'
+		}
+		if _, err := file.Write(block); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := readEditorFile(path, "")
+	if err != nil || opened.largeText == nil || len(opened.doc.saved) != 0 {
+		t.Fatalf("large JSON Lines did not open as a bounded page: %v", err)
+	}
+	index, err := indexLargeText(context.Background(), path, utf8Encoding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if index.utf8.total != count/4 {
+		t.Fatalf("wrong newline count: %d", index.utf8.total)
+	}
+	boundaryPage := (2 * largeTextScanBytes) / largeTextPageBytes
+	if index.breaks[boundaryPage] != 0 || index.breaks[boundaryPage+1] != 1 {
+		t.Fatal("split CRLF moved the global line number to the wrong page")
+	}
+	file, err = openSharedTextFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified, err := scanLargeUTF8(context.Background(), file, index.file, index.utf8, sha256.New(), nil)
+	file.Close()
+	if err != nil || verified.total != count/4 || verified.crlf != count/4 {
+		t.Fatalf("edit scan lost an encoding or line boundary: %v", err)
+	}
+	for _, ext := range []string{".java", ".json", ".csv", ".pdf", ".xlsx", ".xls", ".png"} {
+		target := strings.TrimSuffix(path, ".jsonl") + ext
+		if err := os.Rename(path, target); err != nil {
+			t.Fatal(err)
+		}
+		want := ext == ".java" || ext == ".json"
+		if largeTextFile(target) != want {
+			t.Errorf("large text route for %s, want %t", ext, want)
+		}
+		if err := os.Rename(target, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 func TestLargeTextPageBoundariesAndSearch(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sample.out")
@@ -88,9 +240,11 @@ func TestLargeTextBrowsingAndSession(t *testing.T) {
 	}
 	session := openTestSession(t, m)
 	must(session.Resize(1060, 670))
+	must(session.WaitFor(func(app.Snapshot) bool { return tab.largeText.adjacent[1].file != nil }, 3*time.Second))
 	must(session.ClickLabel("button:下一页"))
-	if tab.largeText.index != 1 {
-		t.Fatal("next page did not move")
+	must(session.WaitFor(func(app.Snapshot) bool { return tab.largeText.index == 1 }, 3*time.Second))
+	if tab.largeText.adjacent[0].file == nil {
+		t.Fatal("previous page was not kept for a return scroll")
 	}
 	must(session.Frame())
 	var bounds gfx.Rect
@@ -99,10 +253,15 @@ func TestLargeTextBrowsingAndSession(t *testing.T) {
 			bounds = hit.Bounds
 		}
 	}
-	must(session.Scroll(gfx.ScrollEvent{X: bounds.X + bounds.Width/2, Y: bounds.Y + 30, DeltaY: -70, Precise: true}))
-	if tab.largeText.index != 0 {
-		t.Fatal("scrolling up at the page boundary did not show the previous page")
+	wheel := gfx.ScrollEvent{X: bounds.X + bounds.Width/2, Y: bounds.Y + 30, DeltaY: 70, Precise: true}
+	must(session.Scroll(wheel))
+	if tab.largeText.index != 1 || tab.source.view.Code.ScrollY() == 0 {
+		t.Fatal("scrolling in the page unexpectedly turned the page")
 	}
+	wheel.DeltaY = -70
+	must(session.Scroll(wheel))
+	must(session.Scroll(wheel))
+	must(session.WaitFor(func(app.Snapshot) bool { return tab.largeText.index == 0 }, 3*time.Second))
 	must(session.Driver().Press(bounds.X+25, bounds.Y+30, gfx.PointerButtonPrimary))
 	must(session.Driver().Move(bounds.X+100, bounds.Y+30))
 	must(session.Driver().Release(bounds.X+100, bounds.Y+30, gfx.PointerButtonPrimary))
@@ -144,12 +303,13 @@ func TestLargeTextBrowsingAndSession(t *testing.T) {
 	original := "切换到完整编辑\r\n"
 	must(os.WriteFile(path, []byte(original), 0600))
 	// The existing tab refreshes from the file on disk, even after truncation.
-	again.moveLargeText(-1, true)
+	editSession := openTestSession(t, restored.windows[0])
+	must(editSession.Resize(1060, 670))
+	must(editSession.ClickLabel("button:到末尾"))
+	must(editSession.WaitFor(func(app.Snapshot) bool { return again.largeText.pageTurn == nil }, 3*time.Second))
 	if again.largeText.index != 0 || again.source.text.String() != strings.ReplaceAll(original, "\r\n", "\n") {
 		t.Fatal("jumping to the end did not refresh the changed file")
 	}
-	editSession := openTestSession(t, restored.windows[0])
-	must(editSession.Resize(1060, 670))
 	must(editSession.ClickLabel("button:打开完整编辑"))
 	if err := editSession.WaitFor(func(app.Snapshot) bool { return again.largeText.editing != nil }, 3*time.Second); err != nil {
 		t.Fatalf("full editor did not open: %v, problem=%q, loading=%t", err, again.largeText.problem, again.largeText.edit != nil)

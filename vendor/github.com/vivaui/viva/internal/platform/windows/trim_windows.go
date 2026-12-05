@@ -32,6 +32,7 @@ const dxgiDevice3Trim = 17
 // memory it caches. A renderer without a device does nothing.
 func (renderer *renderer) trim() {
 	renderer.labelPictures.evict(0)
+	renderer.releaseTextRasterizer()
 	if renderer.device == 0 || renderer.context == 0 {
 		return
 	}
@@ -42,6 +43,15 @@ func (renderer *renderer) trim() {
 	}
 	comCall(dxgi, dxgiDevice3Trim)
 	release(&dxgi)
+}
+
+func (renderer *renderer) releaseTextRasterizer() {
+	// Font layouts and visible textures stay usable. Only new text pixels
+	// need to recreate the Direct2D targets and their scratch bitmaps.
+	if renderer.direct != nil {
+		renderer.direct.close()
+		renderer.direct = nil
+	}
 }
 
 // scheduleTrim arms the idle timer after a present, once per burst of painting.
@@ -58,7 +68,18 @@ func (state *windowState) scheduleTrim() {
 // handleTrimTimer trims once the window has really been idle for trimIdle, and
 // otherwise waits for the rest of it.
 func (state *windowState) handleTrimTimer() {
-	if remaining := trimIdle - time.Since(state.lastPresent); remaining > 0 {
+	remaining := trimIdle - time.Since(state.lastPresent)
+	if remaining > 0 {
+		// A caret blink can present without rasterizing text. Keep the
+		// scratch idle deadline independent of the driver's present deadline.
+		if state.renderer.direct != nil {
+			textRemaining := trimIdle - time.Since(state.renderer.lastTextRaster)
+			if textRemaining <= 0 {
+				state.renderer.releaseTextRasterizer()
+			} else {
+				remaining = min(remaining, textRemaining)
+			}
+		}
 		setTimer.Call(state.window, trimTimerID, uintptr(remaining/time.Millisecond)+1, 0)
 		return
 	}

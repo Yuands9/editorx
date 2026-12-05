@@ -1,0 +1,5 @@
+Markdown rendering and export components are adapted from MarkStack (墨栈),
+Copyright the MarkStack contributors, under the Apache License, Version 2.0.
+Source: https://github.com/caichangqing1120/markstack/tree/c377126b667ed95ca4d5982e7bc829ba8700a342
+EditorX adapted the package paths and integrated the output with its Markdown editor.
+See LICENSE and exportpdf/font/OFL.txt for the source and font license terms.

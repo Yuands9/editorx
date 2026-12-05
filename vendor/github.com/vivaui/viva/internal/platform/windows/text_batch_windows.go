@@ -3,6 +3,7 @@ package windows
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/vivaui/viva/internal/platform"
 )
@@ -285,5 +286,6 @@ func (renderer *renderer) directRasterizer() (*directRasterizer, error) {
 		}
 		renderer.direct = rasterizer
 	}
+	renderer.lastTextRaster = time.Now()
 	return renderer.direct, nil
 }

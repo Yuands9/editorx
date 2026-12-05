@@ -74,6 +74,7 @@ type documentSearch struct {
 	source, pattern       string
 	lastOptions           searchOptions
 	selectionOnly         bool
+	scopeMenuOpen         bool
 	scope                 documentSearchScope
 	largeScope            *largeEditRevision
 	largeSpan             text.Span
@@ -432,7 +433,7 @@ func (m *editorApp) stepSearch(t *editorTab, direction int) {
 func (s *documentSearch) close() {
 	s.query.CancelComposition()
 	s.replacement.CancelComposition()
-	s.open, s.focus, s.dragging = false, false, false
+	s.open, s.focus, s.dragging, s.scopeMenuOpen = false, false, false, false
 	s.source, s.matches, s.ready = "", nil, false
 	s.target.view.Snapshot.Marks = nil
 	s.target.view.Snapshot.CurrentMark = text.Span{}

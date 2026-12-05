@@ -66,6 +66,7 @@ func (m *editorApp) startTextCompare() {
 			s.problem = uiText("请选择两份文本")
 			return
 		}
+		m.loadRestoredTextTab(source.tab)
 		doc, err := source.snapshot()
 		if err != nil {
 			s.problem = err.Error()

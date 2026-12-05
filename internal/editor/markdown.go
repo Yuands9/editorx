@@ -6,9 +6,10 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
-	"unicode"
+	"time"
 	"unicode/utf8"
 
+	"github.com/Yuands9/editorx/internal/markdownoutput/markdownsyntax"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
@@ -24,32 +25,100 @@ type heading struct {
 	children      bool
 }
 
+const (
+	markdownPreviewThrottleBytes = 128 << 10
+	markdownPreviewFrameInterval = 80 * time.Millisecond
+)
+
 type markdownPreviewInput struct {
-	id        gfx.ID
-	preview   *uimarkdown.State
-	source    string
-	link      func(gfx.PointerEvent) gfx.EventResult
-	blocked   bool
-	selection components.TextSelection
-	press     gfx.Point
-	dragged   bool
-	menu      bool
-	menuAt    gfx.Point
+	id            gfx.ID
+	bounds        gfx.Rect
+	preview       *uimarkdown.State
+	source        string
+	link          func(gfx.PointerEvent) gfx.EventResult
+	blocked       bool
+	selection     components.TextSelection
+	press         gfx.Point
+	dragged       bool
+	menu          bool
+	menuAt        gfx.Point
+	menuCell      components.MarkdownTableCell
+	hasMenuCell   bool
+	editCell      func(components.MarkdownTableCell)
+	editTable     func(components.MarkdownTableCell, markdownTableAction)
+	copyCode      func(string)
+	copyRich      func(string, string)
+	actionPressed gfx.ID
+	toggleTask    func(components.MarkdownTask)
+
+	live          markdownLiveInput
+	editTextBlock func(int) bool
+	editOnClick   bool
+	menuBlock     int
+	menuSource    int
+	focus         bool
 }
 
 func (t *editorTab) updateOutline() {
-	source := t.source.text.String()
+	source := t.source.text.CommittedString()
 	t.markdown.Source = source
+	t.markdownPreviewAt = 0
+	t.updatePresentedOutline()
+}
+
+func (t *editorTab) updateMarkdownPresentation(canvas *gfx.Canvas) {
+	value := t.source.text.String()
+	if t.markdown.Source == value {
+		t.markdownPreviewAt = 0
+		return
+	}
+	if canvas != nil && canvas.HasClock() && t.markdownMode == "分屏" && !t.markdownInput.editOnClick &&
+		len(value) >= markdownPreviewThrottleBytes && t.markdown.Source != "" {
+		now := canvas.Now()
+		if t.markdownPreviewAt == 0 {
+			t.markdownPreviewAt = now + markdownPreviewFrameInterval
+		}
+		if delay := t.markdownPreviewAt - now; delay > 0 {
+			canvas.RequestFrameIn(delay)
+			return
+		}
+	}
+	t.markdownPreviewAt = 0
+	t.markdown.Source = value
+}
+
+func (t *editorTab) updatePresentedOutline() {
+	source := t.markdown.Source
 	if t.outlineSource == source {
 		return
 	}
+	oldOffsets := t.outlineCollapsed
+	folded := make(map[string]bool)
+	for _, item := range t.headings {
+		if oldOffsets[item.offset] {
+			folded[item.slug] = true
+		}
+	}
+	restoring := t.outlineSource == "" && len(t.headings) == 0
 	t.outlineSource = source
-	t.headings = nil
+	t.headings = markdownHeadings(t.markdown.ParsedDocument())
 	t.outlineCollapsed = map[int]bool{}
-	parsed := markdown.Document{WikiHeadingLinks: true}
+	for _, section := range t.headings {
+		if folded[section.slug] || restoring && oldOffsets[section.offset] {
+			t.outlineCollapsed[section.offset] = true
+		}
+	}
+}
+
+func parseMarkdownHeadings(source string) []heading {
+	parsed := markdown.Document{WikiHeadingLinks: true, WikiFileLink: markdownWikiDestination}
 	parsed.Parse(source)
-	slugs := make(map[string]bool)
-	nextSuffix := make(map[string]int)
+	return markdownHeadings(&parsed)
+}
+
+func markdownHeadings(parsed *markdown.Document) []heading {
+	var anchors markdownsyntax.HeadingAnchors
+	var headings []heading
 	for i := range parsed.Blocks {
 		block := &parsed.Blocks[i]
 		if block.Kind != markdown.Heading {
@@ -59,18 +128,13 @@ func (t *editorTab) updateOutline() {
 		for _, span := range parsed.Spans(block) {
 			title.WriteString(span.Text)
 		}
-		base := markdownHeadingSlug(title.String())
-		slug := base
-		for slugs[slug] {
-			nextSuffix[base]++
-			slug = fmt.Sprintf("%s-%d", base, nextSuffix[base])
-		}
-		slugs[slug] = true
-		t.headings = append(t.headings, heading{title: title.String(), slug: slug, level: block.Level, offset: block.Start})
+		name := title.String()
+		headings = append(headings, heading{title: name, slug: anchors.Add(name), level: block.Level, offset: block.Start})
 	}
-	for i := 0; i+1 < len(t.headings); i++ {
-		t.headings[i].children = t.headings[i+1].level > t.headings[i].level
+	for i := 0; i+1 < len(headings); i++ {
+		headings[i].children = headings[i+1].level > headings[i].level
 	}
+	return headings
 }
 
 func (t *editorTab) jumpHeading(h heading) {
@@ -79,13 +143,89 @@ func (t *editorTab) jumpHeading(h heading) {
 	t.previewJump = h.offset
 }
 
+func (input *markdownPreviewInput) actionAt(target gfx.ID) func() {
+	if index, ok := input.preview.TaskPartIndex(target); ok && input.toggleTask != nil {
+		return func() { input.toggleTask(input.preview.View.Tasks()[index]) }
+	}
+	if index, ok := input.preview.CodePartIndex(target); ok && input.copyCode != nil {
+		return func() { input.copyCode(input.preview.Codes()[index].Text) }
+	}
+	return nil
+}
+
+func (input *markdownPreviewInput) actionKey(event gfx.KeyEvent) gfx.EventResult {
+	if input.blocked || event.Release {
+		return gfx.EventResult{}
+	}
+	if event.Modifiers != 0 || event.Key != gfx.KeyEnter && event.Key != gfx.KeySpace {
+		return input.live.key(event)
+	}
+	if action := input.actionAt(event.Target); action != nil {
+		action()
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
+	return input.live.key(event)
+}
+
 func (input *markdownPreviewInput) pointer(event gfx.PointerEvent) gfx.EventResult {
 	if input.blocked {
 		return gfx.EventResult{}
 	}
+	if event.Button == gfx.PointerButtonPrimary && (event.Kind == gfx.PointerDown || event.Kind == gfx.PointerUp) {
+		pressed := input.actionPressed
+		input.actionPressed = gfx.ID{}
+		if action := input.actionAt(event.Target); action != nil {
+			if event.Kind == gfx.PointerDown {
+				input.actionPressed = event.Target
+				return gfx.EventResult{Handled: true, Focus: event.Target, Repaint: true}
+			}
+			if pressed == event.Target {
+				action()
+			}
+			return gfx.EventResult{Handled: true, Repaint: true}
+		}
+		if !pressed.IsZero() && event.Kind == gfx.PointerUp {
+			return gfx.EventResult{Handled: true, Repaint: true}
+		}
+	}
+	if input.live.enabled && event.Button != gfx.PointerButtonSecondary {
+		if input.link != nil && event.Button == gfx.PointerButtonPrimary && event.Modifiers&gfx.ModifierControl != 0 {
+			_, link := input.preview.LinkIndex(event.Target)
+			revealed := input.preview.Style.Reveal
+			if !link && revealed.Destination != "" {
+				at, ok := input.live.OffsetAt(gfx.Point{X: event.X, Y: event.Y})
+				link = ok && revealed.Start <= at && at < revealed.End
+			}
+			if link {
+				if event.Kind == gfx.PointerUp {
+					if _, ok := input.preview.LinkIndex(event.Target); ok {
+						return input.link(event)
+					}
+					return input.live.app.followMarkdownDestination(input.live.tab, revealed.Destination)
+				}
+				return gfx.EventResult{Handled: true}
+			}
+		}
+		return input.live.place(event)
+	}
 	point := gfx.Point{X: event.X, Y: event.Y}
 	if event.Button == gfx.PointerButtonSecondary {
-		if event.Kind == gfx.PointerDown && !input.selection.Empty() {
+		if event.Kind == gfx.PointerDown {
+			input.hasMenuCell = false
+			input.menuBlock = input.textBlockAt(point)
+			input.menuSource = -1
+			if input.live.enabled && input.bounds.X <= point.X && point.X < input.bounds.Right() {
+				if at, ok := input.live.OffsetAt(point); ok {
+					input.menuSource = at
+				} else if at, ok := input.preview.View.SourceAtY(input.source, point.Y-input.bounds.Y+input.preview.Offset); ok {
+					input.menuSource = at
+				}
+			}
+			if input.editCell != nil {
+				input.menuCell, input.hasMenuCell = input.preview.View.TableCellAt(point)
+			}
+		}
+		if event.Kind == gfx.PointerDown && (!input.selection.Empty() || input.hasMenuCell || input.copyRich != nil || input.menuBlock >= 0) {
 			input.menu, input.menuAt = true, point
 			return gfx.EventResult{Handled: true, Focus: input.id, Repaint: true}
 		}
@@ -144,6 +284,7 @@ func (m *editorApp) selectableMarkdown(c ui.C, label string, state *uimarkdown.S
 	if input.preview != state || input.source != state.Source {
 		input.preview, input.source = state, state.Source
 		input.selection.Clear()
+		input.actionPressed = gfx.ID{}
 		input.menu = false
 		state.Selection = uimarkdown.Selection{}
 	}
@@ -154,9 +295,25 @@ func (m *editorApp) selectableMarkdown(c ui.C, label string, state *uimarkdown.S
 	label = uiText(label)
 	box := uimarkdown.View(c, label, state)
 	input.id = box.N().ID
-	box.HitWith(input.id, label, gfx.HitOptions{Role: gfx.RoleGroup, Cursor: gfx.PointerCursorText, Disabled: blocked})
-	if blocked || input.selection.Empty() {
+	if input.live.tab != nil {
+		focused := c.Canvas() != nil && c.Canvas().Focused() == input.id
+		input.live.update(focused)
+	}
+	if input.live.enabled {
+		box.HitWith(input.id, label, gfx.HitOptions{
+			Role: gfx.RoleTextField, Value: input.live.tab.source.text.String(), Cursor: gfx.PointerCursorText,
+			Multiline: true, TextSize: state.Style.Size, HideNativeOverlays: true,
+			Placement: &input.live, NavigationKeys: true,
+		})
+	} else {
+		box.HitWith(input.id, label, gfx.HitOptions{Role: gfx.RoleGroup, Cursor: gfx.PointerCursorText, Disabled: blocked})
+	}
+	if blocked {
 		return box
+	}
+	if input.focus {
+		box.AutoFocus()
+		input.focus = false
 	}
 	copySelection := func() {
 		if value := state.SelectedText(); value != "" {
@@ -165,18 +322,59 @@ func (m *editorApp) selectableMarkdown(c ui.C, label string, state *uimarkdown.S
 			}
 		}
 	}
-	if box.Shortcut(keymap.Primary, "c") {
+	if !input.selection.Empty() && box.Shortcut(keymap.Primary, "c") {
 		c.After(copySelection)
 	}
 	ui.ContextMenuAt(c, box, &input.menu, input.menuAt, func(menu *ui.MenuItems) {
-		if menu.Item(m.menuText("复制")).Icon(copyIcon).Clicked() {
+		if at := input.menuSource; input.live.enabled && at >= 0 && menu.Item(uiText("在 Markdown 源码中定位")).Clicked() {
+			c.After(func() { input.live.jumpSource(at) })
+		}
+		if index := input.menuBlock; index >= 0 && input.editTextBlock != nil && !input.live.enabled {
+			blocks := state.ParsedDocument().Blocks
+			if index < len(blocks) {
+				label, _ := markdownTextLabels(blocks[index])
+				if menu.Item(uiText(label)).Clicked() {
+					c.After(func() { input.editTextBlock(index) })
+				}
+			}
+		}
+		if input.hasMenuCell && input.editCell != nil && !input.live.enabled && menu.Item(uiText("编辑单元格…")).Clicked() {
+			cell := input.menuCell
+			c.After(func() { input.editCell(cell) })
+		}
+		if input.hasMenuCell && input.editTable != nil {
+			cell := input.menuCell
+			if menu.Item(uiText("向下插入表格行")).Clicked() {
+				c.After(func() { input.editTable(cell, markdownTableRowBelow) })
+			}
+			if menu.Item(uiText("向右插入表格列")).Clicked() {
+				c.After(func() { input.editTable(cell, markdownTableColumnRight) })
+			}
+		}
+		if !input.selection.Empty() && menu.Item(m.menuText("复制")).Icon(copyIcon).Clicked() {
 			c.After(copySelection)
+		}
+		if input.copyRich != nil {
+			if !input.selection.Empty() && menu.Item(uiText("复制选区为富文本")).Clicked() {
+				selection := state.Selection
+				if start, end, ok := state.View.SourceForWholeBlockSelection(selection); ok && end <= len(state.Source) {
+					source, plain := state.Source[start:end], state.SelectedText()
+					c.After(func() { input.copyRich(source, plain) })
+				} else {
+					c.After(func() { m.copyMarkdownRichSelection(&state.View, selection) })
+				}
+			}
+			if menu.Item(uiText("复制整篇为富文本")).Clicked() {
+				source := state.Source
+				plain := state.View.SelectedText(uimarkdown.Selection{Focus: state.TextLen()})
+				c.After(func() { input.copyRich(source, plain) })
+			}
 		}
 	})
 	return box
 }
 
-func (m *editorApp) followMarkdownHeadingLink(t *editorTab, event gfx.PointerEvent) gfx.EventResult {
+func (m *editorApp) followMarkdownLink(t *editorTab, event gfx.PointerEvent) gfx.EventResult {
 	if event.Kind != gfx.PointerUp || event.Button != gfx.PointerButtonPrimary {
 		return gfx.EventResult{}
 	}
@@ -184,14 +382,27 @@ func (m *editorApp) followMarkdownHeadingLink(t *editorTab, event gfx.PointerEve
 	if !ok {
 		return gfx.EventResult{}
 	}
-	destination := t.markdown.Link(index)
-	anchor, local := strings.CutPrefix(destination, "#")
+	return m.followMarkdownDestination(t, t.markdown.Link(index))
+}
+
+func (m *editorApp) followMarkdownDestination(t *editorTab, destination string) gfx.EventResult {
+	if target, wiki := strings.CutPrefix(destination, markdownWikiPrefix); wiki {
+		m.openMarkdownWikiLink(t, target)
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
+	anchor, local := markdownsyntax.HeadingFragment(destination)
 	if local {
-		if decoded, err := url.PathUnescape(anchor); err == nil {
-			anchor = decoded
-		}
 		m.jumpMarkdownAnchor(t, anchor)
 		return gfx.EventResult{Handled: true, Repaint: true}
+	}
+	if external, err := url.Parse(destination); err == nil {
+		switch strings.ToLower(external.Scheme) {
+		case "https", "http", "mailto":
+			if err := app.OpenURL(destination); err != nil {
+				m.fail(err)
+			}
+			return gfx.EventResult{Handled: true, Repaint: true}
+		}
 	}
 	link := markdownRelativeLink(destination)
 	if link == nil {
@@ -219,23 +430,10 @@ func markdownRelativeLink(destination string) *url.URL {
 	return link
 }
 
-func markdownHeadingSlug(title string) string {
-	var slug strings.Builder
-	for _, r := range strings.ToLower(strings.TrimSpace(title)) {
-		switch {
-		case unicode.IsSpace(r):
-			slug.WriteByte('-')
-		case unicode.IsLetter(r), unicode.IsNumber(r), unicode.IsMark(r), r == '-', r == '_':
-			slug.WriteRune(r)
-		}
-	}
-	return slug.String()
-}
-
 func (m *editorApp) jumpMarkdownAnchor(tab *editorTab, anchor string) {
 	tab.updateOutline()
 	for _, section := range tab.headings {
-		if strings.EqualFold(strings.TrimSpace(section.title), anchor) || section.slug == anchor {
+		if strings.EqualFold(strings.TrimSpace(section.title), anchor) || strings.EqualFold(section.slug, anchor) {
 			tab.jumpHeading(section)
 			m.status = fmt.Sprintf(uiText("已跳转到 %s"), section.title)
 			return
@@ -253,6 +451,10 @@ func (m *editorApp) toggleMarkdownOutline() {
 		m.outlinePopup = !m.outlinePopup
 		return
 	}
+	if m.backlinksPinned {
+		m.backlinksShowOutline = !m.backlinksShowOutline
+		return
+	}
 	m.showOutline = !m.showOutline
 	m.focusActiveSource()
 }
@@ -265,6 +467,9 @@ func (m *editorApp) markdownOutlineControl(c ui.C, t *editorTab, blocked bool) {
 	} else if open {
 		label = "收起大纲"
 	}
+	if !floating && m.backlinksPinned {
+		label, open = "文档大纲", m.backlinksShowOutline
+	}
 	toggle := ui.Button(c, uiText(label)).Icon(leftPanelIcon).Ghost().Height(28).FontSize(12).
 		Disabled(blocked).Tooltip(m.shortcutHint(label, shortcutOutline))
 	if open {
@@ -275,8 +480,11 @@ func (m *editorApp) markdownOutlineControl(c ui.C, t *editorTab, blocked bool) {
 	}
 	if floating {
 		ui.PopoverWith(c, toggle, ui.PopoverSpec{Width: 288, Align: ui.Start, Padding: 6, Instant: true}, &m.outlinePopup, func() {
-			t.updateOutline()
+			t.updatePresentedOutline()
 			height := float32(60 + 34*max(2, len(t.headings)))
+			if len(t.headings) > 0 {
+				height += 40
+			}
 			ui.Column(c.Part("outline-popup")).FillWidth().Height(min(height, 380, c.Bounds().Height-140)).Clip().
 				Children(func() { m.outlinePanel(c, t) })
 		})
@@ -284,7 +492,8 @@ func (m *editorApp) markdownOutlineControl(c ui.C, t *editorTab, blocked bool) {
 }
 
 func (m *editorApp) outlinePanel(c ui.C, t *editorTab) {
-	t.updateOutline()
+	t.updatePresentedOutline()
+	query := strings.ToLower(strings.TrimSpace(t.outlineFilter.Text()))
 	ui.Row(c).FillWidth().Height(48).PadX(18).Items(ui.Center).Children(func() {
 		ui.Text(c, uiText("文档大纲")).FontSize(14).Grow(1)
 		if ui.Button(c, uiText("全部展开")).Icon(expandIcon).IconOnly().Ghost().Width(26).Height(28).Tooltip(uiText("展开全部标题")).Clicked() {
@@ -304,15 +513,21 @@ func (m *editorApp) outlinePanel(c ui.C, t *editorTab) {
 		ui.Text(c, uiText("添加 Markdown 标题后显示目录")).Muted().FontSize(12).Pad(12).FillWidth()
 		return
 	}
+	ui.Row(c).FillWidth().PadX(12).PadBottom(8).Children(func() {
+		ui.TextField(c, &t.outlineFilter, uiText("搜索标题"), uiText("搜索标题")).FillWidth().Height(32)
+	})
 	ui.Scroll(c).FillWidth().Grow(1).Scrollbars().Children(func() {
 		hiddenLevel := 0
+		found := false
 		for index, h := range t.headings {
-			if hiddenLevel > 0 && h.level > hiddenLevel {
+			if query != "" && !strings.Contains(strings.ToLower(h.title), query) ||
+				query == "" && hiddenLevel > 0 && h.level > hiddenLevel {
 				continue
 			}
+			found = true
 			hiddenLevel = 0
 			ui.Row(c.KeyInt(index)).FillWidth().Height(34).PadLeft(8 + float32(h.level-1)*12).Items(ui.Center).Children(func() {
-				if h.children {
+				if h.children && query == "" {
 					chevron, label := chevronDownIcon, "折叠章节 "+h.title
 					if t.outlineCollapsed[h.offset] {
 						chevron, label = chevronRightIcon, "展开章节 "+h.title
@@ -328,24 +543,143 @@ func (m *editorApp) outlinePanel(c ui.C, t *editorTab) {
 				target.Children(func() { ui.Text(c, h.title).FontSize(14).Grow(1).MinWidth(0).Ellipsis() })
 				if target.Clicked() {
 					c.After(func() {
-						t.jumpHeading(h)
+						if t.outlineSource == t.source.text.CommittedString() {
+							t.jumpHeading(h)
+						} else {
+							m.jumpMarkdownAnchor(t, h.slug)
+						}
 						m.outlinePopup = false
 					})
 				}
 			})
-			if t.outlineCollapsed[h.offset] {
+			if query == "" && t.outlineCollapsed[h.offset] {
 				hiddenLevel = h.level
 			}
+		}
+		if !found {
+			ui.Text(c, uiText("没有匹配的标题")).Muted().FontSize(12).Pad(12)
 		}
 	})
 }
 
+func (m *editorApp) markdownMoreMenu(c ui.C, tab *editorTab, blocked, showTranslation bool) {
+	more := ui.Button(c, uiText("更多")).Icon(chevronDownIcon).Ghost().Height(28).FontSize(12).Disabled(blocked)
+	if more.Clicked() {
+		tab.markdownMenu = !tab.markdownMenu
+		if panel := m.backlinks; panel != nil && panel.tab == tab && (!m.backlinksPinned || m.markdownOutlineFloating(tab)) {
+			panel.open = false
+		}
+	}
+	root, target := m.projectRoot(tab.doc.path), tab.doc.path
+	backlinksAvailable := !blocked && root != "" && documentFormat(target) == "Markdown" &&
+		tab == m.active && tab.protection == nil
+	ui.Menu(c.Part("actions"), more, &tab.markdownMenu, func(menu *ui.MenuItems) {
+		m.markdownExportMenu(c, tab, menu)
+		if menu.Item(uiText("反向链接")).Disabled(!backlinksAvailable).Clicked() {
+			c.After(func() {
+				if m.backlinksPinned && !m.markdownOutlineFloating(tab) {
+					m.backlinksShowOutline = false
+				} else {
+					m.openMarkdownBacklinks(tab, root, target)
+				}
+			})
+		}
+		if menu.Item(uiText("图片资产")).Disabled(root == "").Clicked() {
+			c.After(func() { m.openMarkdownImageAudit(tab) })
+		}
+		if !showTranslation {
+			menu.Separator()
+			if tab.markdownMode != "编辑" && strings.Contains(tab.source.text.CommittedString(), "![") &&
+				menu.Item(uiText("刷新图片")).Clicked() {
+				c.After(tab.refreshMarkdownImages)
+			}
+			if menu.Item(uiText("同步滚动")).Checked(tab.scroll.enabled).Clicked() {
+				tab.scroll.enabled, tab.scroll.ready = !tab.scroll.enabled, false
+			}
+		}
+	})
+	m.markdownBacklinksPopover(c.Part("markdown-backlinks"), tab, more, root, backlinksAvailable)
+}
+
 func (m *editorApp) markdownPreview(c ui.C, t *editorTab, blocked bool) {
-	t.markdown.Source = t.source.text.String()
+	root := m.projectRoot(t.doc.path)
+	if t.markdownImages.path != t.doc.path || t.markdownImages.root != root || t.markdownImages.owner != m {
+		t.markdownImages = markdownImageCache{path: t.doc.path, root: root, owner: m}
+		t.markdown.Style.Image = t.markdownImages.image
+		t.markdown.Relayout()
+	}
+	if t.markdownImages.source != t.markdown.Source {
+		t.markdownImages.source, t.markdownImages.missing = t.markdown.Source, nil
+	}
+	t.updateMarkdownImages(c.Part("markdown-images"))
+	t.markdown.Style.CodePreview = markdownMermaidPreview
+	t.markdown.Style.CodeHeader = markdownCodeHeader
+	t.markdown.Style.TableCells = !t.source.readOnly
+	live := &t.markdownInput.live
+	live.app, live.tab = m, t
+	live.enabled = t.markdownInput.editOnClick && !blocked && !t.source.readOnly && t.protection == nil && t.markdownTextEdit == nil
+	t.markdown.Key = t.markdownInput.actionKey
+	t.markdown.Text = live.native
+	t.markdownInput.copyRich = func(source, plain string) { m.copyMarkdownRich(t, source, plain) }
+	t.markdownInput.copyCode = func(value string) {
+		if err := app.SetClipboardText(value); err != nil {
+			m.fail(err)
+			return
+		}
+		m.status = uiText("已复制 Markdown 代码块")
+	}
+	t.markdownInput.editCell, t.markdownInput.editTable, t.markdownInput.editTextBlock = nil, nil, nil
+	t.markdownInput.toggleTask = nil
+	if !t.source.readOnly {
+		t.markdownInput.editCell = func(cell components.MarkdownTableCell) { m.openMarkdownCell(t, cell) }
+		t.markdownInput.editTable = func(cell components.MarkdownTableCell, action markdownTableAction) {
+			m.editMarkdownTableStructure(t, cell, action)
+		}
+		t.markdownInput.editTextBlock = func(index int) bool { return m.openMarkdownTextEdit(t, index) }
+		if t.protection == nil {
+			t.markdownInput.toggleTask = func(task components.MarkdownTask) { m.toggleMarkdownTask(t, task) }
+		}
+	}
 	ui.Column(c).FillHeight().Grow(1).MinWidth(0).PadX(24).Children(func() {
-		ui.Text(c, uiText("阅读预览")).Muted().FontSize(12).Height(36).PadY(9)
-		m.selectableMarkdown(c.Part("preview"), "Markdown 预览", &t.markdown, &t.markdownInput, blocked).
+		ui.Row(c).FillWidth().Height(36).Items(ui.Center).Gap(10).Children(func() {
+			ui.Text(c, uiText("阅读预览")).Muted().FontSize(12)
+			if count := len(t.markdownImages.missing); count > 0 {
+				ui.Text(c, fmt.Sprintf(uiText("%d 张图片不可用"), count)).Muted().FontSize(12).Grow(1).MinWidth(0).Ellipsis()
+			} else {
+				ui.Spacer(c).Grow(1)
+			}
+			if t.markdownInput.editTextBlock != nil {
+				toggle := ui.Button(c, uiText("排版编辑")).Ghost().Height(26).FontSize(12).
+					Disabled(blocked).Tooltip(uiText("在当前行直接输入，Ctrl+单击打开链接"))
+				if t.markdownInput.editOnClick {
+					toggle.Secondary()
+				}
+				if toggle.Clicked() {
+					c.After(func() {
+						if t.source.text.CompositionActive() {
+							return
+						}
+						if t.markdownTextEdit != nil {
+							if err := m.commitMarkdownTextEdit(t); err != nil {
+								t.markdownTextEdit.problem, t.markdownTextEdit.focus = err.Error(), true
+								return
+							}
+						}
+						t.markdownInput.editOnClick = !t.markdownInput.editOnClick
+						t.markdownInput.focus = t.markdownInput.editOnClick
+					})
+				}
+			}
+		})
+		box := m.selectableMarkdown(c.Part("preview"), "Markdown 预览", &t.markdown, &t.markdownInput, blocked).
 			FillWidth().Grow(1).DrawOver(func(d *ui.DrawContext) {
+			t.markdownInput.drawCodeActions(d)
+			t.markdownInput.drawTaskActions(d)
+			live.draw(d)
+			if t.markdownInput.bounds != d.Rect && t.markdownTextEdit != nil {
+				d.Canvas.RequestFrame()
+			}
+			t.markdownInput.bounds = d.Rect
 			t.previewHeight = d.Rect.Height
 			offset := t.markdown.Offset
 			if t.previewJump >= 0 {
@@ -360,5 +694,28 @@ func (m *editorApp) markdownPreview(c ui.C, t *editorTab, blocked bool) {
 				d.Canvas.RequestFrame()
 			}
 		})
+		if !blocked && !t.source.readOnly && t.markdownTextEdit == nil {
+			if box.Shortcut(ui.Ctrl, "z") {
+				c.After(func() {
+					if live.enabled {
+						live.undo(true)
+					} else {
+						t.source.text.Undo()
+					}
+				})
+			}
+			if box.Shortcut(ui.Ctrl|ui.Shift, "z") || box.Shortcut(ui.Ctrl, "y") {
+				c.After(func() {
+					if live.enabled {
+						live.undo(false)
+					} else {
+						t.source.text.Redo()
+					}
+				})
+			}
+		}
+		if !blocked {
+			m.markdownTextEditor(c, t)
+		}
 	})
 }

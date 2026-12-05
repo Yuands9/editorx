@@ -3,12 +3,102 @@ package editor
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 )
+
+func TestIDESearchScopesFromReplaceBar(t *testing.T) {
+	root := t.TempDir()
+	currentPath := filepath.Join(root, "current.txt")
+	openPath := filepath.Join(root, "open.txt")
+	closedPath := filepath.Join(root, "closed.txt")
+	const currentText = "Needle Needle needle\n"
+	const openText = "Needle other\n"
+	for path, content := range map[string]string{currentPath: currentText, openPath: openText, closedPath: "Needle disk\n"} {
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := newIDEEditorApp()
+	m.dataDirectory = t.TempDir()
+	m.addProjects(root)
+	m.addTab(document{path: openPath, saved: openText, eol: "LF"}, "open.txt")
+	current := m.addTab(document{path: currentPath, saved: currentText, eol: "LF"}, "current.txt")
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	selectScope := func(label string) {
+		t.Helper()
+		check(s.ClickLabel("button:查找范围"))
+		check(s.ClickLabel("menuitem:" + label))
+	}
+
+	check(s.Keys("Ctrl+R"))
+	check(s.Type("Needle"))
+	check(s.ClickLabel("button:Aa"))
+	check(s.Resize(900, 560))
+	find, err := s.Locate("textfield:搜索内容")
+	check(err)
+	replace, err := s.Locate("textfield:替换为")
+	check(err)
+	closeButton, err := s.Locate("button:关闭搜索")
+	check(err)
+	if find.Bounds.Width < 90 || find.Bounds.X-replace.Bounds.X > 30 || closeButton.Bounds.X+closeButton.Bounds.Width >= 900 {
+		t.Fatalf("search controls do not fit a narrow window: %v %v %v", find.Bounds, replace.Bounds, closeButton.Bounds)
+	}
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		check(s.Screenshot(filepath.Join(preview, "ide-replace-narrow.png")))
+		m.applyThemePreference(themeLight)
+		check(s.Resize(901, 560))
+		check(s.Screenshot(filepath.Join(preview, "ide-replace-light.png")))
+	}
+	selectScope("查找当前文档全部")
+	if m.results.allOpen || m.results.total != 2 || len(m.results.groups) != 1 || m.results.groups[0].tab != current {
+		t.Fatalf("current file search has %d matches in %d files", m.results.total, len(m.results.groups))
+	}
+
+	check(s.Keys("Ctrl+R"))
+	selectScope("查找全部已打开文档")
+	if !m.results.allOpen || m.results.total != 3 || len(m.results.groups) != 2 {
+		t.Fatalf("open files search has %d matches in %d files", m.results.total, len(m.results.groups))
+	}
+
+	check(s.Keys("Ctrl+R"))
+	selectScope("在目录中查找")
+	directory := m.directorySearch
+	if directory == nil || !directory.open || directory.replaceMode || directory.root.Text() != root ||
+		directory.query.Text() != "Needle" || !directory.caseSensitive {
+		t.Fatal("directory search did not receive the active root, query and options")
+	}
+	check(s.ClickLabel("button:搜索目录"))
+	check(s.WaitFor(func(app.Snapshot) bool { return directory.request == nil && len(directory.result.hits) == 4 }, 5*time.Second))
+	if !slices.ContainsFunc(directory.result.hits, func(hit directorySearchHit) bool { return hit.path == closedPath }) {
+		t.Fatal("directory search did not include the unopened file")
+	}
+
+	check(s.Keys("Ctrl+R"))
+	check(s.ClickLabel("textfield:替换为"))
+	check(s.Type("Updated"))
+	selectScope("在目录中替换")
+	if !directory.open || !directory.replaceMode || directory.query.Text() != "Needle" || directory.replacement.Text() != "Updated" {
+		t.Fatal("directory replacement did not receive the query and replacement")
+	}
+	onDisk, err := os.ReadFile(closedPath)
+	check(err)
+	if string(onDisk) != "Needle disk\n" {
+		t.Fatal("opening directory replacement modified a file")
+	}
+}
 
 func TestSearchReplaceWithinSelection(t *testing.T) {
 	for _, mode := range []string{"EditorX", "IDE"} {

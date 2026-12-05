@@ -107,9 +107,7 @@ type configHighlight struct {
 	edits            []text.Edit
 }
 
-func (cache *configHighlight) prepare(editor *text.Editor, language string) {
-	source := editor.String()
-	_, composing := editor.Composition()
+func (cache *configHighlight) prepare(editor *text.Editor, language, source string, composing bool) {
 	if cache.editor != editor || cache.language != language {
 		cache.editor, cache.language, cache.source = editor, language, source
 		cache.revision, cache.composing = editor.TrackEdits(), composing

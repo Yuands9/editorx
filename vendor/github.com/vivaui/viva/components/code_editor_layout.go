@@ -634,6 +634,35 @@ func (editor *CodeEditor) SetScrollX(x float32) {
 	editor.scrollX = editor.clampScrollX(x)
 }
 
+// ScrollXOffset maps the left edge of an unwrapped row to a byte offset and
+// the signed pixel distance from that character boundary.
+func (editor *CodeEditor) ScrollXOffset(line int) (offset int, pixels float32, ok bool) {
+	if !editor.painted || !editor.fitted || editor.wrap || editor.cellWidth <= 0 {
+		return 0, 0, false
+	}
+	index := sort.Search(len(editor.rows), func(i int) bool { return int(editor.rows[i].line) >= line })
+	if index == len(editor.rows) || int(editor.rows[index].line) != line {
+		return 0, 0, false
+	}
+	row := editor.rows[index]
+	offset = editor.offsetAtColumn(row, editor.scrollX/editor.cellWidth)
+	if offset == int(row.end) {
+		return 0, 0, false
+	}
+	return offset, editor.scrollX - float32(editor.columnOf(row, offset))*editor.cellWidth, true
+}
+
+// SetScrollXOffset aligns a byte offset with the left edge of the view and
+// applies a signed pixel adjustment without moving the caret.
+func (editor *CodeEditor) SetScrollXOffset(offset int, pixels float32) {
+	if !editor.painted || !editor.fitted || editor.wrap || len(editor.rows) == 0 {
+		return
+	}
+	offset = textareaBoundary(editor.text, offset)
+	index := max(sort.Search(len(editor.rows), func(i int) bool { return int(editor.rows[i].start) > offset })-1, 0)
+	editor.SetScrollX(float32(editor.columnOf(editor.rows[index], offset))*editor.cellWidth + pixels)
+}
+
 // YAtOffset is the vertical position of byte offset in the text, in pixels from
 // its top whatever the scroll: the top of the row holding offset, plus the
 // fraction of a row that offset is along that row's cells. An offset at a soft

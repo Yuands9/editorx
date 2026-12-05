@@ -21,8 +21,11 @@ func (m *editorApp) openEditorSplit(tab *editorTab) {
 	state := &editorSplitState{left: tab, right: tab}
 	for _, other := range m.tabs {
 		if other != tab && historyEditableTab(other) {
-			state.right = other
-			break
+			m.loadRestoredTextTab(other)
+			if historyEditableTab(other) {
+				state.right = other
+				break
+			}
 		}
 	}
 	m.editorSplit = state

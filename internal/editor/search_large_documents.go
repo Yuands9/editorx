@@ -29,6 +29,11 @@ type documentSearchBatch struct {
 }
 
 func (m *editorApp) startLargeDocumentSearch(t *editorTab, allOpen, replacing bool) bool {
+	if allOpen && !t.search.composing() && t.search.query.CommittedString() != "" {
+		for _, tab := range m.tabs {
+			m.loadRestoredTextTab(tab)
+		}
+	}
 	if !t.hasLargeEdit() && !(allOpen && slices.ContainsFunc(m.tabs, (*editorTab).hasLargeEdit)) {
 		return false
 	}
@@ -233,7 +238,7 @@ func (m *editorApp) applySearchBatchReplacements(files []searchBatchFile) string
 	for i, file := range files {
 		if result := file.largeEdit; result.count > 0 {
 			first := result.first
-			file.group.tab.noteLargeEdit(result.revision, largeEditPosition{first, first}, false)
+			file.group.tab.noteLargeEdit(result.revision, largeEditPosition{first, first}, false, nil)
 			count += result.count
 			changed++
 		} else if len(edits[i]) > 0 {

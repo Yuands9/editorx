@@ -39,6 +39,8 @@ type editorPane struct {
 	foldSource          string
 	foldLanguage        string
 	completion          *editorCompletion
+	wikiProject         markdownWikiProject
+	wikiBuffers         func(string) map[string]string
 	automaticCompletion bool
 	completionTyping    completionTyping
 	folds               []components.CodeEditorFoldRange
@@ -223,7 +225,12 @@ func (p *editorPane) foldAll(fold bool) {
 }
 
 func (p *editorPane) declare(c ui.C, label string, showCaret bool) ui.Box {
-	if p.keyboardColumn && p.columnSource != p.text.String() {
+	value := p.text.String()
+	previewPreedit := p.view.Document == nil
+	if previewPreedit {
+		value = p.view.Snapshot.Value
+	}
+	if p.keyboardColumn && p.columnSource != value {
 		p.keyboardColumn = false
 		p.columnSource = ""
 	}
@@ -235,7 +242,7 @@ func (p *editorPane) declare(c ui.C, label string, showCaret bool) ui.Box {
 		stateful = true
 	}
 	if stateful {
-		p.configHighlight.prepare(p.text, language)
+		p.configHighlight.prepare(p.text, language, value, !previewPreedit && p.text.CompositionActive())
 		if p.view.Snapshot.HighlightLine == nil {
 			p.view.Snapshot.HighlightLine = p.highlightConfigLine
 		}
@@ -243,8 +250,13 @@ func (p *editorPane) declare(c ui.C, label string, showCaret bool) ui.Box {
 		p.configHighlight = configHighlight{}
 		p.view.Snapshot.HighlightLine = nil
 	}
-	p.paintSelections()
-	p.prepareSelectionMatches(showCaret)
+	if previewPreedit {
+		p.view.Snapshot.SelectionRanges = p.view.Snapshot.SelectionRanges[:0]
+		p.view.Snapshot.ExtraCarets = p.view.Snapshot.ExtraCarets[:0]
+	} else {
+		p.paintSelections()
+	}
+	p.prepareSelectionMatches(showCaret && !previewPreedit)
 	label = uiText(label)
 	p.view.Snapshot.Placeholder = uiText(p.placeholder)
 	box := codeeditor.View(c, label, p.view)
@@ -255,7 +267,7 @@ func (p *editorPane) declare(c ui.C, label string, showCaret bool) ui.Box {
 			p.onFocused()
 		}
 		p.onFocused = nil
-		if foldableLanguage(p.view.Snapshot.Language) && len(p.text.String()) >= backgroundTextBytes && (p.foldSource != p.text.String() || p.foldLanguage != p.view.Snapshot.Language) && p.foldJob == nil {
+		if !previewPreedit && foldableLanguage(p.view.Snapshot.Language) && len(value) >= backgroundTextBytes && (p.foldSource != p.text.String() || p.foldLanguage != p.view.Snapshot.Language) && p.foldJob == nil {
 			d.Canvas.RequestFrame()
 		}
 		if p.restoreScroll != nil {
@@ -266,7 +278,7 @@ func (p *editorPane) declare(c ui.C, label string, showCaret bool) ui.Box {
 		}
 	})
 	p.view.Snapshot.ShowCaret = showCaret
-	if foldableLanguage(p.view.Snapshot.Language) {
+	if !previewPreedit && foldableLanguage(p.view.Snapshot.Language) {
 		p.updateFoldJob(c.Part("fold-job"))
 		p.updateFolds()
 		scope := p.view.Parts()
@@ -287,7 +299,7 @@ func (p *editorPane) declare(c ui.C, label string, showCaret bool) ui.Box {
 			p.foldDisplaySource, p.foldDisplayLanguage, p.foldScope = p.foldSource, currentUILanguage(), scope
 			p.folded = maps.Clone(p.collapsed)
 		}
-	} else {
+	} else if !foldableLanguage(p.view.Snapshot.Language) {
 		p.foldJob = nil
 		p.view.Snapshot.FoldedLines = nil
 		p.view.Snapshot.FoldMarkers = nil
@@ -296,7 +308,7 @@ func (p *editorPane) declare(c ui.C, label string, showCaret bool) ui.Box {
 	p.view.Snapshot.FoldGutter = foldableLanguage(p.view.Snapshot.Language)
 	// 让原生多行输入和候选框使用代码编辑器的真实文字定位。
 	box.HitWith(box.N().ID, label, gfx.HitOptions{
-		Role: gfx.RoleTextField, Cursor: gfx.PointerCursorText, Value: p.text.String(),
+		Role: gfx.RoleTextField, Cursor: gfx.PointerCursorText, Value: value,
 		Multiline: true, ReadOnly: p.readOnly, TextSize: p.view.Snapshot.FontSize,
 		HideNativeOverlays: true, Placement: &p.view.Code,
 	})

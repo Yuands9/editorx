@@ -3,6 +3,8 @@ package editor
 import (
 	"context"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -12,9 +14,20 @@ import (
 )
 
 type largeEditSearchOutcome struct {
-	match   text.Span
-	count   int
-	counted bool
+	match    text.Span
+	count    int
+	counted  bool
+	reverse  *largeEditReverseMatches
+	revision *largeEditRevision
+}
+
+const largeEditReverseMatchLimit = 4096
+
+type largeEditReverseMatches struct {
+	revision *largeEditRevision
+	query    largeEditQuery
+	from, to int64
+	matches  []text.Span
 }
 
 func (t *editorTab) hasLargeEdit() bool {
@@ -46,6 +59,7 @@ func (t *editorTab) refreshLargeEditSearch() {
 	s.pattern, s.lastOptions, s.ready = pattern, s.options, true
 	s.message, s.errorText, s.compiled = "", "", nil
 	edit.searchQuery, edit.searchJob, edit.searchSelected = largeEditQuery{}, nil, false
+	edit.reverseMatches = nil
 	t.largeText.selectedResult = -1
 	if s.selectionOnly && !s.validLargeScope(edit.revision) {
 		s.errorText = uiText("选区范围已失效，请重新选择")
@@ -101,14 +115,15 @@ func (t *editorTab) findInLargeEdit(direction int) {
 func (t *editorTab) startLargeEditFind(from int64, direction int, skipEmpty bool) {
 	s, edit := &t.search, t.largeText.editing
 	query, revision, wrap := edit.searchQuery, edit.revision, s.wrap
+	reverse := edit.reverseMatches
 	t.largeText.selectedResult, s.message = -1, uiText("正在查找…")
 	edit.searchJob = ui.NewEffect[largeEditSearchOutcome, int](func(ctx context.Context) (largeEditSearchOutcome, error) {
-		match, err := searchLargeEdit(ctx, revision, query, from, direction, wrap, skipEmpty)
-		return largeEditSearchOutcome{match: match}, err
+		match, err := searchLargeEdit(ctx, revision, query, from, direction, wrap, skipEmpty, &reverse)
+		return largeEditSearchOutcome{match: match, reverse: reverse, revision: revision}, err
 	})
 }
 
-func searchLargeEdit(ctx context.Context, revision *largeEditRevision, query largeEditQuery, from int64, direction int, wrap, skipEmpty bool) (text.Span, error) {
+func searchLargeEdit(ctx context.Context, revision *largeEditRevision, query largeEditQuery, from int64, direction int, wrap, skipEmpty bool, reverse **largeEditReverseMatches) (text.Span, error) {
 	none := text.Span{Start: -1}
 	lower, upper := int64(0), revision.size
 	if query.scope.End > 0 {
@@ -127,18 +142,44 @@ func searchLargeEdit(ctx context.Context, revision *largeEditRevision, query lar
 			return text.Span{Start: int(start), End: int(start) + len(pattern)}, nil
 		}
 		match := none
-		scanFrom := at
 		if direction < 0 {
-			scanFrom = lower
-		}
-		err := query.walk(ctx, revision, scanFrom, func(span text.Span, _ []int) bool {
-			if direction < 0 {
+			if cache := *reverse; cache != nil && cache.revision == revision && cache.query.query == query.query &&
+				cache.query.scope == query.scope && cache.query.normalizeCRLF == query.normalizeCRLF && at > cache.from && at <= cache.to {
+				i := sort.Search(len(cache.matches), func(i int) bool {
+					span := cache.matches[i]
+					return int64(span.Start) >= at || int64(span.End) > at
+				})
+				if i > 0 {
+					match = cache.matches[i-1]
+				}
+				return match, nil
+			}
+			cache := &largeEditReverseMatches{revision: revision, query: query, from: lower, to: at}
+			next, dropped := 0, false
+			err := query.walk(ctx, revision, lower, func(span text.Span, _ []int) bool {
 				if int64(span.Start) >= at || int64(span.End) > at {
 					return false
 				}
 				match = span
+				if len(cache.matches) < largeEditReverseMatchLimit {
+					cache.matches = append(cache.matches, span)
+				} else {
+					cache.matches[next] = span
+					next = (next + 1) % largeEditReverseMatchLimit
+					dropped = true
+				}
 				return true
+			})
+			if err == nil {
+				if dropped {
+					cache.matches = slices.Concat(cache.matches[next:], cache.matches[:next])
+					cache.from = int64(cache.matches[0].End)
+				}
+				*reverse = cache
 			}
+			return match, err
+		}
+		err := query.walk(ctx, revision, at, func(span text.Span, _ []int) bool {
 			if skip && int64(span.Start) == at && span.Start == span.End {
 				return true
 			}
@@ -173,7 +214,7 @@ func (t *editorTab) countLargeEditMatches() {
 			count++
 			return true
 		})
-		return largeEditSearchOutcome{count: count, counted: true}, err
+		return largeEditSearchOutcome{count: count, counted: true, revision: revision}, err
 	})
 }
 
@@ -188,9 +229,12 @@ func (t *editorTab) updateLargeEditSearch(c ui.C) {
 		return
 	}
 	edit.searchJob = nil
-	if s.pattern != s.query.CommittedString() || s.lastOptions != s.options {
+	if result.revision != edit.revision || s.pattern != s.query.CommittedString() || s.lastOptions != s.options {
 		s.message = ""
 		return
+	}
+	if err == nil && !result.counted {
+		edit.reverseMatches = result.reverse
 	}
 	switch {
 	case err != nil:

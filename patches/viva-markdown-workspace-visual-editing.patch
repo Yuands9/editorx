@@ -1,0 +1,1469 @@
+diff --git a/vendor/github.com/vivaui/viva/markdown/markdown.go b/vendor/github.com/vivaui/viva/markdown/markdown.go
+index 6b5489e..91605cb 100644
+--- a/vendor/github.com/vivaui/viva/markdown/markdown.go
++++ b/vendor/github.com/vivaui/viva/markdown/markdown.go
+@@ -61,6 +61,8 @@ type Span struct {
+ 	// whatever its scheme, and empty for text; Text is then the alt text. The
+ 	// package never reads it: a view asks the application for the bitmap.
+ 	Image string
++	// Source fields are byte offsets plus one. Zero means no inline object.
++	Source, LinkSource, ImageSource int32
+ }
+ 
+ // Newline is the Text of the Span that separates two lines of a block.
+@@ -77,8 +79,12 @@ const (
+ 
+ // Cell is one cell of a Table. Read its text with Document.CellSpans.
+ type Cell struct {
+-	Align  Align
+-	lo, hi int32
++	Align Align
++	// Start and End are the cell text range, excluding the surrounding padding.
++	// Start is -1 for a cell synthesized to pad a short row.
++	Start, End       int
++	RawStart, RawEnd int
++	lo, hi           int32
+ }
+ 
+ // TaskState is the state of an item's optional task marker.
+@@ -138,11 +144,12 @@ type Document struct {
+ 	// LocalLink optionally recognizes application-specific destinations.
+ 	LocalLink func(string) bool
+ 
+-	spans []Span
+-	cells []Cell
+-	stack []int // marker indents of the open list levels
+-	code  []byte
+-	work  int // inline scanning left, see inline.go
++	spans   []Span
++	objects []InlineObject
++	cells   []Cell
++	stack   []int // marker indents of the open list levels
++	code    []byte
++	work    int // inline scanning left, see inline.go
+ }
+ 
+ // Spans returns the inline content of a Paragraph, Heading or Item. It is valid
+@@ -179,6 +186,7 @@ const (
+ func (d *Document) Parse(src string) {
+ 	d.Blocks = d.Blocks[:0]
+ 	d.spans = d.spans[:0]
++	d.objects = d.objects[:0]
+ 	d.cells = d.cells[:0]
+ 	d.stack = d.stack[:0]
+ 
+@@ -243,6 +251,7 @@ func (d *Document) Parse(src string) {
+ 
+ 		quote, line := stripQuote(line)
+ 		trimmed, indent := trimIndent(line)
++		trimmedStart := lineEnd - len(strings.TrimLeft(line, " \t"))
+ 		if trimmed == "" {
+ 			open = -1
+ 			continue
+@@ -266,7 +275,7 @@ func (d *Document) Parse(src string) {
+ 			}
+ 			if level, text, ok := heading(trimmed); ok {
+ 				lo := int32(len(d.spans))
+-				d.inline(text, 0, "", 0)
++				d.inline(text, trimmedStart+level+strings.Index(trimmed[level:], text), 0, "", 0, 0)
+ 				d.Blocks = append(d.Blocks, Block{Kind: Heading, Level: level, Quote: quote, Start: lineStart, End: lineEnd, lo: lo, hi: int32(len(d.spans))})
+ 				d.stack = d.stack[:0]
+ 				open = -1
+@@ -287,7 +296,7 @@ func (d *Document) Parse(src string) {
+ 			}
+ 			text := strings.TrimSpace(trimmed[markerEnd:])
+ 			if text != "" {
+-				block.ItemTextStart = lineEnd - len(strings.TrimLeft(line, " \t")) + markerEnd +
++				block.ItemTextStart = trimmedStart + markerEnd +
+ 					strings.Index(trimmed[markerEnd:], text)
+ 			}
+ 			if len(text) >= 3 && text[0] == '[' && text[2] == ']' &&
+@@ -308,7 +317,7 @@ func (d *Document) Parse(src string) {
+ 					text = body
+ 				}
+ 			}
+-			d.inline(text, 0, "", 0)
++			d.inline(text, block.ItemTextStart, 0, "", 0, 0)
+ 			block.hi = int32(len(d.spans))
+ 			d.Blocks = append(d.Blocks, block)
+ 			open = len(d.Blocks) - 1
+@@ -316,7 +325,7 @@ func (d *Document) Parse(src string) {
+ 		}
+ 		if pos < len(src) && strings.IndexByte(trimmed, '|') >= 0 {
+ 			if columns := tableSeparator(src[pos:]); columns > 0 {
+-				pos = d.table(trimmed, src, pos, quote, columns)
++				pos = d.table(trimmed, src, trimmedStart, pos, quote, columns)
+ 				// The table ends where its last row does, before that row's break.
+ 				table := &d.Blocks[len(d.Blocks)-1]
+ 				table.Start, table.End = lineStart, pos
+@@ -334,7 +343,7 @@ func (d *Document) Parse(src string) {
+ 		if open >= 0 && d.Blocks[open].Quote == quote {
+ 			// Another line of the same paragraph or item.
+ 			d.spans = append(d.spans, Span{Text: Newline})
+-			d.inline(trimmed, 0, "", 0)
++			d.inline(trimmed, trimmedStart, 0, "", 0, 0)
+ 			d.Blocks[open].hi = int32(len(d.spans))
+ 			d.Blocks[open].End = lineEnd
+ 			continue
+@@ -350,7 +359,7 @@ func (d *Document) Parse(src string) {
+ 			d.stack = d.stack[:0]
+ 		}
+ 		lo := int32(len(d.spans))
+-		d.inline(trimmed, 0, "", 0)
++		d.inline(trimmed, trimmedStart, 0, "", 0, 0)
+ 		d.Blocks = append(d.Blocks, Block{Kind: Paragraph, Level: min(level, maxLevel), Quote: quote, Start: lineStart, End: lineEnd, lo: lo, hi: int32(len(d.spans))})
+ 		open = len(d.Blocks) - 1
+ 	}
+diff --git a/vendor/github.com/vivaui/viva/markdown/inline.go b/vendor/github.com/vivaui/viva/markdown/inline.go
+index 9a19039..ae8ed41 100644
+--- a/vendor/github.com/vivaui/viva/markdown/inline.go
++++ b/vendor/github.com/vivaui/viva/markdown/inline.go
+@@ -1,10 +1,13 @@
+ package markdown
+ 
+-import "strings"
++import (
++	"strings"
++	"unicode"
++)
+ 
+ // inline parses the inline formatting of s and appends its spans. style and
+ // link are what the surrounding text already has.
+-func (d *Document) inline(s string, style Style, link string, depth int) {
++func (d *Document) inline(s string, start int, style Style, link string, linkSource int32, depth int) {
+ 	if depth == 0 {
+ 		// Every search below spends from this budget, so a line made of nothing
+ 		// but unmatched delimiters costs time proportional to its length.
+@@ -15,7 +18,7 @@ func (d *Document) inline(s string, style Style, link string, depth int) {
+ 		switch c := s[i]; c {
+ 		case '\\':
+ 			if i+1 < len(s) && isPunct(s[i+1]) {
+-				d.emit(s[text:i], style, link)
++				d.emit(s[text:i], style, link, linkSource, start+text)
+ 				text = i + 1
+ 				i += 2
+ 				continue
+@@ -23,13 +26,15 @@ func (d *Document) inline(s string, style Style, link string, depth int) {
+ 		case '`':
+ 			n := run(s, i, '`')
+ 			if end := d.findCodeEnd(s, i+n, n); end >= 0 {
+-				d.emit(s[text:i], style, link)
+-				code := s[i+n : end]
++				d.emit(s[text:i], style, link, linkSource, start+text)
++				codeStart := i + n
++				code := s[codeStart:end]
+ 				if len(code) >= 2 && code[0] == ' ' && code[len(code)-1] == ' ' && strings.Trim(code, " ") != "" {
+ 					code = code[1 : len(code)-1]
++					codeStart++
+ 				}
+ 				if code != "" {
+-					d.spans = append(d.spans, Span{Text: code, Style: style | Mono, Link: link})
++					d.spans = append(d.spans, Span{Text: code, Style: style | Mono, Link: link, LinkSource: linkSource, Source: int32(start + codeStart + 1)})
+ 				}
+ 				i = end + n
+ 				text = i
+@@ -41,8 +46,8 @@ func (d *Document) inline(s string, style Style, link string, depth int) {
+ 			n := run(s, i, c)
+ 			if n <= 3 && depth < maxNesting {
+ 				if end := d.findEmphasisEnd(s, i, n, c); end >= 0 {
+-					d.emit(s[text:i], style, link)
+-					d.inline(s[i+n:end], style|emphasisStyle(n), link, depth+1)
++					d.emit(s[text:i], style, link, linkSource, start+text)
++					d.inline(s[i+n:end], start+i+n, style|emphasisStyle(n), link, linkSource, depth+1)
+ 					i = end + n
+ 					text = i
+ 					continue
+@@ -54,8 +59,8 @@ func (d *Document) inline(s string, style Style, link string, depth int) {
+ 			n := run(s, i, '~')
+ 			if n == 2 && depth < maxNesting {
+ 				if end := d.findEmphasisEnd(s, i, n, c); end >= 0 {
+-					d.emit(s[text:i], style, link)
+-					d.inline(s[i+2:end], style|Strike, link, depth+1)
++					d.emit(s[text:i], style, link, linkSource, start+text)
++					d.inline(s[i+2:end], start+i+2, style|Strike, link, linkSource, depth+1)
+ 					i = end + 2
+ 					text = i
+ 					continue
+@@ -65,24 +70,34 @@ func (d *Document) inline(s string, style Style, link string, depth int) {
+ 			continue
+ 		case '!':
+ 			if i+1 < len(s) && s[i+1] == '[' {
+-				if labelEnd, dest, end := d.findLink(s, i+1); end >= 0 {
+-					d.emit(s[text:i], style, link)
+-					d.spans = append(d.spans, Span{Text: s[i+2 : labelEnd], Style: style, Link: link, Image: dest})
+-					i = end
++				if image := d.findLink(s, i+1); image.End != 0 {
++					d.objects = append(d.objects, InlineObject{Start: start + i, End: start + image.End, TextStart: start + image.LabelStart, Image: true})
++					d.emit(s[text:i], style, link, linkSource, start+text)
++					d.spans = append(d.spans, Span{
++						Text: s[image.LabelStart:image.LabelEnd], Style: style, Link: link, LinkSource: linkSource,
++						Image: image.Destination(s), ImageSource: int32(start + i + 1), Source: int32(start + image.LabelStart + 1),
++					})
++					i = image.End
+ 					text = i
+ 					continue
+ 				}
+ 			}
+ 		case '[':
+-			if link == "" && depth < maxNesting {
+-				if labelEnd, dest, end := d.findLink(s, i); end >= 0 {
+-					d.emit(s[text:i], style, link)
+-					if safeLink(dest) || d.LocalLink != nil && d.LocalLink(dest) {
+-						d.inline(s[i+1:labelEnd], style, dest, depth+1)
+-					} else {
+-						d.inline(s[i+1:labelEnd], style, "", depth+1)
++			if linkSource == 0 && depth < maxNesting {
++				if target := d.findLink(s, i); target.End != 0 {
++					d.emit(s[text:i], style, link, linkSource, start+text)
++					dest := target.Destination(s)
++					if !safeLink(dest) && (d.LocalLink == nil || !d.LocalLink(dest)) {
++						dest = ""
+ 					}
+-					i = end
++					d.objects = append(d.objects, InlineObject{Start: start + i, End: start + target.End, TextStart: start + target.LabelStart, Destination: dest})
++					part := int32(start + i + 1)
++					before := len(d.spans)
++					d.inline(s[target.LabelStart:target.LabelEnd], start+target.LabelStart, style, dest, part, depth+1)
++					if before == len(d.spans) {
++						d.spans = append(d.spans, Span{Style: style, Link: dest, LinkSource: part, Source: int32(start + target.LabelStart + 1)})
++					}
++					i = target.End
+ 					text = i
+ 					continue
+ 				}
+@@ -100,8 +115,10 @@ func (d *Document) inline(s string, style Style, link string, depth int) {
+ 						}
+ 					}
+ 					if target != "" {
+-						d.emit(s[text:i], style, link)
+-						d.emit(label, style, target)
++						d.emit(s[text:i], style, link, linkSource, start+text)
++						labelAt := i + 2 + max(0, strings.LastIndex(s[i+2:end-2], label))
++						d.objects = append(d.objects, InlineObject{Start: start + i, End: start + end, TextStart: start + labelAt, Destination: target})
++						d.emit(label, style, target, int32(start+i+1), start+labelAt)
+ 						i = end
+ 						text = i
+ 						continue
+@@ -109,10 +126,10 @@ func (d *Document) inline(s string, style Style, link string, depth int) {
+ 				}
+ 			}
+ 		case 'h':
+-			if link == "" && (i == 0 || !isWord(s[i-1])) {
++			if linkSource == 0 && (i == 0 || !isWord(s[i-1])) {
+ 				if end := autolinkEnd(s, i); end > 0 {
+-					d.emit(s[text:i], style, link)
+-					d.spans = append(d.spans, Span{Text: s[i:end], Style: style, Link: s[i:end]})
++					d.emit(s[text:i], style, link, linkSource, start+text)
++					d.spans = append(d.spans, Span{Text: s[i:end], Style: style, Link: s[i:end], Source: int32(start + i + 1)})
+ 					i = end
+ 					text = i
+ 					continue
+@@ -121,12 +138,12 @@ func (d *Document) inline(s string, style Style, link string, depth int) {
+ 		}
+ 		i++
+ 	}
+-	d.emit(s[text:], style, link)
++	d.emit(s[text:], style, link, linkSource, start+text)
+ }
+ 
+-func (d *Document) emit(text string, style Style, link string) {
++func (d *Document) emit(text string, style Style, link string, linkSource int32, start int) {
+ 	if text != "" {
+-		d.spans = append(d.spans, Span{Text: text, Style: style, Link: link})
++		d.spans = append(d.spans, Span{Text: text, Style: style, Link: link, LinkSource: linkSource, Source: int32(start + 1)})
+ 	}
+ }
+ 
+@@ -216,66 +233,161 @@ func (d *Document) findEmphasisEnd(s string, i, n int, c byte) int {
+ // findLink recognizes [label](destination) at s[i]. It returns where the label
+ // ends (the index of "]"), the destination, and where the whole link ends; end
+ // is -1 when s[i:] is not a link.
+-func (d *Document) findLink(s string, i int) (labelEnd int, dest string, end int) {
++// InlineObject is a source-backed link or image that can reveal its syntax.
++type InlineObject struct {
++	Start, End, TextStart int
++	Image                 bool
++	Destination           string
++}
++
++// InlineObjectAt returns the innermost object touched by a source caret.
++func (d *Document) InlineObjectAt(at int) InlineObject {
++	var result InlineObject
++	for _, object := range d.objects {
++		if object.Start > at {
++			break
++		}
++		if at <= object.End {
++			result = object
++		}
++	}
++	return result
++}
++
++// InlineLink gives the byte ranges of an inline Markdown link or image.
++// TargetStart and TargetEnd exclude optional angle brackets; End is exclusive.
++type InlineLink struct {
++	LabelStart, LabelEnd   int
++	TargetStart, TargetEnd int
++	End                    int
++	Angle                  bool
++}
++
++func (d *Document) findLink(s string, i int) InlineLink {
+ 	depth := 0
+ 	j := i
+ 	for ; j < len(s) && j-i <= 1000; j++ {
+-		if !d.spend(1) {
+-			return 0, "", -1
++		if !d.spend(1) || s[j] == '\n' || s[j] == '\r' {
++			return InlineLink{}
+ 		}
+-		c := s[j]
+-		if c == '\\' {
++		switch s[j] {
++		case '\\':
+ 			j++
+-			continue
+-		}
+-		if c == '[' {
++		case '[':
+ 			depth++
+-		} else if c == ']' {
++		case ']':
+ 			depth--
+-			if depth == 0 {
+-				break
+-			}
++		}
++		if depth == 0 {
++			break
+ 		}
+ 	}
+-	if j >= len(s) || s[j] != ']' || depth != 0 || j+1 >= len(s) || s[j+1] != '(' {
+-		return 0, "", -1
++	if depth != 0 || j+1 >= len(s) || s[j+1] != '(' {
++		return InlineLink{}
+ 	}
+-	labelEnd = j
+-	start := j + 2
+-	parens := 0
+-	k := start
+-	for ; k < len(s) && k-start <= maxLink; k++ {
+-		if !d.spend(1) {
+-			return 0, "", -1
++	s = s[:min(len(s), j+2+maxLink+400)]
++	space := func(at int) int {
++		return at + len(s[at:]) - len(strings.TrimLeft(s[at:], " \t"))
++	}
++	k := space(j + 2)
++	if k == len(s) {
++		return InlineLink{}
++	}
++	link := InlineLink{LabelStart: i + 1, LabelEnd: j, TargetStart: k, Angle: s[k] == '<'}
++	if link.Angle {
++		k++
++		link.TargetStart = k
++		for k < len(s) && s[k] != '>' {
++			if !d.spend(1) || s[k] == '\n' || s[k] == '\r' || s[k] == '<' {
++				return InlineLink{}
++			}
++			if s[k] == '\\' && k+1 < len(s) && isPunct(s[k+1]) {
++				k++
++			}
++			k++
++		}
++		if k == len(s) {
++			return InlineLink{}
+ 		}
+-		c := s[k]
+-		if c == '(' {
+-			parens++
+-		} else if c == ')' {
+-			if parens == 0 {
++		link.TargetEnd = k
++		k++
++	} else {
++		parens := 0
++		for ; k < len(s) && !isSpace(s[k]); k++ {
++			if !d.spend(1) {
++				return InlineLink{}
++			}
++			if s[k] == ')' && parens == 0 {
+ 				break
+ 			}
+-			parens--
+-		} else if c == ' ' || c == '\t' {
+-			break // a title may follow
++			switch s[k] {
++			case '\\':
++				if k+1 < len(s) && isPunct(s[k+1]) {
++					k++
++				}
++			case '(':
++				parens++
++			case ')':
++				parens--
++			}
++		}
++		if parens != 0 {
++			return InlineLink{}
+ 		}
++		link.TargetEnd = k
+ 	}
+-	if k >= len(s) {
+-		return 0, "", -1
++	after := space(k)
++	if after >= len(s) {
++		return InlineLink{}
+ 	}
+-	dest = strings.TrimSuffix(strings.TrimPrefix(s[start:k], "<"), ">")
+-	if s[k] != ')' { // skip the title up to the closing parenthesis
+-		window := s[k:min(len(s), k+400)]
+-		if !d.spend(len(window)) {
+-			return 0, "", -1
++	if s[after] != ')' {
++		if after == k {
++			return InlineLink{}
+ 		}
+-		close := strings.IndexByte(window, ')')
+-		if close < 0 {
+-			return 0, "", -1
++		quote := s[after]
++		switch quote {
++		case '"', '\'':
++		case '(':
++			quote = ')'
++		default:
++			return InlineLink{}
++		}
++		after++
++		for after < len(s) && s[after] != quote {
++			if !d.spend(1) || s[after] == '\r' || s[after] == '\n' {
++				return InlineLink{}
++			}
++			if s[after] == '\\' && after+1 < len(s) && isPunct(s[after+1]) {
++				after++
++			}
++			after++
++		}
++		if after == len(s) {
++			return InlineLink{}
++		}
++		after = space(after + 1)
++		if after == len(s) || s[after] != ')' {
++			return InlineLink{}
+ 		}
+-		k += close
+ 	}
+-	return labelEnd, dest, k + 1
++	link.End = after + 1
++	return link
++}
++
++// Destination returns the destination without Markdown escapes.
++func (link InlineLink) Destination(s string) string {
++	dest := s[link.TargetStart:link.TargetEnd]
++	if !strings.ContainsRune(dest, '\\') {
++		return dest
++	}
++	var result strings.Builder
++	for i := 0; i < len(dest); i++ {
++		if dest[i] == '\\' && i+1 < len(dest) && isPunct(dest[i+1]) {
++			i++
++		}
++		result.WriteByte(dest[i])
++	}
++	return result.String()
+ }
+ 
+ // ParseWikiLink reads a [[target|label]] at a known unescaped bracket and
+@@ -295,7 +407,10 @@ func ParseWikiLink(s string, start int) (label, target string, end int) {
+ 		if s[i+1] != ']' || i+2 < len(s) && s[i+2] == '(' {
+ 			break
+ 		}
+-		target, alias, _ := strings.Cut(s[from:i], "|")
++		target, alias, aliased := strings.Cut(s[from:i], "|")
++		if aliased {
++			target = strings.TrimSuffix(target, "\\")
++		}
+ 		target = strings.TrimSpace(target)
+ 		title := target
+ 		if strings.HasPrefix(target, "#") {
+@@ -400,7 +515,7 @@ func tableSeparator(rest string) int {
+ 	}
+ 	columns := 0
+ 	ok := true
+-	eachCell(trimmed, func(cell string) {
++	eachCell(trimmed, func(cell string, _ int) {
+ 		columns++
+ 		cell = strings.TrimSpace(cell)
+ 		cell = strings.TrimSuffix(strings.TrimPrefix(cell, ":"), ":")
+@@ -415,27 +530,29 @@ func tableSeparator(rest string) int {
+ }
+ 
+ // eachCell calls fn with the text of every cell of a table row.
+-func eachCell(row string, fn func(cell string)) {
+-	row = strings.TrimSpace(row)
+-	row = strings.TrimPrefix(row, "|")
++func eachCell(row string, fn func(cell string, start int)) {
++	trimmed := strings.TrimLeftFunc(row, unicode.IsSpace)
++	body := strings.TrimPrefix(trimmed, "|")
++	offset := len(row) - len(body)
++	row = strings.TrimRightFunc(body, unicode.IsSpace)
+ 	start := 0
+ 	for i := 0; i < len(row); i++ {
+ 		switch row[i] {
+ 		case '\\':
+ 			i++
+ 		case '|':
+-			fn(row[start:i])
++			fn(row[start:i], offset+start)
+ 			start = i + 1
+ 		}
+ 	}
+ 	if strings.TrimSpace(row[start:]) != "" {
+-		fn(row[start:])
++		fn(row[start:], offset+start)
+ 	}
+ }
+ 
+ // table reads the table whose header is header and whose separator line starts
+ // at pos, and returns where the text after it begins.
+-func (d *Document) table(header, src string, pos, quote, columns int) int {
++func (d *Document) table(header, src string, headerStart, pos, quote, columns int) int {
+ 	var aligns [maxColumns]Align
+ 	count := 0
+ 	sepEnd := strings.IndexByte(src[pos:], '\n')
+@@ -443,7 +560,7 @@ func (d *Document) table(header, src string, pos, quote, columns int) int {
+ 		sepEnd = len(src) - pos
+ 	}
+ 	_, sep := stripQuote(strings.TrimSuffix(src[pos:pos+sepEnd], "\r"))
+-	eachCell(sep, func(cell string) {
++	eachCell(sep, func(cell string, _ int) {
+ 		cell = strings.TrimSpace(cell)
+ 		left, right := strings.HasPrefix(cell, ":"), strings.HasSuffix(cell, ":")
+ 		if count >= maxColumns {
+@@ -462,23 +579,26 @@ func (d *Document) table(header, src string, pos, quote, columns int) int {
+ 		pos++
+ 	}
+ 	first := int32(len(d.cells))
+-	row := func(text string) {
++	row := func(text string, start int) {
+ 		column := 0
+-		eachCell(text, func(cell string) {
++		eachCell(text, func(cell string, offset int) {
+ 			if column >= columns {
+ 				return
+ 			}
+ 			lo := int32(len(d.spans))
+-			d.inline(strings.TrimSpace(cell), 0, "", 0)
+-			d.cells = append(d.cells, Cell{Align: aligns[column], lo: lo, hi: int32(len(d.spans))})
++			value := strings.TrimLeftFunc(cell, unicode.IsSpace)
++			from := start + offset + len(cell) - len(value)
++			value = strings.TrimRightFunc(value, unicode.IsSpace)
++			d.inline(value, from, 0, "", 0, 0)
++			d.cells = append(d.cells, Cell{Align: aligns[column], lo: lo, hi: int32(len(d.spans)), Start: from, End: from + len(value), RawStart: start + offset, RawEnd: start + offset + len(cell)})
+ 			column++
+ 		})
+ 		for ; column < columns; column++ {
+ 			at := int32(len(d.spans))
+-			d.cells = append(d.cells, Cell{Align: aligns[column], lo: at, hi: at})
++			d.cells = append(d.cells, Cell{Align: aligns[column], lo: at, hi: at, Start: -1})
+ 		}
+ 	}
+-	row(header)
++	row(header, headerStart)
+ 	for pos < len(src) {
+ 		end := strings.IndexByte(src[pos:], '\n')
+ 		next := len(src)
+@@ -488,12 +608,13 @@ func (d *Document) table(header, src string, pos, quote, columns int) int {
+ 			end += pos
+ 			next = end + 1
+ 		}
+-		_, line := stripQuote(strings.TrimSuffix(src[pos:end], "\r"))
++		raw := strings.TrimSuffix(src[pos:end], "\r")
++		_, line := stripQuote(raw)
+ 		trimmed, _ := trimIndent(line)
+ 		if trimmed == "" || strings.IndexByte(trimmed, '|') < 0 {
+ 			break
+ 		}
+-		row(trimmed)
++		row(trimmed, pos+len(raw)-len(strings.TrimLeft(line, " \t")))
+ 		pos = next
+ 	}
+ 	d.Blocks = append(d.Blocks, Block{Kind: Table, Quote: quote, Columns: columns, lo: first, hi: int32(len(d.cells))})
+diff --git a/vendor/github.com/vivaui/viva/markdown/edit.go b/vendor/github.com/vivaui/viva/markdown/edit.go
+new file mode 100644
+index 0000000..83c54f4
+--- /dev/null
++++ b/vendor/github.com/vivaui/viva/markdown/edit.go
+@@ -0,0 +1,90 @@
++package markdown
++
++import (
++	"sort"
++	"strings"
++)
++
++// ReplacePlain updates a single unstyled paragraph after a source edit.
++// Editing punctuation, line breaks or a structured span uses the normal parser.
++func (d *Document) ReplacePlain(before, after string, start, end, inserted int) (int, bool) {
++	index := sort.Search(len(d.Blocks), func(i int) bool { return d.Blocks[i].End >= end })
++	if index == len(d.Blocks) {
++		return 0, false
++	}
++	block := &d.Blocks[index]
++	if block.Kind != Paragraph || block.Quote != 0 || block.Level != 0 || start < block.Start || block.hi-block.lo != 1 {
++		return 0, false
++	}
++	span := &d.spans[block.lo]
++	if span.Source != int32(block.Start+1) || span.Style != 0 || span.LinkSource != 0 || span.ImageSource != 0 ||
++		span.Text != before[block.Start:block.End] || strings.ContainsAny(span.Text, "\r\n<>&[]!|*_~`#=:+-.\\") ||
++		strings.ContainsAny(after[start:start+inserted], "\r\n<>&[]!|*_~`#=:+-.\\") {
++		return 0, false
++	}
++	delta := len(after) - len(before)
++	newEnd := block.End + delta
++	if newEnd <= block.Start {
++		return 0, false
++	}
++	next := after[block.Start:newEnd]
++	if strings.TrimSpace(next) != next {
++		return 0, false
++	}
++
++	oldEnd := block.End
++	block.End = newEnd
++	span.Text = next
++	for i := index + 1; i < len(d.Blocks); i++ {
++		b := &d.Blocks[i]
++		b.Start, b.End = b.Start+delta, b.End+delta
++		if b.Kind == Item {
++			b.ItemTextStart += delta
++		}
++		if b.Task != NotTask {
++			b.TaskOffset += delta
++		}
++		if b.Kind == Code && b.FenceClose >= 0 {
++			b.FenceClose += delta
++		}
++	}
++	for i := range d.spans {
++		if i == int(block.lo) {
++			continue
++		}
++		part := &d.spans[i]
++		if part.Source > 0 {
++			at := int(part.Source) - 1
++			limit := at + len(part.Text)
++			if limit <= len(before) && before[at:limit] == part.Text {
++				if at > oldEnd {
++					at += delta
++				}
++				part.Text = after[at : at+len(part.Text)]
++			}
++			if part.Source > int32(oldEnd+1) {
++				part.Source += int32(delta)
++			}
++		}
++		if part.LinkSource > int32(oldEnd+1) {
++			part.LinkSource += int32(delta)
++		}
++		if part.ImageSource > int32(oldEnd+1) {
++			part.ImageSource += int32(delta)
++		}
++	}
++	for i := range d.objects {
++		object := &d.objects[i]
++		if object.Start > oldEnd {
++			object.Start, object.End, object.TextStart = object.Start+delta, object.End+delta, object.TextStart+delta
++		}
++	}
++	for i := range d.cells {
++		cell := &d.cells[i]
++		if cell.Start > oldEnd {
++			cell.Start, cell.End = cell.Start+delta, cell.End+delta
++			cell.RawStart, cell.RawEnd = cell.RawStart+delta, cell.RawEnd+delta
++		}
++	}
++	return index, true
++}
+diff --git a/vendor/github.com/vivaui/viva/components/markdown.go b/vendor/github.com/vivaui/viva/components/markdown.go
+index fb51779..3c4cbcb 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown.go
++++ b/vendor/github.com/vivaui/viva/components/markdown.go
+@@ -54,6 +54,10 @@ type MarkdownStyle struct {
+ 	CodePreview func(canvas *gfx.Canvas, info, source string, width float32) MarkdownCodePreview
+ 	// TableCells records cell geometry for TableCellAt.
+ 	TableCells bool
++	Live       bool
++	Source     string
++	Reveal     markdown.InlineObject
++	ActiveCode int // source offset plus one, for an editable diagram
+ }
+ 
+ // MarkdownCodeClass says what a stretch of code is, which MarkdownLook.Code turns
+@@ -165,6 +169,7 @@ type MarkdownCodePreview struct {
+ // MarkdownTableCell identifies a rendered cell by its source block and coordinates.
+ type MarkdownTableCell struct {
+ 	SourceStart, Row, Column int
++	TextStart, TextEnd       int
+ 	bounds                   gfx.Rect
+ }
+ 
+@@ -190,7 +195,10 @@ type MarkdownPaint struct {
+ 	// LinkCount of the views before it.
+ 	Base int
+ 	// Selection is highlighted behind its text. The zero range paints nothing.
+-	Selection MarkdownSelection
++	Selection       MarkdownSelection
++	Live            bool
++	SourceSelection MarkdownSelection
++	Composition     MarkdownSelection
+ }
+ 
+ var _ gfx.TextPlacement = (*MarkdownView)(nil)
+@@ -226,6 +234,7 @@ type MarkdownView struct {
+ 	tabs       []byte  // code lines with their tabs spread into blanks
+ 	tabBound   []int32 // where each byte of a spread code line came from
+ 	plain      []byte  // the rendered text, for selection and copying
++	liveSource string
+ 	spanBase   []int32 // where each span of the current inline block starts in plain
+ 	measure    *gfx.Canvas
+ 	paintX     float32 // where the last Paint put the document
+@@ -234,6 +243,7 @@ type MarkdownView struct {
+ 	bars       [markdownMaxQuote + 1]int32
+ 	face       gfx.MonoFace
+ 	height     float32
++	lineCount  int
+ }
+ 
+ // Height is the height of the laid-out document.
+@@ -518,6 +528,7 @@ type mdPiece struct {
+ 	// plainLo and plainHi are the bytes of View.plain this piece draws, or -1
+ 	// when it is decoration (a list marker) that is not part of the copied text.
+ 	plainLo, plainHi int32
++	source           int32 // source offset plus one; zero for generated text
+ 	// codeCol is where a fixed-pitch piece starts in the cells of its source
+ 	// line, needed to expand the tabs in its plain range for painting. spread
+ 	// marks a fenced-code piece, whose text has its tabs already expanded. cell
+@@ -565,6 +576,7 @@ type mdLink struct {
+ // mdImage is an image laid out at x, y, w by h.
+ type mdImage struct {
+ 	bitmap     gfx.Bitmap
++	source     int32
+ 	x, y, w, h float32
+ }
+ 
+@@ -587,12 +599,13 @@ type mdFont struct {
+ // mdLayout is the state of one Layout call.
+ type mdLayout struct {
+ 	// column is the widest an image may be laid out, set by inline.
+-	column float32
+-	v      *MarkdownView
+-	canvas *gfx.Canvas
+-	style  MarkdownStyle
+-	doc    *markdown.Document
+-	lines  int
++	column    float32
++	v         *MarkdownView
++	canvas    *gfx.Canvas
++	style     MarkdownStyle
++	doc       *markdown.Document
++	lines     int
++	projected []markdown.Span
+ }
+ 
+ // Layout positions the blocks of doc in a column width wide and returns its
+@@ -608,6 +621,7 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 	clear(v.previews)
+ 	v.previews = v.previews[:0]
+ 	v.tableCells = v.tableCells[:0]
++	v.liveSource = style.Source
+ 	v.tasks = v.tasks[:0]
+ 	v.pieces, v.boxes, v.links, v.codes, v.anchors, v.numbers, v.runs, v.tabs, v.tabBound, v.plain, v.spanBase = v.pieces[:0], v.boxes[:0], v.links[:0], v.codes[:0], v.anchors[:0], v.numbers[:0], v.runs[:0], v.tabs[:0], v.tabBound[:0], v.plain[:0], v.spanBase[:0]
+ 	v.bars = [markdownMaxQuote + 1]int32{}
+@@ -635,17 +649,20 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 		}
+ 		l.blockBreak()
+ 		plainStart := len(v.plain)
++		pieceStart, cellStart, imageStart := len(v.pieces), len(v.tableCells), len(v.images)
+ 		switch b.Kind {
+ 		case markdown.Paragraph:
+ 			indent := float32(0)
+ 			if b.Level > 0 {
+ 				indent = float32(b.Level-1)*markdownListStep + markdownMarkerW
+ 			}
+-			l.appendSpans(doc.Spans(b))
+-			y = l.inline(doc.Spans(b), x0+indent, w-indent, y, t, markdown.AlignLeft)
++			spans := l.editableSpans(doc.Spans(b))
++			l.appendSpans(spans)
++			y = l.inline(spans, x0+indent, w-indent, y, t, markdown.AlignLeft)
+ 		case markdown.Heading:
+-			l.appendSpans(doc.Spans(b))
+-			y = l.inline(doc.Spans(b), x0, w, y, l.heading(b.Level, t), markdown.AlignLeft)
++			spans := l.editableSpans(doc.Spans(b))
++			l.appendSpans(spans)
++			y = l.inline(spans, x0, w, y, l.heading(b.Level, t), markdown.AlignLeft)
+ 		case markdown.Item:
+ 			indent := float32(b.Level)*markdownListStep + markdownMarkerW
+ 			if b.Task == markdown.NotTask || b.Number > 0 {
+@@ -661,8 +678,9 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 					Offset: b.TaskOffset, Checked: b.Task == markdown.TaskChecked,
+ 				})
+ 			}
+-			l.appendSpans(doc.Spans(b))
+-			y = l.inline(doc.Spans(b), x0+indent, w-indent, y, t, markdown.AlignLeft)
++			spans := l.editableSpans(doc.Spans(b))
++			l.appendSpans(spans)
++			y = l.inline(spans, x0+indent, w-indent, y, t, markdown.AlignLeft)
+ 			y = max(y, top+t.line)
+ 		case markdown.Code:
+ 			y = l.code(b, x0, w, y)
+@@ -679,10 +697,13 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 		}
+ 		v.anchors = append(v.anchors, MarkdownAnchor{
+ 			Start: b.Start, End: b.End, Top: top, Bottom: y, plainStart: plainStart, plainEnd: plainEnd,
++			pieceStart: pieceStart, pieceEnd: len(v.pieces), cellStart: cellStart, cellEnd: len(v.tableCells),
++			imageStart: imageStart, imageEnd: len(v.images), editStart: l.blockEditStart(b),
+ 		})
+ 		prev = b
+ 	}
+ 	v.height = y
++	v.lineCount = l.lines
+ 	return y
+ }
+ 
+@@ -784,7 +805,7 @@ func (l *mdLayout) marker(b *markdown.Block, x, y float32, t mdFont) {
+ // code lays out a fenced block.
+ func (l *mdLayout) code(b *markdown.Block, x, width, y float32) float32 {
+ 	v, style := l.v, l.style
+-	if style.CodePreview != nil {
++	if style.CodePreview != nil && style.ActiveCode != b.Start+1 {
+ 		preview := style.CodePreview(l.canvas, b.Info, b.Text, width)
+ 		if preview.Height > 0 && preview.Draw != nil {
+ 			v.previews = append(v.previews, markdownCodePreview{
+@@ -803,11 +824,28 @@ func (l *mdLayout) code(b *markdown.Block, x, width, y float32) float32 {
+ 	top := y
+ 	y += markdownCodePadY + style.CodeHeader
+ 	text := b.Text
++	position := l.blockEditStart(b)
++	opening, _, _ := strings.Cut(style.Source[min(b.Start, len(style.Source)):], "\n")
++	opening = opening[markdown.QuotePrefixUpTo(opening, b.Quote):]
++	indent := len(opening) - len(strings.TrimLeft(opening, " "))
+ 	for lineIndex := 0; ; lineIndex++ {
+ 		source, rest, more := cutLine(text)
+ 		if lineIndex > 0 {
+ 			v.plain = append(v.plain, '\n')
+ 		}
++		lineStart := 0
++		if style.Live && position == b.FenceClose {
++			lineStart = position + 1
++		} else if style.Live && position <= len(style.Source) {
++			raw, _, newline := strings.Cut(style.Source[position:], "\n")
++			quote := markdown.QuotePrefixUpTo(raw, b.Quote)
++			body := raw[quote:]
++			lineStart = position + quote + min(indent, len(body)-len(strings.TrimLeft(body, " "))) + 1
++			position += len(raw)
++			if newline {
++				position++
++			}
++		}
+ 		line, bound := v.spreadTabs(source)
+ 		var marked []MarkdownCodeRun
+ 		if style.Highlight != nil && len(line) <= 4000 {
+@@ -831,17 +869,29 @@ func (l *mdLayout) code(b *markdown.Block, x, width, y float32) float32 {
+ 				} else {
+ 					v.plain = append(v.plain, source[bound[start]:bound[end]]...)
+ 				}
++				partStart := start
++				if bound != nil {
++					partStart = int(bound[start])
++				}
+ 				piece := mdPiece{
+ 					plainLo: plainLo, plainHi: int32(len(v.plain)), codeCol: int32(column), cell: cell, spread: true,
+ 					text: chunk, x: x + markdownCodePadX, y: y, w: float32(monoCells(chunk)) * cell, h: height,
+ 					size: size, weight: gfx.WeightRegular, color: mdColText, mono: true, link: -1,
+ 				}
++				if lineStart > 0 {
++					piece.source = int32(lineStart + partStart)
++				}
+ 				piece.runLo = int32(len(v.runs))
+ 				v.appendCodeRuns(line, start, end, marked)
+ 				piece.runHi = int32(len(v.runs))
+ 				v.pieces = append(v.pieces, piece)
+ 				column += monoCells(chunk)
+ 			}
++			if lineStart != 0 && len(line) == 0 {
++				at := int32(len(v.plain))
++				v.pieces = append(v.pieces, mdPiece{plainLo: at, plainHi: at, source: int32(lineStart),
++					x: x + markdownCodePadX, y: y, h: height, size: size, link: -1})
++			}
+ 			l.lines++
+ 			y += height
+ 			start = end
+@@ -1059,7 +1109,7 @@ func (l *mdLayout) table(b *markdown.Block, x, width, y float32, t mdFont) float
+ 			style = head
+ 		}
+ 		c := i % columns
+-		natural[c] = max(natural[c], l.natural(doc.CellSpans(cell), style)+2*markdownCellPadX)
++		natural[c] = max(natural[c], l.natural(l.editableSpans(doc.CellSpans(cell)), style)+2*markdownCellPadX)
+ 	}
+ 	var total float32
+ 	for c := 0; c < columns; c++ {
+@@ -1115,8 +1165,9 @@ func (l *mdLayout) table(b *markdown.Block, x, width, y float32, t mdFont) float
+ 			if c > 0 {
+ 				v.plain = append(v.plain, ' ')
+ 			}
+-			l.appendSpans(doc.CellSpans(cell))
+-			end := l.inline(doc.CellSpans(cell), cx+markdownCellPadX, widths[c]-2*markdownCellPadX, rowTop+markdownCellPadY, style, cell.Align)
++			spans := l.editableSpans(doc.CellSpans(cell))
++			l.appendSpans(spans)
++			end := l.inline(spans, cx+markdownCellPadX, widths[c]-2*markdownCellPadX, rowTop+markdownCellPadY, style, cell.Align)
+ 			rowBottom = max(rowBottom, end+markdownCellPadY)
+ 			cx += widths[c]
+ 		}
+@@ -1125,6 +1176,7 @@ func (l *mdLayout) table(b *markdown.Block, x, width, y float32, t mdFont) float
+ 			for c := 0; c < columns; c++ {
+ 				v.tableCells = append(v.tableCells, MarkdownTableCell{
+ 					SourceStart: b.Start, Row: r, Column: c,
++					TextStart: cells[r*columns+c].Start, TextEnd: cells[r*columns+c].End,
+ 					bounds: gfx.Rect{X: cx, Y: rowTop, Width: widths[c], Height: rowBottom - rowTop},
+ 				})
+ 				cx += widths[c]
+@@ -1213,6 +1265,14 @@ func (l *mdLayout) atomize(spans []markdown.Span, t mdFont) {
+ 				continue
+ 			}
+ 		}
++		if l.style.Live && (sp.ImageSource != 0 || sp.LinkSource != 0) && strings.TrimSpace(sp.Text) == "" {
++			if pending > 0 && len(atoms) > 0 && !atoms[len(atoms)-1].brk {
++				atoms[len(atoms)-1].space = pending
++			}
++			pending = 0
++			atoms = append(atoms, mdAtom{span: int32(si), image: true, w: t.line, h: max(1, t.line-4)})
++			continue
++		}
+ 		mono := sp.Style&markdown.Mono != 0
+ 		italic := sp.Style&markdown.Italic != 0
+ 		size, weight := t.size, spanWeight(t.weight, sp.Style)
+@@ -1586,7 +1646,7 @@ func (m *mdLine) place(a mdAtom) {
+ 	if a.image {
+ 		m.closePiece()
+ 		x := m.x0 + m.x
+-		v.images = append(v.images, mdImage{bitmap: a.bitmap, x: x, y: m.y, w: a.w, h: a.h})
++		v.images = append(v.images, mdImage{bitmap: a.bitmap, x: x, y: m.y, w: a.w, h: a.h, source: sp.Source})
+ 		if sp.Link != "" {
+ 			v.links = append(v.links, mdLink{x: x, y: m.y, w: a.w, h: a.h, underline: a.h - 1, text: sp.Text, dest: sp.Link})
+ 		}
+@@ -1641,6 +1701,9 @@ func (m *mdLine) place(a mdAtom) {
+ 		text: sp.Text[a.lo:a.hi], x: m.x0 + m.x, y: m.y, w: a.w, h: m.t.line,
+ 		size: size, weight: weight, color: color, mono: mono, italic: sp.Style&markdown.Italic != 0, strike: sp.Style&markdown.Strike != 0, link: -1,
+ 	})
++	if sp.Source > 0 {
++		v.pieces[len(v.pieces)-1].source = sp.Source + a.lo
++	}
+ 	m.piece, m.span, m.lo = len(v.pieces)-1, a.span, a.lo
+ 	m.measuredSpan, m.grew = -1, false
+ 	p := &v.pieces[m.piece]
+@@ -1773,7 +1836,12 @@ func (v *MarkdownView) Paint(canvas *gfx.Canvas, p MarkdownPaint) {
+ 	for _, image := range v.images {
+ 		rect := gfx.Rect{X: p.X + image.x, Y: p.Y + image.y, Width: image.w, Height: image.h}
+ 		if visible(rect.Y, rect.Height) {
+-			canvas.DrawBitmap(image.bitmap, rect)
++			if image.bitmap.Width == 0 {
++				canvas.RoundedBorder(rect, 3, 1, look.Line, look.InlineCodeFill)
++				canvas.LabelCenter("…", rect, gfx.TextStyle{Size: 12, Color: look.Muted})
++			} else {
++				canvas.DrawBitmap(image.bitmap, rect)
++			}
+ 		}
+ 	}
+ 	for _, preview := range v.previews {
+@@ -1785,18 +1853,28 @@ func (v *MarkdownView) Paint(canvas *gfx.Canvas, p MarkdownPaint) {
+ 		}
+ 	}
+ 	start, end := p.Selection.Range(v.plain)
++	if p.Live {
++		start, end = min(p.SourceSelection.Anchor, p.SourceSelection.Focus), max(p.SourceSelection.Anchor, p.SourceSelection.Focus)
++	}
+ 	if start < end && look.Selection.Alpha > 0 {
+ 		for index := range v.pieces {
+ 			piece := &v.pieces[index]
+ 			if piece.plainLo < 0 {
+ 				continue
+ 			}
+-			lo, hi := max(int(piece.plainLo), start), min(int(piece.plainHi), end)
++			base := int(piece.plainLo)
++			if p.Live {
++				if piece.source == 0 {
++					continue
++				}
++				base = int(piece.source) - 1
++			}
++			lo, hi := max(base, start), min(base+int(piece.plainHi-piece.plainLo), end)
+ 			if lo >= hi || !visible(p.Y+piece.y, piece.h) {
+ 				continue
+ 			}
+ 			if piece.mono {
+-				from, to := lo-int(piece.plainLo), hi-int(piece.plainLo)
++				from, to := lo-base, hi-base
+ 				if piece.spread {
+ 					from, to = v.codeDisplayRange(piece, from, to)
+ 				}
+@@ -1812,12 +1890,15 @@ func (v *MarkdownView) Paint(canvas *gfx.Canvas, p MarkdownPaint) {
+ 				continue
+ 			}
+ 			v.selScratch = canvas.TextSelectionStyle(v.selScratch[:0], piece.text, gfx.TextStyle{Size: piece.size, Weight: piece.weight, Italic: piece.italic},
+-				lo-int(piece.plainLo), hi-int(piece.plainLo))
++				lo-base, hi-base)
+ 			for _, span := range v.selScratch {
+ 				canvas.Fill(gfx.Rect{X: p.X + piece.x + span.X, Y: p.Y + piece.y, Width: span.Width, Height: piece.h}, look.Selection)
+ 			}
+ 		}
+ 	}
++	if p.Live && p.Composition.Anchor < p.Composition.Focus {
++		v.paintComposition(canvas, p)
++	}
+ 	for index := range v.pieces {
+ 		piece := &v.pieces[index]
+ 		rect := gfx.Rect{
+diff --git a/vendor/github.com/vivaui/viva/components/markdown_anchor.go b/vendor/github.com/vivaui/viva/components/markdown_anchor.go
+index 5ee27e3..e290710 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown_anchor.go
++++ b/vendor/github.com/vivaui/viva/components/markdown_anchor.go
+@@ -15,6 +15,10 @@ type MarkdownAnchor struct {
+ 	Start, End           int
+ 	Top, Bottom          float32
+ 	plainStart, plainEnd int
++	pieceStart, pieceEnd int
++	cellStart, cellEnd   int
++	imageStart, imageEnd int
++	editStart            int
+ }
+ 
+ // Anchors lists the blocks of the laid-out document in reading order. The
+diff --git a/vendor/github.com/vivaui/viva/components/markdown_edit.go b/vendor/github.com/vivaui/viva/components/markdown_edit.go
+new file mode 100644
+index 0000000..c7126f6
+--- /dev/null
++++ b/vendor/github.com/vivaui/viva/components/markdown_edit.go
+@@ -0,0 +1,318 @@
++package components
++
++import (
++	"slices"
++	"sort"
++	"strings"
++
++	"github.com/vivaui/viva/gfx"
++	"github.com/vivaui/viva/markdown"
++)
++
++// ReflowPlain updates the geometry of one plain paragraph. Cached geometry
++// after it only moves when the paragraph gains or loses a wrapped line.
++func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc *markdown.Document, width float32, index int) bool {
++	if index >= len(v.anchors) || len(v.anchors) != len(doc.Blocks) || style.Reveal.End != 0 {
++		return false
++	}
++	old := v.anchors[index]
++	block := &doc.Blocks[index]
++	if block.Start != old.Start || style.Size <= 0 {
++		return false
++	}
++	if style.LineHeight <= 0 {
++		style.LineHeight = float32(int(style.Size*1.55 + 0.5))
++	}
++	var changed MarkdownView
++	layout := mdLayout{v: &changed, canvas: canvas, style: style, doc: doc}
++	spans := doc.Spans(block)
++	layout.appendSpans(spans)
++	font := mdFont{size: style.Size, line: style.LineHeight, weight: gfx.WeightRegular, color: mdColText}
++	bottom := layout.inline(spans, 0, max(width, 40), old.Top, font, markdown.AlignLeft)
++	lineCount := v.lineCount - int((old.Bottom-old.Top)/style.LineHeight) + layout.lines
++	if lineCount >= markdownMaxLines {
++		return false
++	}
++	v.lineCount = lineCount
++	sourceDelta := block.End - old.End
++	plainDelta := len(changed.plain) - (old.plainEnd - old.plainStart)
++	pieceDelta := len(changed.pieces) - (old.pieceEnd - old.pieceStart)
++	dy := bottom - old.Bottom
++
++	for i := range changed.pieces {
++		p := &changed.pieces[i]
++		p.plainLo += int32(old.plainStart)
++		p.plainHi += int32(old.plainStart)
++	}
++	v.plain = slices.Replace(v.plain, old.plainStart, old.plainEnd, changed.plain...)
++	v.pieces = slices.Replace(v.pieces, old.pieceStart, old.pieceEnd, changed.pieces...)
++	for i := old.pieceEnd + pieceDelta; i < len(v.pieces); i++ {
++		p := &v.pieces[i]
++		p.y += dy
++		if p.plainLo >= 0 {
++			p.plainLo += int32(plainDelta)
++			p.plainHi += int32(plainDelta)
++		}
++		if p.source > 0 {
++			p.source += int32(sourceDelta)
++		}
++	}
++
++	v.anchors[index].End = block.End
++	v.anchors[index].Bottom = bottom
++	v.anchors[index].plainEnd += plainDelta
++	v.anchors[index].pieceEnd += pieceDelta
++	for i := index + 1; i < len(v.anchors); i++ {
++		a := &v.anchors[i]
++		a.Start, a.End, a.editStart = a.Start+sourceDelta, a.End+sourceDelta, a.editStart+sourceDelta
++		a.Top, a.Bottom = a.Top+dy, a.Bottom+dy
++		a.plainStart, a.plainEnd = a.plainStart+plainDelta, a.plainEnd+plainDelta
++		a.pieceStart, a.pieceEnd = a.pieceStart+pieceDelta, a.pieceEnd+pieceDelta
++	}
++
++	for i := range v.boxes {
++		if v.boxes[i].y >= old.Bottom {
++			v.boxes[i].y += dy
++		}
++	}
++	for i := range v.codes {
++		if v.codes[i].Bounds.Y >= old.Bottom {
++			v.codes[i].Bounds.Y += dy
++		}
++	}
++	for i := range v.links {
++		if v.links[i].y >= old.Bottom {
++			v.links[i].y += dy
++		}
++	}
++	for i := range v.previews {
++		if v.previews[i].bounds.Y >= old.Bottom {
++			v.previews[i].bounds.Y += dy
++		}
++	}
++	for i := old.imageEnd; i < len(v.images); i++ {
++		v.images[i].y += dy
++		if v.images[i].source > 0 {
++			v.images[i].source += int32(sourceDelta)
++		}
++	}
++	for i := old.cellEnd; i < len(v.tableCells); i++ {
++		cell := &v.tableCells[i]
++		cell.bounds.Y += dy
++		cell.SourceStart += sourceDelta
++		if cell.TextStart >= 0 {
++			cell.TextStart, cell.TextEnd = cell.TextStart+sourceDelta, cell.TextEnd+sourceDelta
++		}
++	}
++	for i := range v.tasks {
++		task := &v.tasks[i]
++		if task.Offset > old.End {
++			task.Offset += sourceDelta
++			task.Bounds.Y += dy
++		}
++	}
++	v.height += dy
++	v.liveSource, v.measure = style.Source, canvas
++	return true
++}
++
++func (l *mdLayout) editableSpans(spans []markdown.Span) []markdown.Span {
++	object := l.style.Reveal
++	if !l.style.Live || object.End == 0 || object.End > len(l.style.Source) {
++		return spans
++	}
++	ref := int32(object.Start + 1)
++	i := 0
++	matches := func(span markdown.Span) bool {
++		if object.Image {
++			return span.ImageSource == ref
++		}
++		return span.LinkSource == ref
++	}
++	for i < len(spans) && !matches(spans[i]) {
++		i++
++	}
++	if i == len(spans) {
++		return spans
++	}
++	next := append(l.projected[:0], spans[:i]...)
++	if object.Image && spans[i].Image != "" && l.style.Image != nil {
++		if _, ok := l.style.Image(spans[i].Image); ok {
++			image := spans[i]
++			image.ImageSource = 0
++			next = append(next, image, markdown.Span{Text: markdown.Newline})
++		}
++	}
++	next = append(next, markdown.Span{Text: l.style.Source[object.Start:object.End], Source: ref})
++	for i < len(spans) && matches(spans[i]) {
++		i++
++	}
++	l.projected = append(next, spans[i:]...)
++	return l.projected
++}
++
++func (l *mdLayout) blockEditStart(block *markdown.Block) int {
++	at := block.Start
++	if !l.style.Live || at > len(l.style.Source) {
++		return at
++	}
++	line, _, newline := strings.Cut(l.style.Source[at:], "\n")
++	switch block.Kind {
++	case markdown.Code:
++		if newline {
++			return at + len(line) + 1
++		}
++		return at + len(line)
++	case markdown.Item:
++		return block.ItemTextStart
++	case markdown.Heading:
++		prefix := markdown.QuotePrefixUpTo(line, block.Quote)
++		body := strings.TrimLeft(line[prefix:], " \t")
++		return at + len(line) - len(strings.TrimLeft(body[block.Level:], " \t"))
++	case markdown.Paragraph:
++		prefix := markdown.QuotePrefixUpTo(line, block.Quote)
++		return at + len(line) - len(strings.TrimLeft(line[prefix:], " \t"))
++	default:
++		return at
++	}
++}
++
++// SourceOffsetAt maps a painted point to the UTF-8 Markdown source, including
++// table cells, bitmap images and code lines.
++func (v *MarkdownView) SourceOffsetAt(point gfx.Point) (int, bool) {
++	if !v.painted || v.measure == nil {
++		return 0, false
++	}
++	x, y := point.X-v.paintX, point.Y-v.paintY
++	index := sort.Search(len(v.anchors), func(i int) bool { return v.anchors[i].Bottom > y })
++	if index == len(v.anchors) {
++		return len(v.liveSource), true
++	}
++	anchor := v.anchors[index]
++	if y < anchor.Top {
++		if index > 0 {
++			prev := v.anchors[index-1]
++			if between := v.liveSource[prev.End:anchor.Start]; len(between) > 1 {
++				_, rest, found := strings.Cut(between, "\n")
++				if found {
++					return anchor.Start - len(rest), true
++				}
++			}
++		}
++		return anchor.editStart, true
++	}
++	for _, image := range v.images[anchor.imageStart:anchor.imageEnd] {
++		if image.source != 0 && x >= image.x && x < image.x+image.w && y >= image.y && y < image.y+image.h {
++			return int(image.source) - 1, true
++		}
++	}
++	var cell MarkdownTableCell
++	inCell := false
++	for _, target := range v.tableCells[anchor.cellStart:anchor.cellEnd] {
++		r := target.bounds
++		if x >= r.X && x < r.Right() && y >= r.Y && y < r.Bottom() {
++			if target.TextStart < 0 {
++				return 0, false
++			}
++			cell, inCell = target, true
++			break
++		}
++	}
++	var best *mdPiece
++	var score float32
++	for i := anchor.pieceStart; i < anchor.pieceEnd; i++ {
++		piece := &v.pieces[i]
++		if piece.source == 0 || inCell && (int(piece.source)-1 < cell.TextStart || int(piece.source)-1 > cell.TextEnd) {
++			continue
++		}
++		dx := max(piece.x-x, x-piece.x-piece.w, 0)
++		dy := max(piece.y-y, y-piece.y-piece.h, 0)
++		if best == nil || dy*1_000_000+dx < score {
++			best, score = piece, dy*1_000_000+dx
++		}
++	}
++	if best == nil {
++		if inCell {
++			return cell.TextStart, true
++		}
++		return anchor.editStart, true
++	}
++	localX := min(max(x-best.x, 0), best.w)
++	var offset int
++	if best.mono {
++		offset = v.codeOffsetAt(best, localX)
++	} else {
++		offset = v.measure.TextOffsetAtStyle(best.text, gfx.TextStyle{
++			Size: best.size, Weight: best.weight, Italic: best.italic,
++		}, localX)
++	}
++	return int(best.source) - 1 + min(max(offset, 0), int(best.plainHi-best.plainLo)), true
++}
++
++// CaretAtSource returns the geometry of a caret in the original Markdown.
++func (v *MarkdownView) CaretAtSource(offset int) (gfx.Rect, bool) {
++	if !v.painted || v.measure == nil {
++		return gfx.Rect{}, false
++	}
++	index := sort.Search(len(v.anchors), func(i int) bool { return v.anchors[i].End >= offset })
++	if index == len(v.anchors) {
++		return gfx.Rect{X: v.paintX, Y: v.paintY + v.height, Width: 1, Height: 20}, true
++	}
++	anchor := v.anchors[index]
++	if offset < anchor.Start {
++		return gfx.Rect{X: v.paintX, Y: v.paintY + max(0, anchor.Top-20), Width: 1, Height: 20}, true
++	}
++	var best *mdPiece
++	score := len(v.liveSource) + 1
++	for i := anchor.pieceStart; i < anchor.pieceEnd; i++ {
++		piece := &v.pieces[i]
++		if piece.source == 0 {
++			continue
++		}
++		from := int(piece.source) - 1
++		to := from + int(piece.plainHi-piece.plainLo)
++		distance := max(from-offset, offset-to, 0)
++		if best == nil || distance < score || distance == 0 && from == offset {
++			best, score = piece, distance
++		}
++	}
++	if score != 0 {
++		for _, cell := range v.tableCells[anchor.cellStart:anchor.cellEnd] {
++			if offset >= cell.TextStart && offset <= cell.TextEnd && cell.TextStart == cell.TextEnd {
++				bounds := cell.bounds
++				return gfx.Rect{X: v.paintX + bounds.X + markdownCellPadX, Y: v.paintY + bounds.Y + markdownCellPadY,
++					Width: 1, Height: max(1, bounds.Height-2*markdownCellPadY)}, true
++			}
++		}
++	}
++	if best == nil {
++		return gfx.Rect{X: v.paintX, Y: v.paintY + anchor.Top, Width: 1, Height: 20}, true
++	}
++	from := int(best.source) - 1
++	length := int(best.plainHi - best.plainLo)
++	advance := v.caretAdvance(best, min(max(offset-from, 0), length))
++	if end := from + length; offset > end && offset <= len(v.liveSource) {
++		if blanks := v.liveSource[end:offset]; strings.Trim(blanks, " \t") == "" {
++			advance += v.measure.TextWidthWeight(blanks, best.size, best.weight)
++		}
++	}
++	return gfx.Rect{X: v.paintX + best.x + advance, Y: v.paintY + best.y, Width: 1, Height: best.h}, true
++}
++
++func (v *MarkdownView) paintComposition(canvas *gfx.Canvas, paint MarkdownPaint) {
++	for i := range v.pieces {
++		piece := &v.pieces[i]
++		if piece.source == 0 {
++			continue
++		}
++		base := int(piece.source) - 1
++		from := max(base, paint.Composition.Anchor)
++		to := min(base+int(piece.plainHi-piece.plainLo), paint.Composition.Focus)
++		if from >= to {
++			continue
++		}
++		left, right := v.caretAdvance(piece, from-base), v.caretAdvance(piece, to-base)
++		canvas.Fill(gfx.Rect{X: paint.X + piece.x + left, Y: paint.Y + piece.y + piece.h - 2,
++			Width: max(1, right-left), Height: 1}, paint.Look.Text)
++	}
++}
+diff --git a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+index a63063d..4494d5e 100644
+--- a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
++++ b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+@@ -104,7 +104,10 @@ type State struct {
+ 	View components.MarkdownView
+ 	// Selection is highlighted behind its text. It is clamped to the rendered
+ 	// text when it is painted.
+-	Selection Selection
++	Selection     Selection
++	LiveSelection Selection
++	Composition   Selection
++	LiveFocused   bool
+ 	// Offset is the caller-owned vertical scroll offset in pixels. The document
+ 	// is painted Offset pixels above the control's top and clipped to the
+ 	// control.
+@@ -132,6 +135,7 @@ type State struct {
+ 	layout       layoutKey
+ 	laidOut      bool
+ 	dirty        bool
++	plainEdit    int // block index plus one
+ }
+ 
+ // layoutKey is the input that decides the document's layout, apart from the
+@@ -142,6 +146,9 @@ type layoutKey struct {
+ 	face                      gfx.MonoFace
+ 	highlight, imageSet       bool
+ 	codePreview, tableCells   bool
++	live                      bool
++	reveal                    markdown.InlineObject
++	activeCode                int
+ }
+ 
+ // View declares the Markdown document at c. Give it a height: the control lays
+@@ -162,7 +169,10 @@ func View(c ui.C, label string, state *State) ui.Box {
+ // the style's sizing fields and the width are unchanged. Call it after the
+ // answer of Style.Image changes or after replacing Style.Highlight or
+ // Style.Image with a different function.
+-func (m *State) Relayout() { m.dirty = true }
++func (m *State) Relayout() {
++	m.dirty = true
++	m.plainEdit = 0
++}
+ 
+ // Height is the height of the document as last laid out, which may be larger
+ // than the control; use it to clamp Offset.
+@@ -283,7 +293,7 @@ func (m *State) draw(d *ui.DrawContext) {
+ 		Y:         d.Rect.Y - m.Offset,
+ 		Clip:      d.Rect,
+ 		Links:     m.handlers.Parts(),
+-		Selection: m.Selection,
++		Selection: m.Selection, Live: m.LiveFocused, SourceSelection: m.LiveSelection, Composition: m.Composition,
+ 	})
+ }
+ 
+@@ -297,15 +307,36 @@ func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
+ 		inset: m.Style.CodeInset, header: m.Style.CodeHeader, face: m.Style.MonoFace,
+ 		highlight: m.Style.Highlight != nil, imageSet: m.Style.Image != nil,
+ 		codePreview: m.Style.CodePreview != nil, tableCells: m.Style.TableCells,
++		live: m.Style.Live, reveal: m.Style.Reveal, activeCode: m.Style.ActiveCode,
+ 	}
+ 	if m.dirty || !m.laidOut || key != m.layout {
+-		m.View.Layout(canvas, m.Style, &m.doc, width)
++		if m.plainEdit == 0 || key != m.layout || !m.View.ReflowPlain(canvas, m.Style, &m.doc, width, m.plainEdit-1) {
++			m.View.Layout(canvas, m.Style, &m.doc, width)
++		}
++		m.plainEdit = 0
+ 		m.layout = key
+ 		m.laidOut = true
+ 		m.dirty = false
+ 	}
+ }
+ 
++// ReplacePlain keeps the parse and layout of unaffected blocks during a
++// confirmed source edit. Structural edits are handled by the normal refresh.
++func (m *State) ReplacePlain(before, after string, start, end, inserted int) {
++	if !m.parsed || before != m.parsedSource || !m.Style.Live {
++		return
++	}
++	block, ok := m.doc.ReplacePlain(before, after, start, end, inserted)
++	if !ok {
++		return
++	}
++	m.plainEdit = 0
++	if m.laidOut && !m.dirty {
++		m.plainEdit = block + 1
++	}
++	m.Source, m.parsedSource, m.dirty = after, after, true
++}
++
+ // ParsedDocument shares the view's read-only parse with features such as an
+ // outline. Its contents are valid until Source is parsed again.
+ func (m *State) ParsedDocument() *markdown.Document {
+@@ -314,6 +345,7 @@ func (m *State) ParsedDocument() *markdown.Document {
+ 		m.doc.WikiFileLink = m.WikiFileLink
+ 		m.doc.LocalLink = m.LocalLink
+ 		m.doc.Parse(m.Source)
++		m.plainEdit = 0
+ 		m.parsedSource = m.Source
+ 		m.parsed = true
+ 		m.dirty = true

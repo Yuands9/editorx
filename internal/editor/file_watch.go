@@ -38,6 +38,8 @@ type diskReadResult struct {
 	missing    bool
 	reloaded   bool
 	page       *largeTextPage
+	lines      largeLineIndex
+	followBase os.FileInfo
 	file       openedEditorFile
 	comparison *localHistoryComparison
 }
@@ -52,7 +54,7 @@ func (m *editorApp) closeFileWatches() {
 }
 
 func watchedTextTab(tab *editorTab) bool {
-	return tab != nil && tab.protection == nil && tab.doc.path != "" && tab.office == nil && tab.picture == nil && tab.preview == nil
+	return tab != nil && tab.pendingText == nil && tab.protection == nil && tab.doc.path != "" && tab.office == nil && tab.picture == nil && tab.preview == nil
 }
 
 func (m *editorApp) updateFileWatches(c ui.C) {
@@ -303,9 +305,11 @@ func (m *editorApp) startDiskRead(tab *editorTab, action string) {
 	}
 	path, enc, large, ignored := tab.doc.path, tab.doc.encoding, tab.largeText, s.ignored
 	var largeFile os.FileInfo
+	var largeLines largeLineIndex
 	var revision *largeEditRevision
 	if large != nil {
 		largeFile = large.file
+		largeLines = large.lines
 		s.beforePage = large.index
 		if large.editing != nil {
 			revision = large.editing.revision
@@ -327,8 +331,8 @@ func (m *editorApp) startDiskRead(tab *editorTab, action string) {
 			page, err := readLargeTextPage(path, pageIndex, -1, "", enc)
 			return diskReadResult{page: &page, missing: errors.Is(err, os.ErrNotExist)}, err
 		case "follow":
-			page, err := readLargeTextPage(path, -1, -1, "", enc)
-			return diskReadResult{page: &page, missing: errors.Is(err, os.ErrNotExist)}, err
+			page, lines, err := readLargeLogTail(ctx, path, enc, largeLines)
+			return diskReadResult{page: &page, lines: lines, followBase: largeLines.file, missing: errors.Is(err, os.ErrNotExist)}, err
 		case "reload", "reload-save-conflict":
 			file, err := readEditorFile(path, enc)
 			return diskReadResult{file: file}, err
@@ -504,12 +508,22 @@ func (m *editorApp) acceptDiskRead(tab *editorTab, s *diskChangeState, result di
 				tab.doc.saved = ""
 			}
 			tab.largeText.following = true
-			tab.largeText.indexing, tab.largeText.lines, tab.largeText.search, tab.largeText.allMatches = nil, largeLineIndex{}, nil, nil
+			tab.largeText.search, tab.largeText.allMatches = nil, nil
 		}
 		if tab.largeText == nil || !tab.largeText.following {
 			return
 		}
+		previousLines := tab.largeText.lines
 		tab.applyLargeTextPage(*result.page)
+		if result.lines.file != nil {
+			tab.largeText.lines = result.lines
+			tab.largeText.indexError = ""
+		} else if previousLines.tail != nil && !sameTextFile(previousLines.file, result.followBase) &&
+			growingLargeLog(previousLines.file, result.page.file) {
+			// A background seed completed after this read started.
+			tab.largeText.lines = previousLines
+			s.pending = true
+		}
 		tab.source.text.MoveTo(tab.source.text.RuneCount(), false)
 		tab.source.view.Code.Reveal(len(result.page.value))
 		s.changed, s.problem = false, ""
@@ -540,6 +554,9 @@ func (m *editorApp) toggleLogFollow(tab *editorTab) {
 	if tab.largeText != nil && (tab.largeText.editing != nil || tab.largeText.busyEditing()) {
 		m.status = uiText("请先退出完整编辑模式")
 		return
+	}
+	if tab.largeText != nil {
+		tab.largeText.pageTurn = nil
 	}
 	if tab.diskChange == nil {
 		tab.diskChange = &diskChangeState{path: tab.doc.path}

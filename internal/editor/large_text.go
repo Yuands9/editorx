@@ -7,15 +7,28 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 )
 
 const (
 	largeTextThreshold  = 64 << 20
+	plainTextThreshold  = 16 << 20
 	largeTextPageBytes  = 128 << 10
+	largeTextEdgeBytes  = 4 << 10
 	largeTextQueryLimit = 1024
 )
+
+func largeTextThresholdFor(path string) int64 {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".txt", ".log", ".out":
+		return plainTextThreshold
+	default:
+		return largeTextThreshold
+	}
+}
 
 type largeTextPage struct {
 	index, size, start           int64
@@ -23,16 +36,17 @@ type largeTextPage struct {
 	encoding                     textEncoding
 	bom                          bool
 	file                         os.FileInfo
+	version                      largeFileVersion
 	selectionStart, selectionEnd int
 }
 
 func largeTextFile(path string) bool {
-	kind := documentFormat(path)
-	if path == "" || kind != "纯文本" && kind != "日志" {
+	if path == "" || delimitedFileName(path) || previewFormat(path) != "" ||
+		officeKind(path) != "" || isImageFile(path) || strings.HasSuffix(strings.ToLower(path), ".xls") {
 		return false
 	}
 	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular() && info.Size() >= largeTextThreshold
+	return err == nil && info.Mode().IsRegular() && info.Size() >= largeTextThresholdFor(path)
 }
 
 func largeTextPageCount(size int64) int64 {
@@ -44,10 +58,10 @@ func largeTextBoundary(file io.ReaderAt, offset, size int64, enc textEncoding) (
 	if offset <= 0 || offset >= size {
 		return min(offset, size), nil
 	}
-	var window [4100]byte
+	var window [largeTextEdgeBytes + 4]byte
 	if order := enc.utf16Order(); order != nil {
 		offset &^= 1
-		start := max(0, offset-4096)
+		start := max(0, offset-largeTextEdgeBytes)
 		data := window[:min(offset+2, size)-start]
 		if _, err := file.ReadAt(data, start); err != nil {
 			return 0, err
@@ -67,10 +81,13 @@ func largeTextBoundary(file io.ReaderAt, offset, size int64, enc textEncoding) (
 		return offset, nil
 	}
 
-	start := max(0, offset-4096)
+	start := max(0, offset-largeTextEdgeBytes)
 	data := window[:offset-start+1]
 	if _, err := file.ReadAt(data, start); err != nil {
 		return 0, err
+	}
+	if enc == utf8Encoding {
+		return utf8LargeTextBoundary(data, offset), nil
 	}
 	i := len(data) - 1
 	if newline := bytes.LastIndexByte(data[:i], '\n'); newline >= 0 {
@@ -82,16 +99,25 @@ func largeTextBoundary(file io.ReaderAt, offset, size int64, enc textEncoding) (
 			return aligned, err
 		}
 	}
-	if enc == utf8Encoding {
-		for i > 0 && !utf8.RuneStart(data[i]) {
-			offset--
-			i--
-		}
-	}
 	if i > 0 && data[i] == '\n' && data[i-1] == '\r' {
 		offset--
 	}
 	return offset, nil
+}
+
+func utf8LargeTextBoundary(data []byte, offset int64) int64 {
+	i := len(data) - 1
+	if newline := bytes.LastIndexByte(data[:i], '\n'); newline >= 0 {
+		return offset - int64(i-newline-1)
+	}
+	for i > 0 && !utf8.RuneStart(data[i]) {
+		offset--
+		i--
+	}
+	if i > 0 && data[i] == '\n' && data[i-1] == '\r' {
+		offset--
+	}
+	return offset
 }
 
 func (enc textEncoding) legacyMultibyte() bool {
@@ -151,6 +177,10 @@ scan:
 }
 
 func readLargeTextPage(path string, index, match int64, query string, requested textEncoding) (largeTextPage, error) {
+	return readLargeTextPageWithCache(path, index, match, query, requested, largeTextPage{})
+}
+
+func readLargeTextPageWithCache(path string, index, match int64, query string, requested textEncoding, known largeTextPage) (largeTextPage, error) {
 	file, err := openSharedTextFile(path)
 	if err != nil {
 		return largeTextPage{}, err
@@ -164,12 +194,40 @@ func readLargeTextPage(path string, index, match int64, query string, requested 
 		return largeTextPage{}, errors.New(uiText("请选择普通文本文件"))
 	}
 	size := info.Size()
-	enc, bom, err := inspectTextEncoding(file, size, requested)
-	if err != nil {
-		return largeTextPage{}, err
+	version := largeTextVersion(file, info)
+	reuseEncoding := requested == known.encoding && known.encoding != "" &&
+		version != (largeFileVersion{}) && version == known.version && sameTextFile(info, known.file)
+	enc, bom := known.encoding, known.bom
+	if reuseEncoding {
+		target := index
+		if target < 0 {
+			target = largeTextPageCount(size) - 1
+		}
+		if match < 0 && target == known.index && known.selectionStart == known.selectionEnd {
+			return known, nil
+		}
+	} else {
+		enc, bom, err = inspectTextEncoding(file, size, requested)
+		if err != nil {
+			return largeTextPage{}, err
+		}
 	}
 	page, err := readLargeTextChunk(file, size, index, match, query, enc, bom)
-	page.file = info
+	if reuseEncoding {
+		current := info
+		if runtime.GOOS != "windows" {
+			// Windows reads the change stamp from the open handle itself.
+			var statErr error
+			current, statErr = file.Stat()
+			if statErr != nil {
+				return largeTextPage{}, statErr
+			}
+		}
+		if !sameTextFile(info, current) || largeTextVersion(file, current) != version {
+			return readLargeTextPage(path, index, match, query, requested)
+		}
+	}
+	page.file, page.version = info, version
 	return page, err
 }
 
@@ -180,6 +238,9 @@ func readLargeTextChunk(file io.ReaderAt, size, index, match int64, query string
 		index = last
 	}
 	index = min(index, last)
+	if match < 0 && enc == utf8Encoding {
+		return readLargeUTF8TextChunk(file, size, index, bom)
+	}
 	var needle []byte
 	if match >= 0 {
 		needle, err = encodeText(query, enc)
@@ -239,6 +300,35 @@ func readLargeTextChunk(file io.ReaderAt, size, index, match int64, query string
 		page.selectionEnd = page.selectionStart + utf8.RuneCountInString(query)
 	}
 	page.value = strings.ReplaceAll(string(decoded), "\r\n", "\n")
+	return page, nil
+}
+
+func readLargeUTF8TextChunk(file io.ReaderAt, size, index int64, bom bool) (largeTextPage, error) {
+	start := index * largeTextPageBytes
+	end := min(size, start+largeTextPageBytes)
+	base := max(0, start-largeTextEdgeBytes)
+	// The page and both boundary probes fit in the same positional read.
+	data := make([]byte, min(size, end+1)-base)
+	if len(data) > 0 {
+		if _, err := file.ReadAt(data, base); err != nil {
+			return largeTextPage{}, err
+		}
+	}
+	if start > 0 {
+		start = utf8LargeTextBoundary(data[:start-base+1], start)
+	}
+	if end < size {
+		end = utf8LargeTextBoundary(data[end-base-largeTextEdgeBytes:], end)
+	}
+	page := largeTextPage{index: index, size: size, start: start, encoding: utf8Encoding, bom: bom}
+	if start == 0 && bom {
+		start = int64(len(utf8Encoding.bomPrefix()))
+	}
+	value, err := decodeTextEncoding(data[start-base:end-base], utf8Encoding)
+	if err != nil {
+		return largeTextPage{}, err
+	}
+	page.value = strings.ReplaceAll(string(value), "\r\n", "\n")
 	return page, nil
 }
 

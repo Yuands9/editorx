@@ -1,0 +1,118 @@
+diff --git a/vendor/github.com/vivaui/viva/markdown/markdown.go b/vendor/github.com/vivaui/viva/markdown/markdown.go
+index 91605cb..0723573 100644
+--- a/vendor/github.com/vivaui/viva/markdown/markdown.go
++++ b/vendor/github.com/vivaui/viva/markdown/markdown.go
+@@ -143,6 +143,8 @@ type Document struct {
+ 	WikiFileLink func(string) string
+ 	// LocalLink optionally recognizes application-specific destinations.
+ 	LocalLink func(string) bool
++	// EditBlankQuotes keeps quote markers on otherwise empty, editable lines.
++	EditBlankQuotes bool
+ 
+ 	spans   []Span
+ 	objects []InlineObject
+@@ -253,6 +255,10 @@ func (d *Document) Parse(src string) {
+ 		trimmed, indent := trimIndent(line)
+ 		trimmedStart := lineEnd - len(strings.TrimLeft(line, " \t"))
+ 		if trimmed == "" {
++			if quote > 0 && d.EditBlankQuotes {
++				at := int32(len(d.spans))
++				d.Blocks = append(d.Blocks, Block{Kind: Paragraph, Quote: quote, Start: lineStart, End: lineEnd, lo: at, hi: at})
++			}
+ 			open = -1
+ 			continue
+ 		}
+diff --git a/vendor/github.com/vivaui/viva/components/markdown.go b/vendor/github.com/vivaui/viva/components/markdown.go
+index 3c4cbcb..137e53a 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown.go
++++ b/vendor/github.com/vivaui/viva/components/markdown.go
+@@ -641,6 +641,7 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 		b := &doc.Blocks[index]
+ 		y += l.gap(prev, b)
+ 		x0 := float32(b.Quote) * markdownQuoteStep
++		editX := x0
+ 		w := width - x0
+ 		top := y
+ 		t := body
+@@ -658,7 +659,8 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 			}
+ 			spans := l.editableSpans(doc.Spans(b))
+ 			l.appendSpans(spans)
+-			y = l.inline(spans, x0+indent, w-indent, y, t, markdown.AlignLeft)
++			editX += indent
++			y = l.inline(spans, editX, w-indent, y, t, markdown.AlignLeft)
+ 		case markdown.Heading:
+ 			spans := l.editableSpans(doc.Spans(b))
+ 			l.appendSpans(spans)
+@@ -680,8 +682,8 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 			}
+ 			spans := l.editableSpans(doc.Spans(b))
+ 			l.appendSpans(spans)
+-			y = l.inline(spans, x0+indent, w-indent, y, t, markdown.AlignLeft)
+-			y = max(y, top+t.line)
++			editX += indent
++			y = l.inline(spans, editX, w-indent, y, t, markdown.AlignLeft)
+ 		case markdown.Code:
+ 			y = l.code(b, x0, w, y)
+ 		case markdown.Rule:
+@@ -690,6 +692,10 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 		case markdown.Table:
+ 			y = l.table(b, x0, w, y, t)
+ 		}
++		if y == top && (b.Kind == markdown.Item || style.Live && b.Kind == markdown.Paragraph && b.Quote > 0) {
++			y += t.line
++			l.lines++
++		}
+ 		l.quoteBars(b.Quote, top, y)
+ 		plainEnd := len(v.plain)
+ 		for plainEnd > plainStart && v.plain[plainEnd-1] == '\n' {
+@@ -698,7 +704,7 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 		v.anchors = append(v.anchors, MarkdownAnchor{
+ 			Start: b.Start, End: b.End, Top: top, Bottom: y, plainStart: plainStart, plainEnd: plainEnd,
+ 			pieceStart: pieceStart, pieceEnd: len(v.pieces), cellStart: cellStart, cellEnd: len(v.tableCells),
+-			imageStart: imageStart, imageEnd: len(v.images), editStart: l.blockEditStart(b),
++			imageStart: imageStart, imageEnd: len(v.images), editStart: l.blockEditStart(b), editX: editX,
+ 		})
+ 		prev = b
+ 	}
+diff --git a/vendor/github.com/vivaui/viva/components/markdown_edit.go b/vendor/github.com/vivaui/viva/components/markdown_edit.go
+index c7126f6..2529f41 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown_edit.go
++++ b/vendor/github.com/vivaui/viva/components/markdown_edit.go
+@@ -286,7 +286,8 @@ func (v *MarkdownView) CaretAtSource(offset int) (gfx.Rect, bool) {
+ 		}
+ 	}
+ 	if best == nil {
+-		return gfx.Rect{X: v.paintX, Y: v.paintY + anchor.Top, Width: 1, Height: 20}, true
++		return gfx.Rect{X: v.paintX + anchor.editX, Y: v.paintY + anchor.Top,
++			Width: 1, Height: max(1, anchor.Bottom-anchor.Top)}, true
+ 	}
+ 	from := int(best.source) - 1
+ 	length := int(best.plainHi - best.plainLo)
+diff --git a/vendor/github.com/vivaui/viva/components/markdown_anchor.go b/vendor/github.com/vivaui/viva/components/markdown_anchor.go
+index e290710..d8acc58 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown_anchor.go
++++ b/vendor/github.com/vivaui/viva/components/markdown_anchor.go
+@@ -19,6 +19,7 @@ type MarkdownAnchor struct {
+ 	cellStart, cellEnd   int
+ 	imageStart, imageEnd int
+ 	editStart            int
++	editX                float32
+ }
+ 
+ // Anchors lists the blocks of the laid-out document in reading order. The
+diff --git a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+index 4494d5e..45f2d20 100644
+--- a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
++++ b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+@@ -340,8 +340,9 @@ func (m *State) ReplacePlain(before, after string, start, end, inserted int) {
+ // ParsedDocument shares the view's read-only parse with features such as an
+ // outline. Its contents are valid until Source is parsed again.
+ func (m *State) ParsedDocument() *markdown.Document {
+-	if !m.parsed || m.Source != m.parsedSource || m.WikiHeadingLinks != m.doc.WikiHeadingLinks {
++	if !m.parsed || m.Source != m.parsedSource || m.WikiHeadingLinks != m.doc.WikiHeadingLinks || m.Style.Live != m.doc.EditBlankQuotes {
+ 		m.doc.WikiHeadingLinks = m.WikiHeadingLinks
++		m.doc.EditBlankQuotes = m.Style.Live
+ 		m.doc.WikiFileLink = m.WikiFileLink
+ 		m.doc.LocalLink = m.LocalLink
+ 		m.doc.Parse(m.Source)

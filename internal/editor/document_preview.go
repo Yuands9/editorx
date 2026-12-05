@@ -55,7 +55,7 @@ func (m *editorApp) trackBackgroundPreview(previous *editorTab) {
 	})
 	now := time.Now()
 	if previous != nil && (previous.html.view != nil || previous.preview != nil && previous.preview.view != nil ||
-		previous.office != nil && previous.office.view != nil) {
+		previous.office != nil && previous.office.view != nil || previous.markdownImages.bytes != 0) {
 		m.backgroundPreviews = append(m.backgroundPreviews, backgroundPreview{previous, now.Add(backgroundPreviewIdle)})
 	}
 	m.reclaimBackgroundPreviews(now)
@@ -91,6 +91,7 @@ func (m *editorApp) reclaimBackgroundPreviews(now time.Time) {
 		if item.tab != m.active {
 			item.tab.html.close()
 			item.tab.preview.close()
+			item.tab.reclaimMarkdownImages()
 			if !m.reclaimOfficeView(item.tab) {
 				deferred = append(deferred, backgroundPreview{item.tab, now.Add(10 * time.Second)})
 			}

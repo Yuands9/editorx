@@ -59,7 +59,7 @@ func (tab *editorTab) bookmarkLine() (int, bool) {
 			line, err := edit.revision.lineAt(edit.position.caret)
 			return line, err == nil
 		}
-		if large.index >= int64(len(large.lines.breaks)-1) {
+		if large.index >= int64(len(large.lines.breaks)) || !sameTextFile(large.lines.file, large.file) {
 			return 0, false
 		}
 		line += large.lines.breaks[large.index]
@@ -122,7 +122,7 @@ func (m *editorApp) updateBookmarkMarkers(tab *editorTab) {
 		switch {
 		case large.editing != nil:
 			offset = large.editing.viewport.line
-		case large.index < int64(len(large.lines.breaks)-1):
+		case large.index < int64(len(large.lines.breaks)) && sameTextFile(large.lines.file, large.file):
 			offset = large.lines.breaks[large.index]
 		default:
 			return

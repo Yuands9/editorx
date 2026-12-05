@@ -1,14 +1,19 @@
 package windows
 
 import (
+	"hash/maphash"
 	"math"
+	"slices"
 	"strings"
 	"unsafe"
 
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/internal/platform"
 )
 
 const labelPictureIdleBudget = 8 * 1024 * 1024
+
+var labelRunSeed = maphash.MakeSeed()
 
 type labelPictureKey struct {
 	value                                                 string
@@ -17,6 +22,10 @@ type labelPictureKey struct {
 	width, height, skip, baseline                         int
 	fontGeneration, nativeGeneration, renderingGeneration uint32
 	italic, allowLCD                                      bool
+	mono                                                  bool
+	face                                                  gfx.MonoFace
+	cell                                                  float32
+	runHash                                               uint64
 }
 
 type labelPicture struct {
@@ -25,6 +34,8 @@ type labelPicture struct {
 	texture, view       uintptr
 	x, y, width, height int
 	lcd                 bool
+	runs                []gfx.TextRun
+	spans               []colorSpan
 	refs                int
 	bytes               int
 	previous, next      *labelPicture
@@ -52,9 +63,9 @@ func (cache *labelPictureCache) unlink(picture *labelPicture) {
 	cache.idleBytes -= picture.bytes
 }
 
-func (cache *labelPictureCache) acquire(key labelPictureKey) *labelPicture {
+func (cache *labelPictureCache) acquire(key labelPictureKey, runs []gfx.TextRun) *labelPicture {
 	picture := cache.entries[key]
-	if picture == nil {
+	if picture == nil || !sameRuns(picture.runs, runs) {
 		return nil
 	}
 	if picture.refs == 0 {
@@ -101,14 +112,15 @@ func (cache *labelPictureCache) store(picture *labelPicture) {
 	}
 	picture.key.value = strings.Clone(picture.key.value)
 	picture.cache, picture.refs = cache, 1
-	picture.bytes = picture.width*picture.height*4 + len(picture.key.value) + int(unsafe.Sizeof(*picture)) + int(unsafe.Sizeof(picture.key))
+	picture.bytes = picture.width*picture.height*4 + len(picture.key.value) + int(unsafe.Sizeof(*picture)) + int(unsafe.Sizeof(picture.key)) +
+		len(picture.runs)*int(unsafe.Sizeof(gfx.TextRun{})) + len(picture.spans)*int(unsafe.Sizeof(colorSpan{}))
 	cache.entries[picture.key] = picture
 	cache.bytes += picture.bytes
 }
 
 func (renderer *renderer) pictureKey(label *labelTexture, scale float32, skip, width, height int) (labelPictureKey, bool) {
 	value := label.label
-	if renderer.noLabelPictures || value.Value == "" || value.Mono || len(value.Runs) != 0 || len(value.Bitmap) != 0 {
+	if renderer.noLabelPictures || value.Value == "" || len(value.Bitmap) != 0 {
 		return labelPictureKey{}, false
 	}
 	key := labelPictureKey{
@@ -118,6 +130,21 @@ func (renderer *renderer) pictureKey(label *labelTexture, scale float32, skip, w
 		fontGeneration: value.FontGeneration, nativeGeneration: sharedEngine.FontGeneration(),
 		renderingGeneration: renderer.textGeneration,
 		allowLCD:            (renderer.window != 0 && !renderer.usesComposition()) || renderer.color.Alpha >= 1,
+	}
+	if value.Mono || len(value.Runs) != 0 {
+		if !cacheableGridLabel(value) || renderer.gridTextCounts[value.Value] < 2 && (label.picture == nil || label.stale) {
+			return labelPictureKey{}, false
+		}
+		key.mono, key.face, key.cell = value.Mono, value.MonoFace, value.CellWidth
+		if !label.runHashReady {
+			var hash maphash.Hash
+			hash.SetSeed(labelRunSeed)
+			for _, run := range value.Runs {
+				maphash.WriteComparable(&hash, run)
+			}
+			label.runHash, label.runHashReady = hash.Sum64(), true
+		}
+		key.runHash = label.runHash
 	}
 	return key, key == key
 }
@@ -137,10 +164,7 @@ func (renderer *renderer) invalidateText() {
 		renderer.labels[index].stale = true
 	}
 	renderer.labelPictures.evict(0)
-	if renderer.direct != nil {
-		renderer.direct.close()
-		renderer.direct = nil
-	}
+	renderer.releaseTextRasterizer()
 }
 
 func (label *labelTexture) usePicture(picture *labelPicture) {
@@ -150,7 +174,7 @@ func (label *labelTexture) usePicture(picture *labelPicture) {
 	label.scale, label.skip = picture.key.scale, picture.key.skip
 	label.width, label.height = picture.key.width, picture.key.height
 	label.lcd, label.stale = picture.lcd, false
-	label.spans = label.spans[:0]
+	label.spans = append(label.spans[:0], picture.spans...)
 }
 
 func (renderer *renderer) reuseLabelPicture(label *labelTexture, scale float32) bool {
@@ -163,7 +187,7 @@ func (renderer *renderer) reuseLabelPicture(label *labelTexture, scale float32) 
 	if !eligible {
 		return false
 	}
-	if picture := renderer.labelPictures.acquire(key); picture != nil {
+	if picture := renderer.labelPictures.acquire(key, label.label.Runs); picture != nil {
 		label.usePicture(picture)
 		return true
 	}
@@ -196,11 +220,14 @@ func picturePixelBounds(pixels []byte, width, height int) (left, top, right, bot
 }
 
 func (renderer *renderer) uploadLabelPicture(label *labelTexture, key labelPictureKey, pixels []byte, width, height int) error {
-	if picture := renderer.labelPictures.acquire(key); picture != nil {
+	if picture := renderer.labelPictures.acquire(key, label.label.Runs); picture != nil {
 		label.usePicture(picture)
 		return nil
 	}
-	left, top, right, bottom := picturePixelBounds(pixels, width, height)
+	left, top, right, bottom := 0, 0, width, height
+	if !key.mono {
+		left, top, right, bottom = picturePixelBounds(pixels, width, height)
+	}
 	picture := &labelPicture{key: key, x: left, y: top, width: right - left, height: bottom - top, lcd: label.lcd}
 	description := textureDesc{Width: uint32(picture.width), Height: uint32(picture.height), Mips: 1, Array: 1, Format: 87, Samples: 1, Usage: 1, Bind: 8}
 	data := resourceData{Data: unsafe.Pointer(&pixels[(top*width+left)*4]), Pitch: uint32(width * 4)}
@@ -211,6 +238,8 @@ func (renderer *renderer) uploadLabelPicture(label *labelTexture, key labelPictu
 		release(&picture.texture)
 		return err
 	}
+	picture.runs = slices.Clone(label.label.Runs)
+	picture.spans = slices.Clone(label.spans)
 	renderer.labelPictures.store(picture)
 	label.usePicture(picture)
 	renderer.labelRebuilds++

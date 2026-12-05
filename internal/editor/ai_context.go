@@ -177,6 +177,7 @@ func (m *editorApp) captureAIContext() (aiRequestContext, error) {
 		} else {
 			tab = m.tabAtPath(item.path)
 		}
+		m.loadRestoredTextTab(tab)
 		if aiTextTab(tab) {
 			target, err := aiTabTarget(tab, item.automatic)
 			if err != nil {
@@ -193,7 +194,7 @@ func (m *editorApp) captureAIContext() (aiRequestContext, error) {
 	}
 	snapshot.drafts = make(map[string]aiTarget)
 	for _, tab := range m.tabs {
-		if !aiTextTab(tab) || tab.doc.path == "" {
+		if tab.pendingText != nil || !aiTextTab(tab) || tab.doc.path == "" {
 			continue
 		}
 		for _, folder := range folders {

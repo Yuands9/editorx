@@ -41,6 +41,10 @@ func (t *editorTab) syncViews(canvas *gfx.Canvas) {
 		mode += ":compare"
 	}
 	source, result := t.source.text.String(), pane.text.String()
+	if kind == "Markdown" && t.markdown.Source != source {
+		state.ready = false
+		return
+	}
 	reset := !state.ready || state.kind != mode || state.source != source || state.result != result
 	leftChanged := math.Abs(float64(leftY-state.left)) > 0.5
 	rightChanged := math.Abs(float64(rightY-state.right)) > 0.5

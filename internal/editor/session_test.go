@@ -127,6 +127,7 @@ func TestSessionExternalChangesAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	again := restored.windows[0]
+	again.activate(again.tabs[0])
 	if again.tabs[0].source.text.String() != "磁盘新版本" || again.tabs[1].source.text.String() != "我的未保存修改" || again.tabs[2].source.text.String() != "原文" {
 		t.Fatal("external/missing files lost contents")
 	}
@@ -451,6 +452,65 @@ func TestSessionInactiveTabsAcrossRepeatedRestarts(t *testing.T) {
 	session := openTestSession(t, missing.windows[0])
 	if err := session.Frame(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSessionDefersCleanTextUntilNeeded(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "background.txt")
+	large := filepath.Join(dir, "background.log")
+	draft := filepath.Join(dir, "draft.txt")
+	write := func(path, value string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(plain, "old")
+	write(large, "old page\r\n")
+	write(draft, "on disk")
+	pageIndex := int64(0)
+	state := windowSession{Active: 0, Tabs: []tabSession{
+		{Name: "active", Source: paneSession{Content: "active"}},
+		{Name: "background", Path: plain, Source: paneSession{Content: "session copy", Caret: 3, Selection: text.Range{Start: 3, End: 3}}, SavedMatchesSource: true, Pinned: true},
+		{Name: "background.log", Path: large, LargeTextPage: &pageIndex},
+		{Name: "draft", Path: draft, Saved: "on disk", Source: paneSession{Content: "unsaved"}},
+	}}
+	m := newEditorApp()
+	m.restoreSession(state)
+	background, log, unsaved := m.tabs[1], m.tabs[2], m.tabs[3]
+	if m.active != m.tabs[0] || background.pendingText == nil || background.source.text.String() != "" ||
+		log.pendingText == nil || log.largeText.file != nil || !unsaved.modified() || unsaved.source.text.String() != "unsaved" {
+		t.Fatal("restore opened a clean background file or skipped a draft")
+	}
+	snapshot := m.snapshotSession()
+	if snapshot.Tabs[1].Source.Content != "session copy" || !snapshot.Tabs[1].SavedMatchesSource || !snapshot.Tabs[1].Pinned ||
+		snapshot.Tabs[2].LargeTextPage == nil {
+		t.Fatal("pending files lost their saved metadata")
+	}
+	write(plain, "current text")
+	write(large, "current page\r\n")
+	m.activate(background)
+	if background.pendingText != nil || background.source.text.String() != "current text" || background.source.text.Caret() != 3 || background.modified() {
+		t.Fatal("activating the tab did not restore the current document and its caret")
+	}
+	m.activate(log)
+	if log.pendingText != nil || log.largeText.file == nil || !strings.Contains(log.source.text.String(), "current page") {
+		t.Fatal("activating the large file did not load its latest page")
+	}
+	m.restoreSession(snapshot)
+	m.openEditorSplit(m.active)
+	if split := m.editorSplit; split == nil || split.right != m.tabs[1] || split.right.source.text.String() != "current text" {
+		t.Fatal("the right split did not load its background file")
+	}
+	m.editorSplit = nil
+	if err := os.Remove(plain); err != nil {
+		t.Fatal(err)
+	}
+	m.restoreSession(snapshot)
+	m.activate(m.tabs[1])
+	if m.active.source.text.String() != "session copy" || m.active.modified() {
+		t.Fatal("missing file did not retain its backup text")
 	}
 }
 

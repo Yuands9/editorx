@@ -60,6 +60,9 @@ func (m *editorApp) page(c ui.C) {
 		m.updateGitWorkspace(c.Part("git-workspace"))
 	}
 	m.updateTextIO(c.Part("document-io"))
+	m.updateMarkdownWikiOpen(c.Part("markdown-wiki-open"))
+	m.updateMarkdownExport(c.Part("markdown-export"))
+	m.updateMarkdownRichCopy(c.Part("markdown-copy"))
 	m.updateFileWatches(c.Part("file-watch"))
 	m.updateTextAutoSave(c)
 	m.enforceOpenTabLimit()
@@ -219,10 +222,14 @@ func (m *editorApp) page(c ui.C) {
 	m.exitConfirmationDialog(c.Part("exit-confirmation"))
 	m.navigationPaletteDialog(c.Part("navigation-palette"))
 	m.directorySearchDialog(c.Part("directory-search"))
+	m.projectContentSearchDialog(c.Part("project-content-search"))
 	m.textCompareDialog(c.Part("compare-picker"))
 	m.workflowDialogView(c.Part("workflow"))
 	m.dialogs(c)
 	m.saveConflictDialog(c.Part("save-conflict"))
+	m.markdownCellDialog(c.Part("markdown-cell"))
+	m.markdownImageAuditDialog(c.Part("markdown-images-audit"))
+	m.markdownPDFDialog(c.Part("markdown-pdf"))
 }
 
 func (m *editorApp) editorPage(c ui.C, blocked bool) {
@@ -463,12 +470,21 @@ func (m *editorApp) documentPanes(c ui.C, t *editorTab, blocked bool) {
 		m.protectedFileView(c.Part("protected"), t, blocked)
 		return
 	}
+	if t.format() == "Markdown" {
+		t.updateMarkdownPresentation(c.Canvas())
+	}
 	ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		showOutline := !m.ai.open && m.activeAssetSplit() == nil
 		javaStructure := showOutline && m.ide != nil && m.ide.java.structureOpen && m.javaTab(t) && m.editorSplit == nil
-		if t.format() == "Markdown" && m.showOutline && !m.markdownOutlineFloating(t) {
+		if t.format() == "Markdown" && (m.showOutline || m.backlinksPinned) && !m.markdownOutlineFloating(t) {
 			ui.Column(c.Part("outline")).Width(m.outlineSplit.Pos).Shrink(0).FillHeight().Clip().
-				Children(func() { m.outlinePanel(c, t) })
+				Children(func() {
+					if m.backlinksPinned {
+						m.markdownBacklinksSidebar(c, t, blocked)
+					} else {
+						m.outlinePanel(c, t)
+					}
+				})
 			workspaceSplitter(ui.Splitter(c, &m.outlineSplit).Mins(160, 420).SplitterThickness(workspaceInset).
 				Label(uiText("调整大纲宽度")), m.theme.Background)
 		}
@@ -1017,6 +1033,12 @@ func (m *editorApp) documentHeader(c ui.C, t *editorTab, blocked bool) {
 					}
 					if button.Clicked() {
 						c.After(func() {
+							if mode == "编辑" {
+								if err := m.commitMarkdownTextEdit(t); err != nil {
+									m.fail(err)
+									return
+								}
+							}
 							if showTranslation {
 								m.closeDocumentTranslation(t)
 							}
@@ -1025,16 +1047,7 @@ func (m *editorApp) documentHeader(c ui.C, t *editorTab, blocked bool) {
 					}
 				}
 			})
-		}
-		if !showTranslation && (format == "JSON" || format == "Markdown") {
-			button := ui.Button(c, uiText("同步滚动")).Ghost().Height(28).FontSize(12)
-			if t.scroll.enabled {
-				button.Secondary()
-			}
-			if button.Clicked() {
-				t.scroll.enabled = !t.scroll.enabled
-				t.scroll.ready = false
-			}
+			m.markdownMoreMenu(c.Part("markdown-more"), t, blocked, showTranslation)
 		}
 	})
 }
@@ -1093,7 +1106,6 @@ func (m *editorApp) documentView(c ui.C, t *editorTab, blocked bool) {
 			m.jsonToolbar(c, t, blocked)
 			m.jsonView(c, t, blocked)
 		case "Markdown":
-			t.updateOutline()
 			ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				if t.markdownMode != "预览" {
 					column := ui.Column(c).FillHeight().MinWidth(0)
@@ -1143,11 +1155,11 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 			label, color := m.fileStatus(t, m.status, m.theme.MutedForeground)
 			ui.Text(c, label).Color(color).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
 			state := t.largeText
-			if int(state.index) < len(state.lines.breaks)-1 {
+			if int(state.index) < len(state.lines.breaks) && sameTextFile(state.lines.file, state.file) {
 				value := t.source.text.String()
 				offset := t.source.text.ByteOffset(t.source.text.Caret())
 				line := state.lines.breaks[state.index] + strings.Count(value[:offset], "\n") + 1
-				total := state.lines.breaks[len(state.lines.breaks)-1] + 1
+				total := state.lines.total + 1
 				ui.Text(c, fmt.Sprintf(uiText("行 %d · 共 %d 行"), line, total)).Muted().FontSize(12)
 			}
 			ui.Text(c, fmt.Sprintf(uiText("只读 · %.1f MiB"), float64(state.size)/(1<<20))).Muted().FontSize(12)

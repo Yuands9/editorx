@@ -65,6 +65,15 @@ func (m *editorApp) mainMenu(c ui.C, t *editorTab, blocked bool) {
 		}).Icon(folderIcon)
 		menu.Sub(m.menuText("编辑与查找"), func(items *ui.MenuItems) {
 			items.RowHeight(28)
+			if m.ide != nil {
+				item := items.Item(uiText("搜索项目内容…")).Icon(searchIcon)
+				if chord := m.projectContentSearchShortcut(); chord.Valid() {
+					item = item.Keys(chord.Modifiers, chord.Name())
+				}
+				if item.Clicked() {
+					c.After(func() { m.openProjectContentSearch(true) })
+				}
+			}
 			for _, action := range []editorShortcut{shortcutDirectorySearch, shortcutDirectoryReplace, shortcutFind, shortcutReplace, shortcutComplete, shortcutSelectNext, shortcutSelectAllMatches, shortcutSplitSelection, shortcutCaretAbove, shortcutCaretBelow, shortcutGotoLine, shortcutDuplicateLine, shortcutDeleteLine, shortcutWrap} {
 				if m.shortcutMenu(items.Item(m.menuText(editorShortcutSpecs[action].label)).Icon(blankMenuIcon).Disabled(!m.navigationCommandEnabled(action)), action).Clicked() {
 					c.After(func() { m.runEditorShortcut(action) })

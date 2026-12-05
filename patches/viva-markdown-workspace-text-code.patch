@@ -1,0 +1,61 @@
+diff --git a/vendor/github.com/vivaui/viva/markdown/markdown.go b/vendor/github.com/vivaui/viva/markdown/markdown.go
+index 2f7c3cd..6b5489e 100644
+--- a/vendor/github.com/vivaui/viva/markdown/markdown.go
++++ b/vendor/github.com/vivaui/viva/markdown/markdown.go
+@@ -112,6 +112,9 @@ type Block struct {
+ 	Info string
+ 	// Text is the content of a Code block, without the final line break.
+ 	Text string
++	// FenceClose is the source byte at the start of a Code block's closing
++	// fence line, or -1 if the fence is unclosed.
++	FenceClose int
+ 	// Columns is the number of columns of a Table.
+ 	Columns int
+ 	// Start and End are the byte range of the block in the text given to
+@@ -218,10 +221,11 @@ func (d *Document) Parse(src string) {
+ 		if code {
+ 			body := line
+ 			if fenceQuote > 0 {
+-				_, body = stripQuote(line)
++				_, body = stripQuoteUpTo(line, fenceQuote)
+ 			}
+ 			d.Blocks[len(d.Blocks)-1].End = lineEnd
+ 			if trimmed, indent := trimIndent(body); indent <= 3 && closesFence(trimmed, fence, fenceLen) {
++				d.Blocks[len(d.Blocks)-1].FenceClose = lineStart
+ 				finishCode()
+ 				continue
+ 			}
+@@ -249,7 +253,7 @@ func (d *Document) Parse(src string) {
+ 				raw = quote == 0 && indent == 0
+ 				codeStart, codeEnd = pos, pos
+ 				d.code = d.code[:0]
+-				d.Blocks = append(d.Blocks, Block{Kind: Code, Quote: quote, Info: info, Start: lineStart, End: lineEnd})
++				d.Blocks = append(d.Blocks, Block{Kind: Code, Quote: quote, Info: info, FenceClose: -1, Start: lineStart, End: lineEnd})
+ 				d.stack = d.stack[:0]
+ 				open = -1
+ 				continue
+@@ -358,12 +362,22 @@ func (d *Document) Parse(src string) {
+ // stripQuote removes the block quote markers at the start of line and counts them.
+ // QuotePrefix returns the byte length of the leading quote markers on a line.
+ func QuotePrefix(line string) int {
+-	_, rest := stripQuote(line)
++	return QuotePrefixUpTo(line, maxQuote)
++}
++
++// QuotePrefixUpTo returns the byte length of up to depth leading quote
++// markers, leaving any further '>' characters in the content.
++func QuotePrefixUpTo(line string, depth int) int {
++	_, rest := stripQuoteUpTo(line, depth)
+ 	return len(line) - len(rest)
+ }
+ 
+ func stripQuote(line string) (depth int, rest string) {
+-	for depth < maxQuote {
++	return stripQuoteUpTo(line, maxQuote)
++}
++
++func stripQuoteUpTo(line string, limit int) (depth int, rest string) {
++	for depth < limit {
+ 		trimmed, indent := trimIndent(line)
+ 		if indent > 3 || trimmed == "" || trimmed[0] != '>' {
+ 			break

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"iter"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,6 +29,7 @@ type projectFileEntry struct {
 	path      string
 	directory bool
 	java      *javaSourceEntry
+	content   projectContentFile
 	skipped   bool
 }
 
@@ -35,15 +37,19 @@ type projectFileSnapshot struct {
 	paths       []string
 	javaFiles   []javaSourceEntry
 	javaSkipped int
+	content     []projectContentFile
+	entryCount  int
+	revision    uint64
 	partial     bool
 }
 
 // A window's project watcher feeds both consumers. Only the workers hold the
 // scan gate; a paint can report changes while enumeration is in progress.
 type projectFileCatalog struct {
-	root  string
-	paths projectPathMode
-	gate  chan struct{}
+	root        string
+	paths       projectPathMode
+	gate        chan struct{}
+	contentOnly bool
 
 	mu      sync.Mutex
 	pending map[string]string
@@ -121,7 +127,7 @@ func (catalog *projectFileCatalog) current(ctx context.Context) (*projectFileSna
 	}
 	var err error
 	var change uint64
-	if catalog.snapshot != nil {
+	if catalog.snapshot != nil || catalog.contentOnly {
 		change = projectCatalogChange.Add(1)
 	}
 	if catalog.snapshot == nil || resync || catalog.snapshot.partial {
@@ -185,10 +191,14 @@ func (catalog *projectFileCatalog) current(ctx context.Context) (*projectFileSna
 		return nil, err
 	}
 
-	snapshot := &projectFileSnapshot{partial: err != nil}
+	snapshot := &projectFileSnapshot{partial: err != nil, entryCount: len(catalog.entries), revision: change}
 	for _, entry := range catalog.entries {
 		if !entry.directory {
-			snapshot.paths = append(snapshot.paths, entry.path)
+			if catalog.contentOnly {
+				snapshot.content = append(snapshot.content, entry.content)
+			} else {
+				snapshot.paths = append(snapshot.paths, entry.path)
+			}
 		}
 		if entry.java != nil {
 			snapshot.javaFiles = append(snapshot.javaFiles, *entry.java)
@@ -198,6 +208,9 @@ func (catalog *projectFileCatalog) current(ctx context.Context) (*projectFileSna
 		}
 	}
 	slices.Sort(snapshot.paths)
+	slices.SortFunc(snapshot.content, func(a, b projectContentFile) int {
+		return compareSearchWalkPaths(a.path[len(catalog.root):], b.path[len(catalog.root):])
+	})
 	slices.SortFunc(snapshot.javaFiles, func(a, b javaSourceEntry) int { return strings.Compare(a.path, b.path) })
 	if snapshot.partial {
 		if len(snapshot.paths) > paletteFileLimit {
@@ -209,12 +222,77 @@ func (catalog *projectFileCatalog) current(ctx context.Context) (*projectFileSna
 	return snapshot, nil
 }
 
+// streamContent builds the first snapshot in WalkDir order while handing files
+// to the search. A cancelled or incomplete walk is never used for later queries.
+func (catalog *projectFileCatalog) streamContent(ctx context.Context, visited *int, result *directorySearchResult,
+	consume func(*projectFileSnapshot, iter.Seq[projectContentFile])) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case catalog.gate <- struct{}{}:
+	}
+	defer func() { <-catalog.gate }()
+	if catalog.snapshot != nil {
+		return false
+	}
+	catalog.mu.Lock()
+	catalog.pending, catalog.resync = nil, false
+	catalog.mu.Unlock()
+	catalog.entries = make(map[string]projectFileEntry)
+	snapshot := &projectFileSnapshot{revision: projectCatalogChange.Add(1)}
+	var incomplete bool
+	consume(snapshot, func(yield func(projectContentFile) bool) {
+		err := catalog.walk(ctx, catalog.root, snapshot.revision, func(walkErr error) error {
+			if *visited >= directorySearchVisitLimit {
+				result.partial, incomplete = true, true
+				return fs.SkipAll
+			}
+			*visited++
+			if walkErr != nil {
+				result.skipped++
+				incomplete = true
+			}
+			return nil
+		}, func(file projectContentFile) error {
+			snapshot.content = append(snapshot.content, file)
+			if !yield(file) {
+				incomplete = true
+				return fs.SkipAll
+			}
+			return nil
+		})
+		if err != nil {
+			result.partial, incomplete = true, true
+		}
+	})
+	if incomplete || ctx.Err() != nil {
+		catalog.entries = nil
+		snapshot.partial = true
+	} else {
+		snapshot.entryCount = len(catalog.entries)
+		catalog.snapshot = snapshot
+	}
+	return true
+}
+
 func (catalog *projectFileCatalog) scan(ctx context.Context, root string, change uint64) error {
+	return catalog.walk(ctx, root, change, nil, nil)
+}
+
+func (catalog *projectFileCatalog) walk(ctx context.Context, root string, change uint64,
+	observe func(error) error, publish func(projectContentFile) error) error {
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if walkErr != nil {
+		if observe != nil {
+			if err := observe(walkErr); err != nil {
+				return err
+			}
+			if walkErr != nil {
+				return nil
+			}
+		} else if walkErr != nil {
 			return walkErr
 		}
 		if path == catalog.root {
@@ -222,7 +300,15 @@ func (catalog *projectFileCatalog) scan(ctx context.Context, root string, change
 		}
 		relative := path[len(catalog.root):]
 		relative = strings.TrimLeft(relative, "\\/")
-		if catalog.isExcluded(relative) || entry.IsDir() && projectCatalogExcluded(entry.Name()) {
+		excluded := false
+		if catalog.contentOnly {
+			// WalkDir already prunes excluded ancestors. Incremental scans enter
+			// a directory only when its parent is in the catalog.
+			excluded = projectContentExcluded(entry.Name())
+		} else {
+			excluded = catalog.isExcluded(relative) || entry.IsDir() && projectCatalogExcluded(entry.Name())
+		}
+		if excluded {
 			if entry.IsDir() {
 				return fs.SkipDir
 			}
@@ -236,7 +322,14 @@ func (catalog *projectFileCatalog) scan(ctx context.Context, root string, change
 			catalog.entries[key] = projectFileEntry{path: path, directory: true}
 		} else if entry.Type().IsRegular() {
 			record := projectFileEntry{path: path}
-			if catalog.isJavaSource(relative) {
+			if catalog.contentOnly {
+				record.content = projectContentFile{path: path, revision: change}
+				if info, err := entry.Info(); err == nil {
+					record.content.size = info.Size()
+				} else {
+					record.content.size = -1
+				}
+			} else if catalog.isJavaSource(relative) {
 				info, err := entry.Info()
 				if err != nil {
 					record.skipped = true
@@ -245,6 +338,11 @@ func (catalog *projectFileCatalog) scan(ctx context.Context, root string, change
 				}
 			}
 			catalog.entries[key] = record
+			if publish != nil {
+				if err := publish(record.content); err != nil {
+					return err
+				}
+			}
 		}
 		if len(catalog.entries) >= projectCatalogLimit {
 			return errProjectCatalogLimit
@@ -258,13 +356,23 @@ func (catalog *projectFileCatalog) put(path, relative string, info fs.FileInfo, 
 		return
 	}
 	record := projectFileEntry{path: path}
-	if catalog.isJavaSource(relative) {
+	if catalog.contentOnly {
+		record.content = projectContentFile{path: path, revision: change, size: info.Size()}
+	} else if catalog.isJavaSource(relative) {
 		record.java = &javaSourceEntry{path, info.ModTime(), info.Size(), change}
 	}
 	catalog.entries[catalog.paths.key(relative)] = record
 }
 
 func (catalog *projectFileCatalog) isExcluded(relative string) bool {
+	if catalog.contentOnly {
+		for name := range strings.SplitSeq(filepath.ToSlash(relative), "/") {
+			if projectContentExcluded(name) {
+				return true
+			}
+		}
+		return false
+	}
 	// The final component can be a regular file with the same name.
 	for name := range strings.SplitSeq(filepath.ToSlash(filepath.Dir(relative)), "/") {
 		if projectCatalogExcluded(name) {

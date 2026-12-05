@@ -71,7 +71,7 @@ func (m *editorApp) loadTextFile(path string, enc textEncoding, complete func(*e
 	if m.nativeWindow != nil || m.desktop != nil {
 		// Small documents can still contain costly image or workbook data.
 		inline = inline && !isImageFile(path) && officeKind(path) == "" && previewFormat(path) == ""
-	} else if !inline && info.Size() >= largeTextThreshold && (enc != "" || !delimitedFileName(path)) {
+	} else if !inline && info.Size() >= largeTextThresholdFor(path) && (enc != "" || !delimitedFileName(path)) {
 		inline = largeTextFile(path)
 	}
 	reuse := m.reusableBlankTab()
@@ -117,6 +117,14 @@ func (m *editorApp) saveTextTabWithCallback(t *editorTab, saveAs bool, complete 
 		return finish(m.saveProtectedFile(t, saveAs))
 	}
 	if t.savingText != nil || !m.commitTableCell(t) {
+		return finish(false)
+	}
+	if t.markdownInput.live.ownsComposition() {
+		m.status = uiText("请先完成正文中的中文选词")
+		return finish(false)
+	}
+	if err := m.commitMarkdownTextEdit(t); err != nil {
+		m.fail(err)
 		return finish(false)
 	}
 	path, ok := m.textSavePath(t, saveAs)

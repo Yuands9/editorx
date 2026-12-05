@@ -237,6 +237,10 @@ func readPaletteProject(ctx context.Context, project paletteProjectSource) palet
 
 func preparePaletteItems(ctx context.Context, root string, paths []string) []navigationItem {
 	name := filepath.Base(root)
+	rootPrefix := root
+	if !strings.HasSuffix(rootPrefix, string(filepath.Separator)) {
+		rootPrefix += string(filepath.Separator)
+	}
 	items := make([]navigationItem, 0, len(paths))
 	for index, path := range paths {
 		if index%256 == 0 && ctx.Err() != nil {
@@ -244,7 +248,9 @@ func preparePaletteItems(ctx context.Context, root string, paths []string) []nav
 		}
 		file := filepath.Base(path)
 		detail := path
-		if relative, err := filepath.Rel(root, path); err == nil {
+		if relative, withinProject := strings.CutPrefix(path, rootPrefix); withinProject {
+			detail = name + " · " + relative
+		} else if relative, err := filepath.Rel(root, path); err == nil {
 			detail = name + " · " + relative
 		}
 		items = append(items, navigationItem{label: file, detail: detail, path: path,

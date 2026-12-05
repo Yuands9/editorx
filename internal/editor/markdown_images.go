@@ -1,0 +1,338 @@
+package editor
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"image"
+	"image/png"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Yuands9/editorx/internal/markdownoutput/markdownsyntax"
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/components"
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/ui"
+)
+
+const maxMarkdownImageBytes = 20 << 20
+const maxMarkdownPreviewImageMemory = 24 << 20
+
+var markdownImageHTTP = func() *http.Client {
+	dialer := &net.Dialer{
+		Control: func(_, address string, _ syscall.RawConn) error {
+			host, err := netip.ParseAddrPort(address)
+			if err != nil {
+				return err
+			}
+			ip := host.Addr().Unmap()
+			if !ip.IsGlobalUnicast() || ip.IsPrivate() {
+				return os.ErrPermission
+			}
+			return nil
+		},
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// Check the actual destination address for every connection, including redirects.
+	transport.Proxy = nil
+	transport.DialContext = dialer.DialContext
+	return &http.Client{Transport: transport, CheckRedirect: linkedFileHTTP.CheckRedirect}
+}()
+
+type markdownImageCache struct {
+	path, root, source string
+	owner              *editorApp
+	entries            map[string]gfx.Bitmap
+	queued             map[string]bool
+	pending            []markdownImageRequest
+	request            *ui.EffectState[[]markdownLoadedImage, int]
+	bytes              int
+	missing            map[string]bool
+}
+
+type markdownImageRequest struct {
+	key, destination string
+	remote           *url.URL
+}
+
+type markdownLoadedImage struct {
+	key    string
+	bitmap gfx.Bitmap
+}
+
+func (cache *markdownImageCache) image(destination string) (gfx.Bitmap, bool) {
+	key, local := markdownsyntax.LocalImagePath(destination)
+	var remote *url.URL
+	if !local {
+		address, err := linkedFileURL(destination)
+		if err != nil {
+			return gfx.Bitmap{}, false
+		}
+		remote, key = address, address.String()
+	} else if cache.path == "" {
+		return gfx.Bitmap{}, false
+	}
+	if bitmap, found := cache.entries[key]; found {
+		if bitmap.Width == 0 && !cache.missing[key] && cache.owner != nil {
+			if cache.missing == nil {
+				cache.missing = make(map[string]bool)
+			}
+			cache.missing[key] = true
+			cache.owner.invalidator.Invalidate()
+		}
+		return bitmap, bitmap.Width != 0
+	}
+	if cache.owner == nil || cache.queued[key] || len(cache.entries)+len(cache.queued) >= 128 ||
+		cache.bytes >= maxMarkdownPreviewImageMemory {
+		return gfx.Bitmap{}, false
+	}
+	if cache.queued == nil {
+		cache.queued = make(map[string]bool)
+	}
+	cache.queued[key] = true
+	cache.pending = append(cache.pending, markdownImageRequest{key: key, destination: destination, remote: remote})
+	cache.owner.invalidator.Invalidate()
+	return gfx.Bitmap{}, false
+}
+
+func (tab *editorTab) updateMarkdownImages(c ui.C) {
+	cache := &tab.markdownImages
+	if cache.request == nil && len(cache.pending) > 0 {
+		count := min(3, len(cache.pending))
+		batch := slices.Clone(cache.pending[:count])
+		cache.pending = slices.Delete(cache.pending, 0, count)
+		path, root := cache.path, cache.root
+		cache.request = ui.NewEffect[[]markdownLoadedImage, int](func(ctx context.Context) ([]markdownLoadedImage, error) {
+			loaded := make([]markdownLoadedImage, 0, len(batch))
+			for _, imageRequest := range batch {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				result := markdownLoadedImage{key: imageRequest.key}
+				var raw []byte
+				var err error
+				if imageRequest.remote != nil {
+					raw, err = readMarkdownRemoteImage(ctx, markdownImageHTTP, imageRequest.remote)
+				} else {
+					raw, err = readMarkdownImage(path, root, imageRequest.destination)
+				}
+				if err == nil {
+					decoded, err := decodeImageAtSize(bytes.NewReader(raw), int64(len(raw)), image.Pt(1600, 1600))
+					if err == nil {
+						result.bitmap = decoded.bitmap
+					}
+				}
+				loaded = append(loaded, result)
+			}
+			return loaded, nil
+		})
+	}
+	if cache.request == nil {
+		return
+	}
+	ui.Effect(c, cache.request, 0)
+	loaded, _, done := cache.request.Take()
+	if !done {
+		return
+	}
+	cache.request = nil
+	if cache.entries == nil {
+		cache.entries = make(map[string]gfx.Bitmap, len(loaded))
+	}
+	for _, file := range loaded {
+		delete(cache.queued, file.key)
+		bitmap := file.bitmap
+		size := bitmap.Width * bitmap.Height * 4
+		if size == 0 || size > maxMarkdownPreviewImageMemory-cache.bytes {
+			bitmap = gfx.Bitmap{}
+		} else {
+			cache.bytes += size
+		}
+		cache.entries[file.key] = bitmap
+	}
+	tab.anchorMarkdownImageLayout()
+	tab.markdown.Relayout()
+	if len(cache.pending) > 0 {
+		cache.owner.invalidator.Invalidate()
+	}
+}
+
+func (tab *editorTab) anchorMarkdownImageLayout() {
+	if tab.previewJump < 0 && tab.markdown.Offset > 0 {
+		if anchor, ok := tab.markdown.View.SourceAtY(tab.markdown.Source, tab.markdown.Offset); ok {
+			tab.previewJump = anchor
+		}
+	}
+}
+
+func (tab *editorTab) refreshMarkdownImages() {
+	tab.anchorMarkdownImageLayout()
+	cache := &tab.markdownImages
+	*cache = markdownImageCache{path: cache.path, root: cache.root, owner: cache.owner}
+	tab.markdown.Relayout()
+}
+
+func (tab *editorTab) reclaimMarkdownImages() {
+	if tab.markdownImages.bytes == 0 {
+		return
+	}
+	tab.refreshMarkdownImages()
+	tab.markdown.View = components.MarkdownView{}
+}
+
+func readMarkdownRemoteImage(ctx context.Context, client *http.Client, address *url.URL) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	response, err := client.Do(request)
+	// An interrupted connection can fail before any HTTP response arrives.
+	var requestError *url.Error
+	if errors.As(err, &requestError) && !requestError.Timeout() && ctx.Err() == nil && !errors.Is(err, os.ErrPermission) {
+		response, err = client.Do(request)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK || response.ContentLength > maxMarkdownImageBytes {
+		return nil, os.ErrInvalid
+	}
+	return readMarkdownImageBytes(response.Body)
+}
+
+func readMarkdownImage(documentPath, projectRoot, destination string) ([]byte, error) {
+	local, valid := markdownsyntax.LocalImagePath(destination)
+	if documentPath == "" || !valid {
+		return nil, os.ErrInvalid
+	}
+	path := filepath.FromSlash(local)
+	if filepath.IsAbs(path) || filepath.VolumeName(path) != "" || strings.HasPrefix(path, string(filepath.Separator)) {
+		return nil, os.ErrInvalid
+	}
+	directory := filepath.Dir(documentPath)
+	if projectRoot == "" {
+		projectRoot = directory
+	}
+	relative, err := filepath.Rel(projectRoot, filepath.Join(directory, path))
+	if err != nil || !filepath.IsLocal(relative) {
+		return nil, os.ErrInvalid
+	}
+	root, err := os.OpenRoot(projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return readMarkdownAsset(root, relative)
+}
+
+func readMarkdownAsset(root *os.Root, path string) ([]byte, error) {
+	info, err := root.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxMarkdownImageBytes {
+		return nil, os.ErrInvalid
+	}
+	file, err := root.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return readMarkdownImageBytes(file)
+}
+
+func readMarkdownImageBytes(source io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(source, maxMarkdownImageBytes+1))
+	if len(data) > maxMarkdownImageBytes {
+		return nil, os.ErrInvalid
+	}
+	return data, err
+}
+
+func (m *editorApp) pasteMarkdownImage(tab *editorTab) bool {
+	if tab == nil || tab != m.active || tab.format() != "Markdown" || tab.protection != nil ||
+		!editableTextSource(tab) || m.interactionBlocked() || !app.HasClipboardImage() {
+		return false
+	}
+	if tab.doc.path == "" {
+		m.fail(errors.New(uiText("请先保存 Markdown 文件，再粘贴图片")))
+		return true
+	}
+	target, err := captureTextTarget(tab, false, maxMarkdownImageBytes)
+	if err != nil {
+		m.fail(err)
+		return true
+	}
+	raw, err := app.ClipboardImagePNG()
+	if err != nil {
+		m.fail(err)
+		return true
+	}
+	if err := insertMarkdownImage(tab, target, raw); err != nil {
+		m.fail(fmt.Errorf(uiText("无法粘贴 Markdown 图片：%w"), err))
+		return true
+	}
+	tab.refreshMarkdownImages()
+	m.status = uiText("已插入 Markdown 图片")
+	m.invalidator.Invalidate()
+	return true
+}
+
+func insertMarkdownImage(tab *editorTab, target textEditTarget, raw []byte) error {
+	if tab.doc.path == "" || len(raw) > maxMarkdownImageBytes {
+		return os.ErrInvalid
+	}
+	if _, _, _, err := target.current(tab); err != nil {
+		return err
+	}
+	config, err := png.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 24_000_000 {
+		return os.ErrInvalid
+	}
+	root, err := os.OpenRoot(filepath.Dir(tab.doc.path))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.Mkdir("assets", 0755); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	digest := sha256.Sum256(raw)
+	relative := fmt.Sprintf("assets/image-%x.png", digest[:12])
+	file, err := root.OpenFile(relative, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if errors.Is(err, os.ErrExist) {
+		existing, err := readMarkdownAsset(root, relative)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(existing, raw) {
+			return errors.New(uiText("同名图片文件已存在，内容不同"))
+		}
+	} else {
+		if err != nil {
+			return err
+		}
+		_, writeErr := file.Write(raw)
+		err := errors.Join(writeErr, file.Sync(), file.Close())
+		if err != nil {
+			return errors.Join(err, root.Remove(relative))
+		}
+	}
+	tab.source.text.ReplaceRange(target.span, "![]("+relative+")")
+	return nil
+}

@@ -11,7 +11,7 @@ import (
 // deleting lines can operate directly on any range, including the whole file.
 func (t *editorTab) largeEditCodeCommand(command components.CodeEditorCommand) {
 	state, pane := t.largeText, t.source
-	if _, composing := pane.text.Composition(); composing || state.busyEditing() {
+	if _, composing := pane.text.Composition(); composing || state.blocksEditInput() {
 		return
 	}
 	edit := state.editing
@@ -114,7 +114,7 @@ func (t *editorTab) changeLargeEditLines(command components.CodeEditorCommand) {
 		position.anchor += delta
 		position.caret += delta
 	}
-	t.noteLargeEdit(next, position, false)
+	t.noteLargeEdit(next, position, false, nil)
 }
 
 func (t *editorTab) moveLargeEditLines(up bool, first, last int, left, right int64) {
@@ -178,5 +178,5 @@ func (t *editorTab) moveLargeEditLines(up bool, first, last int, left, right int
 	position := edit.position
 	position.anchor = min(r.size, position.anchor+delta)
 	position.caret = min(r.size, position.caret+delta)
-	t.noteLargeEdit(next, position, false)
+	t.noteLargeEdit(next, position, false, nil)
 }

@@ -22,6 +22,7 @@ const (
 	largeEditWindowBytes = 64 << 10
 	largeEditWindowLines = 128
 	largeEditUndoLimit   = 100
+	largeEditCopyLimit   = 64 << 20
 )
 
 type largeEditWindow struct {
@@ -68,6 +69,12 @@ type largeEditHistory struct {
 	position largeEditPosition
 }
 
+type largeEditHorizontal struct {
+	offset int64
+	pixels float32
+	event  gfx.ScrollEvent
+}
+
 type largeEditView struct {
 	revision, saved   *largeEditRevision
 	basePath          string
@@ -75,11 +82,15 @@ type largeEditView struct {
 	viewport          largeEditWindow
 	top               int64
 	pendingTop        bool
+	horizontal        *largeEditHorizontal
 	lastType          time.Time
 	undo, redo        []largeEditHistory
 	bounds, barBounds gfx.Rect
 	bar               ui.Handlers
 	barDrag           float32
+	scrollLine        int
+	scrollPending     bool
+	scrollJob         *ui.EffectState[largeEditScroll, int]
 	selecting         bool
 	selectionClicks   int
 	selectionUnit     largeEditPosition
@@ -87,6 +98,7 @@ type largeEditView struct {
 	searchJob         *ui.EffectState[largeEditSearchOutcome, int]
 	searchMatch       text.Span
 	searchSelected    bool
+	reverseMatches    *largeEditReverseMatches
 
 	draftRevision *largeEditRevision
 	draft         largeEditSession
@@ -98,6 +110,7 @@ func (t *editorTab) enterLargeEdit(loaded largeEditLoad, saved *largeEditRevisio
 	edit := &largeEditView{revision: loaded.revision, saved: saved, basePath: loaded.doc.path, position: position}
 	state.editing = edit
 	state.search, state.allMatches, state.lines, state.indexing = nil, nil, largeLineIndex{}, nil
+	state.page, state.adjacent, state.prefetch = largeTextPage{}, [2]largeTextPage{}, nil
 	state.selectedResult, state.found = -1, -1
 	if !t.search.ready && t.search.query.CommittedString() == "" && state.query.Text() != "" {
 		t.search.field.SetText(state.query.Text())
@@ -128,6 +141,9 @@ func (t *editorTab) enterLargeEdit(loaded largeEditLoad, saved *largeEditRevisio
 	pane.input.CopyCutShortcut = true
 	pane.input.CopyText = func() string {
 		start, end := edit.position.rangeOffsets()
+		if !t.allowLargeEditCopy(start, end) {
+			return ""
+		}
 		selected, err := edit.revision.read(start, end)
 		if err != nil {
 			state.problem = err.Error()
@@ -146,21 +162,43 @@ func (t *editorTab) enterLargeEdit(loaded largeEditLoad, saved *largeEditRevisio
 	return t.loadLargeEditWindow(top)
 }
 
+func (t *editorTab) allowLargeEditCopy(start, end int64) bool {
+	message := uiText("复制或剪切最多支持 64 MiB，请缩小选区")
+	if end-start > largeEditCopyLimit {
+		t.largeText.problem = message
+		return false
+	}
+	if t.largeText.problem == message {
+		t.largeText.problem = ""
+	}
+	return true
+}
+
 func (t *editorTab) loadLargeEditWindow(top int64) error {
-	edit, pane := t.largeText.editing, t.source
-	r := edit.revision
+	edit := t.largeText.editing
+	edit.scrollPending, edit.scrollJob = false, nil
+	top = max(0, min(top, edit.revision.size))
+	viewport, err := edit.revision.editWindow(top)
+	if err != nil {
+		return err
+	}
+	t.showLargeEditWindow(viewport, top)
+	return nil
+}
+
+func (r *largeEditRevision) editWindow(top int64) (largeEditWindow, error) {
 	top = max(0, min(top, r.size))
 	line, err := r.lineAt(top)
 	if err != nil {
-		return err
+		return largeEditWindow{}, err
 	}
 	start, err := r.lineStart(max(0, line-32))
 	if err != nil {
-		return err
+		return largeEditWindow{}, err
 	}
 	end, err := r.lineStart(line + largeEditWindowLines)
 	if err != nil {
-		return err
+		return largeEditWindow{}, err
 	}
 	if top-start > largeEditWindowBytes/3 {
 		start = top - largeEditWindowBytes/3
@@ -178,7 +216,7 @@ func (t *editorTab) loadLargeEditWindow(top int64) error {
 	if start > 0 {
 		edge, err := r.read(start-1, min(r.size, start+1))
 		if err != nil {
-			return err
+			return largeEditWindow{}, err
 		}
 		if edge == "\r\n" {
 			start--
@@ -187,7 +225,7 @@ func (t *editorTab) loadLargeEditWindow(top int64) error {
 	if end < r.size {
 		edge, err := r.read(end-1, end+1)
 		if err != nil {
-			return err
+			return largeEditWindow{}, err
 		}
 		if edge == "\r\n" {
 			end--
@@ -195,23 +233,27 @@ func (t *editorTab) loadLargeEditWindow(top int64) error {
 	}
 	value, err := r.read(start, end)
 	if err != nil {
-		return err
+		return largeEditWindow{}, err
 	}
 	first, err := r.lineAt(start)
 	if err != nil {
-		return err
+		return largeEditWindow{}, err
 	}
-	viewport := newLargeEditWindow(start, first, value)
+	return newLargeEditWindow(start, first, value), nil
+}
+
+func (t *editorTab) showLargeEditWindow(viewport largeEditWindow, top int64) {
+	edit, pane := t.largeText.editing, t.source
 	options, _ := pane.text.Code()
 	pane.text = text.NewEditor(viewport.value)
 	pane.text.SetCode(options)
 	pane.text.EnableTentativeComposition()
 	pane.view.Document = pane.text
-	pane.view.Snapshot.LineNumberOffset = first
+	pane.view.Snapshot.LineNumberOffset = viewport.line
 	edit.viewport, edit.top, edit.pendingTop = viewport, top, true
+	edit.horizontal = nil
 	t.syncLargeEditSelection(false)
 	t.markLargeTextMatches()
-	return nil
 }
 
 func (t *editorTab) syncLargeEditSelection(reveal bool) {
@@ -229,6 +271,7 @@ func (t *editorTab) syncLargeEditSelection(reveal bool) {
 func (t *editorTab) moveLargeEdit(position largeEditPosition, reveal bool) {
 	state := t.largeText
 	edit := state.editing
+	edit.scrollPending, edit.scrollJob = false, nil
 	edit.lastType = time.Time{}
 	edit.position = position
 	if reveal && (position.caret < edit.viewport.start || position.caret >= edit.viewport.end && edit.viewport.end != edit.revision.size) {
@@ -240,7 +283,7 @@ func (t *editorTab) moveLargeEdit(position largeEditPosition, reveal bool) {
 	t.syncLargeEditSelection(reveal)
 }
 
-func (t *editorTab) noteLargeEdit(next *largeEditRevision, position largeEditPosition, typed bool) {
+func (t *editorTab) noteLargeEdit(next *largeEditRevision, position largeEditPosition, typed bool, change *largeEditChange) {
 	state := t.largeText
 	edit := state.editing
 	if slices.Equal(next.pieces, edit.saved.pieces) {
@@ -263,22 +306,30 @@ func (t *editorTab) noteLargeEdit(next *largeEditRevision, position largeEditPos
 	}
 	clear(edit.redo)
 	edit.redo = edit.redo[:0]
-	t.useLargeEditRevision(next, position)
+	t.useLargeEditRevision(next, position, change)
 }
 
-func (t *editorTab) useLargeEditRevision(next *largeEditRevision, position largeEditPosition) {
+func (t *editorTab) useLargeEditRevision(next *largeEditRevision, position largeEditPosition, change *largeEditChange) {
 	state, pane := t.largeText, t.source
 	edit := state.editing
-	t.updateLargeEditBookmarks(edit.revision, next)
+	previous := edit.revision
+	t.updateLargeEditBookmarks(previous, next)
 	edit.revision, edit.position = next, position
+	edit.scrollPending, edit.scrollJob = false, nil
 	t.search.largeScope = nil
 	if t.search.selectionOnly {
 		t.search.ready = false
 	}
 	state.found, state.selectedResult, state.search, state.allMatches, state.problem = -1, -1, nil, nil, ""
 	edit.searchJob, edit.searchSelected = nil, false
+	edit.reverseMatches = nil
 	t.search.message = ""
 	pane.view.Snapshot.CurrentMark = text.Span{}
+	if change != nil && t.patchLargeEditWindow(*change, previous.size) {
+		t.markLargeTextMatches()
+		t.syncLargeEditSelection(true)
+		return
+	}
 	// Retain the visible top while typing in the viewport. For a paste or an
 	// undo that jumps elsewhere, place the window at the new caret.
 	top := edit.top
@@ -296,6 +347,36 @@ func (t *editorTab) useLargeEditRevision(next *largeEditRevision, position large
 	t.syncLargeEditSelection(true)
 }
 
+func (t *editorTab) patchLargeEditWindow(change largeEditChange, previousSize int64) bool {
+	edit, pane := t.largeText.editing, t.source
+	w := edit.viewport
+	delta := int64(len(change.Text)) - (change.End - change.Start)
+	if change.Start < max(w.start, edit.top) || change.End > w.end ||
+		change.Start == w.start && w.start > 0 || change.End == w.end && w.end < previousSize ||
+		w.end-w.start+delta > largeEditWindowBytes || strings.ContainsAny(change.Text, "\r\n") {
+		return false
+	}
+	left, right := w.local(change.Start), w.local(change.End)
+	if w.absolute(left) != change.Start || w.absolute(right) != change.End ||
+		strings.ContainsAny(w.value[left:right], "\r\n") ||
+		left > 0 && w.value[left-1] == '\r' && right < len(w.value) && w.value[right] == '\n' {
+		return false
+	}
+	// The piece table keeps undo history. The viewport only mirrors this edit.
+	pane.text.ReplaceRange(text.Range{Start: pane.text.RuneIndex(left), End: pane.text.RuneIndex(right)}, change.Text)
+	pane.text.ClearHistory()
+	w.value = w.value[:left] + change.Text + w.value[right:]
+	w.end += delta
+	if first := sort.SearchInts(w.crlf, right); delta != 0 && first < len(w.crlf) {
+		w.crlf = slices.Clone(w.crlf)
+		for i := first; i < len(w.crlf); i++ {
+			w.crlf[i] += int(delta)
+		}
+	}
+	edit.viewport = w
+	return true
+}
+
 func (t *editorTab) undoLargeEdit(redo bool) {
 	edit := t.largeText.editing
 	history, opposite := &edit.undo, &edit.redo
@@ -311,7 +392,7 @@ func (t *editorTab) undoLargeEdit(redo bool) {
 	*history = (*history)[:n-1]
 	*opposite = append(*opposite, largeEditHistory{edit.revision, edit.position})
 	edit.lastType = time.Time{}
-	t.useLargeEditRevision(old.revision, old.position)
+	t.useLargeEditRevision(old.revision, old.position, nil)
 }
 
 func (t *editorTab) largeEditInputValue(value string) string {
@@ -338,21 +419,26 @@ func (t *editorTab) replaceLargeEditRaw(start, end int64, value string, typed bo
 			return
 		}
 	}
-	next, err := edit.revision.apply(context.Background(), []largeEditChange{{Start: start, End: end, Text: value}})
+	change := largeEditChange{Start: start, End: end, Text: value}
+	next, err := edit.revision.apply(context.Background(), []largeEditChange{change})
 	if err != nil {
 		state.problem = err.Error()
 		t.syncLargeEditSelection(false)
 		return
 	}
 	caret := start + int64(len(value))
-	t.noteLargeEdit(next, largeEditPosition{caret, caret}, typed)
+	var viewportChange *largeEditChange
+	if typed {
+		viewportChange = &change
+	}
+	t.noteLargeEdit(next, largeEditPosition{caret, caret}, typed, viewportChange)
 }
 
 func (t *editorTab) handleLargeEditText(event window.TextEvent) {
 	state, pane := t.largeText, t.source
 	edit := state.editing
 	_, composing := pane.text.Composition()
-	if state.busyEditing() {
+	if state.blocksEditInput() {
 		return
 	}
 	start, end := edit.position.rangeOffsets()
@@ -597,7 +683,7 @@ func (t *editorTab) moveLargeEditCaret(caret int64, extend bool) {
 
 func (t *editorTab) largeEditKey(event gfx.KeyEvent) gfx.EventResult {
 	edit, pane := t.largeText.editing, t.source
-	if t.largeText.busyEditing() {
+	if t.largeText.blocksEditInput() {
 		return gfx.EventResult{Handled: true}
 	}
 	if _, composing := pane.text.Composition(); composing {
@@ -654,7 +740,7 @@ func (t *editorTab) largeEditKey(event gfx.KeyEvent) gfx.EventResult {
 
 func (t *editorTab) pointLargeEdit(event gfx.PointerEvent) gfx.EventResult {
 	edit, pane := t.largeText.editing, t.source
-	if _, composing := pane.text.Composition(); composing || t.largeText.busyEditing() {
+	if _, composing := pane.text.Composition(); composing || t.largeText.blocksEditInput() {
 		return gfx.EventResult{}
 	}
 	switch event.Kind {
@@ -740,6 +826,14 @@ func (t *editorTab) largeEditPointerUnit(offset, clicks int) largeEditPosition {
 }
 
 func (t *editorTab) scrollLargeEdit(event gfx.ScrollEvent) gfx.EventResult {
+	deltaX := event.DeltaX
+	if deltaX == 0 && event.Modifiers == gfx.ModifierShift {
+		deltaX = event.DeltaY
+	}
+	if deltaX != 0 && (event.Modifiers == 0 || event.Modifiers == gfx.ModifierShift) {
+		changed := t.panLargeEditHorizontal(event, deltaX > 0)
+		return gfx.EventResult{Handled: changed, Repaint: changed}
+	}
 	if event.DeltaY == 0 || event.DeltaX != 0 || event.Modifiers != 0 {
 		return gfx.EventResult{}
 	}
@@ -754,19 +848,105 @@ func (t *editorTab) scrollLargeEdit(event gfx.ScrollEvent) gfx.EventResult {
 	return gfx.EventResult{Handled: changed, Repaint: changed}
 }
 
-func (t *editorTab) panLargeEdit(rows int) bool {
-	edit := t.largeText.editing
-	if _, composing := t.source.text.Composition(); composing || t.largeText.busyEditing() {
+// The code editor scrolls normally within the loaded text. Its edge callback
+// shifts the window only when the visible logical line continues off that edge.
+func (t *editorTab) panLargeEditHorizontal(event gfx.ScrollEvent, right bool) bool {
+	state, pane := t.largeText, t.source
+	edit := state.editing
+	if _, composing := pane.text.Composition(); composing || state.blocksEditInput() || pane.view.Snapshot.Wrap {
 		return false
 	}
-	if rows < 0 && edit.viewport.start == 0 || rows > 0 && edit.viewport.end == edit.revision.size {
+	if edit.horizontal != nil {
+		return true
+	}
+	w, revision, code := edit.viewport, edit.revision, &pane.view.Code
+	first, last := code.VisibleLines()
+	line := 0
+	if right {
+		line = strings.Count(w.value, "\n")
+		if w.end >= revision.size || line < first || line > last || strings.HasSuffix(w.value, "\n") {
+			return false
+		}
+		edge, err := revision.read(w.end, min(revision.size, w.end+2))
+		if err != nil {
+			state.problem = err.Error()
+			return false
+		}
+		if strings.HasPrefix(edge, "\n") || strings.HasPrefix(edge, "\r\n") {
+			return false
+		}
+	} else {
+		if w.start == 0 || first != 0 {
+			return false
+		}
+		edge, err := revision.read(w.start-1, w.start)
+		if err != nil {
+			state.problem = err.Error()
+			return false
+		}
+		if edge == "\n" {
+			return false
+		}
+	}
+	local, pixels, ok := code.ScrollXOffset(line)
+	if !ok {
 		return false
+	}
+	offset := w.absolute(local)
+	viewport, err := revision.editWindow(offset)
+	if err != nil {
+		state.problem = err.Error()
+		return false
+	}
+	if right && viewport.end <= w.end || !right && viewport.start >= w.start {
+		return false
+	}
+	if event.DeltaX != 0 {
+		event.DeltaY, event.Modifiers = 0, 0
+	}
+	edit.scrollPending, edit.scrollJob = false, nil
+	t.showLargeEditWindow(viewport, offset)
+	edit.horizontal = &largeEditHorizontal{offset, pixels, event}
+	return true
+}
+
+func (t *editorTab) panLargeEdit(rows int) bool {
+	edit := t.largeText.editing
+	pane := t.source
+	if _, composing := pane.text.Composition(); composing || t.largeText.blocksEditInput() {
+		return false
+	}
+	edit.scrollPending, edit.scrollJob = false, nil
+	w := edit.viewport
+	if !edit.pendingTop {
+		code := &pane.view.Code
+		localTop := w.local(edit.top)
+		localLine := text.PositionAt(w.value, localTop).Line + rows
+		if localLine >= 0 && localLine < text.LineCount(w.value) {
+			offset := text.OffsetAt(w.value, text.Position{Line: localLine})
+			y, ok := code.YAtOffset(offset)
+			if ok && (y <= code.MaxScrollY() || w.end == edit.revision.size) {
+				before := code.ScrollY()
+				code.SetScrollY(y)
+				if code.ScrollY() == before {
+					return false
+				}
+				if top, ok := code.OffsetAtY(code.ScrollY()); ok {
+					edit.top = w.absolute(top)
+				}
+				return true
+			}
+		}
+		if rows < 0 && w.start == 0 && code.ScrollY() == 0 ||
+			rows > 0 && w.end == edit.revision.size && code.ScrollY() >= code.MaxScrollY() {
+			return false
+		}
 	}
 	line, err := edit.revision.lineAt(edit.top)
 	if err != nil {
 		return false
 	}
-	top, err := edit.revision.lineStart(max(0, line+rows))
+	top, err := edit.revision.lineStart(min(edit.revision.breaks, max(0, line+rows)))
 	if err == nil && top != edit.top {
 		err = t.loadLargeEditWindow(top)
 	}
@@ -779,7 +959,7 @@ func (t *editorTab) panLargeEdit(rows int) bool {
 
 func (t *editorTab) pointLargeEditScrollbar(event gfx.PointerEvent) gfx.EventResult {
 	edit := t.largeText.editing
-	if _, composing := t.source.text.Composition(); composing || t.largeText.busyEditing() {
+	if _, composing := t.source.text.Composition(); composing || t.largeText.blocksEditInput() {
 		return gfx.EventResult{}
 	}
 	if event.Kind == gfx.PointerDown && event.Button != gfx.PointerButtonPrimary ||
@@ -802,14 +982,54 @@ func (t *editorTab) pointLargeEditScrollbar(event gfx.PointerEvent) gfx.EventRes
 	maxLine := max(0, edit.revision.breaks-(last-first))
 	percent := (event.Y - track.Y - edit.barDrag) / (track.Height - thumb.Height)
 	line := int(math.Round(float64(max(0, min(1, percent))) * float64(maxLine)))
-	offset, err := edit.revision.lineStart(line)
-	if err == nil && offset != edit.top {
-		err = t.loadLargeEditWindow(offset)
-	}
-	if err != nil {
-		t.largeText.problem = err.Error()
-	}
+	edit.scrollLine, edit.scrollPending = line, true
 	return gfx.EventResult{Handled: true, Repaint: true}
+}
+
+type largeEditScroll struct {
+	revision *largeEditRevision
+	viewport largeEditWindow
+	top      int64
+}
+
+func (t *editorTab) updateLargeEditScroll(c ui.C) {
+	state, pane := t.largeText, t.source
+	edit := state.editing
+	if _, composing := pane.text.Composition(); composing || state.blocksEditInput() {
+		edit.scrollPending, edit.scrollJob = false, nil
+		return
+	}
+	if edit.scrollJob != nil {
+		result, err, ready := edit.scrollJob.Take()
+		if !ready {
+			ui.Effect(c, edit.scrollJob, 0)
+			return
+		}
+		edit.scrollJob = nil
+		if !edit.scrollPending {
+			if err != nil {
+				state.problem = err.Error()
+			} else if result.revision == edit.revision && result.top != edit.top {
+				t.showLargeEditWindow(result.viewport, result.top)
+			}
+		}
+	}
+	if edit.scrollPending {
+		edit.scrollPending = false
+		revision, line := edit.revision, edit.scrollLine
+		edit.scrollJob = ui.NewEffect[largeEditScroll, int](func(ctx context.Context) (largeEditScroll, error) {
+			if err := ctx.Err(); err != nil {
+				return largeEditScroll{}, err
+			}
+			top, err := revision.lineStart(line)
+			if err != nil {
+				return largeEditScroll{}, err
+			}
+			viewport, err := revision.editWindow(top)
+			return largeEditScroll{revision, viewport, top}, err
+		})
+		ui.Effect(c, edit.scrollJob, 0)
+	}
 }
 
 func (t *editorTab) largeEditScrollbarThumb() gfx.Rect {
@@ -827,9 +1047,9 @@ func (m *editorApp) largeEditPane(c ui.C, t *editorTab, blocked bool) {
 	edit := state.editing
 	ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		w := edit.viewport
-		box := pane.declare(c.Part("editable"), "大文件内容", !blocked && !state.busyEditing() &&
+		box := pane.declare(c.Part("editable"), "大文件内容", !blocked && !state.blocksEditInput() &&
 			edit.position.caret >= w.start && edit.position.caret <= w.end).FillHeight().Grow(1).MinWidth(0).Clip()
-		if pane.focus && !blocked && !state.busyEditing() {
+		if pane.focus && !blocked && !state.blocksEditInput() {
 			box.AutoFocus()
 			pane.focus = false
 		}
@@ -851,6 +1071,12 @@ func (m *editorApp) largeEditPane(c ui.C, t *editorTab, blocked bool) {
 					d.Canvas.RequestFrame()
 				}
 			}
+			if scroll := edit.horizontal; scroll != nil {
+				pane.view.Code.SetScrollXOffset(edit.viewport.local(scroll.offset), scroll.pixels)
+				pane.view.Code.Scroll(scroll.event)
+				edit.horizontal = nil
+				d.Canvas.RequestFrame()
+			}
 			if offset, ok := pane.view.Code.OffsetAtY(pane.view.Code.ScrollY()); ok && !edit.pendingTop {
 				edit.top = edit.viewport.absolute(offset)
 			}
@@ -862,7 +1088,7 @@ func (m *editorApp) largeEditPane(c ui.C, t *editorTab, blocked bool) {
 				d.Canvas.Rounded(thumb, 4, m.theme.Muted)
 			}
 		})
-		if !blocked && !state.busyEditing() {
+		if !blocked && !state.blocksEditInput() {
 			m.editorContextMenu(c.Part("large-edit-menu"), box, t, pane)
 		}
 	})

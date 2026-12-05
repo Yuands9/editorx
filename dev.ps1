@@ -80,6 +80,15 @@ try {
                     }
             }
             $todoXNotices | Set-Content -LiteralPath (Join-Path $output 'TODOX-THIRD-PARTY-NOTICES.txt') -Encoding UTF8
+            $markdownNotices = foreach ($notice in @(
+                'internal/markdownoutput/NOTICE', 'internal/markdownoutput/LICENSE',
+                'internal/markdownoutput/exportpdf/font/OFL.txt',
+                'vendor/github.com/go-pdf/fpdf/LICENSE', 'vendor/github.com/yuin/goldmark/LICENSE', 'vendor/github.com/klauspost/compress/LICENSE'
+            )) {
+                $notice
+                Get-Content -LiteralPath (Join-Path $PSScriptRoot $notice) -Raw
+            }
+            $markdownNotices | Set-Content -LiteralPath (Join-Path $output 'MARKDOWN-THIRD-PARTY-NOTICES.txt') -Encoding UTF8
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'tools\register-open-with.ps1') -Destination $output -Force
             if ($PublicRelease) {
                 $archiveArchitecture = if ($Architecture -eq 'amd64') { 'x64' } else { 'arm64' }
@@ -87,6 +96,7 @@ try {
                 $packageFiles = @($exe, 'README.md', 'README.en.md', 'LICENSE')
                 $packageFiles += @($notices.Values | Sort-Object | ForEach-Object { Join-Path $output $_ })
                 $packageFiles += Join-Path $output 'TODOX-THIRD-PARTY-NOTICES.txt'
+                $packageFiles += Join-Path $output 'MARKDOWN-THIRD-PARTY-NOTICES.txt'
                 $packageFiles += Join-Path $output 'register-open-with.ps1'
                 Compress-Archive -LiteralPath $packageFiles -DestinationPath $archive -CompressionLevel Optimal -Force
             }

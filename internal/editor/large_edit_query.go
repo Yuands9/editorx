@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"regexp/syntax"
+	"slices"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -18,6 +21,7 @@ type largeEditQuery struct {
 	query                 *find.Query
 	expression, continued *regexp.Regexp
 	foldedLiteral         []byte
+	lineRegexp            bool
 	normalizeCRLF         bool
 	scope                 text.Span
 }
@@ -47,13 +51,69 @@ func newLargeEditQuery(query *find.Query) (largeEditQuery, error) {
 	if len(result.foldedLiteral) > 0 {
 		return result, nil
 	}
+	if options.Regexp && result.expression.NumSubexp() <= 8 {
+		expression, err := syntax.Parse(pattern, syntax.Perl)
+		if err != nil {
+			return result, err
+		}
+		singleLine, consuming := largeRegexpLineShape(expression)
+		result.lineRegexp = singleLine && consuming
+	}
 	// Supply the preceding rune when resuming so ^ and word boundaries see
 	// the real context. The first capture is the match after that prefix.
 	result.continued, err = regexp.Compile("\\A(?s:..*?)(" + pattern + ")")
 	return result, err
 }
 
+// The byte-block engine requires a match to consume text and remain within
+// one logical line. Document anchors and empty matches use the stream engine.
+func largeRegexpLineShape(expression *syntax.Regexp) (singleLine, consuming bool) {
+	switch expression.Op {
+	case syntax.OpLiteral:
+		return !slices.Contains(expression.Rune, '\n'), len(expression.Rune) > 0
+	case syntax.OpCharClass:
+		for i := 0; i < len(expression.Rune); i += 2 {
+			if expression.Rune[i] <= '\n' && expression.Rune[i+1] >= '\n' {
+				return false, true
+			}
+		}
+		return true, true
+	case syntax.OpAnyCharNotNL:
+		return true, true
+	case syntax.OpBeginLine, syntax.OpEndLine, syntax.OpWordBoundary, syntax.OpNoWordBoundary, syntax.OpEmptyMatch:
+		return true, false
+	case syntax.OpCapture, syntax.OpPlus:
+		return largeRegexpLineShape(expression.Sub[0])
+	case syntax.OpStar, syntax.OpQuest, syntax.OpRepeat:
+		line, consumes := largeRegexpLineShape(expression.Sub[0])
+		return line, consumes && expression.Op == syntax.OpRepeat && expression.Min > 0
+	case syntax.OpConcat, syntax.OpAlternate:
+		alternate := expression.Op == syntax.OpAlternate
+		consumes := alternate
+		for _, child := range expression.Sub {
+			line, required := largeRegexpLineShape(child)
+			if !line {
+				return false, false
+			}
+			if alternate {
+				consumes = consumes && required
+			} else {
+				consumes = consumes || required
+			}
+		}
+		return true, consumes
+	default:
+		return false, false
+	}
+}
+
 func (q largeEditQuery) walk(ctx context.Context, revision *largeEditRevision, from int64, visit func(text.Span, []int) bool) error {
+	return q.walkMatches(ctx, revision, from, false, func(span text.Span, groups []int, _ largeEditSearchBlock) bool {
+		return visit(span, groups)
+	})
+}
+
+func (q largeEditQuery) walkMatches(ctx context.Context, revision *largeEditRevision, from int64, keepRaw bool, visit func(text.Span, []int, largeEditSearchBlock) bool) error {
 	if q.query.Empty() {
 		return nil
 	}
@@ -64,7 +124,7 @@ func (q largeEditQuery) walk(ctx context.Context, revision *largeEditRevision, f
 			return err
 		}
 		q.scope = text.Span{}
-		return q.walk(ctx, section, max(0, from-int64(scope.Start)), func(span text.Span, groups []int) bool {
+		return q.walkMatches(ctx, section, max(0, from-int64(scope.Start)), keepRaw, func(span text.Span, groups []int, block largeEditSearchBlock) bool {
 			for i, offset := range groups {
 				if offset >= 0 {
 					groups[i] += scope.Start
@@ -72,7 +132,8 @@ func (q largeEditQuery) walk(ctx context.Context, revision *largeEditRevision, f
 			}
 			span.Start += scope.Start
 			span.End += scope.Start
-			return visit(span, groups)
+			block.start += int64(scope.Start)
+			return visit(span, groups, block)
 		})
 	}
 	options := q.query.Options()
@@ -81,10 +142,130 @@ func (q largeEditQuery) walk(ctx context.Context, revision *largeEditRevision, f
 		if q.expression == nil {
 			needle = []byte(q.query.Pattern())
 		}
-		return walkLargeEditLiteral(ctx, revision, from, needle, q.expression, options.WholeWord, func(span text.Span) bool {
-			return visit(span, nil)
+		return walkLargeEditLiteral(ctx, revision, from, needle, q.expression, options.WholeWord, keepRaw, func(span text.Span, block largeEditSearchBlock) bool {
+			return visit(span, nil, block)
 		})
 	}
+	if q.lineRegexp {
+		return q.walkLineRegexp(ctx, revision, from, visit)
+	}
+	return q.walkRegexp(ctx, revision, from, visit)
+}
+
+func (q largeEditQuery) walkLineRegexp(ctx context.Context, revision *largeEditRevision, from int64, visit func(text.Span, []int, largeEditSearchBlock) bool) error {
+	if from > 0 && from < revision.size {
+		// A search resumed inside a line still needs its original context and
+		// could begin inside a match. Scan just that line with the stream engine.
+		var err error
+		from, err = q.walkRegexpLine(ctx, revision, from, visit)
+		if err != nil {
+			return err
+		}
+	}
+	buffer := make([]byte, largeTextPageBytes/2)
+	var normalized []byte
+	var crlf []int
+	wholeWord := q.query.Options().WholeWord
+	literalPrefix, _ := q.expression.LiteralPrefix()
+	for from < revision.size {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		raw := buffer[:min(int64(len(buffer)), revision.size-from)]
+		if _, err := revision.ReadAt(raw, from); err != nil {
+			return err
+		}
+		if from+int64(len(raw)) < revision.size {
+			end := bytes.LastIndexByte(raw, '\n')
+			if end < 0 {
+				// No complete line fits the block. Keep unbounded single-line
+				// expressions correct without buffering the entire line.
+				var err error
+				from, err = q.walkRegexpLine(ctx, revision, from, visit)
+				if err != nil {
+					return err
+				}
+				continue
+			}
+			raw = raw[:end+1]
+		}
+		// Removing CR from CRLF cannot create a match for a prefix that
+		// never crosses LF. Leave nonmatching blocks in their original form.
+		if literalPrefix != "" && !bytes.Contains(raw, []byte(literalPrefix)) {
+			from += int64(len(raw))
+			continue
+		}
+		data := raw
+		crlf = crlf[:0]
+		if q.normalizeCRLF {
+			if first := bytes.Index(raw, []byte("\r\n")); first >= 0 {
+				normalized = append(normalized[:0], raw[:first]...)
+				for at := first; ; {
+					crlf = append(crlf, len(normalized))
+					at++
+					next := bytes.Index(raw[at:], []byte("\r\n"))
+					if next < 0 {
+						normalized = append(normalized, raw[at:]...)
+						break
+					}
+					normalized = append(normalized, raw[at:at+next]...)
+					at += next
+				}
+				data = normalized
+			}
+		}
+		block := largeEditSearchBlock{start: from, data: raw}
+		for _, groups := range q.expression.FindAllSubmatchIndex(data, -1) {
+			if wholeWord && !largeEditWholeWord(data, groups[0], groups[1]) {
+				continue
+			}
+			for i, offset := range groups {
+				if offset >= 0 {
+					groups[i] = int(from) + offset + sort.SearchInts(crlf, offset)
+				}
+			}
+			if !visit(text.Span{Start: groups[0], End: groups[1]}, groups, block) {
+				return nil
+			}
+		}
+		from += int64(len(raw))
+	}
+	return nil
+}
+
+func (q largeEditQuery) walkRegexpLine(ctx context.Context, revision *largeEditRevision, from int64, visit func(text.Span, []int, largeEditSearchBlock) bool) (int64, error) {
+	line, err := revision.lineAt(from)
+	if err != nil {
+		return from, err
+	}
+	end, err := revision.lineStart(line + 1)
+	if err != nil {
+		return from, err
+	}
+	lineRevision := *revision
+	lineRevision.size = end
+	next := end
+	err = q.walkRegexp(ctx, &lineRevision, from, func(span text.Span, groups []int, block largeEditSearchBlock) bool {
+		if !visit(span, groups, block) {
+			next = revision.size
+			return false
+		}
+		return true
+	})
+	return next, err
+}
+
+func largeEditWholeWord(data []byte, start, end int) bool {
+	first, _ := utf8.DecodeRune(data[start:end])
+	before, _ := utf8.DecodeLastRune(data[:start])
+	last, _ := utf8.DecodeLastRune(data[start:end])
+	after, _ := utf8.DecodeRune(data[end:])
+	return (!isSearchWordRune(first) || !isSearchWordRune(before)) &&
+		(!isSearchWordRune(last) || !isSearchWordRune(after))
+}
+
+func (q largeEditQuery) walkRegexp(ctx context.Context, revision *largeEditRevision, from int64, visit func(text.Span, []int, largeEditSearchBlock) bool) error {
+	options := q.query.Options()
 	reader := largeEditSearchReader{ctx: ctx, revision: revision, buffer: make([]byte, largeTextPageBytes), normalizeCRLF: q.normalizeCRLF}
 	previousEnd := -1
 	for from <= revision.size {
@@ -113,7 +294,8 @@ func (q largeEditQuery) walk(ctx context.Context, revision *largeEditRevision, f
 		span := text.Span{Start: groups[0], End: groups[1]}
 		empty := span.Start == span.End
 		word := !options.WholeWord || empty || reader.wholeWord(span)
-		if word && (!empty || span.Start != previousEnd) && !visit(span, groups) {
+		block := largeEditSearchBlock{start: reader.start, data: reader.buffer[:reader.end-reader.start]}
+		if word && (!empty || span.Start != previousEnd) && !visit(span, groups, block) {
 			return reader.err
 		}
 		previousEnd = span.End
@@ -129,9 +311,22 @@ func (q largeEditQuery) walk(ctx context.Context, revision *largeEditRevision, f
 	return reader.err
 }
 
+// A view of the current raw scan buffer, valid until the match callback returns.
+type largeEditSearchBlock struct {
+	start int64
+	data  []byte
+}
+
+func (b largeEditSearchBlock) bytes(start, end int64) []byte {
+	if start < b.start || end > b.start+int64(len(b.data)) {
+		return nil
+	}
+	return b.data[start-b.start : end-b.start]
+}
+
 // Literal search uses byte blocks and retains enough bytes for matches and
 // word boundaries across block edges. ASCII folding preserves byte offsets.
-func walkLargeEditLiteral(ctx context.Context, revision *largeEditRevision, from int64, needle []byte, folded *regexp.Regexp, wholeWord bool, visit func(text.Span) bool) error {
+func walkLargeEditLiteral(ctx context.Context, revision *largeEditRevision, from int64, needle []byte, folded *regexp.Regexp, wholeWord, keepRaw bool, visit func(text.Span, largeEditSearchBlock) bool) error {
 	if len(needle) == 0 {
 		return nil
 	}
@@ -147,6 +342,10 @@ func walkLargeEditLiteral(ctx context.Context, revision *largeEditRevision, from
 		contextBytes = utf8.UTFMax
 	}
 	buffer := make([]byte, largeTextPageBytes+width-1+2*contextBytes)
+	var foldedBuffer []byte
+	if keepRaw && folded != nil {
+		foldedBuffer = make([]byte, len(buffer))
+	}
 	for from < revision.size {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -158,8 +357,13 @@ func walkLargeEditLiteral(ctx context.Context, revision *largeEditRevision, from
 		if _, err := revision.ReadAt(block, base); err != nil {
 			return err
 		}
+		raw := largeEditSearchBlock{start: base, data: block}
 		unicodeFold := foldKelvin && bytes.Contains(block, []byte("K")) || foldLongS && bytes.Contains(block, []byte("ſ"))
 		if folded != nil && !unicodeFold {
+			if keepRaw {
+				copy(foldedBuffer, block)
+				block = foldedBuffer[:len(block)]
+			}
 			for i, ch := range block {
 				if ch >= 'A' && ch <= 'Z' {
 					block[i] = ch + ('a' - 'A')
@@ -187,16 +391,13 @@ func walkLargeEditLiteral(ctx context.Context, revision *largeEditRevision, from
 				break
 			}
 			if wholeWord {
-				first, size := utf8.DecodeRune(block[start:end])
-				before, _ := utf8.DecodeLastRune(block[:start])
-				last, _ := utf8.DecodeLastRune(block[start:end])
-				after, _ := utf8.DecodeRune(block[end:])
-				if isSearchWordRune(first) && isSearchWordRune(before) || isSearchWordRune(last) && isSearchWordRune(after) {
+				if !largeEditWholeWord(block, start, end) {
+					_, size := utf8.DecodeRune(block[start:end])
 					cursor = start + size
 					continue
 				}
 			}
-			if !visit(text.Span{Start: int(base) + start, End: int(base) + end}) {
+			if !visit(text.Span{Start: int(base) + start, End: int(base) + end}, raw) {
 				return nil
 			}
 			cursor = end

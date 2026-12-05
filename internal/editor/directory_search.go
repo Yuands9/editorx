@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -21,20 +22,32 @@ import (
 
 const directorySearchLimit = 5000
 const directorySearchFileLimit = 64 << 20
+const directorySearchVisitLimit = 100000
+const directorySearchDefaultExclude = ".git;.hg;.svn;node_modules;.dev"
 
 type directorySearchHit struct {
 	path, excerpt string
 	line, column  int
 	span          text.Span
+	preview       *directoryHitPreview
 }
+
+type directoryHitPreview struct {
+	line          searchResultLine
+	before, after string
+}
+
 type directorySearchResult struct {
 	query          *find.Query
 	hits           []directorySearchHit
 	files, skipped int
+	matchedFiles   int
 	partial        bool
 }
 type directorySearchState struct {
 	panelOpen                                                bool
+	projectContentScope                                      string
+	projectContentUnsavedOnly                                bool
 	allProjects                                              bool
 	replaceMode                                              bool
 	replacement                                              ui.Field
@@ -59,7 +72,7 @@ func (m *editorApp) openDirectorySearch(root string) {
 	if m.directorySearch == nil {
 		m.directorySearch = &directorySearchState{}
 		m.directorySearch.include.SetText("*")
-		m.directorySearch.exclude.SetText(".git;.hg;.svn;node_modules;.dev")
+		m.directorySearch.exclude.SetText(directorySearchDefaultExclude)
 	}
 	s := m.directorySearch
 	if root != "" {
@@ -122,17 +135,30 @@ func searchDirectoryWithBuffers(ctx context.Context, root string, query *find.Qu
 }
 
 func searchDirectories(ctx context.Context, roots []string, query *find.Query, include, exclude []string, buffers map[string]string, report func(directorySearchResult)) (directorySearchResult, error) {
+	return searchDirectoryScopes(ctx, roots, query, include, exclude, buffers, directoryScanOptions{}, report)
+}
+
+type directoryScanOptions struct {
+	nonRecursive    bool
+	withPreview     bool
+	skipDirectories map[string]bool
+	foldedQuery     *find.Query
+	contentSources  map[string]*projectContentSource
+}
+
+func searchDirectoryScopes(ctx context.Context, roots []string, query *find.Query, include, exclude []string, buffers map[string]string, options directoryScanOptions, report func(directorySearchResult)) (directorySearchResult, error) {
 	result := directorySearchResult{query: query}
+	options.foldedQuery = foldedDirectoryQuery(query)
 	var problems error
 	var last time.Time
 	shown := 0
 	visited := 0
 	for _, root := range roots {
-		if ctx.Err() != nil || len(result.hits) >= directorySearchLimit || visited >= 100000 {
+		if ctx.Err() != nil || len(result.hits) >= directorySearchLimit || visited >= directorySearchVisitLimit {
 			result.partial = true
 			break
 		}
-		if err := scanDirectorySearch(ctx, root, query, include, exclude, buffers, &result, &visited, func() {
+		if err := scanDirectorySearch(ctx, root, query, include, exclude, buffers, options, &result, &visited, func() {
 			if report != nil && (shown == 0 && len(result.hits) != 0 || time.Since(last) >= 80*time.Millisecond) {
 				last, shown = time.Now(), len(result.hits)
 				update := result
@@ -148,7 +174,7 @@ func searchDirectories(ctx context.Context, roots []string, query *find.Query, i
 	return result, problems
 }
 
-func scanDirectorySearch(ctx context.Context, root string, query *find.Query, include, exclude []string, buffers map[string]string, result *directorySearchResult, visited *int, progress func()) error {
+func scanDirectorySearch(ctx context.Context, root string, query *find.Query, include, exclude []string, buffers map[string]string, options directoryScanOptions, result *directorySearchResult, visited *int, progress func()) error {
 	info, err := os.Stat(root)
 	if err != nil {
 		return err
@@ -156,8 +182,19 @@ func scanDirectorySearch(ctx context.Context, root string, query *find.Query, in
 	if !info.IsDir() {
 		return errors.New(uiText("请选择一个目录"))
 	}
+	if source := options.contentSources[root]; source != nil {
+		if !source.ready.Load() && !options.nonRecursive && len(options.skipDirectories) == 0 &&
+			source.scanInitial(ctx, query, include, buffers, options, result, visited, progress) {
+			return nil
+		}
+		if snapshot, err := source.catalog.current(ctx); err == nil && !snapshot.partial && snapshot.entryCount+*visited+1 < directorySearchVisitLimit {
+			source.scan(ctx, snapshot, query, include, buffers, options, result, visited, progress)
+			return nil
+		}
+	}
+	var contents bytes.Buffer
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if ctx.Err() != nil || len(result.hits) >= directorySearchLimit || *visited >= 100000 {
+		if ctx.Err() != nil || len(result.hits) >= directorySearchLimit || *visited >= directorySearchVisitLimit {
 			result.partial = true
 			return fs.SkipAll
 		}
@@ -166,7 +203,8 @@ func scanDirectorySearch(ctx context.Context, root string, query *find.Query, in
 			result.skipped++
 			return nil
 		}
-		if path != root && matchesDirectoryPattern(entry.Name(), exclude) {
+		if path != root && (matchesDirectoryPattern(entry.Name(), exclude) || entry.IsDir() &&
+			(options.nonRecursive || options.skipDirectories[strings.ToLower(path)])) {
 			if entry.IsDir() {
 				return fs.SkipDir
 			}
@@ -183,43 +221,147 @@ func scanDirectorySearch(ctx context.Context, root string, query *find.Query, in
 		}
 		value, open := buffers[strings.ToLower(path)]
 		if !open {
-			file, err := os.Open(path)
-			if err != nil {
+			text := readDirectorySearchText(ctx, path, info.Size(), &contents)
+			if text.skipped {
 				result.skipped++
 				return nil
 			}
-			data, err := io.ReadAll(io.LimitReader(largeEditContextReader{ctx: ctx, Reader: file}, directorySearchFileLimit+1))
-			file.Close()
-			if err != nil || len(data) > directorySearchFileLimit {
-				result.skipped++
-				return nil
-			}
-			doc, err := decodeDocument(path, data)
-			if err != nil {
-				result.skipped++
-				return nil
-			}
-			value = doc.saved
+			value = text.value
 		}
 		if len(value) > directorySearchFileLimit {
 			result.skipped++
 			return nil
 		}
-		result.files++
-		spans, truncated := query.Matches(nil, value, directorySearchLimit-len(result.hits))
-		result.partial = result.partial || truncated
-		line, start := 1, 0
-		for _, span := range spans {
-			for next := strings.IndexByte(value[start:span.Start], '\n'); next >= 0; next = strings.IndexByte(value[start:span.Start], '\n') {
-				start += next + 1
-				line++
-			}
-			column := utf8.RuneCountInString(value[start:span.Start]) + 1
-			item := newSearchResultLine(line, column, 0, int64(span.Start), value[start:span.Start], value[span.Start:], false)
-			result.hits = append(result.hits, directorySearchHit{path: path, excerpt: item.excerpt, line: line, column: column, span: span})
-		}
+		result.addFile(path, value, query, options.foldedQuery, options.withPreview)
 		return nil
 	})
+}
+
+type directorySearchText struct {
+	value              string
+	skipped, cacheable bool
+}
+
+func readDirectorySearchText(ctx context.Context, path string, size int64, contents *bytes.Buffer) directorySearchText {
+	text, _ := readDirectorySearchTextWithin(ctx, path, size, directorySearchFileLimit, contents)
+	return text
+}
+
+// The second result lets the caller retry without read-ahead if a file has
+// grown since the catalog was read.
+func readDirectorySearchTextWithin(ctx context.Context, path string, size, limit int64, contents *bytes.Buffer) (directorySearchText, bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return directorySearchText{skipped: true}, false
+	}
+	defer file.Close()
+	contents.Reset()
+	contents.Grow(int(size) + bytes.MinRead)
+	_, err = contents.ReadFrom(io.LimitReader(largeEditContextReader{ctx: ctx, Reader: file}, limit+1))
+	data := contents.Bytes()
+	if contents.Cap() > 1<<20 {
+		*contents = bytes.Buffer{}
+	}
+	if err != nil {
+		return directorySearchText{skipped: true}, false
+	}
+	if int64(len(data)) > limit {
+		return directorySearchText{skipped: true, cacheable: true}, true
+	}
+	doc, err := decodeDocumentContent(data, "")
+	return directorySearchText{value: doc.saved, skipped: err != nil, cacheable: true}, false
+}
+
+func foldedDirectoryQuery(query *find.Query) *find.Query {
+	options := query.Options()
+	if options.Regexp || options.CaseSensitive || !directoryASCII(query.Pattern()) {
+		return nil
+	}
+	options.CaseSensitive = true
+	folded, _ := find.Compile(strings.ToLower(query.Pattern()), options)
+	return folded
+}
+
+func directoryASCII(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if value[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+func directoryFileMatches(value string, query, foldedQuery *find.Query, limit int) ([]find.Match, bool) {
+	source := value
+	// ASCII folding keeps byte offsets, with Unicode case folding and regex
+	// still handled by the normal query when a file contains non-ASCII text.
+	if foldedQuery != nil && directoryASCII(value) {
+		query, source = foldedQuery, strings.ToLower(value)
+	}
+	return query.Matches(nil, source, limit)
+}
+
+func (result *directorySearchResult) addFile(path, value string, query, foldedQuery *find.Query, withPreview bool) {
+	spans, truncated := directoryFileMatches(value, query, foldedQuery, directorySearchLimit-len(result.hits))
+	result.addFileMatches(path, value, spans, truncated, withPreview)
+}
+
+func (result *directorySearchResult) addFileMatches(path, value string, spans []find.Match, truncated, withPreview bool) {
+	result.files++
+	remaining := directorySearchLimit - len(result.hits)
+	if len(spans) > remaining {
+		spans, truncated = spans[:remaining], true
+	}
+	result.partial = result.partial || truncated
+	if len(spans) > 0 {
+		result.matchedFiles++
+	}
+	line, start, column, last := 1, 0, 1, 0
+	for _, span := range spans {
+		for next := strings.IndexByte(value[start:span.Start], '\n'); next >= 0; next = strings.IndexByte(value[start:span.Start], '\n') {
+			start += next + 1
+			line++
+		}
+		if last < start {
+			column, last = 1, start
+		}
+		column += utf8.RuneCountInString(value[last:span.Start])
+		last = span.Start
+		item := newSearchResultLine(line, column, 0, int64(span.Start), value[start:span.Start], value[span.Start:], false)
+		hit := directorySearchHit{path: path, excerpt: item.excerpt, line: line, column: column, span: span}
+		if withPreview {
+			item.addHit(0, int64(span.Start), int64(span.End))
+			hit.preview = newDirectoryHitPreview(value, start, span.Start, item)
+		}
+		result.hits = append(result.hits, hit)
+	}
+}
+
+func newDirectoryHitPreview(source string, start, match int, line searchResultLine) *directoryHitPreview {
+	preview := &directoryHitPreview{line: line}
+	if start > 0 {
+		prefix := source[max(0, start-385) : start-1]
+		if previous := strings.LastIndexByte(prefix, '\n'); previous >= 0 {
+			prefix = prefix[previous+1:]
+		}
+		for len(prefix) > 0 && !utf8.RuneStart(prefix[0]) {
+			prefix = prefix[1:]
+		}
+		preview.before = strings.Clone(strings.TrimSuffix(prefix, "\r"))
+	}
+	suffix := source[match:min(len(source), match+1024)]
+	if end := strings.IndexByte(suffix, '\n'); end >= 0 {
+		next := source[match+end+1:]
+		end := min(len(next), 384)
+		if newline := strings.IndexByte(next[:end], '\n'); newline >= 0 {
+			end = newline
+		}
+		for end < len(next) && !utf8.RuneStart(next[end]) {
+			end--
+		}
+		preview.after = strings.Clone(strings.TrimSuffix(next[:end], "\r"))
+	}
+	return preview
 }
 
 func (m *editorApp) startDirectorySearch() {
@@ -278,7 +420,7 @@ func (m *editorApp) startDirectorySearch() {
 	}
 	buffers := map[string]string{}
 	for _, tab := range m.tabs {
-		if historyEditableTab(tab) && tab.doc.path != "" {
+		if tab.pendingText == nil && historyEditableTab(tab) && tab.doc.path != "" {
 			for _, root := range roots {
 				if _, inside := aiRelativeTo(root, tab.doc.path); !inside {
 					continue
@@ -292,6 +434,7 @@ func (m *editorApp) startDirectorySearch() {
 		}
 	}
 	s.problem = ""
+	s.projectContentScope = ""
 	s.panelOpen, s.open = true, false
 	if m.ide == nil {
 		m.revealWorkbenchPanel(panelDirectoryResults)
@@ -326,13 +469,27 @@ func (m *editorApp) chooseDirectoryHit(index int) {
 		return
 	}
 	hit := s.result.hits[index]
-	query := s.result.query
+	s.open = false
+	if s.projectContentScope != "" && m.ide != nil {
+		m.openProjectContentMatch(hit, s.result.query, s.projectContentUnsavedOnly)
+		return
+	}
+	m.openDirectoryMatch(hit, s.result.query)
+}
+
+func (m *editorApp) openDirectoryMatch(hit directorySearchHit, query *find.Query) {
 	if query == nil {
 		return
 	}
-	s.open = false
 	m.loadTextFile(hit.path, "", func(tab *editorTab) {
-		if tab == nil || tab.largeText != nil || tab.readOnlyPreview() {
+		if tab == nil || tab.protection != nil {
+			return
+		}
+		if tab.largeText != nil {
+			m.openLargeDirectoryMatch(tab, hit, query)
+			return
+		}
+		if tab.readOnlyPreview() {
 			return
 		}
 		// Re-find against current content rather than applying stale disk offsets to a dirty editor.
@@ -349,11 +506,53 @@ func (m *editorApp) chooseDirectoryHit(index int) {
 		}
 		if closest >= 0 {
 			span := spans[closest]
+			position := text.PositionAt(tab.source.text.CommittedString(), span.Start)
+			_ = m.revealTextPosition(tab, position.Line+1, position.Column+1)
 			tab.source.text.SetSelection(text.Range{Start: tab.source.text.RuneIndex(span.Start), End: tab.source.text.RuneIndex(span.End)})
 			tab.source.focus = true
 		} else {
 			m.status = uiText("文件内容已变化，原匹配已不存在")
 		}
+	})
+}
+
+func (m *editorApp) openLargeDirectoryMatch(tab *editorTab, hit directorySearchHit, query *find.Query) {
+	state := tab.largeText
+	if state.editing != nil {
+		if err := m.revealTextLine(tab, hit.line); err != nil {
+			m.status = err.Error()
+		}
+		return
+	}
+	path, encoding, page := tab.doc.path, tab.doc.encoding, state.page
+	index := state.lines
+	state.following, state.pageTurn = false, nil
+	state.lastQuery, state.highlight, state.allMatches = "", "", nil
+	state.search = ui.NewEffect[largeTextSearchPage, int](func(ctx context.Context) (largeTextSearchPage, error) {
+		if index.file == nil {
+			var err error
+			index, err = indexLargeTextVersion(ctx, path, encoding, false)
+			if err != nil {
+				return largeTextSearchPage{}, err
+			}
+		}
+		target, lineOffset, err := index.goToLine(path, encoding, hit.line, page)
+		if err != nil {
+			return largeTextSearchPage{}, err
+		}
+		offset := lineOffset + text.OffsetAt(target.value[lineOffset:], text.Position{Column: hit.column - 1})
+		target.selectionStart = utf8.RuneCountInString(target.value[:offset])
+		spans, _ := query.Matches(nil, target.value, directorySearchLimit)
+		for _, span := range spans {
+			if span.Start == offset {
+				target.selectionEnd = utf8.RuneCountInString(target.value[:span.End])
+				break
+			}
+		}
+		if target.selectionEnd <= target.selectionStart && offset < len(target.value) {
+			target.selectionEnd = target.selectionStart + 1
+		}
+		return largeTextSearchPage{page: target, offset: target.start}, nil
 	})
 }
 

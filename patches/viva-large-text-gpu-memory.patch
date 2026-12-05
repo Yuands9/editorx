@@ -1,0 +1,442 @@
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/trim_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/trim_windows.go
+index 9513345..23b4b1b 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/trim_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/trim_windows.go
+@@ -32,6 +32,7 @@ const dxgiDevice3Trim = 17
+ // memory it caches. A renderer without a device does nothing.
+ func (renderer *renderer) trim() {
+ 	renderer.labelPictures.evict(0)
++	renderer.releaseTextRasterizer()
+ 	if renderer.device == 0 || renderer.context == 0 {
+ 		return
+ 	}
+@@ -44,6 +45,15 @@ func (renderer *renderer) trim() {
+ 	release(&dxgi)
+ }
+ 
++func (renderer *renderer) releaseTextRasterizer() {
++	// Font layouts and visible textures stay usable. Only new text pixels
++	// need to recreate the Direct2D targets and their scratch bitmaps.
++	if renderer.direct != nil {
++		renderer.direct.close()
++		renderer.direct = nil
++	}
++}
++
+ // scheduleTrim arms the idle timer after a present, once per burst of painting.
+ func (state *windowState) scheduleTrim() {
+ 	state.lastPresent = time.Now()
+@@ -58,7 +68,18 @@ func (state *windowState) scheduleTrim() {
+ // handleTrimTimer trims once the window has really been idle for trimIdle, and
+ // otherwise waits for the rest of it.
+ func (state *windowState) handleTrimTimer() {
+-	if remaining := trimIdle - time.Since(state.lastPresent); remaining > 0 {
++	remaining := trimIdle - time.Since(state.lastPresent)
++	if remaining > 0 {
++		// A caret blink can present without rasterizing text. Keep the
++		// scratch idle deadline independent of the driver's present deadline.
++		if state.renderer.direct != nil {
++			textRemaining := trimIdle - time.Since(state.renderer.lastTextRaster)
++			if textRemaining <= 0 {
++				state.renderer.releaseTextRasterizer()
++			} else {
++				remaining = min(remaining, textRemaining)
++			}
++		}
+ 		setTimer.Call(state.window, trimTimerID, uintptr(remaining/time.Millisecond)+1, 0)
+ 		return
+ 	}
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/renderer_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/renderer_windows.go
+index 6b0d844..b0936ee 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/renderer_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/renderer_windows.go
+@@ -5,6 +5,7 @@ import (
+ 	"math"
+ 	"os"
+ 	"slices"
++	"time"
+ 	"unsafe"
+ 
+ 	"github.com/vivaui/viva/gfx"
+@@ -124,6 +125,8 @@ func rectangleScissor(batch compositingBatch, scale float32, width, height int)
+ }
+ 
+ type renderer struct {
++	lastTextRaster time.Time
++	gridTextCounts map[string]uint8
+ 	compositionState
+ 	window, device, context, swap, target                        uintptr
+ 	devicePool                                                   *renderDevicePool
+@@ -432,6 +435,20 @@ func (renderer *renderer) apply(frame platform.Frame) error {
+ // whole screen again. Labels without an identity keep the old positional match.
+ // Slots no label uses this frame are closed and made available to later labels.
+ func (renderer *renderer) storeLabels(labels []platform.TextLabel) {
++	clear(renderer.gridTextCounts)
++	if !renderer.noLabelPictures {
++		for _, label := range labels {
++			if !cacheableGridLabel(label) {
++				continue
++			}
++			if renderer.gridTextCounts == nil {
++				renderer.gridTextCounts = make(map[string]uint8)
++			}
++			if renderer.gridTextCounts[label.Value] < 2 {
++				renderer.gridTextCounts[label.Value]++
++			}
++		}
++	}
+ 	if len(renderer.labelUsed) < len(renderer.labels) {
+ 		renderer.labelUsed = append(renderer.labelUsed, make([]bool, len(renderer.labels)-len(renderer.labelUsed))...)
+ 	} else {
+@@ -485,6 +502,12 @@ func (renderer *renderer) storeLabels(labels []platform.TextLabel) {
+ 
+ // newLabelSlot returns a label slot no label in this frame uses: a closed one
+ // from the free list, or a new one.
++// Cache repeated on-screen code rows. Unique rows keep their mutable textures.
++func cacheableGridLabel(label platform.TextLabel) bool {
++	return label.Mono && len(label.Value) != 0 && len(label.Value) <= 4096 &&
++		len(label.Runs) > 0 && len(label.Runs) <= 256 && len(label.Bitmap) == 0
++}
++
+ func (renderer *renderer) newLabelSlot() int {
+ 	if count := len(renderer.labelFree); count > 0 {
+ 		slot := renderer.labelFree[count-1]
+@@ -703,13 +726,11 @@ func (renderer *renderer) draw(width, height int, scale float32) error {
+ }
+ 
+ func (renderer *renderer) close() {
++	renderer.gridTextCounts = nil
+ 	for index := range renderer.labels {
+ 		renderer.labels[index].close()
+ 	}
+-	if renderer.direct != nil {
+-		renderer.direct.close()
+-		renderer.direct = nil
+-	}
++	renderer.releaseTextRasterizer()
+ 	renderer.labels = nil
+ 	renderer.labelOrder = nil
+ 	renderer.labelFrame = nil
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/text_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/text_windows.go
+index e60c0cd..7494e24 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/text_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/text_windows.go
+@@ -38,6 +38,8 @@ type textServices struct {
+ 	monoMainWeight, monoBoldWeight uint32
+ }
+ type labelTexture struct {
++	runHash       uint64
++	runHashReady  bool
+ 	label         platform.TextLabel
+ 	picture       *labelPicture
+ 	runs          []gfx.TextRun // the label's own copy of its runs
+@@ -198,6 +200,7 @@ func (services *textServices) close() {
+ func (label *labelTexture) close() {
+ 	label.dropTexture()
+ 	label.label = platform.TextLabel{}
++	label.runHashReady = false
+ 	label.runs = label.runs[:0]
+ 	label.scale = 0
+ 	label.width, label.height = 0, 0
+@@ -300,6 +303,7 @@ func gridInkWidth(runs []gfx.TextRun, cellWidth, scale float32) int {
+ 
+ func (label *labelTexture) update(next platform.TextLabel) {
+ 	if labelContentChanged(label.label, next) {
++		label.runHashReady = false
+ 		label.stale = true
+ 	}
+ 	// The runs belong to the caller's frame; keep a copy for the next comparison.
+@@ -361,18 +365,17 @@ func (renderer *renderer) rasterize(label *labelTexture, scale float32) error {
+ 			return err
+ 		}
+ 	} else {
+-		if renderer.direct == nil {
+-			if renderer.direct, err = newDirectRasterizer(); err != nil {
+-				return err
+-			}
++		direct, directErr := renderer.directRasterizer()
++		if directErr != nil {
++			return directErr
+ 		}
+ 		// ClearType blends per channel with what is under the text: a window's back
+ 		// buffer is opaque unless it is composed over a native material.
+-		pixels, label.lcd, err = renderer.direct.rasterize(label.label, scale, width, height, (renderer.window != 0 && !renderer.usesComposition()) || renderer.color.Alpha >= 1, skip)
++		pixels, label.lcd, err = direct.rasterize(label.label, scale, width, height, (renderer.window != 0 && !renderer.usesComposition()) || renderer.color.Alpha >= 1, skip)
+ 		if err != nil {
+ 			return err
+ 		}
+-		label.spans = append(label.spans, renderer.direct.spans...)
++		label.spans = append(label.spans, direct.spans...)
+ 	}
+ 	return renderer.uploadLabel(label, pixels, scale, skip, width, height)
+ }
+@@ -382,7 +385,9 @@ func (renderer *renderer) rasterize(label *labelTexture, scale float32) error {
+ // lcd and spans are already set by the caller that made the pixels.
+ func (renderer *renderer) uploadLabel(label *labelTexture, pixels []byte, scale float32, skip, width, height int) error {
+ 	if key, eligible := renderer.pictureKey(label, scale, skip, width, height); eligible {
+-		return renderer.uploadLabelPicture(label, key, pixels, width, height)
++		if cached := renderer.labelPictures.entries[key]; cached == nil || sameRuns(cached.runs, label.label.Runs) {
++			return renderer.uploadLabelPicture(label, key, pixels, width, height)
++		}
+ 	}
+ 	if label.picture != nil {
+ 		label.dropTexture()
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/text_batch_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/text_batch_windows.go
+index 91f0c45..b021fde 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/text_batch_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/text_batch_windows.go
+@@ -3,6 +3,7 @@ package windows
+ import (
+ 	"fmt"
+ 	"math"
++	"time"
+ 
+ 	"github.com/vivaui/viva/internal/platform"
+ )
+@@ -285,5 +286,6 @@ func (renderer *renderer) directRasterizer() (*directRasterizer, error) {
+ 		}
+ 		renderer.direct = rasterizer
+ 	}
++	renderer.lastTextRaster = time.Now()
+ 	return renderer.direct, nil
+ }
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/label_picture_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/label_picture_windows.go
+index 3e00b41..fd3a77a 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/label_picture_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/label_picture_windows.go
+@@ -1,15 +1,20 @@
+ package windows
+ 
+ import (
++	"hash/maphash"
+ 	"math"
++	"slices"
+ 	"strings"
+ 	"unsafe"
+ 
++	"github.com/vivaui/viva/gfx"
+ 	"github.com/vivaui/viva/internal/platform"
+ )
+ 
+ const labelPictureIdleBudget = 8 * 1024 * 1024
+ 
++var labelRunSeed = maphash.MakeSeed()
++
+ type labelPictureKey struct {
+ 	value                                                 string
+ 	color                                                 platform.Color
+@@ -17,6 +22,10 @@ type labelPictureKey struct {
+ 	width, height, skip, baseline                         int
+ 	fontGeneration, nativeGeneration, renderingGeneration uint32
+ 	italic, allowLCD                                      bool
++	mono                                                  bool
++	face                                                  gfx.MonoFace
++	cell                                                  float32
++	runHash                                               uint64
+ }
+ 
+ type labelPicture struct {
+@@ -25,6 +34,8 @@ type labelPicture struct {
+ 	texture, view       uintptr
+ 	x, y, width, height int
+ 	lcd                 bool
++	runs                []gfx.TextRun
++	spans               []colorSpan
+ 	refs                int
+ 	bytes               int
+ 	previous, next      *labelPicture
+@@ -52,9 +63,9 @@ func (cache *labelPictureCache) unlink(picture *labelPicture) {
+ 	cache.idleBytes -= picture.bytes
+ }
+ 
+-func (cache *labelPictureCache) acquire(key labelPictureKey) *labelPicture {
++func (cache *labelPictureCache) acquire(key labelPictureKey, runs []gfx.TextRun) *labelPicture {
+ 	picture := cache.entries[key]
+-	if picture == nil {
++	if picture == nil || !sameRuns(picture.runs, runs) {
+ 		return nil
+ 	}
+ 	if picture.refs == 0 {
+@@ -101,14 +112,15 @@ func (cache *labelPictureCache) store(picture *labelPicture) {
+ 	}
+ 	picture.key.value = strings.Clone(picture.key.value)
+ 	picture.cache, picture.refs = cache, 1
+-	picture.bytes = picture.width*picture.height*4 + len(picture.key.value) + int(unsafe.Sizeof(*picture)) + int(unsafe.Sizeof(picture.key))
++	picture.bytes = picture.width*picture.height*4 + len(picture.key.value) + int(unsafe.Sizeof(*picture)) + int(unsafe.Sizeof(picture.key)) +
++		len(picture.runs)*int(unsafe.Sizeof(gfx.TextRun{})) + len(picture.spans)*int(unsafe.Sizeof(colorSpan{}))
+ 	cache.entries[picture.key] = picture
+ 	cache.bytes += picture.bytes
+ }
+ 
+ func (renderer *renderer) pictureKey(label *labelTexture, scale float32, skip, width, height int) (labelPictureKey, bool) {
+ 	value := label.label
+-	if renderer.noLabelPictures || value.Value == "" || value.Mono || len(value.Runs) != 0 || len(value.Bitmap) != 0 {
++	if renderer.noLabelPictures || value.Value == "" || len(value.Bitmap) != 0 {
+ 		return labelPictureKey{}, false
+ 	}
+ 	key := labelPictureKey{
+@@ -119,6 +131,21 @@ func (renderer *renderer) pictureKey(label *labelTexture, scale float32, skip, w
+ 		renderingGeneration: renderer.textGeneration,
+ 		allowLCD:            (renderer.window != 0 && !renderer.usesComposition()) || renderer.color.Alpha >= 1,
+ 	}
++	if value.Mono || len(value.Runs) != 0 {
++		if !cacheableGridLabel(value) || renderer.gridTextCounts[value.Value] < 2 && (label.picture == nil || label.stale) {
++			return labelPictureKey{}, false
++		}
++		key.mono, key.face, key.cell = value.Mono, value.MonoFace, value.CellWidth
++		if !label.runHashReady {
++			var hash maphash.Hash
++			hash.SetSeed(labelRunSeed)
++			for _, run := range value.Runs {
++				maphash.WriteComparable(&hash, run)
++			}
++			label.runHash, label.runHashReady = hash.Sum64(), true
++		}
++		key.runHash = label.runHash
++	}
+ 	return key, key == key
+ }
+ 
+@@ -137,10 +164,7 @@ func (renderer *renderer) invalidateText() {
+ 		renderer.labels[index].stale = true
+ 	}
+ 	renderer.labelPictures.evict(0)
+-	if renderer.direct != nil {
+-		renderer.direct.close()
+-		renderer.direct = nil
+-	}
++	renderer.releaseTextRasterizer()
+ }
+ 
+ func (label *labelTexture) usePicture(picture *labelPicture) {
+@@ -150,7 +174,7 @@ func (label *labelTexture) usePicture(picture *labelPicture) {
+ 	label.scale, label.skip = picture.key.scale, picture.key.skip
+ 	label.width, label.height = picture.key.width, picture.key.height
+ 	label.lcd, label.stale = picture.lcd, false
+-	label.spans = label.spans[:0]
++	label.spans = append(label.spans[:0], picture.spans...)
+ }
+ 
+ func (renderer *renderer) reuseLabelPicture(label *labelTexture, scale float32) bool {
+@@ -163,7 +187,7 @@ func (renderer *renderer) reuseLabelPicture(label *labelTexture, scale float32)
+ 	if !eligible {
+ 		return false
+ 	}
+-	if picture := renderer.labelPictures.acquire(key); picture != nil {
++	if picture := renderer.labelPictures.acquire(key, label.label.Runs); picture != nil {
+ 		label.usePicture(picture)
+ 		return true
+ 	}
+@@ -196,11 +220,14 @@ func picturePixelBounds(pixels []byte, width, height int) (left, top, right, bot
+ }
+ 
+ func (renderer *renderer) uploadLabelPicture(label *labelTexture, key labelPictureKey, pixels []byte, width, height int) error {
+-	if picture := renderer.labelPictures.acquire(key); picture != nil {
++	if picture := renderer.labelPictures.acquire(key, label.label.Runs); picture != nil {
+ 		label.usePicture(picture)
+ 		return nil
+ 	}
+-	left, top, right, bottom := picturePixelBounds(pixels, width, height)
++	left, top, right, bottom := 0, 0, width, height
++	if !key.mono {
++		left, top, right, bottom = picturePixelBounds(pixels, width, height)
++	}
+ 	picture := &labelPicture{key: key, x: left, y: top, width: right - left, height: bottom - top, lcd: label.lcd}
+ 	description := textureDesc{Width: uint32(picture.width), Height: uint32(picture.height), Mips: 1, Array: 1, Format: 87, Samples: 1, Usage: 1, Bind: 8}
+ 	data := resourceData{Data: unsafe.Pointer(&pixels[(top*width+left)*4]), Pitch: uint32(width * 4)}
+@@ -211,6 +238,8 @@ func (renderer *renderer) uploadLabelPicture(label *labelTexture, key labelPictu
+ 		release(&picture.texture)
+ 		return err
+ 	}
++	picture.runs = slices.Clone(label.label.Runs)
++	picture.spans = slices.Clone(label.spans)
+ 	renderer.labelPictures.store(picture)
+ 	label.usePicture(picture)
+ 	renderer.labelRebuilds++
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/grid_picture_memory_windows_test.go b/vendor/github.com/vivaui/viva/internal/platform/windows/grid_picture_memory_windows_test.go
+new file mode 100644
+index 0000000..20a4cad
+--- /dev/null
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/grid_picture_memory_windows_test.go
+@@ -0,0 +1,81 @@
++package windows
++
++import (
++	"bytes"
++	"errors"
++	"testing"
++
++	"github.com/vivaui/viva/gfx"
++	"github.com/vivaui/viva/internal/platform"
++)
++
++func TestSharedGridPictureSurvivesIdleTrim(t *testing.T) {
++	clear := platform.Color{Alpha: 1}
++	open := func() *Offscreen {
++		t.Helper()
++		window, err := NewOffscreen(208, 96, 2, clear)
++		if errors.Is(err, platform.ErrNoGraphics) {
++			t.Skip(err)
++		}
++		if err != nil {
++			t.Fatal(err)
++		}
++		t.Cleanup(window.Close)
++		return window
++	}
++	shared, separate := open(), open()
++	separate.renderer.noLabelPictures = true
++	labels := []platform.TextLabel{
++		{
++			X: 5, Y: 3, Width: 116, Height: 18, FontSize: 14, CellWidth: 8, Mono: true,
++			Value: "alpha=123", Color: platform.Color{Red: 1, Green: 1, Blue: 1, Alpha: 1},
++			Runs: []gfx.TextRun{
++				{Bytes: 6, Cells: 6, Color: gfx.Color{Green: 1, Alpha: 1}},
++				{Column: 6, Bytes: 3, Cells: 3, Color: gfx.Color{Red: 1, Alpha: 1}, Underline: true},
++			},
++		},
++		{X: 5, Y: 28},
++	}
++	labels[1] = labels[0]
++	labels[1].Y = 28
++	checkPixels := func() {
++		t.Helper()
++		for _, window := range []*Offscreen{shared, separate} {
++			if err := window.Set(nil, labels); err != nil {
++				t.Fatal(err)
++			}
++		}
++		left, err := shared.Image()
++		if err != nil {
++			t.Fatal(err)
++		}
++		right, err := separate.Image()
++		if err != nil {
++			t.Fatal(err)
++		}
++		if !bytes.Equal(left.Pix, right.Pix) {
++			t.Fatal("sharing grid textures changed the rendered pixels")
++		}
++	}
++	checkPixels()
++	renderer := &shared.renderer
++	first, second := &renderer.labels[renderer.labelFrame[0]], &renderer.labels[renderer.labelFrame[1]]
++	if first.picture == nil || first.picture != second.picture || renderer.labelRebuilds != 1 {
++		t.Fatalf("identical rows did not share a single upload: %d", renderer.labelRebuilds)
++	}
++	view, device := first.view, renderer.device
++	renderer.trim()
++	if renderer.direct != nil || renderer.device != device || first.view != view || second.view != view {
++		t.Fatal("idle trim did not keep the active picture and release the rasterizer")
++	}
++	checkPixels()
++	if renderer.direct != nil || renderer.labelRebuilds != 1 {
++		t.Fatal("presenting the same labels recreated the rasterizer")
++	}
++	labels[0].Runs = append([]gfx.TextRun(nil), labels[0].Runs...)
++	labels[0].Runs[1].Color = gfx.Color{Blue: 1, Alpha: 1}
++	checkPixels()
++	if first.texture == second.texture || renderer.direct == nil {
++		t.Fatal("changing one row's colors did not generate its own texture")
++	}
++}

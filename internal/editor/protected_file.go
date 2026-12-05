@@ -36,17 +36,27 @@ func hasProtectedMagic(data []byte) bool {
 }
 
 func protectedFileOnDisk(path string) bool {
+	protected, _ := probeProtectedFile(path)
+	return protected
+}
+
+func probeProtectedFile(path string) (bool, error) {
 	if path == "" {
-		return false
+		return false, nil
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return false
+		return false, err
 	}
 	defer file.Close()
 	var prefix [len(protectedMagic)]byte
-	_, err = io.ReadFull(file, prefix[:])
-	return err == nil && hasProtectedMagic(prefix[:])
+	if _, err := io.ReadFull(file, prefix[:]); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return false, nil
+		}
+		return false, err
+	}
+	return hasProtectedMagic(prefix[:]), nil
 }
 
 func readProtectedBytes(path string) ([]byte, error) {

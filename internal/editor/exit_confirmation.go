@@ -91,7 +91,7 @@ func (d *editorDesktop) saveExitFiles(prompt *exitSaveConfirmation, index int) {
 	if state := file.tab.largeText; state != nil && state.editing == nil {
 		// An inactive large-file draft may still need its editing buffer restored.
 		state.resumeEdit = false
-		if state.edit == nil && !file.window.startLargeTextEdit(file.tab, file.tab.doc.encoding) {
+		if !state.openingEdit() && !file.window.startLargeTextEdit(file.tab, file.tab.doc.encoding) {
 			complete(false)
 			return
 		}

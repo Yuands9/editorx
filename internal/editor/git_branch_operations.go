@@ -202,6 +202,7 @@ func switchGitBranches(ctx context.Context, active string, roots []string, branc
 			})
 		})
 		item := runProjectGit(ctx, currentRoot, gitSwitchBranchRef, branch.ref, nil, files)
+		result.affectedRepositories = append(result.affectedRepositories, currentRoot)
 		if strings.EqualFold(active, currentRoot) {
 			result.status, result.statusValid = item.status, item.statusValid
 		}

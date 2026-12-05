@@ -23,6 +23,8 @@ type MarkdownStyle struct {
 	// CodeInset keeps this much of the right side of every code block free of
 	// text: room for a button the application paints over the block.
 	CodeInset float32
+	// CodeHeader reserves a strip above a fenced block for application controls.
+	CodeHeader float32
 	// Highlight, when set, is asked for the colored stretches of every line of a
 	// fenced block: language is the block's info string ("bash", "go", ""), line
 	// one line of its code. It appends to dst the runs it wants colored, in
@@ -47,6 +49,15 @@ type MarkdownStyle struct {
 	// document's text, for search and copy, while an image itself has no caret or
 	// selection highlight.
 	Image func(destination string) (gfx.Bitmap, bool)
+	// CodePreview can replace a fenced block with an application-painted preview.
+	// An empty result keeps the ordinary code block.
+	CodePreview func(canvas *gfx.Canvas, info, source string, width float32) MarkdownCodePreview
+	// TableCells records cell geometry for TableCellAt.
+	TableCells bool
+	Live       bool
+	Source     string
+	Reveal     markdown.InlineObject
+	ActiveCode int // source offset plus one, for an editable diagram
 }
 
 // MarkdownCodeClass says what a stretch of code is, which MarkdownLook.Code turns
@@ -133,11 +144,38 @@ func snapRune(text []byte, offset int) int {
 	return offset
 }
 
+// MarkdownTask is a rendered task checkbox. Bounds are relative to the
+// document origin, and Offset is the source byte inside its brackets.
+type MarkdownTask struct {
+	Bounds  gfx.Rect
+	Offset  int
+	Checked bool
+}
+
 // MarkdownCode is a fenced code block of a laid-out document: where it is, so
 // the application can put a copy button on it, and what it holds.
 type MarkdownCode struct {
 	Bounds gfx.Rect // relative to the origin the document is painted at
 	Text   string
+	Info   string
+}
+
+// MarkdownCodePreview gives a custom code block its layout height and painter.
+type MarkdownCodePreview struct {
+	Height float32
+	Draw   func(*gfx.Canvas, gfx.Rect, MarkdownLook)
+}
+
+// MarkdownTableCell identifies a rendered cell by its source block and coordinates.
+type MarkdownTableCell struct {
+	SourceStart, Row, Column int
+	TextStart, TextEnd       int
+	bounds                   gfx.Rect
+}
+
+type markdownCodePreview struct {
+	bounds gfx.Rect
+	draw   func(*gfx.Canvas, gfx.Rect, MarkdownLook)
 }
 
 // MarkdownPaint says where and how to paint a MarkdownView.
@@ -157,7 +195,10 @@ type MarkdownPaint struct {
 	// LinkCount of the views before it.
 	Base int
 	// Selection is highlighted behind its text. The zero range paints nothing.
-	Selection MarkdownSelection
+	Selection       MarkdownSelection
+	Live            bool
+	SourceSelection MarkdownSelection
+	Composition     MarkdownSelection
 }
 
 var _ gfx.TextPlacement = (*MarkdownView)(nil)
@@ -183,6 +224,9 @@ type MarkdownView struct {
 	boxes      []mdBox
 	links      []mdLink
 	codes      []MarkdownCode
+	tasks      []MarkdownTask
+	previews   []markdownCodePreview
+	tableCells []MarkdownTableCell
 	images     []mdImage
 	anchors    []MarkdownAnchor
 	atoms      []mdAtom
@@ -190,6 +234,7 @@ type MarkdownView struct {
 	tabs       []byte  // code lines with their tabs spread into blanks
 	tabBound   []int32 // where each byte of a spread code line came from
 	plain      []byte  // the rendered text, for selection and copying
+	liveSource string
 	spanBase   []int32 // where each span of the current inline block starts in plain
 	measure    *gfx.Canvas
 	paintX     float32 // where the last Paint put the document
@@ -198,10 +243,26 @@ type MarkdownView struct {
 	bars       [markdownMaxQuote + 1]int32
 	face       gfx.MonoFace
 	height     float32
+	lineCount  int
 }
 
 // Height is the height of the laid-out document.
 func (v *MarkdownView) Height() float32 { return v.height }
+
+// TableCellAt maps a window point to the cell at the last paint position.
+func (v *MarkdownView) TableCellAt(point gfx.Point) (MarkdownTableCell, bool) {
+	if v.painted {
+		point.X -= v.paintX
+		point.Y -= v.paintY
+		for _, cell := range v.tableCells {
+			rect := cell.bounds
+			if point.X >= rect.X && point.X < rect.X+rect.Width && point.Y >= rect.Y && point.Y < rect.Y+rect.Height {
+				return cell, true
+			}
+		}
+	}
+	return MarkdownTableCell{}, false
+}
 
 // TextLen is the length in bytes of the rendered text that can be selected.
 func (v *MarkdownView) TextLen() int { return len(v.plain) }
@@ -419,6 +480,9 @@ func (v *MarkdownView) codeDisplayRange(piece *mdPiece, start, end int) (int, in
 // Codes lists the fenced code blocks, in reading order.
 func (v *MarkdownView) Codes() []MarkdownCode { return v.codes }
 
+// Tasks returns the task checkboxes of the laid-out document in reading order.
+func (v *MarkdownView) Tasks() []MarkdownTask { return v.tasks }
+
 // LinkCount is how many link fragments the document has: a link that wraps onto
 // two lines is two fragments.
 func (v *MarkdownView) LinkCount() int { return len(v.links) }
@@ -464,6 +528,7 @@ type mdPiece struct {
 	// plainLo and plainHi are the bytes of View.plain this piece draws, or -1
 	// when it is decoration (a list marker) that is not part of the copied text.
 	plainLo, plainHi int32
+	source           int32 // source offset plus one; zero for generated text
 	// codeCol is where a fixed-pitch piece starts in the cells of its source
 	// line, needed to expand the tabs in its plain range for painting. spread
 	// marks a fenced-code piece, whose text has its tabs already expanded. cell
@@ -511,6 +576,7 @@ type mdLink struct {
 // mdImage is an image laid out at x, y, w by h.
 type mdImage struct {
 	bitmap     gfx.Bitmap
+	source     int32
 	x, y, w, h float32
 }
 
@@ -533,12 +599,13 @@ type mdFont struct {
 // mdLayout is the state of one Layout call.
 type mdLayout struct {
 	// column is the widest an image may be laid out, set by inline.
-	column float32
-	v      *MarkdownView
-	canvas *gfx.Canvas
-	style  MarkdownStyle
-	doc    *markdown.Document
-	lines  int
+	column    float32
+	v         *MarkdownView
+	canvas    *gfx.Canvas
+	style     MarkdownStyle
+	doc       *markdown.Document
+	lines     int
+	projected []markdown.Span
 }
 
 // Layout positions the blocks of doc in a column width wide and returns its
@@ -551,6 +618,11 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
 		style.LineHeight = float32(int(style.Size*1.55 + 0.5))
 	}
 	v.images = v.images[:0]
+	clear(v.previews)
+	v.previews = v.previews[:0]
+	v.tableCells = v.tableCells[:0]
+	v.liveSource = style.Source
+	v.tasks = v.tasks[:0]
 	v.pieces, v.boxes, v.links, v.codes, v.anchors, v.numbers, v.runs, v.tabs, v.tabBound, v.plain, v.spanBase = v.pieces[:0], v.boxes[:0], v.links[:0], v.codes[:0], v.anchors[:0], v.numbers[:0], v.runs[:0], v.tabs[:0], v.tabBound[:0], v.plain[:0], v.spanBase[:0]
 	v.bars = [markdownMaxQuote + 1]int32{}
 	v.face = style.MonoFace
@@ -569,6 +641,7 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
 		b := &doc.Blocks[index]
 		y += l.gap(prev, b)
 		x0 := float32(b.Quote) * markdownQuoteStep
+		editX := x0
 		w := width - x0
 		top := y
 		t := body
@@ -576,23 +649,41 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
 			t.color = mdColMuted
 		}
 		l.blockBreak()
+		plainStart := len(v.plain)
+		pieceStart, cellStart, imageStart := len(v.pieces), len(v.tableCells), len(v.images)
 		switch b.Kind {
 		case markdown.Paragraph:
 			indent := float32(0)
 			if b.Level > 0 {
 				indent = float32(b.Level-1)*markdownListStep + markdownMarkerW
 			}
-			l.appendSpans(doc.Spans(b))
-			y = l.inline(doc.Spans(b), x0+indent, w-indent, y, t, markdown.AlignLeft)
+			spans := l.editableSpans(doc.Spans(b))
+			l.appendSpans(spans)
+			editX += indent
+			y = l.inline(spans, editX, w-indent, y, t, markdown.AlignLeft)
 		case markdown.Heading:
-			l.appendSpans(doc.Spans(b))
-			y = l.inline(doc.Spans(b), x0, w, y, l.heading(b.Level, t), markdown.AlignLeft)
+			spans := l.editableSpans(doc.Spans(b))
+			l.appendSpans(spans)
+			y = l.inline(spans, x0, w, y, l.heading(b.Level, t), markdown.AlignLeft)
 		case markdown.Item:
 			indent := float32(b.Level)*markdownListStep + markdownMarkerW
-			l.marker(b, x0+float32(b.Level)*markdownListStep, y, t)
-			l.appendSpans(doc.Spans(b))
-			y = l.inline(doc.Spans(b), x0+indent, w-indent, y, t, markdown.AlignLeft)
-			y = max(y, top+t.line)
+			if b.Task == markdown.NotTask || b.Number > 0 {
+				l.marker(b, x0+float32(b.Level)*markdownListStep, y, t)
+			}
+			if b.Task != markdown.NotTask {
+				if b.Number > 0 {
+					indent += markdownMarkerW
+				}
+				side := min(max(12, t.size), max(1, t.line-2))
+				v.tasks = append(v.tasks, MarkdownTask{
+					Bounds: gfx.Rect{X: x0 + indent - 6 - side, Y: y + (t.line-side)/2, Width: side, Height: side},
+					Offset: b.TaskOffset, Checked: b.Task == markdown.TaskChecked,
+				})
+			}
+			spans := l.editableSpans(doc.Spans(b))
+			l.appendSpans(spans)
+			editX += indent
+			y = l.inline(spans, editX, w-indent, y, t, markdown.AlignLeft)
 		case markdown.Code:
 			y = l.code(b, x0, w, y)
 		case markdown.Rule:
@@ -601,11 +692,24 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
 		case markdown.Table:
 			y = l.table(b, x0, w, y, t)
 		}
+		if y == top && (b.Kind == markdown.Item || style.Live && b.Kind == markdown.Paragraph && b.Quote > 0) {
+			y += t.line
+			l.lines++
+		}
 		l.quoteBars(b.Quote, top, y)
-		v.anchors = append(v.anchors, MarkdownAnchor{Start: b.Start, End: b.End, Top: top, Bottom: y})
+		plainEnd := len(v.plain)
+		for plainEnd > plainStart && v.plain[plainEnd-1] == '\n' {
+			plainEnd--
+		}
+		v.anchors = append(v.anchors, MarkdownAnchor{
+			Start: b.Start, End: b.End, Top: top, Bottom: y, plainStart: plainStart, plainEnd: plainEnd,
+			pieceStart: pieceStart, pieceEnd: len(v.pieces), cellStart: cellStart, cellEnd: len(v.tableCells),
+			imageStart: imageStart, imageEnd: len(v.images), editStart: l.blockEditStart(b), editX: editX,
+		})
 		prev = b
 	}
 	v.height = y
+	v.lineCount = l.lines
 	return y
 }
 
@@ -707,6 +811,16 @@ func (l *mdLayout) marker(b *markdown.Block, x, y float32, t mdFont) {
 // code lays out a fenced block.
 func (l *mdLayout) code(b *markdown.Block, x, width, y float32) float32 {
 	v, style := l.v, l.style
+	if style.CodePreview != nil && style.ActiveCode != b.Start+1 {
+		preview := style.CodePreview(l.canvas, b.Info, b.Text, width)
+		if preview.Height > 0 && preview.Draw != nil {
+			v.previews = append(v.previews, markdownCodePreview{
+				bounds: gfx.Rect{X: x, Y: y, Width: width, Height: preview.Height}, draw: preview.Draw,
+			})
+			v.plain = append(v.plain, b.Text...)
+			return y + preview.Height
+		}
+	}
 	size := max(style.Size-1, 9)
 	cell, height := l.canvas.MonoCellSize(size, style.MonoFace)
 	if cell <= 0 {
@@ -714,12 +828,29 @@ func (l *mdLayout) code(b *markdown.Block, x, width, y float32) float32 {
 	}
 	cols := max(int((width-2*markdownCodePadX-style.CodeInset)/cell), 4)
 	top := y
-	y += markdownCodePadY
+	y += markdownCodePadY + style.CodeHeader
 	text := b.Text
+	position := l.blockEditStart(b)
+	opening, _, _ := strings.Cut(style.Source[min(b.Start, len(style.Source)):], "\n")
+	opening = opening[markdown.QuotePrefixUpTo(opening, b.Quote):]
+	indent := len(opening) - len(strings.TrimLeft(opening, " "))
 	for lineIndex := 0; ; lineIndex++ {
 		source, rest, more := cutLine(text)
 		if lineIndex > 0 {
 			v.plain = append(v.plain, '\n')
+		}
+		lineStart := 0
+		if style.Live && position == b.FenceClose {
+			lineStart = position + 1
+		} else if style.Live && position <= len(style.Source) {
+			raw, _, newline := strings.Cut(style.Source[position:], "\n")
+			quote := markdown.QuotePrefixUpTo(raw, b.Quote)
+			body := raw[quote:]
+			lineStart = position + quote + min(indent, len(body)-len(strings.TrimLeft(body, " "))) + 1
+			position += len(raw)
+			if newline {
+				position++
+			}
 		}
 		line, bound := v.spreadTabs(source)
 		var marked []MarkdownCodeRun
@@ -744,16 +875,28 @@ func (l *mdLayout) code(b *markdown.Block, x, width, y float32) float32 {
 				} else {
 					v.plain = append(v.plain, source[bound[start]:bound[end]]...)
 				}
+				partStart := start
+				if bound != nil {
+					partStart = int(bound[start])
+				}
 				piece := mdPiece{
 					plainLo: plainLo, plainHi: int32(len(v.plain)), codeCol: int32(column), cell: cell, spread: true,
 					text: chunk, x: x + markdownCodePadX, y: y, w: float32(monoCells(chunk)) * cell, h: height,
 					size: size, weight: gfx.WeightRegular, color: mdColText, mono: true, link: -1,
+				}
+				if lineStart > 0 {
+					piece.source = int32(lineStart + partStart)
 				}
 				piece.runLo = int32(len(v.runs))
 				v.appendCodeRuns(line, start, end, marked)
 				piece.runHi = int32(len(v.runs))
 				v.pieces = append(v.pieces, piece)
 				column += monoCells(chunk)
+			}
+			if lineStart != 0 && len(line) == 0 {
+				at := int32(len(v.plain))
+				v.pieces = append(v.pieces, mdPiece{plainLo: at, plainHi: at, source: int32(lineStart),
+					x: x + markdownCodePadX, y: y, h: height, size: size, link: -1})
 			}
 			l.lines++
 			y += height
@@ -770,7 +913,7 @@ func (l *mdLayout) code(b *markdown.Block, x, width, y float32) float32 {
 	y += markdownCodePadY
 	rect := gfx.Rect{X: x, Y: top, Width: width, Height: y - top}
 	v.boxes = append(v.boxes, mdBox{kind: mdBoxCode, x: rect.X, y: rect.Y, w: rect.Width, h: rect.Height})
-	v.codes = append(v.codes, MarkdownCode{Bounds: rect, Text: b.Text})
+	v.codes = append(v.codes, MarkdownCode{Bounds: rect, Text: b.Text, Info: b.Info})
 	return y
 }
 
@@ -972,7 +1115,7 @@ func (l *mdLayout) table(b *markdown.Block, x, width, y float32, t mdFont) float
 			style = head
 		}
 		c := i % columns
-		natural[c] = max(natural[c], l.natural(doc.CellSpans(cell), style)+2*markdownCellPadX)
+		natural[c] = max(natural[c], l.natural(l.editableSpans(doc.CellSpans(cell)), style)+2*markdownCellPadX)
 	}
 	var total float32
 	for c := 0; c < columns; c++ {
@@ -1028,10 +1171,22 @@ func (l *mdLayout) table(b *markdown.Block, x, width, y float32, t mdFont) float
 			if c > 0 {
 				v.plain = append(v.plain, ' ')
 			}
-			l.appendSpans(doc.CellSpans(cell))
-			end := l.inline(doc.CellSpans(cell), cx+markdownCellPadX, widths[c]-2*markdownCellPadX, rowTop+markdownCellPadY, style, cell.Align)
+			spans := l.editableSpans(doc.CellSpans(cell))
+			l.appendSpans(spans)
+			end := l.inline(spans, cx+markdownCellPadX, widths[c]-2*markdownCellPadX, rowTop+markdownCellPadY, style, cell.Align)
 			rowBottom = max(rowBottom, end+markdownCellPadY)
 			cx += widths[c]
+		}
+		if l.style.TableCells {
+			cx = x
+			for c := 0; c < columns; c++ {
+				v.tableCells = append(v.tableCells, MarkdownTableCell{
+					SourceStart: b.Start, Row: r, Column: c,
+					TextStart: cells[r*columns+c].Start, TextEnd: cells[r*columns+c].End,
+					bounds: gfx.Rect{X: cx, Y: rowTop, Width: widths[c], Height: rowBottom - rowTop},
+				})
+				cx += widths[c]
+			}
 		}
 		y = rowBottom
 		if r == 0 {
@@ -1115,6 +1270,14 @@ func (l *mdLayout) atomize(spans []markdown.Span, t mdFont) {
 				atoms = append(atoms, mdAtom{span: int32(si), image: true, w: w, h: h, bitmap: bitmap})
 				continue
 			}
+		}
+		if l.style.Live && (sp.ImageSource != 0 || sp.LinkSource != 0) && strings.TrimSpace(sp.Text) == "" {
+			if pending > 0 && len(atoms) > 0 && !atoms[len(atoms)-1].brk {
+				atoms[len(atoms)-1].space = pending
+			}
+			pending = 0
+			atoms = append(atoms, mdAtom{span: int32(si), image: true, w: t.line, h: max(1, t.line-4)})
+			continue
 		}
 		mono := sp.Style&markdown.Mono != 0
 		italic := sp.Style&markdown.Italic != 0
@@ -1489,7 +1652,7 @@ func (m *mdLine) place(a mdAtom) {
 	if a.image {
 		m.closePiece()
 		x := m.x0 + m.x
-		v.images = append(v.images, mdImage{bitmap: a.bitmap, x: x, y: m.y, w: a.w, h: a.h})
+		v.images = append(v.images, mdImage{bitmap: a.bitmap, x: x, y: m.y, w: a.w, h: a.h, source: sp.Source})
 		if sp.Link != "" {
 			v.links = append(v.links, mdLink{x: x, y: m.y, w: a.w, h: a.h, underline: a.h - 1, text: sp.Text, dest: sp.Link})
 		}
@@ -1544,6 +1707,9 @@ func (m *mdLine) place(a mdAtom) {
 		text: sp.Text[a.lo:a.hi], x: m.x0 + m.x, y: m.y, w: a.w, h: m.t.line,
 		size: size, weight: weight, color: color, mono: mono, italic: sp.Style&markdown.Italic != 0, strike: sp.Style&markdown.Strike != 0, link: -1,
 	})
+	if sp.Source > 0 {
+		v.pieces[len(v.pieces)-1].source = sp.Source + a.lo
+	}
 	m.piece, m.span, m.lo = len(v.pieces)-1, a.span, a.lo
 	m.measuredSpan, m.grew = -1, false
 	p := &v.pieces[m.piece]
@@ -1666,25 +1832,55 @@ func (v *MarkdownView) Paint(canvas *gfx.Canvas, p MarkdownPaint) {
 			canvas.Rounded(rect, 4, look.InlineCodeFill)
 		}
 	}
+	for _, task := range v.tasks {
+		rect := task.Bounds.Offset(p.X, p.Y)
+		if visible(rect.Y, rect.Height) {
+			canvas.RoundedBorder(rect, 3, 1, look.Muted, gfx.Color{})
+			PaintCheckboxMark(canvas, rect, gfx.State{Checked: task.Checked}, look.Link)
+		}
+	}
 	for _, image := range v.images {
 		rect := gfx.Rect{X: p.X + image.x, Y: p.Y + image.y, Width: image.w, Height: image.h}
 		if visible(rect.Y, rect.Height) {
-			canvas.DrawBitmap(image.bitmap, rect)
+			if image.bitmap.Width == 0 {
+				canvas.RoundedBorder(rect, 3, 1, look.Line, look.InlineCodeFill)
+				canvas.LabelCenter("…", rect, gfx.TextStyle{Size: 12, Color: look.Muted})
+			} else {
+				canvas.DrawBitmap(image.bitmap, rect)
+			}
+		}
+	}
+	for _, preview := range v.previews {
+		rect := preview.bounds
+		rect.X += p.X
+		rect.Y += p.Y
+		if visible(rect.Y, rect.Height) {
+			preview.draw(canvas, rect, look)
 		}
 	}
 	start, end := p.Selection.Range(v.plain)
+	if p.Live {
+		start, end = min(p.SourceSelection.Anchor, p.SourceSelection.Focus), max(p.SourceSelection.Anchor, p.SourceSelection.Focus)
+	}
 	if start < end && look.Selection.Alpha > 0 {
 		for index := range v.pieces {
 			piece := &v.pieces[index]
 			if piece.plainLo < 0 {
 				continue
 			}
-			lo, hi := max(int(piece.plainLo), start), min(int(piece.plainHi), end)
+			base := int(piece.plainLo)
+			if p.Live {
+				if piece.source == 0 {
+					continue
+				}
+				base = int(piece.source) - 1
+			}
+			lo, hi := max(base, start), min(base+int(piece.plainHi-piece.plainLo), end)
 			if lo >= hi || !visible(p.Y+piece.y, piece.h) {
 				continue
 			}
 			if piece.mono {
-				from, to := lo-int(piece.plainLo), hi-int(piece.plainLo)
+				from, to := lo-base, hi-base
 				if piece.spread {
 					from, to = v.codeDisplayRange(piece, from, to)
 				}
@@ -1700,11 +1896,14 @@ func (v *MarkdownView) Paint(canvas *gfx.Canvas, p MarkdownPaint) {
 				continue
 			}
 			v.selScratch = canvas.TextSelectionStyle(v.selScratch[:0], piece.text, gfx.TextStyle{Size: piece.size, Weight: piece.weight, Italic: piece.italic},
-				lo-int(piece.plainLo), hi-int(piece.plainLo))
+				lo-base, hi-base)
 			for _, span := range v.selScratch {
 				canvas.Fill(gfx.Rect{X: p.X + piece.x + span.X, Y: p.Y + piece.y, Width: span.Width, Height: piece.h}, look.Selection)
 			}
 		}
+	}
+	if p.Live && p.Composition.Anchor < p.Composition.Focus {
+		v.paintComposition(canvas, p)
 	}
 	for index := range v.pieces {
 		piece := &v.pieces[index]

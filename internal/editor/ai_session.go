@@ -53,6 +53,7 @@ type aiChangeSession struct {
 	Start, End                int
 	SourceHash                [32]byte
 	Decisions                 []aiReviewDecision `json:",omitempty"`
+	Rejected                  []bool             `json:",omitempty"`
 }
 
 func (m *editorApp) snapshotAI(tabs []*editorTab) *aiWindowSession {
@@ -183,10 +184,22 @@ func (saved aiConversationSession) restore(tabs []*editorTab) aiConversation {
 			if fileID == aiClosedTabSuggestion {
 				problem = uiText("原标签已关闭，请重新生成修改建议")
 			}
-			turn.changes = append(turn.changes, aiChange{target: aiTarget{
+			restored := aiChange{target: aiTarget{
 				file: aiFileContext{ID: fileID, Name: change.Name, Format: change.Format, Scope: change.Scope, Text: change.Original},
 				path: change.Path, start: change.Start, end: change.End, baseHash: change.SourceHash,
-			}, value: change.Value, error: problem, decisions: slices.Clone(change.Decisions)})
+			}, value: change.Value, error: problem, decisions: slices.Clone(change.Decisions)}
+			if len(change.Decisions) == 0 && len(change.Rejected) != 0 {
+				restored.prepareReview()
+				if len(restored.decisions) == len(change.Rejected) {
+					for i, rejected := range change.Rejected {
+						restored.decisions[i] = aiReviewAccepted
+						if rejected {
+							restored.decisions[i] = aiReviewRejected
+						}
+					}
+				}
+			}
+			turn.changes = append(turn.changes, restored)
 		}
 		record.turns = append(record.turns, turn)
 	}

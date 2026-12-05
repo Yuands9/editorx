@@ -245,6 +245,9 @@ func (m *editorApp) useTool(name string) {
 			m.focusActiveSource()
 			return
 		}
+		if m.ide == nil {
+			m.revealWorkbenchPanel(panelTerminal)
+		}
 		directory := ""
 		if m.tools.terminal != nil {
 			directory = m.tools.terminal.directory
@@ -392,20 +395,17 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 	git.request = nil
 	if result.statusValid {
 		git.refreshOnActivate = false
-		previous, current := git.snapshot, result.status
+		current := result.status
 		if current.root == "" && git.projectScope.path == "" {
 			delete(m.tools.gitStatuses, strings.ToLower(git.directory))
 		}
 		m.cacheGitStatus(current, time.Now())
 		m.syncGitOverviewStatuses()
-		if result.action != gitRefresh || current.root == previous.root &&
-			(current.branch != previous.branch || current.operation != previous.operation || current.tracking != previous.tracking || !slices.Equal(current.remotes, previous.remotes)) {
-			m.workspaceToolbar.git.invalidateRepositories(current.root)
-		}
-		if len(result.switched) > 0 {
-			m.workspaceToolbar.git.invalidateRepositories(result.switched...)
+		if strings.EqualFold(current.root, git.watch.root) {
+			git.watch.acceptStatus(result.statusReadAt)
 		}
 	}
+	m.refreshGitWorkspaceAfterResult(result)
 	if attempt := git.commitAttempt; attempt != nil && !attempt.open {
 		if result.commitWarning != "" {
 			if m.gitPanelInCurrentProject(attempt.root) {
@@ -606,6 +606,57 @@ func (git *gitPanelState) setDefaultRemote() {
 	}
 	if slices.Contains(git.snapshot.remotes, "origin") {
 		git.remote = "origin"
+	}
+}
+
+func (m *editorApp) refreshGitWorkspaceAfterResult(result gitResult) {
+	git := &m.tools.git
+	automatic, metadata := git.watch.refreshing, git.watch.refreshingMetadata
+	git.watch.refreshing, git.watch.refreshingMetadata = false, false
+	if m.ide == nil {
+		return
+	}
+	if result.action == gitSwitchBranches {
+		for _, root := range result.affectedRepositories {
+			var status *gitStatus
+			if result.statusValid && strings.EqualFold(root, result.status.root) {
+				status = &result.status
+			}
+			m.workspaceToolbar.git.refreshRepository(root, status)
+			if strings.EqualFold(root, git.watch.root) {
+				git.watch.metadataDirty = false
+			}
+		}
+		return
+	}
+	switch result.action {
+	case gitListBranches, gitCompareBranch, gitCompareWorking, gitListStashes, gitListIgnored, gitListMessages,
+		gitStage, gitStageAll, gitUnstage, gitStashSave, gitStashApply, gitStashPop:
+		return
+	case gitRefresh:
+		before, after := git.snapshot, result.status
+		if automatic && !metadata && (!result.statusValid ||
+			before.branch == after.branch && before.tracking == after.tracking && before.operation == after.operation && slices.Equal(before.remotes, after.remotes)) {
+			return
+		}
+	case gitCommit, gitAmend, gitCommitSelected, gitAmendSelected:
+		if !result.committed {
+			return
+		}
+	}
+	root := result.status.root
+	if root == "" {
+		return
+	}
+	var status *gitStatus
+	if result.statusValid {
+		status = &result.status
+	}
+	m.workspaceToolbar.git.refreshRepository(root, status)
+	// The queued refs read covers Git metadata events already observed for this
+	// repository. A later event can still independently request another read.
+	if strings.EqualFold(root, git.watch.root) {
+		git.watch.metadataDirty = false
 	}
 }
 

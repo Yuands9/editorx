@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -29,8 +28,7 @@ func gitOperationAt(root string, paths []string) string {
 		return ""
 	}
 	for index, path := range paths {
-		path = filepath.Clean(strings.TrimSuffix(path, "\r"))
-		if _, err := os.Stat(gitMetadataPath(root, path)); err == nil {
+		if _, err := os.Stat(gitMetadataPath(root, strings.TrimSpace(path))); err == nil {
 			if index < 2 {
 				return "rebase"
 			}

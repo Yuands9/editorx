@@ -87,6 +87,8 @@ type State struct {
 	Source string
 	// WikiHeadingLinks makes [[#Heading]] links available to Pointer.
 	WikiHeadingLinks bool
+	// WikiFileLink maps a [[file]] target to an application destination.
+	WikiFileLink func(string) string
 	// LocalLink optionally recognizes local destinations. Set it before first paint.
 	LocalLink func(string) bool
 	// Style sizes the text. It is applied on the next layout; a change to Size,
@@ -102,7 +104,10 @@ type State struct {
 	View components.MarkdownView
 	// Selection is highlighted behind its text. It is clamped to the rendered
 	// text when it is painted.
-	Selection Selection
+	Selection     Selection
+	LiveSelection Selection
+	Composition   Selection
+	LiveFocused   bool
 	// Offset is the caller-owned vertical scroll offset in pixels. The document
 	// is painted Offset pixels above the control's top and clipped to the
 	// control.
@@ -130,15 +135,20 @@ type State struct {
 	layout       layoutKey
 	laidOut      bool
 	dirty        bool
+	plainEdit    int // block index plus one
 }
 
 // layoutKey is the input that decides the document's layout, apart from the
-// parsed source and the two callbacks whose function values cannot be compared.
+// parsed source and callbacks whose function values cannot be compared.
 type layoutKey struct {
-	width               float32
-	size, line, inset   float32
-	face                gfx.MonoFace
-	highlight, imageSet bool
+	width                     float32
+	size, line, inset, header float32
+	face                      gfx.MonoFace
+	highlight, imageSet       bool
+	codePreview, tableCells   bool
+	live                      bool
+	reveal                    markdown.InlineObject
+	activeCode                int
 }
 
 // View declares the Markdown document at c. Give it a height: the control lays
@@ -159,7 +169,10 @@ func View(c ui.C, label string, state *State) ui.Box {
 // the style's sizing fields and the width are unchanged. Call it after the
 // answer of Style.Image changes or after replacing Style.Highlight or
 // Style.Image with a different function.
-func (m *State) Relayout() { m.dirty = true }
+func (m *State) Relayout() {
+	m.dirty = true
+	m.plainEdit = 0
+}
 
 // Height is the height of the document as last laid out, which may be larger
 // than the control; use it to clamp Offset.
@@ -183,6 +196,30 @@ func (m *State) CaretAt(offset int) (gfx.Rect, bool) { return m.View.CaretAt(off
 // order. Their bounds are relative to the painted document origin, which is the
 // control's top-left less Offset.
 func (m *State) Codes() []components.MarkdownCode { return m.View.Codes() }
+
+// CodePart returns an application action ID for a rendered fenced block.
+func (m *State) CodePart(index int) gfx.ID {
+	return m.handlers.Parts().At(m.View.LinkCount() + index)
+}
+
+// CodePartIndex reports which fenced block owns a CodePart action.
+func (m *State) CodePartIndex(target gfx.ID) (int, bool) {
+	part, ok := target.In(m.handlers.Parts())
+	part -= m.View.LinkCount()
+	return part, ok && part >= 0 && part < len(m.View.Codes())
+}
+
+// TaskPart returns an application action ID for a rendered task checkbox.
+func (m *State) TaskPart(index int) gfx.ID {
+	return m.handlers.Parts().At(m.View.LinkCount() + len(m.View.Codes()) + index)
+}
+
+// TaskPartIndex reports which checkbox owns a TaskPart action.
+func (m *State) TaskPartIndex(target gfx.ID) (int, bool) {
+	part, ok := target.In(m.handlers.Parts())
+	part -= m.View.LinkCount() + len(m.View.Codes())
+	return part, ok && part >= 0 && part < len(m.View.Tasks())
+}
 
 // LinkCount is how many link fragments the document has.
 func (m *State) LinkCount() int { return m.View.LinkCount() }
@@ -256,7 +293,7 @@ func (m *State) draw(d *ui.DrawContext) {
 		Y:         d.Rect.Y - m.Offset,
 		Clip:      d.Rect,
 		Links:     m.handlers.Parts(),
-		Selection: m.Selection,
+		Selection: m.Selection, Live: m.LiveFocused, SourceSelection: m.LiveSelection, Composition: m.Composition,
 	})
 }
 
@@ -264,23 +301,55 @@ func (m *State) draw(d *ui.DrawContext) {
 // style or width changed. Both caches belong to the wrapper, so a repaint with
 // the same input does no parse, no measurement and no allocation.
 func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
-	if !m.parsed || m.Source != m.parsedSource || m.WikiHeadingLinks != m.doc.WikiHeadingLinks {
-		m.doc.WikiHeadingLinks = m.WikiHeadingLinks
-		m.doc.LocalLink = m.LocalLink
-		m.doc.Parse(m.Source)
-		m.parsedSource = m.Source
-		m.parsed = true
-		m.dirty = true
-	}
+	m.ParsedDocument()
 	key := layoutKey{
 		width: width, size: m.Style.Size, line: m.Style.LineHeight,
-		inset: m.Style.CodeInset, face: m.Style.MonoFace,
+		inset: m.Style.CodeInset, header: m.Style.CodeHeader, face: m.Style.MonoFace,
 		highlight: m.Style.Highlight != nil, imageSet: m.Style.Image != nil,
+		codePreview: m.Style.CodePreview != nil, tableCells: m.Style.TableCells,
+		live: m.Style.Live, reveal: m.Style.Reveal, activeCode: m.Style.ActiveCode,
 	}
 	if m.dirty || !m.laidOut || key != m.layout {
-		m.View.Layout(canvas, m.Style, &m.doc, width)
+		if m.plainEdit == 0 || key != m.layout || !m.View.ReflowPlain(canvas, m.Style, &m.doc, width, m.plainEdit-1) {
+			m.View.Layout(canvas, m.Style, &m.doc, width)
+		}
+		m.plainEdit = 0
 		m.layout = key
 		m.laidOut = true
 		m.dirty = false
 	}
+}
+
+// ReplacePlain keeps the parse and layout of unaffected blocks during a
+// confirmed source edit. Structural edits are handled by the normal refresh.
+func (m *State) ReplacePlain(before, after string, start, end, inserted int) {
+	if !m.parsed || before != m.parsedSource || !m.Style.Live {
+		return
+	}
+	block, ok := m.doc.ReplacePlain(before, after, start, end, inserted)
+	if !ok {
+		return
+	}
+	m.plainEdit = 0
+	if m.laidOut && !m.dirty {
+		m.plainEdit = block + 1
+	}
+	m.Source, m.parsedSource, m.dirty = after, after, true
+}
+
+// ParsedDocument shares the view's read-only parse with features such as an
+// outline. Its contents are valid until Source is parsed again.
+func (m *State) ParsedDocument() *markdown.Document {
+	if !m.parsed || m.Source != m.parsedSource || m.WikiHeadingLinks != m.doc.WikiHeadingLinks || m.Style.Live != m.doc.EditBlankQuotes {
+		m.doc.WikiHeadingLinks = m.WikiHeadingLinks
+		m.doc.EditBlankQuotes = m.Style.Live
+		m.doc.WikiFileLink = m.WikiFileLink
+		m.doc.LocalLink = m.LocalLink
+		m.doc.Parse(m.Source)
+		m.plainEdit = 0
+		m.parsedSource = m.Source
+		m.parsed = true
+		m.dirty = true
+	}
+	return &m.doc
 }

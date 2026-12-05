@@ -14,10 +14,29 @@ import (
 
 func (m *editorApp) sourceEditor(c ui.C, tab *editorTab, blocked bool) ui.Box {
 	tab.source.onFocused, tab.source.onControlClick = nil, nil
+	tab.source.wikiProject = markdownWikiProject{}
+	tab.source.wikiBuffers = nil
+	if !blocked && tab.format() == "Markdown" && tab.protection == nil && tab.source.automaticCompletion {
+		root := m.projectRoot(tab.doc.path)
+		tab.source.wikiProject = markdownWikiProject{root: root, source: tab.doc.path, catalog: m.watchedProjectCatalog(root)}
+		tab.source.wikiBuffers = m.markdownOpenBuffers
+	}
 	if m.ide != nil && !blocked {
 		tab.source.onControlClick = func(offset int, pastLine bool) bool { return m.controlClickSource(tab, offset, pastLine) }
 	}
-	snapshot := &tab.source.view.Snapshot
+	view := tab.source.view
+	snapshot := &view.Snapshot
+	live := &tab.markdownInput.live
+	if live.ownsComposition() {
+		view.Document = nil
+		snapshot.Value = tab.source.text.CommittedString()
+		snapshot.Caret = live.markedSource.Start
+		snapshot.SelectionStart, snapshot.SelectionEnd = live.markedSource.Start, live.markedSource.End
+		snapshot.CompositionStart, snapshot.CompositionEnd = 0, 0
+	} else if view.Document == nil {
+		view.Document = tab.source.text
+		snapshot.Value = ""
+	}
 	snapshot.LineAnnotations = nil
 	if !blocked {
 		snapshot.LineAnnotations = m.gitBlameLines(tab)
@@ -103,6 +122,20 @@ func (m *editorApp) editorContextMenu(c ui.C, box ui.Box, tab *editorTab, pane *
 					pane.focus = true
 				}
 			})
+		}
+		if source && tab.format() == "Markdown" && tab.protection == nil && editor.SelectionCount() == 1 {
+			label := "复制整篇为富文本"
+			if selected {
+				label = "复制选区为富文本"
+			}
+			if menu.Item(uiText(label)).Disabled(composing || !hasText).Clicked() {
+				value := editor.CommittedString()
+				if selected {
+					range_ := editor.Selection()
+					value = value[editor.ByteOffset(range_.Start):editor.ByteOffset(range_.End)]
+				}
+				c.After(func() { m.copyMarkdownRich(tab, value, value) })
+			}
 		}
 		if !pane.readOnly {
 			if menu.Item(m.menuText("粘贴")).Icon(blankMenuIcon).Keys(keymap.Primary, "v").Disabled(composing).Clicked() {
@@ -277,8 +310,7 @@ func (m *editorApp) copyEditorLine(tab *editorTab, pane *editorPane, cut bool) {
 			m.fail(err)
 			return
 		}
-		if end-start >= 64<<20 {
-			m.status = uiText("当前行过长，无法复制到剪贴板")
+		if !tab.allowLargeEditCopy(start, end) {
 			return
 		}
 		value, err = edit.revision.read(start, end)
@@ -350,6 +382,9 @@ func (m *editorApp) pasteEditorClipboard(tab *editorTab, pane *editorPane) {
 		return
 	}
 	if value == "" {
+		if pane == tab.source {
+			m.pasteMarkdownImage(tab)
+		}
 		return
 	}
 	if transform := pane.input.TransformPaste; transform != nil && !rectangular {
