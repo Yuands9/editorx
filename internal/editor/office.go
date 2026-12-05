@@ -334,6 +334,7 @@ func (m *editorApp) openOffice(t *editorTab) {
 	}
 	office.reclaimFailed = false
 	office.view = view
+	m.invalidator.Invalidate()
 }
 
 // Snapshot buffers are immutable after publication. Replacing slice headers lets session

@@ -61,6 +61,7 @@ func (m *editorApp) page(c ui.C) {
 	}
 	m.updateTextIO(c.Part("document-io"))
 	m.updateMarkdownWikiOpen(c.Part("markdown-wiki-open"))
+	m.updateDocumentComponent(c.Part("document-component-download"))
 	m.updateMarkdownExport(c.Part("markdown-export"))
 	m.updateMarkdownRichCopy(c.Part("markdown-copy"))
 	m.updateFileWatches(c.Part("file-watch"))

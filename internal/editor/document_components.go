@@ -185,23 +185,33 @@ func installDocumentComponent(ctx context.Context, directory, kind string, spec 
 	return archive, nil
 }
 
+func (m *editorApp) updateDocumentComponent(c ui.C) {
+	request := m.documentComponentDownload
+	if request == nil || request.task == nil {
+		return
+	}
+	ui.Effect(c, request.task, 0)
+	archive, err, done := request.task.Take()
+	if !done {
+		return
+	}
+	request.task = nil
+	if err != nil {
+		request.problem = err.Error()
+		return
+	}
+	m.documentComponentDownload = nil
+	m.cacheDocumentComponent(request.kind, archive)
+	c.After(func() {
+		request.resume()
+		m.invalidator.Invalidate()
+	})
+}
+
 func (m *editorApp) documentComponentDialog(c ui.C) {
 	request := m.documentComponentDownload
 	if request == nil {
 		return
-	}
-	if request.task != nil {
-		ui.Effect(c.Part("download"), request.task, 0)
-		if archive, err, done := request.task.Take(); done {
-			request.task = nil
-			if err == nil {
-				m.documentComponentDownload = nil
-				m.cacheDocumentComponent(request.kind, archive)
-				c.After(request.resume)
-				return
-			}
-			request.problem = err.Error()
-		}
 	}
 	ui.ModalWith(c, &request.open, request.label, ui.ModalSpec{Width: 405}, func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
