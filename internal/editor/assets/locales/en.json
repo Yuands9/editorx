@@ -3518,5 +3518,6 @@
   "首次使用需要下载 %.2f MiB。下载后可离线使用。": "This feature needs a %.2f MiB download. After installation, it works offline.",
   "下载并继续": "Download and continue",
   "下载 Excel 编辑组件…": "Download the Excel editing component…",
-  "PDF 预览组件尚未安装。": "The PDF preview component is not installed."
+  "PDF 预览组件尚未安装。": "The PDF preview component is not installed.",
+  "等待下载期间导出目标已变化，请重新导出。": "The export destination changed while downloading. Please export again."
 }

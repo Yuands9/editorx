@@ -105,6 +105,25 @@ func TestDocumentComponentsInstallIndependentlyAndOpenOffline(t *testing.T) {
 	if _, err := installDocumentComponent(context.Background(), corruptWork, kind, specs[kind], &dictionaryProgress{}); err != nil {
 		t.Fatalf("retry failed: %v", err)
 	}
+	m := newTestEditorWithDocument()
+	m.dataDirectory = t.TempDir()
+	m.post = func(resume func()) { resume() }
+	resumed := false
+	m.documentComponentDownload = &documentComponentRequest{
+		kind: kind, label: "Excel 编辑", open: true, spec: specs[kind],
+		resume: func() {
+			check(m.documentResources[kind], kind)
+			resumed = true
+		},
+		dismiss: func() { t.Error("the installed component was dismissed") },
+	}
+	session := openTestSession(t, m)
+	if err := session.ClickLabel("button:下载并继续"); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.WaitFor(func(app.Snapshot) bool { return resumed }, 3*time.Second); err != nil {
+		t.Fatalf("successful download did not resume the requested operation: %+v; %v", m.documentComponentDownload, err)
+	}
 	source.Close()
 	for _, kind := range kinds {
 		archive, err := installDocumentComponent(context.Background(), work, kind, specs[kind], &dictionaryProgress{})
@@ -113,7 +132,7 @@ func TestDocumentComponentsInstallIndependentlyAndOpenOffline(t *testing.T) {
 		}
 		check(archive, kind)
 	}
-	if downloads.Load() != 5 || !strings.HasPrefix(source.URL, "http://127.0.0.1:") {
+	if downloads.Load() != 6 || !strings.HasPrefix(source.URL, "http://127.0.0.1:") {
 		t.Fatalf("unexpected download count or fixture address: %d, %s", downloads.Load(), source.URL)
 	}
 }

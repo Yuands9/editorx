@@ -96,17 +96,6 @@ func (m *editorApp) startMarkdownExport(tab *editorTab, format string, options *
 		tab.format() != "Markdown" || tab.protection != nil || tab.source.text.CompositionActive() {
 		return
 	}
-	loadFont := exportpdf.BundledFont
-	if format == "PDF" && externalDocumentComponents {
-		archive, err := m.documentComponent(doccomponents.PDFFont)
-		if err != nil {
-			m.requestDocumentComponent(doccomponents.PDFFont, err, func() {
-				m.startMarkdownExport(tab, format, options)
-			}, func() {})
-			return
-		}
-		loadFont = func() ([]byte, error) { return documentPDFFont(archive) }
-	}
 	source := tab.source.text.CommittedString()
 	documentPath, root := tab.doc.path, m.projectRoot(tab.doc.path)
 	var pdfOptions exportpdf.Options
@@ -140,6 +129,36 @@ func (m *editorApp) startMarkdownExport(tab *editorTab, format string, options *
 		m.fail(errors.New(uiText("导出目标与正在编辑的文件相同，请选择其他位置")))
 		return
 	}
+	if format == "PDF" && externalDocumentComponents {
+		archive, err := m.documentComponent(doccomponents.PDFFont)
+		if err == nil {
+			m.queueMarkdownExport(format, source, documentPath, root, path, pdfOptions, func() ([]byte, error) { return documentPDFFont(archive) })
+			return
+		}
+		original, statErr := os.Stat(path)
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			m.fail(statErr)
+			return
+		}
+		m.requestDocumentComponent(doccomponents.PDFFont, err, func() {
+			installed := m.documentResources[doccomponents.PDFFont]
+			if installed == nil || m.windowClosed {
+				return
+			}
+			current, currentErr := os.Stat(path)
+			if !(errors.Is(statErr, os.ErrNotExist) && errors.Is(currentErr, os.ErrNotExist)) &&
+				(currentErr != nil || !sameTextFile(original, current)) {
+				m.fail(errors.New(uiText("等待下载期间导出目标已变化，请重新导出。")))
+				return
+			}
+			m.queueMarkdownExport(format, source, documentPath, root, path, pdfOptions, func() ([]byte, error) { return documentPDFFont(installed) })
+		}, func() {})
+		return
+	}
+	m.queueMarkdownExport(format, source, documentPath, root, path, pdfOptions, exportpdf.BundledFont)
+}
+
+func (m *editorApp) queueMarkdownExport(format, source, documentPath, root, path string, pdfOptions exportpdf.Options, loadFont func() ([]byte, error)) {
 	m.markdownExport = ui.NewEffect[string, int](func(ctx context.Context) (string, error) {
 		data, err := renderMarkdownExportWithFont(format, source, func(destination string) ([]byte, error) {
 			if err := ctx.Err(); err != nil {

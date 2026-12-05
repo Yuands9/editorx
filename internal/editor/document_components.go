@@ -202,10 +202,18 @@ func (m *editorApp) updateDocumentComponent(c ui.C) {
 	}
 	m.documentComponentDownload = nil
 	m.cacheDocumentComponent(request.kind, archive)
-	c.After(func() {
+	resume := func() {
+		if m.windowClosed {
+			return
+		}
 		request.resume()
 		m.invalidator.Invalidate()
-	})
+	}
+	if m.post != nil {
+		m.post(resume)
+	} else {
+		c.After(resume)
+	}
 }
 
 func (m *editorApp) documentComponentDialog(c ui.C) {
