@@ -137,7 +137,7 @@ func TestIDEProjectContentSearch(t *testing.T) {
 	if search.open || matched != "Needle" {
 		t.Fatal("Enter did not open the matching text")
 	}
-	check(s.Keys("Ctrl+R"))
+	check(s.Keys(testPrimaryKeys("Ctrl+R")))
 	if !m.active.search.replacing {
 		t.Fatal("Ctrl+R did not retain local replacement under the VS Code preset")
 	}

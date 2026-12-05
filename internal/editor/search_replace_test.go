@@ -43,7 +43,7 @@ func TestIDESearchScopesFromReplaceBar(t *testing.T) {
 		check(s.ClickLabel("menuitem:" + label))
 	}
 
-	check(s.Keys("Ctrl+R"))
+	check(s.Keys(testPrimaryKeys("Ctrl+R")))
 	check(s.Type("Needle"))
 	check(s.ClickLabel("button:Aa"))
 	check(s.Resize(900, 560))
@@ -67,13 +67,13 @@ func TestIDESearchScopesFromReplaceBar(t *testing.T) {
 		t.Fatalf("current file search has %d matches in %d files", m.results.total, len(m.results.groups))
 	}
 
-	check(s.Keys("Ctrl+R"))
+	check(s.Keys(testPrimaryKeys("Ctrl+R")))
 	selectScope("查找全部已打开文档")
 	if !m.results.allOpen || m.results.total != 3 || len(m.results.groups) != 2 {
 		t.Fatalf("open files search has %d matches in %d files", m.results.total, len(m.results.groups))
 	}
 
-	check(s.Keys("Ctrl+R"))
+	check(s.Keys(testPrimaryKeys("Ctrl+R")))
 	selectScope("在目录中查找")
 	directory := m.directorySearch
 	if directory == nil || !directory.open || directory.replaceMode || directory.root.Text() != root ||
@@ -86,7 +86,7 @@ func TestIDESearchScopesFromReplaceBar(t *testing.T) {
 		t.Fatal("directory search did not include the unopened file")
 	}
 
-	check(s.Keys("Ctrl+R"))
+	check(s.Keys(testPrimaryKeys("Ctrl+R")))
 	check(s.ClickLabel("textfield:替换为"))
 	check(s.Type("Updated"))
 	selectScope("在目录中替换")

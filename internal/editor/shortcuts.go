@@ -248,7 +248,8 @@ func (m *editorApp) projectContentSearchShortcut() keymap.Chord {
 
 func (m *editorApp) editorShortcutBinding(action editorShortcut) keymap.Chord {
 	chord := m.keyBindings.chord(action)
-	if action == shortcutReplace && chord.Valid() && chord == m.projectContentSearchShortcut() {
+	macHide := keymap.Primary == gfx.ModifierMeta && chord == (keymap.Chord{Modifiers: keymap.Primary, Char: 'h'})
+	if action == shortcutReplace && chord.Valid() && (chord == m.projectContentSearchShortcut() || macHide) {
 		local := editorShortcutSpecs[shortcutReplace].chord
 		if m.keyBindings.actionFor(local) == shortcutNone {
 			return local

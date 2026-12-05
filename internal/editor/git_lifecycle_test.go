@@ -24,7 +24,7 @@ func TestGitStatusReportsLinkedWorktreeOperationFromSubfolder(t *testing.T) {
 	if err := os.Mkdir(nested, 0700); err != nil {
 		t.Fatal(err)
 	}
-	executable, err := exec.LookPath("git.exe")
+	executable, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,8 +37,13 @@ func TestGitStatusReportsLinkedWorktreeOperationFromSubfolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, err := readGitStatus(ctx, executable, nested)
-	if err != nil || !strings.EqualFold(status.root, linked) || status.branch != "linked" || status.operation != "merge" {
+	if err != nil || status.branch != "linked" || status.operation != "merge" {
 		t.Fatalf("linked worktree status: %+v, %v", status, err)
+	}
+	statusRoot, statusErr := os.Stat(status.root)
+	linkedRoot, linkedErr := os.Stat(linked)
+	if statusErr != nil || linkedErr != nil || !os.SameFile(statusRoot, linkedRoot) {
+		t.Fatalf("linked worktree path: %q, want %q (%v, %v)", status.root, linked, statusErr, linkedErr)
 	}
 	status, err = readGitStatus(ctx, executable, root)
 	if err != nil || status.operation != "" {
