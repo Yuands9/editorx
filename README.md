@@ -14,6 +14,8 @@
 
 ## 下载与安装
 
+v0.56.1 修复了 macOS HTML 预览无法加载同目录 CSS 和 JavaScript，以及 IDE 窄窗口查找框宽度不足的问题。[版本说明](https://github.com/Yuands9/editorx/releases/tag/v0.56.1)
+
 | 系统 | 精简 EXE | 完整 ZIP |
 | --- | --- | --- |
 | Windows 10/11 · Intel 或 AMD（x64） | [下载 EXE](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) | [下载离线 ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-x64.zip) |
@@ -56,9 +58,7 @@ Windows 的「设置 → 系统 → 关于」会显示系统类型。 [GitHub �
 
 IDE 提供多项目工作区、项目树、Git、终端、问题列表、测试结果、构建和调试面板。支持 Maven、Gradle 和 Go 构建任务，以及按项目保存的运行配置。
 
-在 Windows IDE 模式下按 **Ctrl+H**，可搜索所有已打开项目里的文件内容，也可按指定项目、模块、目录或范围缩小搜索。搜索可以边扫描边显示结果，并复用已有扫描结果。Git 视图汇总当前项目的仓库，提交前可审阅改动，提交、切分支和刷新时会按需更新相关仓库。
-
-![EditorX IDE 跨项目内容搜索，包含范围选项、匹配列表和源码预览](docs/images/ide-search.png)
+Git 视图汇总当前项目的仓库，提交前可审阅改动。提交、切分支和刷新时会按需更新相关仓库。
 
 Java 通过原生源码索引提供补全、定义与实现跳转、查找引用、文件结构、Spring 接口查询和 MyBatis 双向导航。Ctrl+单击方法、字段或局部变量可跳到定义，再次 Ctrl+单击目标名称可返回调用处。直接打开 Service 文件时，Ctrl+单击方法声明可查找调用方，多处调用会列出候选。编辑与源码导航按需建立索引，显式构建和调试使用项目的 JDK。
 

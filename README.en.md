@@ -14,6 +14,8 @@
 
 ## Download and install
 
+v0.56.1 fixes loading local CSS and JavaScript in macOS HTML previews and gives the IDE Find field more room in narrow windows. [Release notes](https://github.com/Yuands9/editorx/releases/tag/v0.56.1)
+
 | System | Slim EXE | Complete ZIP |
 | --- | --- | --- |
 | Windows 10/11 · Intel or AMD (x64) | [Download EXE](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) | [Download offline ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-x64.zip) |
@@ -56,9 +58,7 @@ Switch between Simplified Chinese and English under Settings → Appearance → 
 
 The IDE provides workspaces with multiple projects, a project tree, Git, terminals, diagnostics, test results, builds, and debugging panels. It supports Maven, Gradle, and Go build tasks, with project-specific run configurations.
 
-In the Windows IDE, **Ctrl+H** searches the contents of all open projects, with filters for a project, module, directory, or scope. Results appear during scanning and the IDE can reuse earlier scans. Git shows the active project's repositories, supports reviewing changes before a commit, and refreshes affected repositories after Git operations.
-
-![IDE content search showing scope, matches, and a source preview](docs/images/ide-search.png)
+Git shows the active project's repositories and supports reviewing changes before committing. It refreshes affected repositories after commits, branch switches, and manual refreshes.
 
 Java uses a native source index for completion, definition and implementation navigation, references, file structure, Spring endpoint lookup, and navigation between MyBatis Java and XML files. Ctrl-click a method, field, or local variable to open its definition, then Ctrl-click the destination name again to return to the call site. When a Service file is opened directly, Ctrl-click its method declaration to find callers, with a list of candidates when there are several. Editing and source navigation build indexes as needed. Explicit builds and debugging use the project's JDK.
 
