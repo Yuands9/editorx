@@ -1,17 +1,20 @@
 package editor
 
 import (
+	"errors"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/headless"
 )
 
 func TestWorkbenchBackgroundSelectionAndTransparency(t *testing.T) {
@@ -47,19 +50,30 @@ func TestWorkbenchBackgroundSelectionAndTransparency(t *testing.T) {
 	}
 	m.closeSettings()
 	check(session.Frame())
-	screenshot := filepath.Join(m.dataDirectory, "render.png")
 	checkWallpaper := func(points ...image.Point) {
 		t.Helper()
-		check(session.Screenshot(screenshot))
-		file, err := os.Open(screenshot)
-		check(err)
-		frame, err := png.Decode(file)
-		check(file.Close())
-		check(err)
+		labels := session.Snapshot().Labels
+		index := slices.IndexFunc(labels, func(label app.Label) bool {
+			return label.BitmapID == m.workbenchBackground.bitmap.ID
+		})
+		if index < 0 {
+			t.Fatal("the window did not draw the selected wallpaper")
+		}
+		b := labels[index].Bounds
+		bounds := image.Rect(int(b.X), int(b.Y), int(b.Right()), int(b.Bottom()))
+		frame, err := session.Image()
+		if err != nil && !errors.Is(err, headless.ErrNoRenderer) {
+			t.Fatal(err)
+		}
 		for _, point := range points {
-			red, green, _, _ := frame.At(point.X, point.Y).RGBA()
-			if red <= green+3000 {
-				t.Fatalf("the configured image was not visible at %v", point)
+			if !point.In(bounds) {
+				t.Fatalf("the wallpaper bounds %v do not cover %v", bounds, point)
+			}
+			if frame != nil {
+				red, green, _, _ := frame.At(point.X, point.Y).RGBA()
+				if red <= green+3000 {
+					t.Fatalf("the configured image was not visible at %v", point)
+				}
 			}
 		}
 	}

@@ -36,7 +36,7 @@ python3 - "$app" "$version" <<'PY'
 import plistlib, sys
 from pathlib import Path
 app = Path(sys.argv[1])
-types = "txt log md markdown json jsonl ndjson xml xhtml html htm yaml yml properties ini toml env cfg conf csv tsv go js ts jsx tsx vue css scss less svg java py sql ps1 c cpp h hpp cs rs sh bat cmd xlsx pdf xmind png jpg jpeg gif bmp webp tif tiff".split()
+types = "txt log md markdown json jsonl ndjson xml xhtml html htm yaml yml properties ini toml env cfg conf csv tsv go js ts jsx tsx vue css scss less svg java py sql ps1 c cpp h hpp cs rs sh bat cmd xlsx pdf xmind png jpg jpeg gif bmp webp tif tiff avif".split()
 plist = dict(CFBundleName="EditorX", CFBundleDisplayName="EditorX", CFBundleIdentifier="com.github.yuands9.editorx",
              CFBundleExecutable="EditorX", CFBundlePackageType="APPL", CFBundleIconFile="EditorX.icns",
              CFBundleShortVersionString=sys.argv[2], CFBundleVersion=sys.argv[2], LSMinimumSystemVersion="13.0",
