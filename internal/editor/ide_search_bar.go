@@ -21,7 +21,7 @@ func (m *editorApp) ideSearchBar(c ui.C, tab *editorTab, blocked bool) {
 
 	m.workbenchFrame(ui.Column(c).FillWidth().MarginX(4).MarginY(4).Pad(5).Gap(4), 7).
 		Background(m.theme.Card).Children(func() {
-		ui.Row(c.Part("toolbar")).FillWidth().Gap(5).Children(func() {
+		ui.Row(c.Part("toolbar")).FillWidth().Gap(3).Children(func() {
 			toggle := ui.Button(c.Part("toggle-replace"), uiText("替换")).Icon(chevronRightIcon).
 				IconOnly().Ghost().Size(26, 30).Tooltip(m.shortcutHint("替换", shortcutReplace)).Disabled(inputBlocked)
 			if search.replacing {

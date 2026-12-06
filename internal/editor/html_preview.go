@@ -19,6 +19,7 @@ import (
 
 type htmlPreview struct {
 	view      *app.WebView
+	local     *localHTMLPreview
 	file      string
 	source    string
 	path      string
@@ -158,13 +159,25 @@ func (m *editorApp) refreshHTML(t *editorTab) {
 		return
 	}
 	source := t.source.text.String()
-	content, base := "", ""
+	content, address := "", ""
 	if runtime.GOOS == "darwin" {
-		// WebKit grants local subresources access to this directory when loading HTML
-		// from memory. The base tag still resolves against the original document URL.
-		content = previewHTML(source, t.doc.path)
-		if t.doc.path != "" {
-			base = strings.TrimSuffix(fileURL(filepath.Dir(t.doc.path)), "/") + "/"
+		if t.html.local != nil && t.html.path != t.doc.path {
+			t.html.close()
+		}
+		if t.doc.path == "" {
+			content = previewHTML(source, "")
+		} else {
+			if t.html.local == nil {
+				local, err := serveHTMLPreview(t.doc.path, source)
+				if err != nil {
+					t.html.errorText = err.Error()
+					return
+				}
+				t.html.local = local
+			} else {
+				t.html.local.source.Store(&source)
+			}
+			address = t.html.local.address
 		}
 	} else if t.html.file == "" {
 		file, err := m.writePreviewFile(previewHTML(source, t.doc.path))
@@ -181,12 +194,11 @@ func (m *editorApp) refreshHTML(t *editorTab) {
 	}
 	t.html.source, t.html.path = source, t.doc.path
 	t.html.errorText, t.html.ready = "", false
-	address := ""
 	if t.html.file != "" {
 		address = fileURL(t.html.file)
 	}
 	if t.html.view == nil {
-		view, err := m.webHost.Open(app.WebViewConfig{URL: address, HTML: content, BaseURL: base, Ephemeral: true, TopCornerRadius: 12, BridgeMainFrameOnly: true,
+		view, err := m.webHost.Open(app.WebViewConfig{URL: address, HTML: content, Ephemeral: true, TopCornerRadius: 12, BridgeMainFrameOnly: true,
 			LetterShortcut: func(letter rune, modifiers gfx.Modifiers) func() {
 				if m.active != t || m.appSettings.open || m.interactionBlocked() {
 					return nil
@@ -225,13 +237,14 @@ func (m *editorApp) refreshHTML(t *editorTab) {
 		if err != nil {
 			t.html.errorText = fmt.Sprintf(uiText("无法启动内嵌预览，请检查 Microsoft Edge WebView2 Runtime：%v"), err)
 			if runtime.GOOS == "darwin" {
+				t.html.close()
 				t.html.errorText = fmt.Sprintf("WebKit: %v", err)
 			}
 			return
 		}
 		t.html.view = view
 	} else if content != "" {
-		t.html.view.LoadHTML(content, base)
+		t.html.view.LoadHTML(content, "")
 	} else {
 		t.html.view.Load(address)
 	}
@@ -244,6 +257,10 @@ func (preview *htmlPreview) close() {
 	if preview.view != nil {
 		preview.view.Close()
 		preview.view = nil
+	}
+	if preview.local != nil {
+		preview.local.close()
+		preview.local = nil
 	}
 	if preview.file != "" {
 		removeEditorPreviewCache(preview.file)
