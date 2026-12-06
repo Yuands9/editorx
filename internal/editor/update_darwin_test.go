@@ -33,4 +33,17 @@ func TestMacUpdateOpensReleasePageWithoutStagingExecutable(t *testing.T) {
 	if url := cached.Release.manualPage("https://cnb.cool/group/editorx"); url != "https://cnb.cool/group/editorx/-/releases/tag/v"+offered.Version {
 		t.Fatal(url)
 	}
+	m.update.open = true
+	if err := m.setUpdateSource(updateSourceCNB); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClickLabel("button:打开 CNB 发布页"); err != nil {
+		t.Fatal(err)
+	}
+	if url, ok := s.Driver().LastOpenedURL(); !ok || url != cached.Release.manualPage(officialCNBRepository) {
+		t.Fatalf("release button did not follow the saved CNB source: %q", url)
+	}
 }

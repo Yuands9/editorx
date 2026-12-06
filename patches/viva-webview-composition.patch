@@ -1,0 +1,20 @@
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/composition_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/composition_windows.go
+index 7f3ffbd..4de39fe 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/composition_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/composition_windows.go
+@@ -1,3 +1,4 @@
++// Modified for EditorX. See patches/ in the project root.
+ package windows
+ 
+ import (
+@@ -67,8 +68,8 @@ func (renderer *renderer) createCompositionDevice(software bool) error {
+ 	if err := hresult(status); err != nil {
+ 		return err
+ 	}
+-	// IDCompositionDevice::CreateTargetForHwnd, CreateVisual.
+-	if err := hresult(comCall(renderer.compositionDevice, 6, renderer.window, 1, uintptr(unsafe.Pointer(&renderer.compositionTarget)))); err != nil {
++	// Bind the canvas below child HWNDs so an embedded WebView2 can paint its slot.
++	if err := hresult(comCall(renderer.compositionDevice, 6, renderer.window, 0, uintptr(unsafe.Pointer(&renderer.compositionTarget)))); err != nil {
+ 		return err
+ 	}
+ 	if err := hresult(comCall(renderer.compositionDevice, 7, uintptr(unsafe.Pointer(&renderer.compositionVisual)))); err != nil {

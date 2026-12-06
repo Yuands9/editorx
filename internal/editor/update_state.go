@@ -50,17 +50,18 @@ type editorUpdateDownload struct {
 type editorUpdateState struct {
 	// Dialog visibility and Markdown layout belong to each window. The desktop
 	// owns the remaining state so closing one window cannot cancel shared work.
-	open            bool
-	notes           uimarkdown.State
-	initialized     bool
-	cache           editorUpdateCache
-	nextCheck       time.Time
-	manual          bool
-	mirrorOffered   bool
-	check           *editorUpdateCheck
-	download        *editorUpdateDownload
-	progress        *dictionaryProgress
-	staged, problem string
+	open             bool
+	notes            uimarkdown.State
+	initialized      bool
+	cache            editorUpdateCache
+	nextCheck        time.Time
+	manual           bool
+	mirrorOffered    bool
+	downloadFallback bool
+	check            *editorUpdateCheck
+	download         *editorUpdateDownload
+	progress         *dictionaryProgress
+	staged, problem  string
 }
 
 func readEditorUpdateCache(directory, current string) (editorUpdateCache, error) {
@@ -176,7 +177,7 @@ func (m *editorApp) startEditorUpdateCheck(manual bool) {
 	if state.check != nil || state.download != nil || state.staged != "" {
 		return
 	}
-	state.problem, state.manual, state.mirrorOffered = "", manual, false
+	state.problem, state.manual, state.mirrorOffered, state.downloadFallback = "", manual, false, false
 	ctx, cancel := context.WithTimeout(context.Background(), 26*time.Second)
 	job := &editorUpdateCheck{cancel: cancel, result: make(chan editorUpdateCheckResult, 1)}
 	state.check = job
@@ -225,13 +226,17 @@ func (m *editorApp) downloadEditorRelease() {
 	ctx, cancel := context.WithCancel(context.Background())
 	job := &editorUpdateDownload{cancel: cancel, result: make(chan error, 1)}
 	progress := &dictionaryProgress{invalidate: m.notifyEditorUpdate}
-	state.staged, state.problem, state.download, state.progress = path, "", job, progress
-	state.mirrorOffered = false
-	release := state.cache.Release
 	preferences, _ := m.applicationPreferences()
+	repository := preferences.updateRepository()
+	if state.downloadFallback && repository == "" {
+		repository = officialCNBRepository
+	}
+	state.staged, state.problem, state.download, state.progress = path, "", job, progress
+	state.mirrorOffered, state.downloadFallback = false, false
+	release := state.cache.Release
 	go func() {
 		defer cancel()
-		err := downloadPreferredEditorUpdate(ctx, editorUpdateHTTP, editorCNBHTTP, preferences.updateRepository(), release, path, progress)
+		err := downloadPreferredEditorUpdate(ctx, editorUpdateHTTP, editorCNBHTTP, repository, release, path, progress)
 		job.result <- err
 		m.notifyEditorUpdate()
 	}()
@@ -270,10 +275,29 @@ func (m *editorApp) updateProgress() {
 			if err != nil {
 				state.staged = ""
 				state.problem = uiText("下载更新失败：") + err.Error()
-				state.mirrorOffered = githubUnavailable(err)
+				var githubError *githubUpdateDownloadError
+				if errors.As(err, &githubError) {
+					m.offerCNBUpdate(state)
+				}
 			}
 		default:
 		}
+	}
+}
+
+func (m *editorApp) offerCNBUpdate(state *editorUpdateState) {
+	// A download can outlive its originating window. Show the prompt in an open window.
+	if m.windowClosed && m.desktop != nil {
+		for _, window := range m.desktop.store.windows {
+			if !window.windowClosed {
+				m = window
+				break
+			}
+		}
+	}
+	state.downloadFallback, m.update.open = true, true
+	if err := m.setUpdateSource(updateSourceCNB); err != nil {
+		state.problem += "\n" + err.Error()
 	}
 }
 

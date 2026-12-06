@@ -7,11 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
+	"golang.org/x/sys/windows"
 )
 
 // 由 tools/native-smoke.ps1 在独立、不可见的 Windows 桌面启动，不操作用户桌面。
@@ -24,7 +27,7 @@ func TestNativeHTMLPreview(t *testing.T) {
 	t.Setenv("WEBVIEW2_USER_DATA_FOLDER", filepath.Join(dataDirectory, "WebView2"))
 	fixtures := map[string][]byte{
 		"页面.html": []byte(`<!doctype html><html><head><link rel="stylesheet" href="样式.css"><script src="逻辑.js"></script></head><body><h1 id="title">中文页面</h1><img id="picture" src="图标.png"><div style="height:3000px">滚动区域</div></body></html>`),
-		"样式.css":  []byte(`h1{color:rgb(18, 52, 86)} body{margin:0}`),
+		"样式.css":  []byte(`h1{color:rgb(18, 52, 86)} body{margin:0;background:#ed169b}`),
 		"逻辑.js":   []byte(`window.externalScriptLoaded="中文脚本"`),
 		"图标.png":  applicationIconPNG,
 	}
@@ -53,6 +56,7 @@ func TestNativeHTMLPreview(t *testing.T) {
 		if err := openEditorWindow(application, m); err != nil {
 			return err
 		}
+		window, _, _ := editorUser.NewProc("GetActiveWindow").Call()
 		finish := func(err error) {
 			if completed {
 				return
@@ -76,7 +80,7 @@ func TestNativeHTMLPreview(t *testing.T) {
 							return
 						}
 						if time.Now().After(deadline) {
-							finish(fmt.Errorf("WebView2 timeout: phase=%d ready=%v scroll=%v error=%s", phase, tab.html.ready, tab.html.scroll, tab.html.errorText))
+							finish(fmt.Errorf("WebView2 timeout: phase=%d ready=%v scroll=%v parent pixel=%06x error=%s", phase, tab.html.ready, tab.html.scroll, nativeHTMLPreviewPixel(window), tab.html.errorText))
 							return
 						}
 						if tab.html.errorText != "" {
@@ -107,6 +111,10 @@ func TestNativeHTMLPreview(t *testing.T) {
 								return
 							}
 							if tab.html.scroll.Y != 731 {
+								return
+							}
+							// Sample the parent window. The canvas can cover a fully loaded WebView2 child.
+							if pixel := nativeHTMLPreviewPixel(window); byte(pixel) < 205 || byte(pixel>>8) > 55 || byte(pixel>>16) < 125 || byte(pixel>>16) > 185 {
 								return
 							}
 							// Apply a model proposal through the same path as the AI review dialog.
@@ -166,6 +174,7 @@ func TestNativeHTMLPreview(t *testing.T) {
 								finish(err)
 								return
 							}
+							window, _, _ = editorUser.NewProc("GetActiveWindow").Call()
 							phase = 4
 						case 4:
 							if !tab.html.ready {
@@ -238,5 +247,18 @@ func TestNativeHTMLPreview(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	t.Log("真实 WebView2：中文 DOM、相对 CSS/JavaScript/图片、未保存内容刷新、预览滚动、会话恢复和闲置回收通过；原文件不变，浏览器数据位于 D 盘测试目录。")
+	t.Log("真实 WebView2：预览在窗口中可见，中文 DOM、相对资源、未保存内容刷新、滚动恢复和闲置回收通过。")
+}
+
+func nativeHTMLPreviewPixel(window uintptr) uint32 {
+	class, _ := syscall.UTF16PtrFromString("VivaWebHost")
+	var parent, child windows.Rect
+	readRect := editorUser.NewProc("GetWindowRect")
+	host, _, _ := editorUser.NewProc("FindWindowExW").Call(window, 0, uintptr(unsafe.Pointer(class)), 0)
+	parentOK, _, _ := readRect.Call(window, uintptr(unsafe.Pointer(&parent)))
+	childOK, _, _ := readRect.Call(host, uintptr(unsafe.Pointer(&child)))
+	if host == 0 || parentOK == 0 || childOK == 0 {
+		return 0xffffffff
+	}
+	return sampleNativeWindowPixelAt(window, (child.Left+child.Right)/2-parent.Left, (child.Top+child.Bottom)/2-parent.Top)
 }

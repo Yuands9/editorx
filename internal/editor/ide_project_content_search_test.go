@@ -115,8 +115,9 @@ func TestIDEProjectContentSearch(t *testing.T) {
 	expectPaths(deep)
 	check(s.ClickLabel("textfield:项目查找内容"))
 	check(s.Keys("Ctrl+Enter"))
-	if search.open || m.directorySearch == nil || !m.directorySearch.panelOpen || m.directorySearch.projectContentScope == "" ||
-		len(m.directorySearch.result.hits) != 1 || m.directorySearch.result.hits[0].path != deep {
+	resultTab := m.ide.contentResults.active
+	if search.open || resultTab == nil || !m.ideToolVisible(ideFind) ||
+		len(resultTab.result.hits) != 1 || resultTab.result.hits[0].path != deep {
 		t.Fatal("Ctrl+Enter did not publish the current results to the Find tool window")
 	}
 
@@ -140,6 +141,95 @@ func TestIDEProjectContentSearch(t *testing.T) {
 	check(s.Keys(testPrimaryKeys("Ctrl+R")))
 	if !m.active.search.replacing {
 		t.Fatal("Ctrl+R did not retain local replacement under the VS Code preset")
+	}
+}
+
+func TestIDEProjectContentResultTabs(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "first")
+	other := filepath.Join(root, "second")
+	for _, directory := range []string{project, other} {
+		if err := os.Mkdir(directory, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, value string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := filepath.Join(project, "search.go")
+	second := filepath.Join(other, "search.txt")
+	write(first, "Needle1\n")
+	write(second, "Second Third Fourth Needle4\n")
+	m := newIDEEditorApp()
+	m.dataDirectory = t.TempDir()
+	m.addProjects(project, other)
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	panel := &m.ide.contentResults
+	publish := func(query, target string, regex, newTab bool) {
+		t.Helper()
+		check(s.Keys("Ctrl+H"))
+		search := m.ide.contentSearch
+		search.query.SetText(query)
+		search.project, search.regexp, search.caseSensitive = target, regex, true
+		search.mask.SetText("")
+		if regex {
+			search.mask.SetText("*.go")
+		}
+		check(s.WaitFor(func(app.Snapshot) bool { return search.canPublish() }, 5*time.Second))
+		if search.newResultTab != newTab {
+			check(s.ClickLabel("checkbox:在新标签中打开结果"))
+		}
+		check(s.ClickLabel("button:在查找面板中打开"))
+	}
+
+	publish(`Needle\d+`, project, true, false)
+	pinned := panel.active
+	check(s.ClickLabel("button:固定搜索结果"))
+	publish("Second", other, false, false)
+	secondTab := panel.active
+	if len(panel.tabs) != 2 || !pinned.pinned || secondTab == pinned {
+		t.Fatal("publishing a search replaced a pinned result")
+	}
+	publish("Third", other, false, true)
+	thirdTab := panel.active
+	if len(panel.tabs) != 3 || thirdTab == secondTab {
+		t.Fatal("the new-tab option replaced the current tab")
+	}
+	publish("Fourth", other, false, false)
+	if len(panel.tabs) != 3 || thirdTab != panel.active || thirdTab.key.query != "Fourth" || secondTab.key.query != "Second" {
+		t.Fatal("the next search did not reuse only the selected unpinned tab")
+	}
+	if m.directorySearch != nil {
+		t.Fatal("project results overwrote the directory replacement state")
+	}
+
+	write(first, "prefix\nNeedle2\nneedle3\n")
+	write(filepath.Join(project, "excluded.txt"), "Needle3\n")
+	check(s.ClickLabel(`button:Needle\d+`))
+	if panel.active != pinned || pinned.result.hits[0].line != 1 {
+		t.Fatal("activating a pinned result changed its snapshot")
+	}
+	check(s.ClickLabel("button:重新搜索"))
+	check(s.WaitFor(func(app.Snapshot) bool { return pinned.run == nil }, 5*time.Second))
+	if hits := pinned.result.hits; len(hits) != 1 || hits[0].path != first || hits[0].line != 2 || hits[0].excerpt != "Needle2" || !pinned.pinned {
+		t.Fatalf("rerun lost scope, mask, regular expression or case sensitivity: %v, %s", hits, pinned.problem)
+	}
+	check(s.ClickLabel("button:取消固定搜索结果"))
+	if pinned.pinned {
+		t.Fatal("unpin did not take effect")
+	}
+	check(s.ClickLabel(`button:关闭搜索结果 Needle\d+`))
+	if len(panel.tabs) != 2 || panel.active != secondTab {
+		t.Fatal("closing a result did not select the nearest tab")
 	}
 }
 

@@ -150,6 +150,11 @@ type runState struct {
 	callbackHandle    cgo.Handle
 	onClosed          func()
 	waker             *platform.Waker
+	materials         platform.WindowMaterials
+	backdropStyle     platform.BackdropStyle
+	backdropKnown     bool
+	backdropActive    bool
+	backdropChanged   bool
 	closed            bool
 	pointerHandler    PointerHandler
 	pressAt           func(x, y float32) platform.PressKind
@@ -394,6 +399,7 @@ func (application *nativeApplication) OpenWindow(config Config) (platform.Window
 	state := &runState{application: application, onClosed: config.OnClosed, waker: config.Waker, closeHandler: config.OnCloseRequest, pressAt: config.PressAt,
 		frameHandler: config.OnFrameChange, minimizeHandler: config.OnMinimize, visibilityHandler: config.OnVisibility, fullscreenHandler: config.OnFullscreen, onReopen: config.OnReopen, onActivate: config.OnActivate}
 	state.pointerHandler = config.OnPointer
+	state.materials = config.WindowMaterials
 	state.resizeHandler = config.OnResize
 	state.keyHandler = config.OnKey
 	state.focusLostHandler = config.OnFocusLost
@@ -466,6 +472,7 @@ func (application *nativeApplication) OpenWindow(config Config) (platform.Window
 		file_drop_enabled:         C.int(boolInt(config.OnFileDrop != nil)),
 		redraw_events_enabled:     C.int(boolInt(config.OnRedraw != nil)),
 		dynamic_text_input:        C.int(boolInt(config.DynamicTextInput)),
+		backdrop_enabled:          C.int(boolInt(config.WindowBackdrop != nil)),
 		window_mode:               C.int(int(config.WindowMode)),
 		titlebar_height:           C.float(config.TitlebarStrip()),
 		traffic_light_scale:       C.float(config.TrafficLightScale),

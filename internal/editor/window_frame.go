@@ -10,9 +10,10 @@ import (
 
 const editorTitlebarHeight = 28
 const editorWindowEdge = 3
+const supportsWindowBackdrop = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
 
 func (m *editorApp) newWindowPage() *ui.Page {
-	// The shell paints the workspace. An opaque page underneath would hide Windows Acrylic.
+	// The shell paints the workspace over the native window material.
 	return ui.NewPage(ui.PageConfig{
 		View: m.windowPage, Background: &gfx.Color{}, Theme: &m.theme,
 		Styles: &editorControlStyles, Appearance: app.SystemAppearance,
@@ -28,7 +29,7 @@ func (m *editorApp) windowControlsStyle() app.WindowControlsStyle {
 }
 
 func (m *editorApp) windowPage(c ui.C) {
-	if runtime.GOOS != "windows" || m.nativeWindow.Fullscreen() {
+	if !supportsWindowBackdrop || m.nativeWindow.Fullscreen() {
 		m.page(c)
 		return
 	}
@@ -36,13 +37,18 @@ func (m *editorApp) windowPage(c ui.C) {
 	if m.ide != nil {
 		title = applicationIDEName
 	}
-	_, controls := app.TitlebarInsets()
+	leading, trailing := app.TitlebarInsets()
 	// Keep the client area and its controls in place when only the frame material changes.
 	ui.Column(c.Part("window-frame")).Fill().PadBottom(editorWindowEdge).PadX(editorWindowEdge).Draw(m.drawWindowFrame).Children(func() {
 		titlebar := ui.Row(c.Part("titlebar")).FillWidth().Height(editorTitlebarHeight).Shrink(0).
-			PadLeft(8).PadRight(controls).Gap(5).Items(ui.Center).MovesWindow()
+			PadLeft(8).PadRight(trailing).Gap(5).Items(ui.Center).MovesWindow()
+		if runtime.GOOS == "darwin" {
+			titlebar = titlebar.PadX(leading).Justify(ui.Center)
+		}
 		titlebar.Children(func() {
-			ui.Image(c.Part("window-icon"), editorLogo(m.light)).Size(16, 16).Shrink(0)
+			if runtime.GOOS == "windows" {
+				ui.Image(c.Part("window-icon"), editorLogo(m.light)).Size(16, 16).Shrink(0)
+			}
 			ui.Text(c.Part("window-title"), title).FontSize(12).Ellipsis()
 		})
 		ui.Stack(c.Part("window-content")).FillWidth().Grow(1).MinHeight(0).Children(func() {

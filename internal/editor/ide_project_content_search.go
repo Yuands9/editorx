@@ -38,25 +38,29 @@ type projectContentKey struct {
 }
 
 type projectContentSearch struct {
-	open, loading, modulesLoaded bool
-	projects, modules            []string
-	activePath                   string
-	project, module              string
-	mode                         projectContentMode
-	scope                        int
-	recursive, regexp            bool
-	caseSensitive, wholeWord     bool
-	query, mask, directory       ui.Field
-	list                         ui.ListState
-	key                          projectContentKey
-	result                       directorySearchResult
-	problem                      string
-	request                      *ui.EffectState[directorySearchResult, int]
-	progress                     *atomic.Pointer[directorySearchResult]
-	moduleRequest                *ui.EffectState[[]string, int]
-	needsRefresh                 bool
-	cache                        projectContentCache
-	searchedSources              map[string]*projectContentSource
+	projectContentRun
+	open, modulesLoaded, newResultTab bool
+	projects, modules                 []string
+	activePath, project, module       string
+	mode                              projectContentMode
+	scope                             int
+	recursive, regexp                 bool
+	caseSensitive, wholeWord          bool
+	query, mask, directory            ui.Field
+	list                              ui.ListState
+	key                               projectContentKey
+	moduleRequest                     *ui.EffectState[[]string, int]
+	needsRefresh                      bool
+	cache                             projectContentCache
+}
+
+type projectContentRun struct {
+	result          directorySearchResult
+	problem         string
+	loading         bool
+	request         *ui.EffectState[directorySearchResult, int]
+	progress        *atomic.Pointer[directorySearchResult]
+	searchedSources map[string]*projectContentSource
 }
 
 func (m *editorApp) openProjectContentSearch(resetScope bool) {
@@ -117,10 +121,10 @@ func (m *editorApp) projectContentWindows() []*editorApp {
 }
 
 func (s *projectContentSearch) close() {
-	s.open, s.loading = false, false
-	s.result, s.request, s.progress, s.moduleRequest = directorySearchResult{}, nil, nil, nil
+	s.open, s.needsRefresh = false, false
+	s.moduleRequest = nil
+	s.projectContentRun = projectContentRun{}
 	s.list = ui.ListState{}
-	s.searchedSources = nil
 }
 
 func projectContentRoots(projects []string) []string {
@@ -203,52 +207,54 @@ func (m *editorApp) updateProjectContentResults(c ui.C, s *projectContentSearch)
 	key := s.currentKey()
 	if key != s.key || s.needsRefresh && !s.loading {
 		s.key, s.needsRefresh = key, false
-		m.startProjectContentSearch(s)
+		s.list.Select(-1)
+		s.projectContentRun = m.startProjectContentSearch(key, s.projects, s.modules, &s.cache)
 	}
-	if s.request == nil {
-		return
-	}
-	ui.Effect(c, s.request, 0)
-	if update := s.progress.Swap(nil); update != nil {
-		s.result = *update
-	}
-	if result, err, done := s.request.Take(); done {
-		s.result = result
-		s.request, s.progress, s.loading = nil, nil, false
-		if s.needsRefresh {
-			m.invalidator.Invalidate()
-		}
-		if err != nil {
-			s.problem = err.Error()
-		}
+	if s.poll(c) && s.needsRefresh {
+		m.invalidator.Invalidate()
 	}
 }
 
-func (m *editorApp) startProjectContentSearch(s *projectContentSearch) {
-	s.result, s.request, s.progress, s.loading = directorySearchResult{}, nil, nil, false
-	s.problem = ""
-	s.searchedSources = nil
-	s.list.Select(-1)
-	key := s.key
+func (run *projectContentRun) poll(c ui.C) bool {
+	if run.request == nil {
+		return false
+	}
+	ui.Effect(c, run.request, 0)
+	if run.progress != nil {
+		if update := run.progress.Swap(nil); update != nil {
+			run.result = *update
+		}
+	}
+	if result, err, done := run.request.Take(); done {
+		run.result = result
+		run.request, run.progress, run.loading = nil, nil, false
+		if err != nil {
+			run.problem = err.Error()
+		}
+		return true
+	}
+	return false
+}
+
+// The live dialog uses a cache and context previews. A result tab reruns immediately against current files.
+func (m *editorApp) startProjectContentSearch(key projectContentKey, projects, modules []string, live *projectContentCache) projectContentRun {
 	if key.query == "" {
-		return
+		return projectContentRun{}
 	}
 	var roots []string
 	switch {
 	case key.target != "":
 		if !filepath.IsAbs(key.target) {
-			s.problem = uiText("请输入绝对目录路径")
-			return
+			return projectContentRun{problem: uiText("请输入绝对目录路径")}
 		}
 		roots = []string{filepath.Clean(key.target)}
 	case key.mode == contentInModule || key.mode == contentInDirectory:
-		return
+		return projectContentRun{}
 	default:
-		roots = projectContentRoots(s.projects)
+		roots = projectContentRoots(projects)
 	}
 	if len(roots) == 0 {
-		s.problem = uiText("没有打开的项目")
-		return
+		return projectContentRun{problem: uiText("没有打开的项目")}
 	}
 	options := searchOptions{CaseSensitive: key.caseSensitive, WholeWord: key.wholeWord}
 	if key.regexp {
@@ -256,19 +262,17 @@ func (m *editorApp) startProjectContentSearch(s *projectContentSearch) {
 	}
 	query, err := options.compile(key.query)
 	if err != nil {
-		s.problem = err.Error()
-		return
+		return projectContentRun{problem: err.Error()}
 	}
 	include, err := directoryPatterns(key.mask)
 	if err != nil {
-		s.problem = err.Error()
-		return
+		return projectContentRun{problem: err.Error()}
 	}
 	exclude, _ := directoryPatterns(directorySearchDefaultExclude)
-	scan := directoryScanOptions{withPreview: true, nonRecursive: key.mode == contentInDirectory && !key.recursive}
+	scan := directoryScanOptions{withPreview: live != nil, nonRecursive: key.mode == contentInDirectory && !key.recursive}
 	if key.mode == contentInModule {
 		scan.skipDirectories = map[string]bool{}
-		for _, module := range s.modules {
+		for _, module := range modules {
 			if module != key.target && gitPathWithin(key.target, module) {
 				scan.skipDirectories[strings.ToLower(module)] = true
 			}
@@ -303,10 +307,14 @@ func (m *editorApp) startProjectContentSearch(s *projectContentSearch) {
 			}
 		}
 	}
-	delay := 200 * time.Millisecond
-	if key.mode != contentInScope && m.watchFiles {
-		scan.contentSources = s.cache.prepare(s.projects, roots, m.invalidator.Invalidate)
-		s.searchedSources = scan.contentSources
+	var delay time.Duration
+	var progress *atomic.Pointer[directorySearchResult]
+	if live != nil {
+		delay = 200 * time.Millisecond
+		progress = &atomic.Pointer[directorySearchResult]{}
+	}
+	if live != nil && key.mode != contentInScope && m.watchFiles {
+		scan.contentSources = live.prepare(projects, roots, m.invalidator.Invalidate)
 		if len(scan.contentSources) == len(roots) {
 			delay = 120 * time.Millisecond
 			if !slices.ContainsFunc(roots, func(root string) bool {
@@ -316,10 +324,8 @@ func (m *editorApp) startProjectContentSearch(s *projectContentSearch) {
 			}
 		}
 	}
-	progress := &atomic.Pointer[directorySearchResult]{}
-	s.progress, s.loading = progress, true
 	invalidator := &m.invalidator
-	s.request = ui.NewEffect[directorySearchResult, int](func(ctx context.Context) (directorySearchResult, error) {
+	request := ui.NewEffect[directorySearchResult, int](func(ctx context.Context) (directorySearchResult, error) {
 		if key.mode == contentInScope {
 			result := directorySearchResult{query: query}
 			foldedQuery := foldedDirectoryQuery(query)
@@ -331,7 +337,7 @@ func (m *editorApp) startProjectContentSearch(s *projectContentSearch) {
 				if len(file.value) > directorySearchFileLimit {
 					result.skipped++
 				} else if len(include) == 0 || matchesDirectoryPattern(filepath.Base(file.path), include) {
-					result.addFile(file.path, file.value, query, foldedQuery, true)
+					result.addFile(file.path, file.value, query, foldedQuery, scan.withPreview)
 				}
 			}
 			return result, ctx.Err()
@@ -343,11 +349,16 @@ func (m *editorApp) startProjectContentSearch(s *projectContentSearch) {
 			return directorySearchResult{}, ctx.Err()
 		case <-timer.C:
 		}
-		return searchDirectoryScopes(ctx, roots, query, include, exclude, buffers, scan, func(update directorySearchResult) {
-			progress.Store(&update)
-			invalidator.Invalidate()
-		})
+		var report func(directorySearchResult)
+		if progress != nil {
+			report = func(update directorySearchResult) {
+				progress.Store(&update)
+				invalidator.Invalidate()
+			}
+		}
+		return searchDirectoryScopes(ctx, roots, query, include, exclude, buffers, scan, report)
 	})
+	return projectContentRun{request: request, progress: progress, loading: true, searchedSources: scan.contentSources}
 }
 
 func (m *editorApp) projectContentSearchDialog(c ui.C) {
@@ -363,8 +374,10 @@ func (m *editorApp) projectContentSearchDialog(c ui.C) {
 			m.projectContentMatches(c.Part("matches"), s)
 		})
 	}, func() {
+		ui.Checkbox(c.Part("new-tab"), &s.newResultTab, uiText("在新标签中打开结果")).FontSize(12)
+		ui.Slot(c).Grow(1)
 		if ui.Button(c.Part("panel"), uiText("在查找面板中打开")).Icon(searchIcon).Height(30).
-			Disabled(!m.canPublishProjectContent(s)).Tooltip(uiText("在查找面板中打开") + " · Ctrl+Enter").Clicked() {
+			Disabled(!s.canPublish()).Tooltip(uiText("在查找面板中打开") + " · Ctrl+Enter").Clicked() {
 			c.After(func() { m.publishProjectContent(s) })
 		}
 	})
@@ -536,7 +549,7 @@ func (m *editorApp) projectContentSearchKey(s *projectContentSearch, event gfx.K
 	if event.Release || editor != nil && editor.CompositionActive() || s.currentKey() != s.key {
 		return gfx.EventResult{}
 	}
-	if event.Key == gfx.KeyEnter && event.Modifiers == ui.Ctrl && m.canPublishProjectContent(s) {
+	if event.Key == gfx.KeyEnter && event.Modifiers == ui.Ctrl && s.canPublish() {
 		m.publishProjectContent(s)
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
@@ -585,14 +598,12 @@ func (m *editorApp) openProjectContentMatch(hit directorySearchHit, query *find.
 	m.openDirectoryMatch(hit, query)
 }
 
-func (m *editorApp) canPublishProjectContent(s *projectContentSearch) bool {
-	directory := m.directorySearch
-	return len(s.result.hits) > 0 && !s.loading && s.currentKey() == s.key &&
-		(directory == nil || directory.request == nil && directory.planRequest == nil && directory.replaceJob == nil && !directory.replacing)
+func (s *projectContentSearch) canPublish() bool {
+	return len(s.result.hits) > 0 && !s.loading && s.currentKey() == s.key
 }
 
 func (m *editorApp) publishProjectContent(s *projectContentSearch) {
-	if !m.canPublishProjectContent(s) {
+	if !s.canPublish() {
 		return
 	}
 	result := s.result
@@ -601,26 +612,19 @@ func (m *editorApp) publishProjectContent(s *projectContentSearch) {
 	for i := range result.hits {
 		result.hits[i].preview = nil
 	}
-	scope := s.key.target
-	if s.mode == contentInScope {
-		scope = projectContentScopeName(s.scope)
-	} else if scope == "" {
-		scope = uiText("所有已打开项目")
+	panel := &m.ide.contentResults
+	tab := panel.active
+	if tab == nil || tab.pinned || s.newResultTab {
+		panel.nextID++
+		tab = &projectContentResultTab{id: panel.nextID}
+		panel.tabs = append(panel.tabs, tab)
 	}
-	if m.directorySearch == nil {
-		m.directorySearch = &directorySearchState{}
-		m.directorySearch.include.SetText("*")
-		m.directorySearch.exclude.SetText(directorySearchDefaultExclude)
-	}
-	directory := m.directorySearch
-	directory.result, directory.problem, directory.plan = result, s.problem, nil
-	directory.panelOpen, directory.projectContentScope = true, scope
-	directory.projectContentUnsavedOnly = s.mode == contentInScope && s.scope == contentUnsavedFiles
-	directory.list.Select(0)
-	directory.list.ScrollTo(0, ui.ListStart)
-	directory.scroll = 0
+	*tab = projectContentResultTab{id: tab.id, key: s.key, projects: slices.Clone(s.projects), modules: slices.Clone(s.modules), result: result, problem: s.problem}
+	tab.list.Select(0)
+	panel.active = tab
 	s.close()
 	m.ide.dock.findInDocuments = false
+	m.ide.dock.findProjectContent = true
 	m.results.open = false
 	m.showIDETool(ideFind)
 }

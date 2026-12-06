@@ -204,6 +204,37 @@ func vivaWindowOccluded(handle C.uintptr_t, view unsafe.Pointer, visible C.int) 
 	state.visibilityHandler(visible != 0)
 }
 
+// AppKit also calls this before showing the window and when Reduce Transparency changes.
+//
+//export vivaRefreshBackdrop
+func vivaRefreshBackdrop(handle C.uintptr_t, view unsafe.Pointer) {
+	if state, ok := runStateFor(handle); ok && !state.closed {
+		state.syncBackdrop(view, true)
+	}
+}
+
+func (state *runState) syncBackdrop(view unsafe.Pointer, refresh bool) {
+	if state.materials.WindowBackdrop == nil {
+		return
+	}
+	style := state.materials.WindowBackdrop()
+	if !refresh && state.backdropKnown && style == state.backdropStyle {
+		return
+	}
+	active := C.viva_view_set_backdrop(view, C.int(boolInt(style.Kind == platform.BackdropAcrylic)), C.int(boolInt(style.Dark))) != 0
+	changed := !state.backdropKnown || active != state.backdropActive
+	state.backdropKnown, state.backdropStyle, state.backdropActive = true, style, active
+	if changed {
+		state.backdropChanged = true
+		if notify := state.materials.OnBackdropChange; notify != nil {
+			notify(active)
+		}
+		if state.redrawHandler != nil {
+			C.viva_request_redraw(C.uintptr_t(state.callbackHandle))
+		}
+	}
+}
+
 //export vivaRedrawRequested
 func vivaRedrawRequested(handle C.uintptr_t, view unsafe.Pointer) {
 	state := cgo.Handle(handle).Value().(*runState)
@@ -635,6 +666,9 @@ func (state *runState) recoverResources(view unsafe.Pointer, cause error) error 
 }
 
 func presentFrameOnce(state *runState, view unsafe.Pointer, frame Frame, syncRender bool) error {
+	if state != nil {
+		state.syncBackdrop(view, false)
+	}
 	if state != nil && state.rebuildNextFrame {
 		// The window made its Metal resources again since the last frame, so
 		// the instance buffers hold nothing: a partial update would be
@@ -665,7 +699,10 @@ func presentFrameOnce(state *runState, view unsafe.Pointer, frame Frame, syncRen
 		state.web.frame(frame)
 	}
 	if !frame.Update.Empty() || frame.TextLabels != nil || frame.Accessibility != nil ||
-		frame.TextInput.Changed || state != nil && state.textEventRedraw {
+		frame.TextInput.Changed || state != nil && (state.textEventRedraw || state.backdropChanged) {
+		if state != nil {
+			state.backdropChanged = false
+		}
 		if syncRender {
 			C.viva_view_render_sync(view)
 		} else {

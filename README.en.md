@@ -42,7 +42,7 @@ Switch between Simplified Chinese and English under Settings → Appearance → 
 
 ## Appearance
 
-Under Settings → Appearance, choose a frosted glass, high-contrast grid, floating panel, borderless, or classic layout for the editor and IDE. Pick a window palette such as Midnight Blue, Pine Green, Warm Paper, or Lavender Mist, then set the light or dark mode, accent color, and local background image with its own transparency. Windows also has an adjustable translucent window frame.
+Under Settings → Appearance, choose a frosted glass, high-contrast grid, floating panel, borderless, or classic layout for the editor and IDE. Pick a window palette such as Midnight Blue, Pine Green, Warm Paper, or Lavender Mist, then set the light or dark mode, accent color, and local background image with its own transparency. Windows and macOS support adjustable transparency for the title bar, window frame, gaps between panels, and status bar.
 
 ![EditorX Appearance settings showing the floating panel layout and Lavender Mist palette](docs/images/appearance.png)
 

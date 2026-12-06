@@ -72,6 +72,7 @@ func testNativeTerminalInput(t *testing.T, ide bool) {
 		}
 		index := 0
 		commandSent, waitingForHidden := false, false
+		markerSent := false
 		var focusStableAt time.Time
 		deadline := time.Now().Add(18 * time.Second)
 		finish := func(err error) {
@@ -133,6 +134,15 @@ func testNativeTerminalInput(t *testing.T, ide bool) {
 							if time.Now().Before(focusStableAt) {
 								return
 							}
+							if !markerSent {
+								shell.view.Eval("(() => {" + webPixelMarker + "})()")
+								markerSent = true
+								return
+							}
+							if !nativeWebMarkerVisible(window, host) {
+								return
+							}
+							shell.view.Eval("document.getElementById('editorx-pixel-test')?.remove()")
 							command := "Set-Content -LiteralPath " + check.file + " -Value " + check.value + " -Encoding UTF8"
 							if err := postNativeTerminalCommand(focused, command); err != nil {
 								finish(err)
@@ -152,6 +162,7 @@ func testNativeTerminalInput(t *testing.T, ide bool) {
 							return
 						}
 						commandSent, waitingForHidden = false, true
+						markerSent = false
 						focusStableAt = time.Time{}
 						deadline = time.Now().Add(8 * time.Second)
 						if index == 3 {

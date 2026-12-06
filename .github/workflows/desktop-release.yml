@@ -50,12 +50,17 @@ jobs:
           $env:GOTMPDIR = $env:RUNNER_TEMP
           & $go test -mod=vendor -tags editorx_public -v ./internal/editor -run '^(TestDocumentServerServesPDFWorkerAsJavaScript|TestEfficiencyQuickOpenProjectAndNavigation|TestIDEPaletteSearchesPastLargeFirstProject|TestProjectCatalogSharesWindowsChangesWithPaletteAndJava)$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Verify PDF through native WebView2
+      - name: Verify document rendering through native WebView2
         shell: pwsh
         run: |
           $env:VIVA_NATIVE_SMOKE = '1'
+          go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeHTMLPreview$' -v ./internal/editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-pdf-webview'
           go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeDocumentOutline$' -v ./internal/editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-composition-webview'
+          go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeDocumentComposition$' -v ./internal/editor
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build and run Windows tests
         shell: pwsh
@@ -179,15 +184,32 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - name: Build and run macOS tests
+      - name: Verify the AppKit backdrop, native documents, and floating ball
         run: |
           test "$(go env GOHOSTARCH)" = "$GO_BUILD_ARCH"
+          export GOCACHE="$PWD/.dev/gocache" GOTMPDIR="$RUNNER_TEMP" MACOSX_DEPLOYMENT_TARGET=13.0
+          ./dev-macos.sh assets
+          for test in TestNativeMacWindowBackdrop TestNativeMacHTMLPreview TestNativeDocumentOutline TestNativeOfficeEditing TestTodoXFloatingBallNativeWithoutWorkbench; do
+            VIVA_NATIVE_SMOKE=1 go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run "^${test}$" -v ./internal/editor
+          done
+          # Exercise the normal material as well when the disposable desktop allows it.
+          reduced() { osascript -l JavaScript -e 'ObjC.import("AppKit"); Boolean($.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency)'; }
+          if [[ "$(reduced)" == true ]]; then
+            if defaults write com.apple.universalaccess reduceTransparency -bool false; then
+              for i in {1..5}; do [[ "$(reduced)" == false ]] && break; sleep 1; done
+            fi
+            if [[ "$(reduced)" == false ]]; then
+              VIVA_NATIVE_SMOKE=1 go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeMacWindowBackdrop$' -v ./internal/editor
+            else
+              echo 'This desktop enforces Reduce Transparency. The AppKit fallback was tested.'
+            fi
+          fi
+          go test -mod=vendor -tags 'editorx_public vivahead' -count=1 -run '^TestFrostedPanelsKeepReadingSurfacesSolid$' -v ./internal/editor
+      - name: Build and run macOS tests
+        run: |
           export GOTMPDIR="$RUNNER_TEMP"
           ./dev-macos.sh test
           ./dev-macos.sh release "$GO_BUILD_ARCH"
-      - name: Open the native floating ball on macOS
-        run: |
-          VIVA_NATIVE_SMOKE=1 go test -mod=vendor -tags editorx_public -count=1 -timeout 90s -run '^TestTodoXFloatingBallNativeWithoutWorkbench$' -v ./internal/editor
       - name: Verify the signed app bundle from the ZIP
         run: |
           package="dist/EditorX-macos-$GO_BUILD_ARCH.zip"

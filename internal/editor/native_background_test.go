@@ -482,6 +482,11 @@ func TestNativeEditorBackground(t *testing.T) {
 }
 
 func sampleNativeCaption(window uintptr) uint32 {
+	dpi, _, _ := editorUser.NewProc("GetDpiForWindow").Call(window)
+	return sampleNativeWindowPixelAt(window, -1, int32(16*max(dpi, 96)/96))
+}
+
+func sampleNativeWindowPixelAt(window uintptr, x, y int32) uint32 {
 	const invalidPixel = 0xFFFFFFFF
 	dc, _, _ := editorUser.NewProc("GetWindowDC").Call(window)
 	if dc == 0 {
@@ -513,8 +518,10 @@ func sampleNativeCaption(window uintptr) uint32 {
 	if ok, _, _ := editorUser.NewProc("PrintWindow").Call(window, copyDC, 2); ok == 0 {
 		return invalidPixel
 	}
-	dpi, _, _ := editorUser.NewProc("GetDpiForWindow").Call(window)
-	color, _, _ := gdi.NewProc("GetPixel").Call(copyDC, width/2, 16*max(dpi, 96)/96)
+	if x < 0 {
+		x = int32(width / 2)
+	}
+	color, _, _ := gdi.NewProc("GetPixel").Call(copyDC, uintptr(x), uintptr(y))
 	return uint32(color)
 }
 

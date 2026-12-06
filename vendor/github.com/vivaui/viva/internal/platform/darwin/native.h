@@ -337,6 +337,7 @@ typedef struct {
     int file_drop_enabled;
     int redraw_events_enabled;
     int dynamic_text_input;
+    int backdrop_enabled;
     int window_mode;
     float titlebar_height;
     float traffic_light_scale;
@@ -424,6 +425,7 @@ int viva_view_update_rectangles(
  * renderer lost its resources; the scene must be sent again as a rebuild.
  * Returns 0 on success. */
 int viva_view_recover(void *view);
+int viva_view_set_backdrop(void *view, int requested, int dark);
 int viva_view_update_labels(
     void *view,
     const viva_text_label *labels,

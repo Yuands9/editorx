@@ -78,8 +78,20 @@ var editorCNBHTTP = func() *http.Client {
 	return &client
 }()
 
+type githubUpdateDownloadError struct{ err error }
+
+func (err *githubUpdateDownloadError) Error() string { return err.err.Error() }
+func (err *githubUpdateDownloadError) Unwrap() error { return err.err }
+
 func downloadPreferredEditorUpdate(ctx context.Context, official, mirror *http.Client, repository string, release editorRelease, path string, progress *dictionaryProgress) error {
-	mirrorFirst := repository != "" || release.CNB
+	if repository == "" && !release.CNB {
+		err := downloadEditorUpdate(ctx, official, release, path, progress)
+		var localError *os.PathError
+		if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.As(err, &localError) {
+			return &githubUpdateDownloadError{err}
+		}
+		return err
+	}
 	if repository == "" {
 		repository = officialCNBRepository
 	}
@@ -89,16 +101,8 @@ func downloadPreferredEditorUpdate(ctx context.Context, official, mirror *http.C
 	}
 	mirrored := release
 	mirrored.Download = mirrorURL
-	firstClient, firstRelease := official, release
-	lastClient, lastRelease := mirror, mirrored
-	timeout := editorUpdateTimeout
-	if mirrorFirst {
-		firstClient, firstRelease = mirror, mirrored
-		lastClient, lastRelease = official, release
-		timeout = time.Minute
-	}
-	attempt, cancel := context.WithTimeout(ctx, timeout)
-	firstErr := receiveEditorUpdate(attempt, firstClient, firstRelease, path, progress)
+	attempt, cancel := context.WithTimeout(ctx, time.Minute)
+	firstErr := receiveEditorUpdate(attempt, mirror, mirrored, path, progress)
 	cancel()
 	if firstErr == nil {
 		return nil
@@ -107,8 +111,13 @@ func downloadPreferredEditorUpdate(ctx context.Context, official, mirror *http.C
 		os.Remove(path)
 		return ctx.Err()
 	}
+	var localError *os.PathError
+	if errors.As(firstErr, &localError) {
+		os.Remove(path)
+		return firstErr
+	}
 	progress.received.Store(0)
-	if err := downloadEditorUpdate(ctx, lastClient, lastRelease, path, progress); err != nil {
+	if err := downloadEditorUpdate(ctx, official, release, path, progress); err != nil {
 		return errors.Join(firstErr, err)
 	}
 	return nil
@@ -139,7 +148,7 @@ func (m *editorApp) updateMirrorSettings(c ui.C) {
 		settings.mirrorField.SetText(settings.mirrorSaved)
 	}
 	selected := settings.draft.updateSource()
-	detail := "选择优先下载源。下载或校验失败时自动尝试另一来源。"
+	detail := "选择优先下载源。GitHub 下载失败时，应用会提示改用 CNB。"
 	if manualPlatformUpdates {
 		detail = "选择打开新版时使用的发布页。"
 	}
@@ -187,15 +196,22 @@ func (m *editorApp) updateMirrorSettings(c ui.C) {
 }
 
 func (m *editorApp) saveUpdateSource(source string) {
-	preferences, err := m.applicationPreferences()
+	if err := m.setUpdateSource(source); err != nil {
+		m.appSettings.problem = err.Error()
+	}
+}
+
+func (m *editorApp) setUpdateSource(source string) error {
+	preferences, err := m.allApplicationPreferences()
 	if err != nil {
-		m.appSettings.problem = uiText("无法读取设置：") + err.Error()
-		return
+		return errors.New(uiText("无法读取设置：") + err.Error())
 	}
 	preferences.UpdateSource = source
-	if m.persistApplicationSettings(preferences) {
-		m.appSettings.mirrorEdit = false
+	if !m.persistAllApplicationSettings(preferences) {
+		return errors.New(m.appSettings.problem)
 	}
+	m.appSettings.mirrorEdit = false
+	return nil
 }
 
 func (m *editorApp) saveUpdateMirror() {

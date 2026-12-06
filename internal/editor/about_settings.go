@@ -146,6 +146,10 @@ func (m *editorApp) updateDialog(c ui.C) {
 		return
 	}
 	state := m.editorUpdates()
+	if state.downloadFallback {
+		m.updateSourceFallbackDialog(c, state)
+		return
+	}
 	release := state.cache.Release
 	title := uiText("检查更新")
 	if release.comparison > 0 {
@@ -228,7 +232,17 @@ func (m *editorApp) updateDialog(c ui.C) {
 			return
 		}
 		if state.mirrorOffered && ui.Button(c.Part("mirror"), uiText("从 CNB 下载")).Ghost().FontSize(12).Clicked() {
-			c.After(func() { m.openReleasePage(officialCNBRepository + "/-/releases") })
+			c.After(func() {
+				if err := m.setUpdateSource(updateSourceCNB); err != nil {
+					state.problem = err.Error()
+				}
+				preferences, _ := m.applicationPreferences()
+				repository := preferences.updateRepository()
+				if repository == "" {
+					repository = officialCNBRepository
+				}
+				m.openReleasePage(repository + "/-/releases")
+			})
 		}
 		if release.comparison <= 0 {
 			if state.problem != "" && ui.Button(c, uiText("重新检查")).Icon(refreshIcon).FontSize(12).Clicked() {
@@ -239,16 +253,17 @@ func (m *editorApp) updateDialog(c ui.C) {
 		switch {
 		case release.PageOnly:
 			label := "打开 GitHub 发布页"
+			preferences, _ := m.applicationPreferences()
+			repository := preferences.updateRepository()
 			if manualPlatformUpdates {
 				label = "打开发布页"
 			}
+			if repository != "" || release.CNB {
+				label = "打开 CNB 发布页"
+			}
 			if settingsExternalLink(c, uiText(label)).FontSize(12).Clicked() {
 				c.After(func() {
-					page := release.Page
-					if manualPlatformUpdates {
-						preferences, _ := m.applicationPreferences()
-						page = release.manualPage(preferences.updateRepository())
-					}
+					page := release.manualPage(repository)
 					if err := app.OpenURL(page); err != nil {
 						state.problem = uiText("无法打开发布页：") + err.Error()
 					}
@@ -266,6 +281,26 @@ func (m *editorApp) updateDialog(c ui.C) {
 			if ui.Button(c, uiText(label)).FontSize(12).Clicked() {
 				c.After(m.downloadEditorRelease)
 			}
+		}
+	})
+}
+
+func (m *editorApp) updateSourceFallbackDialog(c ui.C, state *editorUpdateState) {
+	ui.ModalWith(c, &m.update.open, uiText("GitHub 下载失败"), ui.ModalSpec{Width: 480}, func() {
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			ui.Wrap(c, uiText("请从 CNB 下载当前更新。")).FillWidth()
+			preferences, _ := m.applicationPreferences()
+			if preferences.updateSource() == updateSourceCNB {
+				ui.Wrap(c, uiText("已将更新下载源切换为 CNB，下次会优先从 CNB 下载。")).FillWidth().Muted()
+			}
+			ui.Wrap(c, state.problem).FillWidth().Muted().FontSize(12)
+		})
+	}, func() {
+		if ui.Button(c.Part("later"), uiText("稍后")).Ghost().Clicked() {
+			m.update.open = false
+		}
+		if ui.Button(c.Part("download"), uiText("从 CNB 下载")).Clicked() {
+			c.After(m.downloadEditorRelease)
 		}
 	})
 }

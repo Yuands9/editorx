@@ -1160,7 +1160,7 @@ func (m *editorApp) editorWindowConfig(application *app.Application) app.Config 
 		modifierTap = m.ideModifierTap
 	}
 	windowMode := app.WindowTitled
-	if runtime.GOOS == "windows" {
+	if supportsWindowBackdrop {
 		windowMode = app.WindowCustomTitlebar
 	}
 	return app.Config{

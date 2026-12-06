@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -216,37 +217,72 @@ func TestUpdateDownloadContinuesAcrossWindowsAndCleansCancellation(t *testing.T)
 	}
 }
 
-func TestUpdateDefaultsToOfficialCNBWhenGitHubDownloadIsBlocked(t *testing.T) {
+func TestUpdateOffersAndSavesCNBWhenGitHubDownloadIsBlocked(t *testing.T) {
 	binary, err := os.ReadFile(os.Args[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	release := testEditorRelease(t, 1)
 	release.Size, release.Checksum = 0, sha256.Sum256(binary)
+	var githubCalls, mirrorCalls atomic.Int32
 	github := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+		githubCalls.Add(1)
 		if request.URL.String() != release.Download {
 			t.Errorf("wrong GitHub download: %s", request.URL)
 		}
 		return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})}
 	mirror := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+		mirrorCalls.Add(1)
 		expected := officialCNBRepository + "/-/releases/download/v" + release.Version + "/" + updateExecutable
 		if request.URL.String() != expected {
 			t.Errorf("wrong official mirror download: %s", request.URL)
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(binary))}, nil
 	})}
-	file, err := os.CreateTemp(t.TempDir(), "*.exe")
-	if err != nil {
+	previous, previousMirror := editorUpdateHTTP, editorCNBHTTP
+	editorUpdateHTTP, editorCNBHTTP = github, mirror
+	t.Cleanup(func() { editorUpdateHTTP, editorCNBHTTP = previous, previousMirror })
+	m := newEditorApp()
+	m.dataDirectory = t.TempDir()
+	state := m.editorUpdates()
+	state.cache.Release = release
+	t.Cleanup(state.close)
+	s := openTestSession(t, m)
+	m.downloadEditorRelease()
+	rejected := state.staged
+	if err := s.WaitFor(func(app.Snapshot) bool { return state.downloadFallback && m.update.open }, 5*time.Second); err != nil {
+		t.Fatal(err, state.problem)
+	}
+	if !s.HasText("GitHub 下载失败") || githubCalls.Load() != 1 || mirrorCalls.Load() != 0 {
+		t.Fatal("GitHub failure should open the fallback dialog before retrying")
+	}
+	if _, err := os.Stat(rejected); !os.IsNotExist(err) {
+		t.Fatalf("failed GitHub download left an executable behind: %v", err)
+	}
+	if saved, err := readApplicationPreferences(m.dataDirectory); err != nil || saved.updateSource() != updateSourceCNB {
+		t.Fatalf("CNB was not saved as the preferred download source: %v, %v", saved.UpdateSource, err)
+	}
+	if err := s.ClickLabel("button:从 CNB 下载"); err != nil {
 		t.Fatal(err)
 	}
-	file.Close()
-	progress := &dictionaryProgress{invalidate: func() {}}
-	if err := downloadPreferredEditorUpdate(context.Background(), github, mirror, "", release, file.Name(), progress); err != nil {
-		t.Fatal(err)
+	if err := s.WaitFor(func(app.Snapshot) bool { return state.download == nil && state.staged != "" }, 5*time.Second); err != nil {
+		t.Fatal(err, state.problem)
 	}
-	if progress.received.Load() != int64(len(binary)) {
-		t.Fatal("the official mirror did not supply the verified executable")
+	if data, err := os.ReadFile(state.staged); err != nil || sha256.Sum256(data) != release.Checksum {
+		t.Fatal("the official mirror did not supply the verified executable", err)
+	}
+	second := newEditorApp()
+	second.dataDirectory = m.dataDirectory
+	reopened := second.editorUpdates()
+	reopened.cache.Release = release
+	t.Cleanup(reopened.close)
+	second.downloadEditorRelease()
+	if err := s.WaitFor(func(app.Snapshot) bool { second.updateProgress(); return reopened.download == nil }, 5*time.Second); err != nil {
+		t.Fatal(err, reopened.problem)
+	}
+	if githubCalls.Load() != 1 || mirrorCalls.Load() != 2 || reopened.staged == "" {
+		t.Fatal("another window did not begin its update with the saved CNB source")
 	}
 }
 

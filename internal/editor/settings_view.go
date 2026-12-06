@@ -48,7 +48,7 @@ var settingSections = []settingSection{
 func (m *editorApp) settingsSections() []settingSection {
 	sections := make([]settingSection, 0, len(settingSections)+1)
 	for _, section := range settingSections {
-		if runtime.GOOS == "windows" && section.label == settingsAppearance {
+		if supportsWindowBackdrop && section.label == settingsAppearance {
 			section.topics += "、半透明窗口边框、窗口边框透明度、标题栏、translucent window frame、window frame transparency、title bar"
 		}
 		if m.ide != nil && section.label == settingsTodoXBall {
@@ -541,7 +541,7 @@ func (m *editorApp) workbenchAppearanceSettings(c ui.C) {
 			c.After(m.saveApplicationSettings)
 		}
 	})
-	if runtime.GOOS == "windows" {
+	if supportsWindowBackdrop {
 		title := uiText("半透明窗口边框")
 		m.applicationSetting(c.Part("translucent-frame"), title,
 			uiText("调节标题栏、窗口边缘、面板间隙和状态栏的透明度。0% 为实色，100% 显示完整磨砂效果。"), func() {
@@ -562,7 +562,11 @@ func (m *editorApp) workbenchAppearanceSettings(c ui.C) {
 				}
 				toggle := ui.Switch(c.Part("enable"), &draft.TranslucentWindowFrame, "").Label(title)
 				if draft.TranslucentWindowFrame && !m.backdropActive {
-					toggle.Tooltip(uiText("Windows 当前未提供透明效果。请检查系统的透明效果和节能设置。"))
+					hint := "Windows 当前未提供透明效果。请检查系统的透明效果和节能设置。"
+					if runtime.GOOS == "darwin" {
+						hint = "请在系统设置的“辅助功能 → 显示”中检查“减少透明度”。"
+					}
+					toggle.Tooltip(uiText(hint))
 				}
 				if toggle.Changed() {
 					c.After(m.saveApplicationSettings)

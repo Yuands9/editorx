@@ -58,6 +58,7 @@ type ideToolWindows struct {
 	frontendUsages                                bool
 	frontendDebug                                 bool
 	findInDocuments, findUsages                   bool
+	findProjectContent                            bool
 	moveMenus                                     [ideToolCount]bool
 	open                                          [4]ideToolWindow
 	edges                                         [ideToolCount]string
@@ -248,7 +249,7 @@ func (m *editorApp) ideToolButtonVisible(tool ideToolWindow) bool {
 		return false
 	}
 	return tool != ideFind || m.ideToolVisible(ideFind) || m.results.query != "" ||
-		m.directorySearch != nil && m.directorySearch.panelOpen || len(m.ide.java.locations) != 0 ||
+		m.ide.contentResults.active != nil || m.directorySearch != nil && m.directorySearch.panelOpen || len(m.ide.java.locations) != 0 ||
 		len(m.ide.python.locations) != 0 || len(m.ide.frontend.locations) != 0
 }
 
@@ -369,14 +370,18 @@ func (m *editorApp) showDocumentSearchResults() {
 func (m *editorApp) ideFindPanel(c ui.C, blocked bool) {
 	dock := &m.ide.dock
 	hasUsages := len(m.ide.java.locations) != 0 || len(m.ide.python.locations) != 0 || len(m.ide.frontend.locations) != 0
-	if m.results.hasRuns() || hasUsages {
+	hasProject := m.ide.contentResults.active != nil
+	hasDirectory := m.directorySearch != nil && m.directorySearch.panelOpen
+	showProject := hasProject && (dock.findProjectContent || !hasDirectory)
+	if m.results.hasRuns() || hasUsages || hasProject && hasDirectory {
 		ui.Row(c.Part("scopes")).FillWidth().PadX(8).Gap(4).Children(func() {
-			for index, label := range []string{"项目文件", "打开的文件", "查找用法"} {
-				if index == 1 && !m.results.hasRuns() || index == 2 && !hasUsages {
+			for index, label := range []string{"项目文件", "打开的文件", "查找用法", "目录搜索"} {
+				if index == 1 && !m.results.hasRuns() || index == 2 && !hasUsages || index == 3 && (!hasProject || !hasDirectory) {
 					continue
 				}
 				button := ui.Button(c.Key(label), uiText(label)).Ghost().Height(26).Disabled(blocked)
-				if index == 2 && dock.findUsages || index != 2 && !dock.findUsages && dock.findInDocuments == (index == 1) {
+				selected := [4]bool{!dock.findInDocuments && (showProject || !hasProject), dock.findInDocuments, dock.findUsages, !dock.findInDocuments && !showProject}
+				if selected[index] && (index == 2 || !dock.findUsages) {
 					button.Secondary()
 				}
 				if button.Clicked() {
@@ -384,6 +389,7 @@ func (m *editorApp) ideFindPanel(c ui.C, blocked bool) {
 						m.showIDETool(ideUsages)
 					} else {
 						dock.findInDocuments = index == 1
+						dock.findProjectContent = index == 0 && hasProject
 						m.results.open = dock.findInDocuments
 						m.showIDETool(ideFind)
 					}
@@ -403,7 +409,9 @@ func (m *editorApp) ideFindPanel(c ui.C, blocked bool) {
 		}
 	} else if dock.findInDocuments && m.results.hasRuns() {
 		m.searchResultsView(c.Part("documents"))
-	} else if m.directorySearch != nil && m.directorySearch.panelOpen {
+	} else if showProject {
+		m.projectContentResultsPanel(c.Part("project"), blocked)
+	} else if hasDirectory {
 		m.directoryResultsPanel(c.Part("directory"), blocked)
 	} else if ui.Button(c.Part("find-in-files"), uiText("在文件中查找")).Icon(searchIcon).Secondary().MarginX(10).MarginY(8).Disabled(blocked).Clicked() {
 		c.After(func() { m.openDirectorySearch(m.currentToolbarProject()) })

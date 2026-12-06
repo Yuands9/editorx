@@ -1,6 +1,9 @@
+//go:build windows || darwin
+
 package editor
 
 import (
+	"errors"
 	"image"
 	"testing"
 
@@ -32,6 +35,9 @@ func TestFrostedPanelsKeepReadingSurfacesSolid(t *testing.T) {
 			t.Fatal(err)
 		}
 		picture, err := s.Image()
+		if errors.Is(err, headless.ErrNoRenderer) {
+			t.Skip("the macOS pixel check uses the vivahead build tag")
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -45,7 +51,7 @@ func TestFrostedPanelsKeepReadingSurfacesSolid(t *testing.T) {
 			t.Helper()
 			difference := int(warm.RGBAAt(x, y).R) - int(cool.RGBAAt(x, y).R)
 			if glass && difference < 12 || !glass && difference != 0 {
-				t.Errorf("%s at (%d,%d), backdrop=%t: red changed by %d", name, x, y, active, difference)
+				t.Errorf("%s at (%d,%d), backdrop=%t: %v -> %v", name, x, y, active, cool.RGBAAt(x, y), warm.RGBAAt(x, y))
 			}
 		}
 		bounds := func(label string) gfx.Rect {

@@ -46,8 +46,6 @@ type directorySearchResult struct {
 }
 type directorySearchState struct {
 	panelOpen                                                bool
-	projectContentScope                                      string
-	projectContentUnsavedOnly                                bool
 	allProjects                                              bool
 	replaceMode                                              bool
 	replacement                                              ui.Field
@@ -434,12 +432,12 @@ func (m *editorApp) startDirectorySearch() {
 		}
 	}
 	s.problem = ""
-	s.projectContentScope = ""
 	s.panelOpen, s.open = true, false
 	if m.ide == nil {
 		m.revealWorkbenchPanel(panelDirectoryResults)
 	} else {
 		m.ide.dock.findInDocuments = false
+		m.ide.dock.findProjectContent = false
 		m.results.open = false
 		m.showIDETool(ideFind)
 	}
@@ -470,10 +468,6 @@ func (m *editorApp) chooseDirectoryHit(index int) {
 	}
 	hit := s.result.hits[index]
 	s.open = false
-	if s.projectContentScope != "" && m.ide != nil {
-		m.openProjectContentMatch(hit, s.result.query, s.projectContentUnsavedOnly)
-		return
-	}
 	m.openDirectoryMatch(hit, s.result.query)
 }
 

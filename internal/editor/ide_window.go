@@ -23,6 +23,7 @@ type ideWindowState struct {
 	commit            bool
 	dock              ideToolWindows
 	contentSearch     *projectContentSearch
+	contentResults    projectContentResults
 	structureSplit    ui.SplitterState
 	build             ideBuildState
 	tests             ideTestExplorer
@@ -213,6 +214,7 @@ func (m *editorApp) updateIDE(c ui.C) {
 		}
 		m.updateGitBlame(c.Part("git-blame"))
 		m.updateIDEProjectType(c.Part("project-type"))
+		m.updateProjectContentTabs(c.Part("project-content-tabs"))
 		m.updateIDEBuild(c.Part("build"))
 		m.updateIDETestSource(c.Part("test-source"))
 		m.updateIDECoverage(c.Part("coverage"))
