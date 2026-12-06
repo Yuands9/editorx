@@ -4,7 +4,12 @@ import "github.com/vivaui/viva/ui"
 
 func (m *editorApp) mainMenu(c ui.C, t *editorTab, blocked bool) {
 	label := m.menuText("主菜单")
-	button := ui.Button(c, label).Icon(menuIcon).IconOnly().Ghost().Size(32, 32).Tooltip(label).Disabled(blocked)
+	button := ui.Button(c, label).Ghost().Tooltip(label).Disabled(blocked)
+	if m.workbenchStyle == classicWorkbench {
+		button.Height(27).Width(78).PadX(6).Radius(0)
+	} else {
+		button.Icon(menuIcon).IconOnly().Size(32, 32)
+	}
 	if button.Clicked() {
 		m.fileMenu = !m.fileMenu
 	}

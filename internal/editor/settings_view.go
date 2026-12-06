@@ -1,6 +1,9 @@
 package editor
 
 import (
+	"fmt"
+	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/vivaui/viva/gfx"
@@ -9,6 +12,7 @@ import (
 
 const (
 	settingsAppearance = "外观"
+	settingsGeneral    = "通用"
 	settingsEditor     = "编辑器"
 	settingsSidebar    = "侧栏"
 	settingsStorage    = "存储管理"
@@ -17,6 +21,7 @@ const (
 	settingsUpdate     = "更新"
 	settingsOther      = "其他"
 	settingsTodoX      = "TodoX 设置"
+	settingsTodoXBall  = "浮球设置"
 	settingsAbout      = "关于"
 	settingsProject    = "项目与构建"
 )
@@ -27,26 +32,30 @@ type settingSection struct {
 }
 
 var settingSections = []settingSection{
-	{settingsAppearance, "界面语言、简体中文、English、颜色主题、跟随系统、深浅配色、托盘、关闭窗口、退出程序、双击打开、默认打开模式、EditorX、EditorX IDE、启用 IDE 模式、启用编辑器模式、打开 IDE、打开编辑器、询问保存、不再询问", themeIcon},
+	{settingsAppearance, "界面语言、简体中文、English、界面布局、界面风格、整窗配色、默认主题、颜色主题、星夜蓝、松林绿、暖砂白、薄雾紫、深浅模式、跟随系统、强调色、主题色、磨砂玻璃、高对比网格、悬浮面板、极简无边框、经典方角、背景图、背景图片、背景图透明度、壁纸、background image、wallpaper、transparency", themeIcon},
+	{settingsGeneral, "默认打开模式、启动、EditorX、EditorX IDE、启用 IDE 模式、启用编辑器模式、托盘、关闭窗口、退出程序、询问保存、关闭标签时询问保存、退出时询问保存、项目树、项目树打开方式、显示隐藏文件、单击打开、双击打开、startup、tray、save confirmation、project tree open action、show hidden files", settingsIcon},
 	{settingsEditor, "字体、字号、代码配色、语法高亮、Darcula、IntelliJ Classic、Monokai、Tab 缩进、自动折行、自动保存、JSON、输入时自动补全、前端实时检查、ESLint、Prettier、保存格式化、多行文件标签、标签换行、打开文件上限、自动关闭标签", codeIcon},
-	{settingsSidebar, "左侧、右侧、顶部、底部、显示隐藏文件、单击打开、双击打开、透明、显示按钮、设置按钮、模板库、本地词库、AI 翻译、密码本", leftPanelIcon},
+	{settingsSidebar, "左侧、右侧、顶部、底部、透明、显示按钮、设置按钮、模板库、本地词库、AI 翻译、密码本", leftPanelIcon},
+	{settingsTodoXBall, "桌面浮球、找回浮球、浮球外观、浮球透明度、贴边自动隐藏、浮球动画", todoXBallIcon},
 	{settingsStorage, "应用数据、数据目录、存储位置、文件夹、迁移、本地历史、历史版本、保存天数、版本数、占用空间、项目索引、Java 索引、缓存、清理", folderIcon},
 	{settingsShortcuts, "文件、切换标签、查找替换、Ctrl、F3、自动折行、IntelliJ IDEA、VS Code、补全", keyboardIcon},
 	{settingsAI, "服务商、模型配置、对话字号、AI 助手", aiIcon},
 	{settingsUpdate, "检查更新、自动检查更新、更新日志、版本历史、下载源、GitHub、CNB", updateAvailableIcon},
 	{settingsAbout, "EditorX、版本、构建、运行平台、运行时、导入配置、导出配置、恢复默认配置、JSON、调试日志、Windows 打开方式、GitHub", infoIcon},
-	{settingsOther, "TodoX、待办、提醒、专注、桌面浮球、浮球设置、找回浮球、浮球外观、浮球透明度、贴边自动隐藏、浮球动画、全局待办快捷键、下载", externalLinkIcon},
+	{settingsOther, "TodoX、待办、提醒、专注、全局待办快捷键、下载", externalLinkIcon},
 }
 
 func (m *editorApp) settingsSections() []settingSection {
 	sections := make([]settingSection, 0, len(settingSections)+1)
 	for _, section := range settingSections {
-		if section.label == settingsStorage {
-			if m.ide == nil {
-				section.topics = "应用数据、数据目录、存储位置、文件夹、迁移、本地历史、历史版本、保存天数、版本数、占用空间、缓存、清理"
-			} else {
-				sections = append(sections, settingSection{settingsProject, "项目窗口、多项目显示位置、顶栏、右侧项目面板、Java、Maven、Python、构建任务执行方式、单击执行、双击执行、运行、构建、解释器、JDK", ideBuildIcon})
-			}
+		if runtime.GOOS == "windows" && section.label == settingsAppearance {
+			section.topics += "、半透明窗口边框、窗口边框透明度、标题栏、translucent window frame、window frame transparency、title bar"
+		}
+		if m.ide != nil && section.label == settingsTodoXBall {
+			sections = append(sections, settingSection{settingsProject, "项目窗口、多项目显示位置、顶栏、右侧项目面板、Java、Maven、Python、构建任务执行方式、单击执行、双击执行、运行、构建、解释器、JDK", ideBuildIcon})
+		}
+		if m.ide == nil && section.label == settingsStorage {
+			section.topics = "应用数据、数据目录、存储位置、文件夹、迁移、本地历史、历史版本、保存天数、版本数、占用空间、缓存、清理"
 		}
 		sections = append(sections, section)
 	}
@@ -90,6 +99,9 @@ type settingsPageState struct {
 	debugNotice                     string
 	releases                        editorReleaseHistory
 	original, draft                 applicationPreferences
+	customAccent                    bool
+	accentField                     ui.Field
+	accentSaved                     string
 	query                           ui.Field
 	editorPreview                   *editorPane
 	fonts                           []string
@@ -99,8 +111,11 @@ type settingsPageState struct {
 	tabLimitSaved                   string
 	shortcutEdit                    shortcutEditState
 	sidebarTransparency             ui.SliderState
+	backgroundTransparency          ui.SliderState
+	windowFrameTransparency         ui.SliderState
 	history                         localHistoryPage
 	todoX                           *todoXPreferencesForm
+	floatingBall                    todoXBallSettingsState
 }
 
 func (m *editorApp) openApplicationSettings() {
@@ -122,7 +137,6 @@ func (m *editorApp) showSettings(section string) {
 	}
 	if !settings.open {
 		if form := m.activeTodoXSettings(); form != nil {
-			m.leaveTodoXBallSettings(form)
 			form.shortcutEdit = shortcutEditState{}
 		}
 		vault := m.passwordVault
@@ -149,9 +163,9 @@ func (m *editorApp) showSettings(section string) {
 		m.pauseAISettings()
 	}
 	if settings.section == settingsTodoX {
-		m.leaveTodoXBallSettings(settings.todoX)
 		settings.todoX = nil
 	}
+	m.leaveFloatingBallSettings()
 	settings.shortcutEdit = shortcutEditState{}
 	settings.aboutCopied = false
 	settings.section = section
@@ -197,7 +211,7 @@ func (m *editorApp) backFromSettings() {
 }
 
 func (m *editorApp) closeSettings() {
-	m.leaveTodoXBallSettings(m.appSettings.todoX)
+	m.leaveFloatingBallSettings()
 	resume := m.appSettings.resume
 	m.update.open = false
 	m.pauseAISettings()
@@ -325,7 +339,7 @@ func (m *editorApp) settingsPage(c ui.C) {
 					}
 				}
 			})
-			m.workspacePanel(c.Part("content")).Grow(1).Pad(16).Gap(10).Children(func() {
+			m.workspaceReadingPanel(c.Part("content")).Grow(1).Pad(16).Gap(10).Children(func() {
 				if todoXDetail {
 					wide := c.Bounds().Width-width-2*toolRailWidth >= 660
 					m.todoXPreferences(c.Part("todox"), &settings.todoX, false, wide)
@@ -373,7 +387,8 @@ func (m *editorApp) settingsPage(c ui.C) {
 						switch settings.section {
 						case settingsAppearance:
 							m.appearanceSettings(c)
-							m.windowSettings(c)
+						case settingsGeneral:
+							m.generalSettings(c)
 						case settingsEditor:
 							m.editorSettings(c)
 						case settingsSidebar:
@@ -390,6 +405,8 @@ func (m *editorApp) settingsPage(c ui.C) {
 							m.updateSettings(c)
 						case settingsOther:
 							m.todoXSettings(c.Part("todox"))
+						case settingsTodoXBall:
+							m.floatingBallSettings(c.Part("floating-ball"))
 						case settingsAbout:
 							m.aboutSettings(c)
 						}
@@ -434,7 +451,7 @@ func (m *editorApp) settingsSearchResults(c ui.C, query string) {
 	}
 }
 
-func (m *editorApp) windowSettings(c ui.C) {
+func (m *editorApp) generalSettings(c ui.C) {
 	draft := &m.appSettings.draft
 	m.companionModeSettings(c.Part("companion-mode"))
 	modeLabel := m.menuText("默认打开模式")
@@ -473,6 +490,27 @@ func (m *editorApp) windowSettings(c ui.C) {
 		draft.SkipExitSaveConfirmation = !askOnExit
 		c.After(m.saveApplicationSettings)
 	}
+
+	ui.Text(c, uiText("项目树")).Bold().FontSize(14)
+	m.applicationSetting(c.Part("project-open-action"), uiText("项目树打开方式"), uiText("双击模式下，单击选中项目树中的文件或目录。"), func() {
+		double := draft.Sidebar.projectDoubleClick(m.ide != nil)
+		if ui.Select(c.Part("open-action"), &double, []bool{false, true}, func(value bool) string {
+			if value {
+				return uiText("双击打开")
+			}
+			return uiText("单击打开")
+		}).Label(uiText("项目树打开方式")).Width(136).Height(32).Changed() {
+			draft.Sidebar.ProjectOpenAction = "single"
+			if double {
+				draft.Sidebar.ProjectOpenAction = "double"
+			}
+			c.After(m.saveApplicationSettings)
+		}
+	})
+	if m.applicationSettingSwitch(c.Part("show-hidden-files"), uiText("显示隐藏文件"),
+		uiText("在项目树中显示点号开头或标记为隐藏的项。"), &draft.Sidebar.ShowHiddenProjectFiles) {
+		c.After(m.saveApplicationSettings)
+	}
 }
 
 func (m *editorApp) appearanceSettings(c ui.C) {
@@ -488,29 +526,156 @@ func (m *editorApp) appearanceSettings(c ui.C) {
 			m.saveApplicationSettings()
 		})
 	}
-	theme := m.appSettings.draft.Theme
-	m.applicationSetting(c.Part("color-theme"), m.menuText("颜色主题"),
-		m.menuText("编辑器和支持主题切换的预览会使用此配色。跟随系统时会随 Windows 自动切换。"), func() {
-			ui.Row(c.Part("theme-options")).Gap(5).Items(ui.Center).Children(func() {
-				for _, option := range themeOptions {
-					button := ui.Button(c.Key(option.id), m.menuText(option.label)).Ghost().MinWidth(58).Height(34)
-					if option.id == theme {
-						button.Secondary()
-					}
-					if button.Clicked() {
-						c.After(func() {
-							m.appSettings.draft.Theme = option.id
-							m.saveApplicationSettings()
-						})
+	m.workbenchAppearanceSettings(c.Part("workbench"))
+	m.workbenchBackgroundSettings(c.Part("background"))
+}
+
+func (m *editorApp) workbenchAppearanceSettings(c ui.C) {
+	settings := &m.appSettings
+	draft := &settings.draft
+
+	layout := uiText("界面布局")
+	m.applicationSetting(c.Part("layout"), layout, uiText("调整面板、标签和工具栏的样式，适用于编辑器和 IDE。"), func() {
+		if ui.Select(c.Part("layout-picker"), &draft.WorkbenchStyle, workbenchStyles, workbenchStyleLabel).
+			Label(layout).Width(160).Height(34).Shrink(0).Changed() {
+			c.After(m.saveApplicationSettings)
+		}
+	})
+	if runtime.GOOS == "windows" {
+		title := uiText("半透明窗口边框")
+		m.applicationSetting(c.Part("translucent-frame"), title,
+			uiText("调节标题栏、窗口边缘、面板间隙和状态栏的透明度。0% 为实色，100% 显示完整磨砂效果。"), func() {
+				label := uiText("窗口边框透明度")
+				slider := &settings.windowFrameTransparency
+				if slider.ID.IsZero() {
+					slider.Value = float32(draft.WindowFrameTransparency)
+				}
+				disabled := !draft.TranslucentWindowFrame || !m.backdropActive
+				changed := ui.Slider(c.Part("percent"), slider).Range(0, 100).Step(1).Width(138).Height(25).
+					Label(label).Disabled(disabled).Changed()
+				if changed {
+					draft.WindowFrameTransparency = int(slider.Value)
+				}
+				value := ui.Text(c.Part("value"), fmt.Sprintf("%d%%", draft.WindowFrameTransparency)).FontSize(12).Width(36)
+				if disabled {
+					value.Color(m.theme.MutedForeground)
+				}
+				toggle := ui.Switch(c.Part("enable"), &draft.TranslucentWindowFrame, "").Label(title)
+				if draft.TranslucentWindowFrame && !m.backdropActive {
+					toggle.Tooltip(uiText("Windows 当前未提供透明效果。请检查系统的透明效果和节能设置。"))
+				}
+				if toggle.Changed() {
+					c.After(m.saveApplicationSettings)
+				}
+				if slider.Dragging() || draft.WindowFrameTransparency == settings.original.WindowFrameTransparency {
+					return
+				}
+				if !changed {
+					c.After(m.saveApplicationSettings)
+				} else if m.post != nil {
+					m.post(m.saveApplicationSettings)
+				} else {
+					m.saveApplicationSettings()
+				}
+			})
+	}
+
+	palette := uiText("整窗配色")
+	m.applicationSetting(c.Part("palette"), palette, uiText("更换当前模式的编辑区和面板配色，随深浅模式切换。"), func() {
+		if ui.Select(c.Part("palette-picker"), &draft.WorkbenchPalette, workbenchPaletteIDs, workbenchPaletteLabel).
+			Label(palette).Width(160).Height(34).Shrink(0).Changed() {
+			c.After(m.saveApplicationSettings)
+		}
+	})
+
+	m.applicationSetting(c.Part("tone"), uiText("深浅模式"), uiText("设置当前模式使用深色、浅色或跟随系统。"), func() {
+		ui.Row(c.Part("tone-options")).Gap(5).Items(ui.Center).Shrink(0).Children(func() {
+			for _, option := range themeOptions {
+				button := ui.Button(c.Part("tone").Key(option.id), m.menuText(option.label)).
+					Ghost().MinWidth(50).PadX(9).Height(34).Shrink(0)
+				if option.id == draft.Theme {
+					button.Secondary()
+				}
+				if button.Clicked() {
+					draft.Theme = option.id
+					c.After(m.saveApplicationSettings)
+				}
+			}
+		})
+	})
+
+	if settings.accentSaved != draft.WorkbenchAccent {
+		settings.accentField.SetText(draft.WorkbenchAccent)
+		settings.accentField.Invalid = false
+		settings.accentSaved = draft.WorkbenchAccent
+	}
+	m.applicationSetting(c.Part("accent"), uiText("强调色"), uiText("用于选中标签、主按钮和焦点描边。"), func() {
+		ui.Row(c.Part("accent-controls")).Gap(6).Items(ui.Center).Shrink(0).Children(func() {
+			followPalette := ui.Button(c.Part("use-palette"), uiText("默认配色")).Ghost().Height(34).Shrink(0)
+			if draft.WorkbenchAccent == "" {
+				followPalette.Secondary()
+			}
+			if followPalette.Clicked() {
+				settings.customAccent = false
+				draft.WorkbenchAccent = ""
+				c.After(m.saveApplicationSettings)
+			}
+			for _, accent := range workbenchAccents {
+				label := workbenchAccentLabel(accent)
+				swatch := ui.ColorSwatch(c.Part("swatch").Key(accent), workbenchAccentColor(accent), draft.WorkbenchAccent == accent, label).
+					Size(23, 23).Flush().Tooltip(label + " " + accent)
+				if swatch.Clicked() {
+					settings.customAccent = false
+					draft.WorkbenchAccent = accent
+					c.After(m.saveApplicationSettings)
+				}
+			}
+			customSelected := draft.WorkbenchAccent != "" && !slices.Contains(workbenchAccents[:], draft.WorkbenchAccent)
+			if customSelected {
+				ui.Slot(c.Part("custom-swatch")).Size(14, 14).Radius(4).Border(1, m.theme.Border).
+					Background(workbenchAccentColor(draft.WorkbenchAccent))
+			}
+			custom := ui.Button(c.Part("toggle-custom"), uiText("自定义")).Ghost().Height(34).Shrink(0)
+			if settings.customAccent || customSelected {
+				custom.Secondary()
+			}
+			if custom.Clicked() {
+				settings.customAccent = !settings.customAccent
+				settings.accentField.SetText(draft.WorkbenchAccent)
+				settings.accentField.Invalid = false
+			}
+		})
+	})
+	if settings.customAccent {
+		label := uiText("自定义强调色")
+		m.applicationSetting(c.Part("custom"), label, uiText("输入六位十六进制颜色，例如 #3578E5。"), func() {
+			ui.Row(c.Part("custom-controls")).Gap(6).Items(ui.Center).Children(func() {
+				field := &settings.accentField
+				input := ui.TextField(c.Part("hex"), field, label, "#RRGGBB").Width(105).Height(34)
+				if input.Changed() {
+					field.Invalid = false
+				}
+				apply := ui.Button(c.Part("apply"), uiText("应用强调色")).Secondary().Height(34)
+				if input.Submitted() || apply.Clicked() {
+					color := normalizeWorkbenchAccent(field.Text())
+					field.Invalid = color == ""
+					if !field.Invalid {
+						field.SetText(color)
+						draft.WorkbenchAccent = color
+						c.After(m.saveApplicationSettings)
 					}
 				}
 			})
 		})
+	}
 }
 
 func (m *editorApp) applicationSetting(c ui.C, title, description string, control func()) {
-	ui.Row(c).FillWidth().PadX(14).PadY(8).Gap(16).Items(ui.Center).
-		Radius(12).Border(1, m.theme.Border).Background(m.theme.Card.WithAlpha(.36)).Children(func() {
+	row := ui.Row(c).FillWidth().PadX(14).PadY(8).Gap(16).Items(ui.Center)
+	if m.workbenchStyle != flushWorkbench {
+		m.workbenchFrame(row, min(12, m.theme.Metrics.RadiusSurface)).Background(m.theme.Card.WithAlpha(.36))
+	}
+	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Text(c, title).FontSize(14).Bold()
 			ui.Wrap(c, description).FillWidth().FontSize(12).Color(m.theme.MutedForeground)

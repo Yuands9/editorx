@@ -13,17 +13,6 @@ import (
 const workspaceInset = 8
 const toolRailWidth = 44
 
-func workspaceSplitter(splitter ui.Box, surface gfx.Color) ui.Box {
-	return splitter.DrawOver(func(d *ui.DrawContext) { paintSplitterGap(d, surface) })
-}
-
-func paintSplitterGap(d *ui.DrawContext, surface gfx.Color) {
-	id := d.Node.ID
-	if d.Canvas.Hovered() != id && d.Canvas.Pressed() != id && d.Canvas.FocusVisible() != id {
-		d.Canvas.Fill(d.Rect, d.Fade(surface))
-	}
-}
-
 func skipButtonTabStop(button ui.Box, id gfx.ID) {
 	button.DrawOver(func(d *ui.DrawContext) {
 		hits := d.Canvas.Hits()
@@ -36,13 +25,44 @@ func skipButtonTabStop(button ui.Box, id gfx.ID) {
 	})
 }
 
+func (m *editorApp) workspaceReadingPanel(c ui.C) ui.Box {
+	panel := ui.Column(c).FillHeight().MinWidth(0).Radius(m.theme.Metrics.RadiusSurface).
+		Background(m.wallpaperSurface(m.theme.Background)).Clip()
+	switch m.workbenchStyle {
+	case gridWorkbench:
+		panel.Border(1, m.theme.Border)
+	case classicWorkbench:
+		panel.Border(1, m.theme.Border).DrawOver(func(d *ui.DrawContext) {
+			r := d.Rect
+			edge := m.theme.Card.Mix(m.theme.Foreground, .18)
+			d.Canvas.Fill(gfx.Rect{X: r.X + 1, Y: r.Y + r.Height - 2, Width: max(0, r.Width-2), Height: 1}, d.Fade(edge))
+			d.Canvas.Fill(gfx.Rect{X: r.X + r.Width - 2, Y: r.Y + 1, Width: 1, Height: max(0, r.Height-2)}, d.Fade(edge))
+		})
+	case floatingWorkbench:
+		panel.Border(1, m.theme.Border)
+	}
+	return panel
+}
+
 func (m *editorApp) workspacePanel(c ui.C) ui.Box {
-	return ui.Column(c).FillHeight().MinWidth(0).Radius(m.theme.Metrics.RadiusSurface).
-		Background(m.theme.Background).Clip()
+	panel := m.workspaceReadingPanel(c)
+	if !m.nativeGlassActive() {
+		return panel
+	}
+	tint := m.theme.Card.Mix(m.theme.Background, .25)
+	highlight := tint.Mix(gfx.RGB(255, 255, 255), .12)
+	return panel.Background(gfx.Color{}).GradientStops(ui.ToBottom,
+		gfx.Stop(0, m.wallpaperSurface(highlight.WithAlpha(.51))),
+		gfx.Stop(.18, m.wallpaperSurface(tint.WithAlpha(.50))),
+		gfx.Stop(1, m.wallpaperSurface(tint.WithAlpha(.40))),
+	).Draw(func(d *ui.DrawContext) {
+		d.Canvas.RoundedOutline(d.Rect, m.theme.Metrics.RadiusSurface, .5, d.Fade(m.theme.Foreground.WithAlpha(.07)))
+	})
 }
 
 func (m *editorApp) page(c ui.C) {
 	defer m.useWindowLanguage()()
+	m.updateWorkbenchBackground(c.Part("workbench-background"))
 	m.syncActiveFileTabScope()
 	m.updateProtectedFiles(c.Part("protected-files"))
 	m.observeNavigation()
@@ -127,7 +147,9 @@ func (m *editorApp) page(c ui.C) {
 	}
 	preferences := m.sidebarPrefs.normalized()
 	if m.ide != nil {
-		ui.Column(c.Part("workspace")).Fill().Background(m.theme.Card).Children(func() {
+		workspace := ui.Column(c.Part("workspace")).Fill().Background(m.workbenchShell())
+		m.drawWorkbenchBackground(workspace)
+		workspace.Children(func() {
 			if !m.appSettings.open {
 				m.workspaceTopBar(c.Part("workspace-toolbar"), blocked)
 			}
@@ -141,6 +163,7 @@ func (m *editorApp) page(c ui.C) {
 			if !m.appSettings.open {
 				m.javaIndexProgressBar(c.Part("index-progress"))
 				if m.active != nil {
+					m.workbenchRule(c.Part("status-rule"))
 					m.statusBar(c.Part("ide-status"), m.active, blocked)
 				}
 			}
@@ -150,7 +173,9 @@ func (m *editorApp) page(c ui.C) {
 		if preferences.horizontal() {
 			layout = ui.Column
 		}
-		layout(c.Part("workspace")).Fill().Background(m.theme.Card).Children(func() {
+		workspace := layout(c.Part("workspace")).Fill().Background(m.workbenchShell())
+		m.drawWorkbenchBackground(workspace)
+		workspace.Children(func() {
 			first := preferences.Position == "left" || preferences.Position == "top"
 			if first {
 				m.toolRail(c.Part("tool-rail"), preferences.Position, blocked)
@@ -286,14 +311,15 @@ func (m *editorApp) editorPage(c ui.C, blocked bool) {
 			}
 			m.declareEditorWorkArea(c, upper, t, blocked)
 			if m.tools.terminalOpen {
-				workspaceSplitter(ui.Splitter(c.Part("tools-split"), &m.tools.split).Mins(150, 150).
-					SplitterThickness(7).Label(uiText("调整底部面板高度")), m.theme.Card)
+				ui.Splitter(c.Part("tools-split"), &m.tools.split).Mins(150, 150).
+					SplitterThickness(7).Label(uiText("调整底部面板高度"))
 				m.terminalPanel(c.Part("terminal"), blocked)
 			} else {
 				m.directoryResultsPanel(c.Part("directory-results"), blocked)
 			}
 		})
 		if m.ide == nil && t != nil {
+			m.workbenchRule(c.Part("status-rule"))
 			m.statusBar(c, t, blocked)
 		}
 	})
@@ -316,15 +342,15 @@ func (m *editorApp) declareEditorWorkArea(c ui.C, upper ui.Box, t *editorTab, bl
 			ui.Column(c.Part("right-project-editor")).Width(split.Pos).Shrink(0).FillHeight().MinWidth(0).Children(func() {
 				m.editorWorkbench(c, t, blocked)
 			})
-			workspaceSplitter(ui.Splitter(c.Part("right-project-split"), split).Mins(250, 190).
-				SplitterThickness(workspaceInset).Label(uiText("调整项目栏宽度")), m.theme.Card)
+			ui.Splitter(c.Part("right-project-split"), split).Mins(250, 190).
+				SplitterThickness(workspaceInset).Label(uiText("调整项目栏宽度"))
 			project(m.workspacePanel(c.Part("sidebar")).Grow(1).MarginRight(workspaceInset))
 			return
 		}
 		if showProjects {
 			project(m.workspacePanel(c.Part("sidebar")).Width(m.filesSplit.Pos).Shrink(0))
-			workspaceSplitter(ui.Splitter(c, &m.filesSplit).Mins(210, 580).
-				SplitterThickness(workspaceInset).Label(uiText("调整项目栏宽度")), m.theme.Card)
+			ui.Splitter(c, &m.filesSplit).Mins(210, 580).
+				SplitterThickness(workspaceInset).Label(uiText("调整项目栏宽度"))
 		}
 		m.editorWorkbench(c, t, blocked)
 	})
@@ -360,8 +386,8 @@ func (m *editorApp) editorWorkbench(c ui.C, t *editorTab, blocked bool) {
 				box.Children(func() { m.sideToolPanel(c, blocked) })
 			}
 			divider := func(first, second float32) {
-				workspaceSplitter(ui.Splitter(c.Part("tool-split"), dock).Mins(first, second).SplitterThickness(workspaceInset).
-					Label(uiText("调整工具面板高度")), m.theme.Card)
+				ui.Splitter(c.Part("tool-split"), dock).Mins(first, second).SplitterThickness(workspaceInset).
+					Label(uiText("调整工具面板高度"))
 			}
 			if top {
 				panel(true)
@@ -404,7 +430,11 @@ func (m *editorApp) editorWorkbench(c ui.C, t *editorTab, blocked bool) {
 func (m *editorApp) workbenchDocuments(c ui.C, workbench ui.Box, t *editorTab, blocked bool) {
 	workbench.Children(func() {
 		m.workspacePanel(c.Part("documents")).Grow(1).PadX(4).PadBottom(6).Children(func() {
+			if m.workbenchStyle == classicWorkbench {
+				m.classicWorkbenchToolbar(c.Part("classic-toolbar"), t, blocked)
+			}
 			m.tabBar(c, blocked)
+			m.workbenchRule(c.Part("tab-rule"))
 			if t == nil {
 				ui.Stack(c.Part("opening")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 					m.openingPage(c, blocked)
@@ -458,24 +488,25 @@ func (m *editorApp) toolPanelDivider(c ui.C, split *ui.SplitterState, left bool)
 		divider.Mins(230, panelMin)
 	}
 	if m.ai.open {
-		divider.SplitterThickness(12).Label(uiText("调整编辑区与 AI 助手宽度")).DrawOver(func(d *ui.DrawContext) {
-			paintSplitterGap(d, m.theme.Card)
-			m.drawAIResizeGrip(d, split, true)
-		})
-	} else {
-		workspaceSplitter(divider, m.theme.Card)
+		divider.SplitterThickness(12).Label(uiText("调整编辑区与 AI 助手宽度"))
 	}
 }
 
 func (m *editorApp) documentPanes(c ui.C, t *editorTab, blocked bool) {
+	area := ui.Row(c).FillWidth().Grow(1).MinHeight(0)
+	// The JSON workbench paints its own reading surfaces on either side of the splitter.
+	if m.nativeGlassActive() && (t.format() != "JSON" || m.editorSplit != nil ||
+		t.protection != nil || t.largeText != nil || t.showingDocumentTranslation()) {
+		area.Background(m.wallpaperSurface(m.theme.Background)).Radius(m.theme.Metrics.RadiusControl).Clip()
+	}
 	if t.protection != nil {
-		m.protectedFileView(c.Part("protected"), t, blocked)
+		area.Children(func() { m.protectedFileView(c.Part("protected"), t, blocked) })
 		return
 	}
 	if t.format() == "Markdown" {
 		t.updateMarkdownPresentation(c.Canvas())
 	}
-	ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+	area.Children(func() {
 		showOutline := !m.ai.open && m.activeAssetSplit() == nil
 		javaStructure := showOutline && m.ide != nil && m.ide.java.structureOpen && m.javaTab(t) && m.editorSplit == nil
 		if t.format() == "Markdown" && (m.showOutline || m.backlinksPinned) && !m.markdownOutlineFloating(t) {
@@ -487,8 +518,8 @@ func (m *editorApp) documentPanes(c ui.C, t *editorTab, blocked bool) {
 						m.outlinePanel(c, t)
 					}
 				})
-			workspaceSplitter(ui.Splitter(c, &m.outlineSplit).Mins(160, 420).SplitterThickness(workspaceInset).
-				Label(uiText("调整大纲宽度")), m.theme.Background)
+			ui.Splitter(c, &m.outlineSplit).Mins(160, 420).SplitterThickness(workspaceInset).
+				Label(uiText("调整大纲宽度"))
 		}
 		document := ui.Column(c.Part("document-content")).MinWidth(0).FillHeight()
 		if javaStructure {
@@ -498,22 +529,24 @@ func (m *editorApp) documentPanes(c ui.C, t *editorTab, blocked bool) {
 		}
 		document.Children(func() {
 			showInlineResults := m.ide == nil && m.results.open
+			splitResults := showInlineResults && !m.results.panelCollapsed
 			body := ui.Column(c.Part("editor-body")).FillWidth().MinHeight(0)
-			if showInlineResults {
+			if splitResults {
 				body.Height(m.results.split.Pos)
 			} else {
 				body.Grow(1)
 			}
 			body.Children(func() { m.splitDocumentView(c, t, blocked) })
+			if splitResults {
+				ui.Splitter(c, &m.results.split).Mins(120, 100).SplitterThickness(6)
+			}
 			if showInlineResults {
-				workspaceSplitter(ui.Splitter(c, &m.results.split).Mins(120, 100).SplitterThickness(6), m.theme.Background)
 				m.searchResultsView(c)
 			}
 		})
 		if javaStructure {
-			splitter := ui.Splitter(c.Part("structure-split"), &m.ide.structureSplit).Mins(220, 155).
+			ui.Splitter(c.Part("structure-split"), &m.ide.structureSplit).Mins(220, 155).
 				SplitterThickness(workspaceInset).Label(uiText("调整大纲宽度"))
-			workspaceSplitter(splitter, m.theme.Background)
 			ui.Column(c.Part("java-outline")).Grow(1).MinWidth(0).FillHeight().Clip().
 				Children(func() { m.javaStructurePanel(c, t, blocked) })
 		}
@@ -613,6 +646,9 @@ func (m *editorApp) paintToolRail(c ui.C, edge string, blocked, floating bool) {
 		layout = ui.Row
 	}
 	rail := layout(c).Shrink(0).PadX(6).Gap(5).Radius(13)
+	if m.workbenchStyle != "" {
+		rail.Radius(m.theme.Metrics.RadiusSurface)
+	}
 	if horizontal {
 		rail.FillWidth().Height(41).Items(ui.Center)
 	} else {
@@ -628,6 +664,9 @@ func (m *editorApp) paintToolRail(c ui.C, edge string, blocked, floating bool) {
 		}
 	}
 	background := m.theme.Background
+	if m.nativeGlassActive() {
+		background = m.theme.Background.WithAlpha(.54)
+	}
 	if floating && !preferences.Transparent {
 		background = m.theme.Popover
 	}
@@ -639,7 +678,7 @@ func (m *editorApp) paintToolRail(c ui.C, edge string, blocked, floating bool) {
 		background.Alpha *= 1 - float32(percent)/100
 	}
 	if background.Alpha > 0 {
-		rail.Background(background)
+		rail.Background(m.wallpaperSurface(background))
 	}
 	rail.Children(func() {
 		t := m.active
@@ -800,15 +839,17 @@ func (m *editorApp) fileAppearance(name string) (gfx.Icon, gfx.Color) {
 	}
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".pdf":
-		return fileIcon, gfx.RGB(213, 121, 122)
+		return textFileIcon, m.projectFileTint(0xa13f4a, 0xe6959d)
 	case ".xmind":
 		return folderIcon, m.theme.Ring
-	case ".xlsx":
+	case ".xlsx", ".xlsm":
 		if m.light {
 			return spreadsheetIcon, gfx.RGB(28, 119, 80)
 		}
 		return spreadsheetIcon, gfx.RGB(116, 196, 159)
-	case ".json":
+	case ".csv", ".tsv":
+		return tableViewIcon, m.projectFileTint(0x287365, 0x82c9b9)
+	case ".json", ".jsonl", ".ndjson":
 		if m.light {
 			return jsonIcon, gfx.RGB(151, 84, 22)
 		}
@@ -822,12 +863,30 @@ func (m *editorApp) fileAppearance(name string) (gfx.Icon, gfx.Color) {
 		return xmlFileIcon, m.projectFileTint(0xa2631e, 0xe4ae65)
 	case ".yml", ".yaml":
 		return yamlFileIcon, m.projectFileTint(0x8b477b, 0xd89ac9)
-	case ".properties":
+	case ".properties", ".toml", ".ini", ".env":
 		return settingsIcon, m.projectFileTint(0x596aa5, 0xa4aeea)
+	case ".log", ".out":
+		return textFileIcon, m.projectFileTint(0x8d5a21, 0xe0b67b)
+	case ".sql":
+		return tableViewIcon, m.projectFileTint(0x65449b, 0xc5a9eb)
+	case ".http":
+		return codeIcon, m.projectFileTint(0x245c95, 0x89b9ed)
 	case ".txt":
 		return textFileIcon, m.projectFileTint(0x586773, 0xb7c2ce)
 	case ".java":
 		return javaFileIcon, m.projectFileTint(0x9f402f, 0xf19b83)
+	case ".go":
+		return codeIcon, m.projectFileTint(0x226875, 0x82c8d8)
+	case ".py", ".pyw", ".pyi":
+		return codeIcon, m.projectFileTint(0x78611c, 0xdec480)
+	case ".sh", ".bash", ".zsh", ".ksh", ".ps1", ".psm1", ".psd1", ".bat", ".cmd":
+		return shellIcon, m.projectFileTint(0x32734c, 0x96c8a3)
+	case ".rs":
+		return codeIcon, m.projectFileTint(0x994d35, 0xe5a087)
+	case ".kt", ".kts", ".cs":
+		return codeIcon, m.projectFileTint(0x734a9d, 0xc6a8e9)
+	case ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx":
+		return codeIcon, m.projectFileTint(0x315c93, 0x94b9ec)
 	case ".html", ".htm":
 		return codeIcon, m.projectFileTint(0x267744, 0x91c9a7)
 	case ".vue":
@@ -837,7 +896,7 @@ func (m *editorApp) fileAppearance(name string) (gfx.Icon, gfx.Color) {
 	case ".ts", ".mts", ".cts", ".tsx":
 		return javascriptFileIcon, m.projectFileTint(0x285bad, 0x8bb6f6)
 	case ".css", ".scss", ".less":
-		return cssFileIcon, m.projectFileTint(0x285bad, 0x8bb6f6)
+		return cssFileIcon, m.projectFileTint(0x6b4a9b, 0xbfabea)
 	default:
 		if m.light {
 			return fileIcon, gfx.RGB(96, 105, 118)
@@ -1122,7 +1181,7 @@ func (m *editorApp) documentView(c ui.C, t *editorTab, blocked bool) {
 					})
 				}
 				if t.markdownMode == "分屏" {
-					workspaceSplitter(ui.Splitter(c, &t.split).Mins(180, 180).SplitterThickness(1), m.theme.Background)
+					ui.Splitter(c, &t.split).Mins(180, 180).SplitterThickness(1)
 				}
 				if t.markdownMode != "编辑" {
 					m.markdownPreview(c, t, blocked)
@@ -1147,13 +1206,22 @@ func (m *editorApp) documentView(c ui.C, t *editorTab, blocked bool) {
 	})
 }
 
+func (m *editorApp) statusBarRow(c ui.C, background gfx.Color) ui.Box {
+	row := ui.Row(c).FillWidth().Height(28).PadX(14).Gap(18).Items(ui.Center)
+	// The workspace already paints the native material underneath the status bar.
+	if !m.backdropActive {
+		row.Background(background)
+	}
+	return row
+}
+
 func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 	if t.largeText != nil && t.largeText.editing != nil {
 		m.largeEditStatusBar(c, t, blocked)
 		return
 	}
 	if t.largeText != nil {
-		ui.Row(c).FillWidth().Height(28).PadX(14).Gap(18).Items(ui.Center).Background(m.theme.Card).Children(func() {
+		m.statusBarRow(c, m.wallpaperSurface(m.theme.Card)).Children(func() {
 			label, color := m.fileStatus(t, m.status, m.theme.MutedForeground)
 			ui.Text(c, label).Color(color).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
 			state := t.largeText
@@ -1178,7 +1246,7 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 		if t.office.errorText != "" {
 			status = t.office.errorText
 		}
-		ui.Row(c).FillWidth().Height(28).PadX(14).Gap(18).Items(ui.Center).Background(m.theme.Card).Children(func() {
+		m.statusBarRow(c, m.wallpaperSurface(m.theme.Card)).Children(func() {
 			ui.Text(c, status).Muted().FontSize(12).Grow(1).MinWidth(0).Ellipsis()
 			if t.office.grid != nil && t.table != nil && t.office.grid.book != nil {
 				ui.Text(c, tableCellName(t.table.active)).Muted().FontSize(12)
@@ -1188,7 +1256,7 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 		return
 	}
 	if t.preview != nil {
-		ui.Row(c).FillWidth().Height(28).PadX(14).Gap(18).Items(ui.Center).Background(m.theme.Card).Children(func() {
+		m.statusBarRow(c, m.wallpaperSurface(m.theme.Card)).Children(func() {
 			ui.Text(c, m.status).Muted().FontSize(12).Grow(1).MinWidth(0).Ellipsis()
 			ui.Text(c, t.preview.kind+uiText(" · 只读预览")).Muted().FontSize(12)
 		})
@@ -1217,7 +1285,7 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 		status, color = uiText("正在输入"), m.theme.Ring
 	}
 	status, color = m.fileStatus(t, status, color)
-	ui.Row(c).FillWidth().Height(28).PadX(14).Gap(18).Items(ui.Center).Background(m.theme.Card).Children(func() {
+	m.statusBarRow(c, m.wallpaperSurface(m.theme.Card)).Children(func() {
 		ui.Text(c, "●").FontSize(7).Color(color)
 		ui.Text(c, status).Color(color).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
 		if m.ide != nil {
@@ -1228,8 +1296,12 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 			files = "1 file"
 		}
 		m.fileRefreshControls(c.Part("file-refresh"), t, blocked)
-		ui.Text(c, files).Muted().FontSize(12)
-		ui.Text(c, position).Muted().FontSize(12)
+		for _, value := range []string{files, position} {
+			field := ui.Text(c, value).Muted().FontSize(12)
+			if m.workbenchStyle == classicWorkbench {
+				field.PadX(6).PadY(2).Border(1, m.theme.Border)
+			}
+		}
 		m.encodingPicker(c, t, blocked)
 		m.eolPicker(c, t, blocked)
 		m.languagePicker(c, t, blocked)

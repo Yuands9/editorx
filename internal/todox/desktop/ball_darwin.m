@@ -3,6 +3,7 @@
 #import "ball_darwin.h"
 
 extern void todoXBallEvent(uintptr_t, int);
+extern void todoXBallDrop(uintptr_t, void *, int);
 static CGFloat desktopTop(void) { return NSMaxY(NSScreen.screens.firstObject.frame); }
 static TXRect logicalRect(NSRect r) {
     CGFloat top = desktopTop();
@@ -30,11 +31,32 @@ static NSRect cocoaRect(TXRect r) { return NSMakeRect(r.l, desktopTop()-r.b, r.r
 - (void)send:(int)action { if (self.token) todoXBallEvent(self.token,action); }
 - (void)mouseEntered:(NSEvent *)event { [self send:TXEnter]; }
 - (void)mouseExited:(NSEvent *)event { [self send:TXExit]; }
-- (void)mouseDown:(NSEvent *)event { [self send:TXDown]; }
+- (void)mouseDown:(NSEvent *)event { [self send:event.clickCount == 2 ? TXDoubleDown : TXDown]; }
 - (void)mouseDragged:(NSEvent *)event { [self send:TXDrag]; }
 - (void)mouseUp:(NSEvent *)event { [self send:TXUp]; }
 - (void)rightMouseUp:(NSEvent *)event { [self send:TXMenu]; }
 - (void)faceTick:(NSTimer *)timer { [self send:TXFace]; }
+- (void)singleClick { [self send:TXSingle]; }
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    if (!(sender.draggingSourceOperationMask & NSDragOperationCopy)) return NSDragOperationNone;
+    [self send:TXFilesOver];
+    return NSDragOperationCopy;
+}
+- (void)draggingExited:(id<NSDraggingInfo>)sender { [self send:TXFilesLeave]; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    NSArray<NSURL *> *urls = [sender.draggingPasteboard readObjectsForClasses:@[NSURL.class]
+        options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    for (NSURL *url in urls) {
+        if (url.fileURL && url.path.length) [paths addObject:url.path];
+    }
+    [self send:TXFilesLeave];
+    if (!self.token || !paths.count) return NO;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:paths options:0 error:NULL];
+    if (!data.length) return NO;
+    todoXBallDrop(self.token, (void *)data.bytes, (int)data.length);
+    return YES;
+}
 - (void)showPreview { [self send:TXHover]; }
 - (void)hideDock { [self send:TXHide]; }
 - (void)displaysChanged:(NSNotification *)note { [self send:TXScreenChange]; }
@@ -65,6 +87,7 @@ TXBall tx_create(uintptr_t token) {
     TXBallView *view = [[TXBallView alloc] initWithFrame:panel.contentView.bounds];
     panel.contentView = view;
     view.token = token;
+    [view registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
     [[NSNotificationCenter defaultCenter] addObserver:view selector:@selector(displaysChanged:) name:NSApplicationDidChangeScreenParametersNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:view selector:@selector(wake:) name:NSSystemClockDidChangeNotification object:nil];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:view selector:@selector(wake:) name:NSWorkspaceDidWakeNotification object:nil];
@@ -121,6 +144,12 @@ void tx_defer(TXBall p, int event, int ms) {
     SEL sel = event == TXHover ? @selector(showPreview) : @selector(hideDock);
     [NSObject cancelPreviousPerformRequestsWithTarget:v selector:sel object:nil];
     if (ms > 0) [v performSelector:sel withObject:nil afterDelay:ms/1000. inModes:@[NSRunLoopCommonModes]];
+}
+void tx_click_timer(TXBall p, int pending) {
+    TXBallView *v = view(p);
+    SEL sel = @selector(singleClick);
+    [NSObject cancelPreviousPerformRequestsWithTarget:v selector:sel object:nil];
+    if (pending) [v performSelector:sel withObject:nil afterDelay:NSEvent.doubleClickInterval inModes:@[NSRunLoopCommonModes]];
 }
 int tx_contains(TXBall p) {
     return window(p).visible && NSPointInRect(NSEvent.mouseLocation, window(p).frame);

@@ -25,7 +25,7 @@ func (m *editorApp) gitSidebar(c ui.C, blocked bool) {
 				})
 			}
 		})
-		ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
+		ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 		m.gitPanel(c.Part("panel"), blocked)
 	})
 }
@@ -149,7 +149,7 @@ func (m *editorApp) gitCommitComposer(c ui.C, busy bool) {
 	generating := git.commitAI.request != nil
 	loadingMessages := git.request != nil && git.requestAction == gitListMessages
 	ui.Column(c).FillWidth().Gap(7).PadTop(6).PadBottom(4).Children(func() {
-		ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
+		ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 		ui.Row(c.Part("compose-tools")).FillWidth().Items(ui.Center).Gap(3).Children(func() {
 			if ui.Checkbox(c, &git.amend, uiText("修改上次提交")).Disabled(busy || generating || !git.snapshot.hasCommit).Changed() && git.amend {
 				if strings.TrimSpace(git.commit.Text()) == "" {

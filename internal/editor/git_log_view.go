@@ -179,7 +179,7 @@ func (m *editorApp) gitLogDetails(c ui.C, s *gitReviewState) {
 	ui.Scroll(c.Part("message")).FillWidth().Height(messageHeight).Children(func() {
 		ui.Wrap(c, record.body).FillWidth().FontSize(13)
 	})
-	ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
+	ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 	ui.Text(c, fmt.Sprintf(uiText("变更文件 · %d"), len(s.changes))).Bold().FontSize(13)
 	if s.files != nil {
 		ui.Text(c, uiText("正在读取文件列表…")).Muted().FontSize(12)

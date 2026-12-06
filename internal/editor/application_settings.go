@@ -22,36 +22,43 @@ const (
 )
 
 type applicationPreferences struct {
-	TodoXEnabled             bool                    `json:"todoxEnabled"`
-	TodoXExecutable          string                  `json:"todoxExecutable,omitempty"`
-	TodoXBackground          bool                    `json:"todoxBackground"`
-	TodoXFloatingBall        bool                    `json:"todoxFloatingBall"`
-	ShowTrayIcon             bool                    `json:"showTrayIcon"`
-	ExitOnClose              bool                    `json:"exitOnClose"`
-	DisabledMode             string                  `json:"disabledMode,omitempty"`
-	OpenMode                 string                  `json:"openMode,omitempty"`
-	SkipSaveConfirmation     bool                    `json:"skipSaveConfirmation,omitempty"`
-	SkipExitSaveConfirmation bool                    `json:"skipExitSaveConfirmation,omitempty"`
-	TranslationEnabled       bool                    `json:"translationEnabled"`
-	DisableAutoUpdate        bool                    `json:"disableAutoUpdate,omitempty"`
-	UpdateSource             string                  `json:"updateSource,omitempty"`
-	CNBRepository            string                  `json:"cnbRepository,omitempty"`
-	Theme                    string                  `json:"theme,omitempty"`
-	MenuLanguage             menuLanguage            `json:"menuLanguage,omitempty"`
-	Editor                   editorPreferences       `json:"editor"`
-	Sidebar                  sidebarPreferences      `json:"sidebar"`
-	Shortcuts                shortcutOverrides       `json:"shortcuts,omitempty"`
-	ShortcutPreset           string                  `json:"shortcutPreset,omitempty"`
-	LocalHistory             localHistoryPreferences `json:"localHistory,omitzero"`
-	IDE                      *modePreferences        `json:"ide,omitempty"`
-	ProjectWindow            string                  `json:"-"`
+	TodoXEnabled             bool                           `json:"todoxEnabled"`
+	TodoXExecutable          string                         `json:"todoxExecutable,omitempty"`
+	TodoXBackground          bool                           `json:"todoxBackground"`
+	TodoXFloatingBall        bool                           `json:"todoxFloatingBall"`
+	FloatingBall             floatingBallPreferences        `json:"floatingBall,omitzero"`
+	ShowTrayIcon             bool                           `json:"showTrayIcon"`
+	ExitOnClose              bool                           `json:"exitOnClose"`
+	DisabledMode             string                         `json:"disabledMode,omitempty"`
+	OpenMode                 string                         `json:"openMode,omitempty"`
+	SkipSaveConfirmation     bool                           `json:"skipSaveConfirmation,omitempty"`
+	SkipExitSaveConfirmation bool                           `json:"skipExitSaveConfirmation,omitempty"`
+	TranslationEnabled       bool                           `json:"translationEnabled"`
+	DisableAutoUpdate        bool                           `json:"disableAutoUpdate,omitempty"`
+	UpdateSource             string                         `json:"updateSource,omitempty"`
+	CNBRepository            string                         `json:"cnbRepository,omitempty"`
+	Theme                    string                         `json:"theme,omitempty"`
+	WorkbenchPalette         string                         `json:"workbenchPalette,omitempty"`
+	WorkbenchStyle           string                         `json:"workbenchStyle,omitempty"`
+	TranslucentWindowFrame   bool                           `json:"translucentWindowFrame,omitempty"`
+	WindowFrameTransparency  int                            `json:"windowFrameTransparency"`
+	WorkbenchAccent          string                         `json:"workbenchAccent,omitempty"`
+	WorkbenchBackground      workbenchBackgroundPreferences `json:"workbenchBackground,omitzero"`
+	MenuLanguage             menuLanguage                   `json:"menuLanguage,omitempty"`
+	Editor                   editorPreferences              `json:"editor"`
+	Sidebar                  sidebarPreferences             `json:"sidebar"`
+	Shortcuts                shortcutOverrides              `json:"shortcuts,omitempty"`
+	ShortcutPreset           string                         `json:"shortcutPreset,omitempty"`
+	LocalHistory             localHistoryPreferences        `json:"localHistory,omitzero"`
+	IDE                      *modePreferences               `json:"ide,omitempty"`
+	ProjectWindow            string                         `json:"-"`
 }
 
 func defaultApplicationPreferences() applicationPreferences {
 	return applicationPreferences{
 		TodoXBackground: true, TodoXFloatingBall: true, ShowTrayIcon: true, ExitOnClose: true,
 		Theme: themeSystem, MenuLanguage: menuChinese, Editor: defaultEditorPreferences(),
-		Sidebar: defaultSidebarPreferences(), TranslationEnabled: true,
+		Sidebar: defaultSidebarPreferences(), TranslationEnabled: true, WindowFrameTransparency: 60,
 	}
 }
 
@@ -77,9 +84,6 @@ func decodeApplicationPreferences(data []byte) (applicationPreferences, error) {
 	if err := json.Unmarshal(data, &preferences); err != nil {
 		return defaults, err
 	}
-	if preferences.Theme != themeSystem && preferences.Theme != themeDark && preferences.Theme != themeLight {
-		preferences.Theme = themeSystem
-	}
 	if preferences.DisabledMode != ideOpenMode && preferences.DisabledMode != editorMode {
 		preferences.DisabledMode = ""
 	}
@@ -93,6 +97,9 @@ func decodeApplicationPreferences(data []byte) (applicationPreferences, error) {
 	}
 	preferences.CNBRepository = repository
 	preferences.applyModeSettings(preferences.modeSettings().normalized())
+	preferences.WorkbenchStyle = normalizeWorkbenchStyle(preferences.WorkbenchStyle)
+	preferences.WindowFrameTransparency = min(max(preferences.WindowFrameTransparency, 0), 100)
+	preferences.WorkbenchAccent = normalizeWorkbenchAccent(preferences.WorkbenchAccent)
 	if preferences.IDE == nil {
 		ide = defaultIDEModePreferences()
 	} else {
@@ -139,6 +146,12 @@ func (m *editorApp) saveApplicationSettings() {
 		settings.draft.DisableAutoUpdate == settings.original.DisableAutoUpdate &&
 		settings.draft.LocalHistory == settings.original.LocalHistory &&
 		settings.draft.Sidebar == settings.original.Sidebar &&
+		settings.draft.WorkbenchPalette == settings.original.WorkbenchPalette &&
+		settings.draft.WorkbenchStyle == settings.original.WorkbenchStyle &&
+		settings.draft.TranslucentWindowFrame == settings.original.TranslucentWindowFrame &&
+		settings.draft.WindowFrameTransparency == settings.original.WindowFrameTransparency &&
+		settings.draft.WorkbenchAccent == settings.original.WorkbenchAccent &&
+		settings.draft.WorkbenchBackground == settings.original.WorkbenchBackground &&
 		settings.draft.Theme == settings.original.Theme && settings.draft.MenuLanguage == settings.original.MenuLanguage &&
 		settings.draft.ProjectWindow == settings.original.ProjectWindow &&
 		settings.draft.Editor.equal(settings.original.Editor) {
@@ -172,6 +185,24 @@ func (m *editorApp) saveApplicationSettings() {
 	}
 	if settings.draft.Theme != settings.original.Theme {
 		preferences.Theme = settings.draft.Theme
+	}
+	if settings.draft.WorkbenchPalette != settings.original.WorkbenchPalette {
+		preferences.WorkbenchPalette = settings.draft.WorkbenchPalette
+	}
+	if settings.draft.WorkbenchStyle != settings.original.WorkbenchStyle {
+		preferences.WorkbenchStyle = settings.draft.WorkbenchStyle
+	}
+	if settings.draft.TranslucentWindowFrame != settings.original.TranslucentWindowFrame {
+		preferences.TranslucentWindowFrame = settings.draft.TranslucentWindowFrame
+	}
+	if settings.draft.WindowFrameTransparency != settings.original.WindowFrameTransparency {
+		preferences.WindowFrameTransparency = settings.draft.WindowFrameTransparency
+	}
+	if settings.draft.WorkbenchAccent != settings.original.WorkbenchAccent {
+		preferences.WorkbenchAccent = settings.draft.WorkbenchAccent
+	}
+	if settings.draft.WorkbenchBackground != settings.original.WorkbenchBackground {
+		preferences.WorkbenchBackground = settings.draft.WorkbenchBackground
 	}
 	if settings.draft.MenuLanguage != settings.original.MenuLanguage {
 		preferences.MenuLanguage = settings.draft.MenuLanguage
@@ -298,11 +329,14 @@ func (m *editorApp) cycleTheme() {
 }
 
 func (m *editorApp) applyApplicationPreferences(preferences applicationPreferences) error {
-	nativeTheme := preferences.forMode(m.ide != nil).Theme
+	activeIDE := m.ide != nil
 	if m.desktop != nil && m.desktop.lastActive != nil {
-		nativeTheme = preferences.forMode(m.desktop.lastActive.ide != nil).Theme
+		activeIDE = m.desktop.lastActive.ide != nil
 	}
-	app.SetNativeAppearance(themeAppearance(nativeTheme))
+	nativeTheme := preferences.forMode(activeIDE).Theme
+	if m.desktop == nil || m.desktop.preferences.forMode(activeIDE).Theme != nativeTheme {
+		app.SetNativeAppearance(themeAppearance(nativeTheme))
+	}
 	if m.desktop != nil {
 		desktop := m.desktop
 		trayChanged := desktop.preferences.ShowTrayIcon != preferences.ShowTrayIcon ||
@@ -314,6 +348,10 @@ func (m *editorApp) applyApplicationPreferences(preferences applicationPreferenc
 		todoXChanged := desktop.preferences.TodoXEnabled != preferences.TodoXEnabled ||
 			desktop.preferences.TodoXBackground != preferences.TodoXBackground ||
 			desktop.preferences.TodoXFloatingBall != preferences.TodoXFloatingBall
+		ballChanged := desktop.preferences.FloatingBall != preferences.FloatingBall
+		if desktop.preferences.FloatingBall.hoverMode() != preferences.FloatingBall.hoverMode() {
+			desktop.closeTodoXPreview()
+		}
 		desktop.preferences = preferences
 		if preferences.DisableAutoUpdate && desktop.update.check != nil && !desktop.update.manual {
 			desktop.update.check.cancel()
@@ -324,6 +362,7 @@ func (m *editorApp) applyApplicationPreferences(preferences applicationPreferenc
 				mode := preferences.forMode(window.ide != nil)
 				window.applyModePreferences(mode)
 				if window.appSettings.open {
+					window.appSettings.windowFrameTransparency.Value = float32(mode.WindowFrameTransparency)
 					window.appSettings.original, window.appSettings.draft = mode, mode
 				}
 				window.invalidator.Invalidate()
@@ -337,6 +376,8 @@ func (m *editorApp) applyApplicationPreferences(preferences applicationPreferenc
 			if preferences.TodoXEnabled && desktop.todoWorkbench.current == nil && desktop.application != nil {
 				m.submitTodoX(nil, nil)
 			}
+		} else if ballChanged {
+			desktop.syncFloatingBall()
 		}
 		desktop.refreshTodoXBallTheme()
 		if trayChanged {
@@ -353,6 +394,12 @@ func (m *editorApp) applyApplicationPreferences(preferences applicationPreferenc
 }
 
 func (m *editorApp) applyModePreferences(preferences applicationPreferences) {
+	m.workbenchStyle = normalizeWorkbenchStyle(preferences.WorkbenchStyle)
+	m.translucentWindowFrame = preferences.TranslucentWindowFrame
+	m.windowFrameTransparency = preferences.WindowFrameTransparency
+	m.workbenchPalette = preferences.WorkbenchPalette
+	m.workbenchAccent = normalizeWorkbenchAccent(preferences.WorkbenchAccent)
+	m.workbenchBackground.preferences = preferences.WorkbenchBackground
 	m.applyThemePreference(preferences.Theme)
 	m.applyEditorPreferences(preferences.Editor)
 	m.applyShortcutBindings(preferences.Shortcuts, preferences.ShortcutPreset)
@@ -360,8 +407,9 @@ func (m *editorApp) applyModePreferences(preferences applicationPreferences) {
 	m.applySidebarPreferences(preferences.Sidebar)
 	m.todoXEnabled = preferences.TodoXEnabled
 	if !m.todoXEnabled {
-		m.closeTodoXPanel()
-		m.leaveTodoXBallSettings(m.appSettings.todoX)
+		if m.todoPanel != nil && m.todoPanel.floating.page == "" {
+			m.closeTodoXPanel()
+		}
 		m.appSettings.todoX = nil
 		if m.desktop == nil && m.localTodoWorkbench.pending == nil {
 			m.localTodoWorkbench.close()

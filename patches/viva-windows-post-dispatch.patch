@@ -1,0 +1,161 @@
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/post_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/post_windows.go
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/post_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/post_windows.go
+@@ -2,32 +2,49 @@
+ 
+ package windows
+ 
++import "github.com/vivaui/viva/internal/platform"
++
+ // Post runs fn on the event-loop thread; it is safe from any goroutine.
+ func (application *windowsApplication) Post(fn func()) {
+ 	if fn == nil {
+ 		return
+ 	}
+ 	application.postMu.Lock()
++	defer application.postMu.Unlock()
++	if application.postWindow == 0 {
++		return
++	}
+ 	application.posts = append(application.posts, fn)
+-	application.postMu.Unlock()
+-	if application.postWake.CompareAndSwap(false, true) {
+-		postThreadMessage.Call(uintptr(application.thread), wmPost, 0, 0)
++	if !application.postWake {
++		posted, _, _ := postMessage.Call(application.postWindow, wmPost, 0, 0)
++		application.postWake = posted != 0
+ 	}
+ }
+ 
+ // drainPosts runs the functions accepted since the last drain, in order. A
+ // function that posts another is picked up by this same drain.
+ func (application *windowsApplication) drainPosts() {
+-	application.postWake.Store(false)
+ 	for {
+ 		application.postMu.Lock()
+ 		if len(application.posts) == 0 {
++			application.postWake = false
+ 			application.postMu.Unlock()
+ 			return
+ 		}
+ 		fn := application.posts[0]
++		application.posts[0] = nil
+ 		application.posts = application.posts[1:]
+ 		application.postMu.Unlock()
+-		fn()
++		runPostedCallback(fn)
+ 	}
+ }
++
++func runPostedCallback(fn func()) {
++	// A failed callback must not strand the other work behind the same wake.
++	defer func() {
++		if recovered := recover(); recovered != nil {
++			platform.ReportFault("posted callback", recovered)
++		}
++	}()
++	fn()
++}
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/status_item_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/status_item_windows.go
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/status_item_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/status_item_windows.go
+@@ -19,8 +19,7 @@ const (
+ 	wmStatusNotify = 0x8010
+ 	// wmStatusRemove asks the status window to remove the item named in wParam.
+ 	wmStatusRemove = 0x8011
+-	// wmQuitApplication and wmPost are posted to the event-loop thread, not to
+-	// a window: the first ends it, the second drains the work Post accepted.
++	// Quitting is handled by the outer loop. Posted callbacks use the hidden HWND.
+ 	wmQuitApplication = 0x8012
+ 	wmPost            = 0x8013
+ 	// wmHideWindow and wmShowWindow are posted to a window.
+@@ -133,6 +132,7 @@ const panelDismissWindow = 350 * time.Millisecond
+ // statusState is what the application keeps for its status items: one hidden
+ // window that receives their messages.
+ type statusState struct {
++	application    *windowsApplication
+ 	class          *uint16
+ 	window         uintptr
+ 	taskbarCreated uint32
+@@ -203,7 +203,7 @@ func (application *windowsApplication) ensureStatusWindow() error {
+ 	created, _ := syscall.UTF16PtrFromString("TaskbarCreated")
+ 	message, _, _ := registerWindowMessage.Call(uintptr(unsafe.Pointer(created)))
+ 	// ID 1 belongs to the notification of SendNotification.
+-	application.status = &statusState{class: name, window: window, taskbarCreated: uint32(message), nextID: 2, items: make(map[uint32]*statusItem)}
++	application.status = &statusState{application: application, class: name, window: window, taskbarCreated: uint32(message), nextID: 2, items: make(map[uint32]*statusItem)}
+ 	statusStates.Store(window, application.status)
+ 	statusWindowHandle.Store(window)
+ 	return nil
+@@ -221,6 +221,9 @@ func (application *windowsApplication) closeStatus() {
+ 	if status == nil {
+ 		return
+ 	}
++	application.postMu.Lock()
++	application.postWindow, application.posts = 0, nil
++	application.postMu.Unlock()
+ 	for _, item := range status.items {
+ 		item.delete()
+ 	}
+@@ -359,6 +362,9 @@ func statusProc(window, kind, first, second uintptr) (result uintptr) {
+ 	}
+ 	status := value.(*statusState)
+ 	switch {
++	case kind == wmPost:
++		status.application.drainPosts()
++		return 0
+ 	case kind == wmStatusNotify:
+ 		status.notified(window, first, second)
+ 		return 0
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/window_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/window_windows.go
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/window_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/window_windows.go
+@@ -184,8 +185,8 @@ type windowsApplication struct {
+ 	windows       int
+ 	firstErr      error
+ 	renderDevices renderDevicePool
+-	// thread is the event-loop thread, which Quit posts to; status holds the
+-	// application's status items, once it has any.
++	// Quit targets the event-loop thread. The hidden status window receives
++	// tray events and posted callbacks throughout the application's lifetime.
+ 	thread uint32
+ 	status *statusState
+ 	// oleReady is set once OLE is initialized on the event-loop thread, which
+@@ -197,11 +198,11 @@ type windowsApplication struct {
+ 	// again.
+ 	taskbar      uintptr
+ 	taskbarTried bool
+-	// posts are the functions other goroutines handed to Post; they are drained
+-	// on the event-loop thread. postWake coalesces the messages that wake it.
+-	postMu   sync.Mutex
+-	posts    []func()
+-	postWake atomic.Bool
++	// The hidden window receives posted work even during native dialog loops.
++	postMu     sync.Mutex
++	posts      []func()
++	postWindow uintptr
++	postWake   bool
+ }
+ 
+ type nativeWindow struct {
+@@ -270,6 +271,10 @@ func RunApplication(start platform.ApplicationStart) error {
+ 	application := &windowsApplication{className: name, instance: instance}
+ 	thread, _, _ := getCurrentThread.Call()
+ 	application.thread = uint32(thread)
++	if err := application.ensureStatusWindow(); err != nil {
++		return err
++	}
++	application.postWindow = application.status.window
+ 	defer application.closeStatus()
+ 	defer application.closeOLE()
+ 	if err := start(application); err != nil {
+@@ -290,10 +295,6 @@ func RunApplication(start platform.ApplicationStart) error {
+ 			application.closeAll()
+ 			continue
+ 		}
+-		if event.Window == 0 && event.Kind == wmPost {
+-			application.drainPosts()
+-			continue
+-		}
+ 		// A handled printable shortcut must never reach TranslateMessage:
+ 		// it would enqueue WM_CHAR even if windowProc consumes WM_KEYDOWN.
+ 		if offerQueuedShortcut(&event) {

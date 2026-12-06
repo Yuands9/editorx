@@ -198,7 +198,17 @@ func TestProjectTreeOpenModeAndHiddenVisibility(t *testing.T) {
 
 			m.showSettings(settingsSidebar)
 			check(s.Resize(1350, 1050))
+			m.appSettings.query.SetText("显示隐藏文件")
 			check(s.Frame())
+			check(s.ClickLabel("button:打开 通用"))
+			if m.appSettings.section != settingsGeneral {
+				t.Fatal("project tree settings should be found under General")
+			}
+			sections := m.settingsSections()
+			storage := slices.IndexFunc(sections, func(section settingSection) bool { return section.label == settingsStorage })
+			if storage < 1 || sections[storage-1].label != settingsTodoXBall {
+				t.Fatal("floating ball settings should immediately precede storage")
+			}
 			check(s.ClickLabel("switch:显示隐藏文件"))
 			check(s.ClickLabel("combobox:项目树打开方式"))
 			option := "双击打开"

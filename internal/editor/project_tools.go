@@ -684,7 +684,7 @@ func (m *editorApp) terminalPanel(c ui.C, blocked bool) {
 			}
 		})
 		m.shellTabs(c.Part("shell-tabs"), blocked)
-		ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
+		ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 		if maximized {
 			ui.Column(c.Part("maximized-terminal")).FillWidth().Grow(1).MinHeight(0).Pad(8).
 				Children(func() { m.shellPanel(c.Part("terminal"), blocked) })

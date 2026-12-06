@@ -407,7 +407,7 @@ func (m *editorApp) projectContentScopeControls(c ui.C, s *projectContentSearch)
 			}
 		}
 		s.updateModules(c.Part("modules"))
-		ui.Slot(c.Part("separator")).Width(1).Height(20).Background(m.theme.Border).MarginX(4)
+		ui.Slot(c.Part("separator")).Width(1).Height(20).Background(m.workbenchEdge()).MarginX(4)
 		label := func(path string) string {
 			if path == "" {
 				return uiText("所有已打开项目")

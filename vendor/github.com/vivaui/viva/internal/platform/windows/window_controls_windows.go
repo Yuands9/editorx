@@ -60,7 +60,24 @@ type margins struct{ Left, Right, Top, Bottom int32 }
 
 // customFrame reports whether the application draws the whole window.
 func (state *windowState) customFrame() bool {
-	return state.config.WindowMode == platform.WindowCustomTitlebar
+	return state.config.WindowMode == platform.WindowCustomTitlebar || state.customTitlebar
+}
+
+func (state *windowState) syncCustomTitlebar() {
+	if state.config.WindowMode != platform.WindowTitled || state.config.UseCustomTitlebar == nil {
+		return
+	}
+	custom := state.config.UseCustomTitlebar()
+	if state.customTitlebar == custom {
+		return
+	}
+	state.customTitlebar = custom
+	state.installFrame()
+	// The extended area changes even when the material stays the same.
+	state.backdropApplied = false
+	state.applyBackdrop()
+	state.applyBorderColor()
+	setWindowPosition.Call(state.window, 0, 0, 0, 0, 0, 0x37) // FRAMECHANGED, no move, size, z-order or activation
 }
 
 func (state *windowState) zoomed() bool {

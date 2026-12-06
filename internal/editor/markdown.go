@@ -507,7 +507,7 @@ func (m *editorApp) outlinePanel(c ui.C, t *editorTab) {
 			}
 		}
 	})
-	ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
+	ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 	ui.Slot(c).Height(12)
 	if len(t.headings) == 0 {
 		ui.Text(c, uiText("添加 Markdown 标题后显示目录")).Muted().FontSize(12).Pad(12).FillWidth()

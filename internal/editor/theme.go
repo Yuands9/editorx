@@ -13,6 +13,90 @@ var themeOptions = []struct{ id, label string }{
 	{themeSystem, "跟随系统"},
 }
 
+type workbenchThemePreset struct {
+	id, label, legacyTone string
+	dark, light           workbenchPaletteColors
+}
+
+type workbenchPaletteColors struct {
+	background, card, raised, border uint32
+	ink, mutedInk, accent, selection uint32
+}
+
+var workbenchThemePresets = [...]workbenchThemePreset{
+	{
+		id: "midnight-blue", label: "星夜蓝", legacyTone: themeDark,
+		dark:  workbenchPaletteColors{background: 0x171e2b, card: 0x202a3a, raised: 0x2b3a53, border: 0x394a63, ink: 0xe1e9f5, mutedInk: 0xa4b5cf, accent: 0x92baff, selection: 0x35517b},
+		light: workbenchPaletteColors{background: 0xf4f8fe, card: 0xe8f0fc, raised: 0xdbe8fc, border: 0xc3d3ea, ink: 0x233554, mutedInk: 0x4e6281, accent: 0x315b9d, selection: 0xc8dbf7},
+	},
+	{
+		id: "pine-green", label: "松林绿", legacyTone: themeDark,
+		dark:  workbenchPaletteColors{background: 0x171f1c, card: 0x222d27, raised: 0x2e3c33, border: 0x415648, ink: 0xe0eae3, mutedInk: 0xa9bdaf, accent: 0x97d9aa, selection: 0x355844},
+		light: workbenchPaletteColors{background: 0xf3faf5, card: 0xe7f2ea, raised: 0xdaebdd, border: 0xb8d2bf, ink: 0x243b2d, mutedInk: 0x496452, accent: 0x276946, selection: 0xc8e8d0},
+	},
+	{
+		id: "warm-paper", label: "暖砂白", legacyTone: themeLight,
+		dark:  workbenchPaletteColors{background: 0x221d19, card: 0x2b241e, raised: 0x3a2e25, border: 0x544236, ink: 0xefe1d2, mutedInk: 0xc2a891, accent: 0xf0af88, selection: 0x594132},
+		light: workbenchPaletteColors{background: 0xfcf8ef, card: 0xf6edde, raised: 0xeee2cf, border: 0xd7c8b2, ink: 0x382e26, mutedInk: 0x695b4f, accent: 0x8d492d, selection: 0xf0d6b1},
+	},
+	{
+		id: "lavender-mist", label: "薄雾紫", legacyTone: themeLight,
+		dark:  workbenchPaletteColors{background: 0x211b2a, card: 0x2b2335, raised: 0x392d47, border: 0x534162, ink: 0xf0e5fc, mutedInk: 0xbeadce, accent: 0xc4a8ef, selection: 0x4a3861},
+		light: workbenchPaletteColors{background: 0xfbf8fe, card: 0xf2edf8, raised: 0xe9e0f3, border: 0xd2c5e2, ink: 0x32283e, mutedInk: 0x64576f, accent: 0x684398, selection: 0xe4d2f6},
+	},
+}
+
+var workbenchPaletteIDs = func() []string {
+	ids := make([]string, 1, 1+len(workbenchThemePresets))
+	for _, preset := range workbenchThemePresets {
+		ids = append(ids, preset.id)
+	}
+	return ids
+}()
+
+func findWorkbenchPalette(id string) *workbenchThemePreset {
+	for i := range workbenchThemePresets {
+		if workbenchThemePresets[i].id == id {
+			return &workbenchThemePresets[i]
+		}
+	}
+	return nil
+}
+
+func workbenchPaletteLabel(id string) string {
+	if preset := findWorkbenchPalette(id); preset != nil {
+		return uiText(preset.label)
+	}
+	return uiText("默认主题")
+}
+
+func applyWorkbenchPalette(theme gfx.Theme, id string, light bool) gfx.Theme {
+	preset := findWorkbenchPalette(id)
+	if preset == nil {
+		return theme
+	}
+	colors := preset.dark
+	if light {
+		colors = preset.light
+	}
+	rgb := func(hex uint32) gfx.Color {
+		return gfx.RGB(uint8(hex>>16), uint8(hex>>8), uint8(hex))
+	}
+	theme.Background, theme.Card, theme.CardElevated = rgb(colors.background), rgb(colors.card), rgb(colors.raised)
+	theme.Foreground, theme.MutedForeground = rgb(colors.ink), rgb(colors.mutedInk)
+	theme.CardForeground, theme.PopoverForeground = theme.Foreground, theme.Foreground
+	theme.Border, theme.Ring, theme.Selection = rgb(colors.border), rgb(colors.accent), rgb(colors.selection)
+	theme.Popover = theme.Card.Mix(theme.Background, .55).WithAlpha(.97)
+	theme.Muted = theme.Card.Mix(theme.CardElevated, .25)
+	theme.Hover = theme.Card.Mix(theme.CardElevated, .78)
+	theme.Input = theme.Background.WithAlpha(0)
+	theme.Accent, theme.AccentForeground = theme.Hover, theme.Foreground
+	theme.Secondary, theme.SecondaryForeground = theme.CardElevated, theme.Foreground
+	theme.SelectionForeground = theme.Foreground
+	theme.Primary, theme.PrimaryForeground = theme.Ring, theme.Background
+	return theme
+}
+
 var editorControlStyles = ui.Styles{
 	Button: func(theme gfx.Theme, variant components.ButtonVariant, state gfx.State) components.ButtonLook {
 		look := components.ButtonRecipe(theme, variant, state)
@@ -66,23 +150,23 @@ func (m *editorApp) themeButton(c ui.C, blocked bool) {
 func editorTheme() gfx.Theme {
 	theme := gfx.DarkTheme()
 	theme.Background = gfx.RGB(24, 24, 24)
-	theme.Foreground = gfx.RGB(229, 229, 229)
-	theme.Card = gfx.RGB(29, 30, 32)
+	theme.Foreground = gfx.RGB(224, 224, 224)
+	theme.Card = gfx.RGB(30, 30, 30)
 	theme.CardForeground = theme.Foreground
-	theme.CardElevated = gfx.RGB(47, 49, 54)
-	theme.Popover = gfx.RGBA(38, 39, 41, 0.96)
+	theme.CardElevated = gfx.RGB(46, 46, 46)
+	theme.Popover = gfx.RGBA(38, 38, 38, 0.97)
 	theme.PopoverForeground = theme.Foreground
-	theme.Muted = gfx.RGB(35, 36, 38)
-	theme.MutedForeground = gfx.RGB(157, 162, 172)
-	theme.Border = gfx.RGB(49, 52, 57)
-	theme.Hover = gfx.RGB(47, 50, 53)
+	theme.Muted = gfx.RGB(33, 33, 33)
+	theme.MutedForeground = gfx.RGB(165, 165, 165)
+	theme.Border = gfx.RGB(52, 52, 52)
+	theme.Hover = gfx.RGB(48, 48, 48)
 	theme.Input = theme.Background.WithAlpha(0)
-	theme.Primary = gfx.RGB(229, 233, 240)
-	theme.PrimaryForeground = gfx.RGB(30, 33, 39)
-	theme.Secondary = gfx.RGB(55, 57, 60)
+	theme.Primary = gfx.RGB(234, 234, 234)
+	theme.PrimaryForeground = theme.Card
+	theme.Secondary = gfx.RGB(55, 55, 55)
 	theme.SecondaryForeground = gfx.RGB(242, 242, 242)
-	theme.Selection = gfx.RGB(58, 67, 78)
-	theme.SelectionForeground = gfx.RGB(247, 247, 247)
+	theme.Selection = gfx.RGB(50, 72, 105)
+	theme.SelectionForeground = gfx.RGB(244, 248, 255)
 	theme.Accent = theme.Hover
 	theme.AccentForeground = theme.Foreground
 	theme.Ring = gfx.RGB(151, 182, 230)
@@ -99,23 +183,23 @@ func editorTheme() gfx.Theme {
 
 func lightEditorTheme() gfx.Theme {
 	theme := gfx.LightTheme()
-	theme.Background = gfx.RGB(255, 255, 255)
-	theme.Foreground = gfx.RGB(38, 44, 53)
-	theme.Card = gfx.RGB(245, 246, 248)
+	theme.Background = gfx.RGB(252, 252, 252)
+	theme.Foreground = gfx.RGB(44, 44, 44)
+	theme.Card = gfx.RGB(245, 245, 245)
 	theme.CardForeground = theme.Foreground
-	theme.CardElevated = gfx.RGB(232, 235, 240)
+	theme.CardElevated = gfx.RGB(235, 235, 235)
 	theme.Popover = gfx.RGBA(255, 255, 255, 0.97)
 	theme.PopoverForeground = theme.Foreground
-	theme.Muted = gfx.RGB(239, 241, 244)
-	theme.MutedForeground = gfx.RGB(96, 105, 118)
-	theme.Border = gfx.RGB(218, 223, 230)
-	theme.Hover = gfx.RGB(230, 235, 242)
+	theme.Muted = gfx.RGB(241, 241, 241)
+	theme.MutedForeground = gfx.RGB(105, 105, 105)
+	theme.Border = gfx.RGB(223, 223, 223)
+	theme.Hover = gfx.RGB(235, 235, 235)
 	theme.Input = theme.Background.WithAlpha(0)
 	theme.Primary = gfx.RGB(44, 100, 178)
 	theme.PrimaryForeground = gfx.RGB(255, 255, 255)
 	theme.Secondary = gfx.RGB(222, 232, 246)
 	theme.SecondaryForeground = gfx.RGB(31, 72, 127)
-	theme.Selection = gfx.RGB(190, 216, 252)
+	theme.Selection = gfx.RGB(193, 216, 249)
 	theme.SelectionForeground = theme.Foreground
 	theme.Accent = theme.Hover
 	theme.AccentForeground = theme.Foreground
@@ -128,14 +212,13 @@ func lightEditorTheme() gfx.Theme {
 }
 
 func themeAppearance(theme string) app.Appearance {
-	switch theme {
-	case themeLight:
-		return app.AppearanceLight
-	case themeDark:
-		return app.AppearanceDark
-	default:
+	if theme != themeDark && theme != themeLight {
 		return app.AppearanceUnknown
 	}
+	if editorThemeIsLight(theme) {
+		return app.AppearanceLight
+	}
+	return app.AppearanceDark
 }
 
 func editorThemeIsLight(theme string) bool {
@@ -146,9 +229,7 @@ func editorThemeIsLight(theme string) bool {
 }
 
 func (m *editorApp) applyThemePreference(theme string) {
-	if light := editorThemeIsLight(theme); light != m.light {
-		m.setLightMode(light)
-	}
+	m.setLightMode(editorThemeIsLight(theme))
 }
 
 func (d *editorDesktop) refreshSystemTheme() {
@@ -165,23 +246,33 @@ func (d *editorDesktop) refreshSystemTheme() {
 }
 
 func (m *editorApp) setLightMode(light bool) {
-	m.light = light
-	m.theme = editorTheme()
-	if light {
-		m.theme = lightEditorTheme()
+	m.setWorkbenchTheme(styledWorkbenchTheme(m.workbenchStyle, m.workbenchPalette, m.workbenchAccent, light), light)
+}
+
+func (m *editorApp) setWorkbenchTheme(theme gfx.Theme, light bool) {
+	if m.theme == theme && m.light == light {
+		return
 	}
-	if m.nativeWindow != nil {
+	variantChanged := m.light != light
+	m.light = light
+	m.theme = theme
+	if variantChanged && m.nativeWindow != nil {
 		_ = m.nativeWindow.SetIcon(themedApplicationIcon(light))
 	}
 	if state := m.historyCompare; state != nil {
-		if state.window != nil {
+		if variantChanged && state.window != nil {
 			_ = state.window.SetIcon(themedApplicationIcon(light))
 		}
 		state.invalidator.Invalidate()
 	}
 	if state := m.gitLogWindow; state != nil {
-		_ = state.window.SetIcon(themedApplicationIcon(light))
+		if variantChanged {
+			_ = state.window.SetIcon(themedApplicationIcon(light))
+		}
 		state.invalidator.Invalidate()
+	}
+	if !variantChanged {
+		return
 	}
 	for _, tab := range m.tabs {
 		tab.source.light, tab.result.light, tab.comparison.light = light, light, light

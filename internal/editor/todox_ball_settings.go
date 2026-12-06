@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"context"
 	"fmt"
 	"time"
 
@@ -31,10 +30,51 @@ type todoXBallSettingsState struct {
 	showMore      bool
 	opacity       ui.SliderState
 	opacityEdited bool
-	opacitySaving bool
 	preview       todoXBallAppearanceSample
 	light         bool
 	images        map[tododesktop.BallAppearance]gfx.Bitmap
+}
+
+type floatingBallPreferences struct {
+	Visible    *bool                  `json:"visible,omitempty"`
+	Material   string                 `json:"material,omitempty"`
+	Eyes       string                 `json:"eyes,omitempty"`
+	Opacity    int                    `json:"opacity,omitempty"`
+	AutoHide   *bool                  `json:"autoHide,omitempty"`
+	Animations *bool                  `json:"animations,omitempty"`
+	Placement  *tododesktop.Placement `json:"placement,omitempty"`
+	Hover      floatingBallHover      `json:"hover,omitempty"`
+	Click      floatingBallPage       `json:"click,omitempty"`
+}
+
+func (preferences applicationPreferences) floatingBallEnabled() bool {
+	if visible := preferences.FloatingBall.Visible; visible != nil {
+		return *visible
+	}
+	return preferences.TodoXEnabled && preferences.TodoXFloatingBall
+}
+
+func (options floatingBallPreferences) applyTo(snapshot *todoXSnapshot) todo.Settings {
+	settings := todo.DefaultSettings()
+	if snapshot != nil {
+		settings = snapshot.settings
+	}
+	if options.Material != "" {
+		settings.BallMaterial = options.Material
+	}
+	if options.Eyes != "" {
+		settings.BallEyes = options.Eyes
+	}
+	if options.Opacity > 0 {
+		settings.BallOpacity = min(options.Opacity, 100)
+	}
+	if options.AutoHide != nil {
+		settings.BallAutoHide = *options.AutoHide
+	}
+	if options.Animations != nil {
+		settings.BallAnimations = *options.Animations
+	}
+	return settings
 }
 
 type todoXBallAppearanceSample struct {
@@ -48,14 +88,15 @@ type todoXBallAppearanceSample struct {
 	motion  tododesktop.BallScaleMotion
 }
 
-func (m *editorApp) leaveTodoXBallSettings(form *todoXPreferencesForm) {
-	if form == nil || form.section != settingsTodoXBall {
+func (m *editorApp) leaveFloatingBallSettings() {
+	if m.appSettings.section != settingsTodoXBall {
 		return
 	}
-	state := &form.ball
+	state := &m.appSettings.floatingBall
 	if state.opacityEdited && m.desktop != nil {
-		if ball := m.desktop.todoDesktop.ball; ball != nil && m.todoWorkbench().current != nil {
-			ball.SetDockOptions(todoXBallDockOptions(m.todoWorkbench().current.settings))
+		if ball := m.desktop.todoDesktop.ball; ball != nil {
+			options := m.desktop.preferences.FloatingBall
+			ball.SetDockOptions(todoXBallDockOptions(options.applyTo(m.todoWorkbench().current)))
 		}
 	}
 	state.opacity = ui.SliderState{}
@@ -64,27 +105,49 @@ func (m *editorApp) leaveTodoXBallSettings(form *todoXPreferencesForm) {
 	state.preview.motion = tododesktop.BallScaleMotion{}
 }
 
-func (m *editorApp) todoXBallSettingsOpen() bool {
-	form := m.activeTodoXSettings()
-	return form != nil && form.section == settingsTodoXBall
-}
-
-func (m *editorApp) todoXBallSettings(c ui.C, form *todoXPreferencesForm, settings todo.Settings, blocked bool) {
-	visible := form.floatingBall
+func (m *editorApp) floatingBallSettings(c ui.C) {
+	preferences := m.appSettings.draft
+	options := preferences.FloatingBall
+	settings := options.applyTo(m.todoWorkbench().current)
+	state := &m.appSettings.floatingBall
+	visible := preferences.floatingBallEnabled()
 	if m.applicationSettingSwitch(c.Part("visible"), uiText("显示桌面浮球"),
-		uiText("悬停查看待办，单击打开快捷面板。"), &visible) {
-		c.After(func() { m.saveTodoXDesktopOptions(form, &visible, nil) })
+		uiText("在桌面显示 EditorX 浮球。"), &visible) {
+		c.After(func() {
+			options.Visible = &visible
+			m.saveFloatingBallPreferences(options)
+		})
 	}
-	m.applicationSetting(c.Part("position"), uiText("浮球位置"), uiText("移到当前屏幕右侧，并恢复到 100% 不透明。"), func() {
-		if ui.Button(c.Part("recover"), uiText("找回浮球")).Secondary().Height(34).Shrink(0).Disabled(blocked).Clicked() {
-			c.After(func() { m.recoverTodoXBall(form) })
+	m.applicationSetting(c.Part("hover"), uiText("悬停时显示"), uiText("鼠标移到浮球上时显示的预览。"), func() {
+		hover := options.hoverMode()
+		if ui.Select(c.Part("hover-choice"), &hover, floatingBallHoverModes[:], floatingBallHoverLabel).
+			Label(uiText("悬停时显示")).Width(184).MinWidth(0).Height(34).Changed() {
+			c.After(func() {
+				options.Hover = hover
+				m.saveFloatingBallPreferences(options)
+			})
 		}
 	})
-	m.todoXBallAppearancePicker(c.Part("appearance"), &form.ball, settings, blocked)
+	m.applicationSetting(c.Part("click"), uiText("单击时打开"), uiText("选择浮球面板打开后显示的页面。"), func() {
+		page := options.clickPage()
+		if ui.Select(c.Part("click-choice"), &page, floatingBallClickPages[:], floatingBallPageLabel).
+			Label(uiText("单击时打开")).Width(184).MinWidth(0).Height(34).Changed() {
+			c.After(func() {
+				options.Click = page
+				m.saveFloatingBallPreferences(options)
+			})
+		}
+	})
+	m.applicationSetting(c.Part("open-actions"), uiText("双击与拖放"), uiText("双击按默认打开模式启动 EditorX。将文件或文件夹拖到浮球上可直接打开。"), func() {})
+	m.applicationSetting(c.Part("position"), uiText("浮球位置"), uiText("移到当前屏幕右侧，并恢复到 100% 不透明。"), func() {
+		if ui.Button(c.Part("recover"), uiText("找回浮球")).Secondary().Height(34).Shrink(0).Clicked() {
+			c.After(func() { m.recoverFloatingBall(options) })
+		}
+	})
+	m.todoXBallAppearancePicker(c.Part("appearance"), state, settings, options)
 	m.applicationSetting(c.Part("opacity"), uiText("浮球透明度"), uiText("1% 最淡，100% 完全显示。"), func() {
-		state := &form.ball
 		slider := &state.opacity
-		if !state.opacityEdited && !state.opacitySaving && !slider.Dragging() && slider.ID.IsZero() {
+		if !state.opacityEdited && !slider.Dragging() && slider.ID.IsZero() {
 			slider.Value = float32(settings.BallOpacity)
 		}
 		ui.Row(c.Part("value")).Gap(8).Items(ui.Center).Shrink(0).Children(func() {
@@ -98,25 +161,21 @@ func (m *editorApp) todoXBallSettings(c ui.C, form *todoXPreferencesForm, settin
 					m.desktop.todoDesktop.ball.SetDockOptions(dock)
 				}
 			}
-			if !state.opacityEdited && !state.opacitySaving && !slider.Dragging() {
+			if !state.opacityEdited && !slider.Dragging() {
 				slider.Value = float32(settings.BallOpacity)
 			}
 			ui.Text(c.Part("percent"), fmt.Sprintf("%d%%", int(slider.Value))).FontSize(12).Muted().Width(36)
-			if !state.opacityEdited || blocked || state.opacitySaving || slider.Dragging() {
+			if !state.opacityEdited || slider.Dragging() {
 				return
 			}
 			state.opacityEdited = false
 			if int(slider.Value) == settings.BallOpacity {
 				return
 			}
-			state.opacitySaving = true
-			next := settings
-			next.BallOpacity = int(slider.Value)
+			next := options
+			next.Opacity = int(slider.Value)
 			save := func() {
-				if !m.saveTodoXBallSettings(next, func(error) { state.opacitySaving = false }) {
-					state.opacitySaving = false
-					state.opacityEdited = m.activeTodoXSettings() == form && form.section == settingsTodoXBall
-				}
+				m.saveFloatingBallPreferences(next)
 			}
 			if c.Canvas().Delivering() {
 				c.After(save)
@@ -129,88 +188,55 @@ func (m *editorApp) todoXBallSettings(c ui.C, form *todoXPreferencesForm, settin
 	})
 	m.applicationSetting(c.Part("auto-hide"), uiText("贴边自动隐藏"), uiText("收起后保留一条细标记，鼠标移到标记即可唤出。"), func() {
 		hide := settings.BallAutoHide
-		if ui.Switch(c.Part("toggle"), &hide, "").Label(uiText("贴边自动隐藏")).Disabled(blocked).Changed() {
-			next := settings
-			next.BallAutoHide = hide
-			c.After(func() { m.saveTodoXBallSettings(next, nil) })
+		if ui.Switch(c.Part("toggle"), &hide, "").Label(uiText("贴边自动隐藏")).Changed() {
+			next := options
+			next.AutoHide = &hide
+			c.After(func() { m.saveFloatingBallPreferences(next) })
 		}
 	})
 	m.applicationSetting(c.Part("animation"), uiText("浮球动画"), uiText("控制桌面浮球和外观预览的动画效果。"), func() {
 		animate := settings.BallAnimations
-		if ui.Switch(c.Part("toggle"), &animate, "").Label(uiText("浮球动画")).Disabled(blocked).Changed() {
-			next := settings
-			next.BallAnimations = animate
-			c.After(func() { m.saveTodoXBallSettings(next, nil) })
+		if ui.Switch(c.Part("toggle"), &animate, "").Label(uiText("浮球动画")).Changed() {
+			next := options
+			next.Animations = &animate
+			c.After(func() { m.saveFloatingBallPreferences(next) })
 		}
 	})
 }
 
-func (m *editorApp) saveTodoXBallSettings(settings todo.Settings, after func(error)) bool {
-	return m.submitTodoX(func(_ context.Context, store *todo.Store) error {
-		return store.SaveSettings(settings)
-	}, func(err error) {
-		if m.desktop != nil {
-			m.desktop.syncTodoXDesktop()
-		}
-		if after != nil {
-			after(err)
-		}
-	})
+func (m *editorApp) saveFloatingBallPreferences(options floatingBallPreferences) bool {
+	preferences, err := m.allApplicationPreferences()
+	if err != nil {
+		m.appSettings.problem = err.Error()
+		return false
+	}
+	// Position changes come from the native ball while the settings page is open.
+	options.Placement = preferences.FloatingBall.Placement
+	preferences.FloatingBall = options
+	return m.persistAllApplicationSettings(preferences)
 }
 
-func (m *editorApp) recoverTodoXBall(form *todoXPreferencesForm) {
-	service := m.todoWorkbench()
-	if service.current == nil || service.pending != nil {
+func (m *editorApp) recoverFloatingBall(options floatingBallPreferences) {
+	visible := true
+	options.Visible, options.Opacity = &visible, 100
+	if !m.saveFloatingBallPreferences(options) || m.desktop == nil {
 		return
 	}
-	recover := func() {
-		preferences, err := m.applicationPreferences()
-		if err != nil {
-			form.problem = err.Error()
-			return
-		}
-		if !preferences.TodoXFloatingBall {
-			preferences.TodoXFloatingBall = true
-			if !m.persistApplicationSettings(preferences) {
-				form.problem = m.appSettings.problem
-				return
-			}
-		}
-		form.floatingBall = true
-		form.problem = ""
-		if m.desktop == nil {
-			return
-		}
-		if !m.desktop.todoDesktop.ballVisible {
-			m.desktop.syncTodoXDesktop()
-		}
-		if ball := m.desktop.todoDesktop.ball; ball != nil {
-			m.desktop.closeTodoXPreview()
-			ball.ResetPosition()
-		} else {
-			form.problem = m.desktop.todoDesktop.problem
-		}
+	if ball := m.desktop.todoDesktop.ball; ball != nil {
+		m.desktop.closeTodoXPreview()
+		ball.ResetPosition()
+	} else {
+		m.appSettings.problem = m.desktop.todoDesktop.problem
 	}
-	settings := service.current.settings
-	if settings.BallOpacity == 100 {
-		recover()
-		return
-	}
-	settings.BallOpacity = 100
-	m.saveTodoXBallSettings(settings, func(err error) {
-		if err == nil {
-			recover()
-		}
-	})
 }
 
-func (m *editorApp) todoXBallAppearancePicker(c ui.C, state *todoXBallSettingsState, settings todo.Settings, blocked bool) {
+func (m *editorApp) todoXBallAppearancePicker(c ui.C, state *todoXBallSettingsState, settings todo.Settings, options floatingBallPreferences) {
 	material, eyes := settings.BallAppearanceKeys()
 	current := tododesktop.ParseBallAppearance(material, eyes)
 	if state.light != m.light || state.images == nil {
 		state.light, state.images = m.light, make(map[tododesktop.BallAppearance]gfx.Bitmap)
 	}
-	ui.Column(c).FillWidth().PadX(14).PadY(10).Gap(8).Radius(12).Border(1, m.theme.Border).
+	m.workbenchFrame(ui.Column(c).FillWidth().PadX(14).PadY(10).Gap(8), 12).
 		Background(m.theme.Card.WithAlpha(.36)).Children(func() {
 		ui.Text(c.Part("title"), uiText("浮球外观")).FontSize(14).Bold()
 		ui.Wrap(c.Part("hint"), uiText("选择外形和眼睛，悬停预览视线跟随和完成动画。")).FillWidth().FontSize(12).Muted()
@@ -227,10 +253,16 @@ func (m *editorApp) todoXBallAppearancePicker(c ui.C, state *todoXBallSettingsSt
 		})
 		choose := func(c ui.C, material, eyes, label string) {
 			look := tododesktop.ParseBallAppearance(material, eyes)
-			if m.todoXBallAppearanceChoice(c, state, label, look, look == current, blocked) {
-				next := settings
-				next.BallMaterial, next.BallEyes = material, eyes
-				c.After(func() { m.saveTodoXBallSettings(next, nil) })
+			if m.todoXBallAppearanceChoice(c, state, label, look, look == current, false) {
+				next := options
+				currentMaterial, currentEyes := settings.BallAppearanceKeys()
+				if material != currentMaterial {
+					next.Material = material
+				}
+				if eyes != currentEyes {
+					next.Eyes = eyes
+				}
+				c.After(func() { m.saveFloatingBallPreferences(next) })
 			}
 		}
 		ui.Row(c.Part("materials")).FillWidth().Gap(6).Children(func() {
@@ -261,7 +293,7 @@ func (m *editorApp) todoXBallAppearanceChoice(c ui.C, state *todoXBallSettingsSt
 		bitmap = todoXBallBitmap(size, tododesktop.BallPreview(size, state.light, look))
 		state.images[look] = bitmap
 	}
-	fill, border := m.theme.Card, m.theme.Border
+	fill, border := m.theme.Card, m.workbenchEdge()
 	if selected {
 		fill, border = m.theme.Secondary, m.theme.Ring
 	}

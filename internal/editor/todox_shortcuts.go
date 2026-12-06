@@ -34,17 +34,17 @@ func (m *editorApp) todoXShortcutSettings(c ui.C, form *todoXPreferencesForm, co
 	background := form.background
 	if m.applicationSettingSwitch(c.Part("enabled"), uiText("全局待办快捷键"),
 		uiText("在其他应用中也能打开待办或快速添加任务。"), &background) {
-		c.After(func() { m.saveTodoXDesktopOptions(form, nil, &background) })
+		c.After(func() { m.saveTodoXBackground(form, background) })
 	}
 	if m.desktop != nil && m.desktop.todoDesktop.problem != "" {
 		ui.Wrap(c.Part("status"), m.desktop.todoDesktop.problem).FillWidth().Color(m.theme.Danger).FontSize(12)
 	}
 	ui.Wrap(c.Part("hint"), uiText("点击快捷键后，按下新的组合键。")).FillWidth().Muted().FontSize(12)
 	defaults := todo.DefaultSettings()
-	ui.Column(c.Part("bindings")).FillWidth().Radius(11).Border(1, m.theme.Border).Clip().Children(func() {
+	m.workbenchFrame(ui.Column(c.Part("bindings")).FillWidth(), 11).Clip().Children(func() {
 		for index, action := range []todoXShortcut{todoXShortcutOpen, todoXShortcutCapture} {
 			if index != 0 {
-				ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
+				ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 			}
 			m.shortcutBindingRow(c.Key(todoXShortcutLabels[action]), todoXShortcutLabels[action], action.binding(config),
 				form.shortcutEdit.todoX == action, blocked,

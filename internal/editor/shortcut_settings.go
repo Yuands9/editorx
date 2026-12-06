@@ -108,9 +108,9 @@ func (m *editorApp) shortcutSettings(c ui.C, query string) {
 		}
 		found = true
 		ui.Text(c, m.menuText(group.title)).Bold().FontSize(14).Height(22)
-		ui.Column(c.Key(group.title)).FillWidth().Radius(11).Border(1, m.theme.Border).Clip().Children(func() {
+		m.workbenchFrame(ui.Column(c.Key(group.title)).FillWidth(), 11).Clip().Children(func() {
 			for index, action := range actions {
-				if index != 0 {
+				if index != 0 && m.workbenchStyle != flushWorkbench {
 					ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
 				}
 				spec := editorShortcutSpecs[action]

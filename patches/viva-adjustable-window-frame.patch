@@ -1,0 +1,189 @@
+diff --git a/vendor/github.com/vivaui/viva/app/app.go b/vendor/github.com/vivaui/viva/app/app.go
+index 949f396..e7bc29d 100644
+--- a/vendor/github.com/vivaui/viva/app/app.go
++++ b/vendor/github.com/vivaui/viva/app/app.go
+@@ -74,6 +74,9 @@ type Config struct {
+ 	// really is.
+ 	Origin     *gfx.Point
+ 	WindowMode WindowMode
++	// UseCustomTitlebar switches a titled Windows canvas window to custom
++	// chrome on redraw. The page supplies the title strip when this returns true.
++	UseCustomTitlebar func() bool
+ 	// TitlebarHeight is the height in logical pixels of the strip the
+ 	// application paints under a custom titlebar's traffic lights, where the
+ 	// window buttons Viva draws sit and on macOS the traffic lights are centered.
+diff --git a/vendor/github.com/vivaui/viva/app/painter.go b/vendor/github.com/vivaui/viva/app/painter.go
+index be4d9b7..e42ff4e 100644
+--- a/vendor/github.com/vivaui/viva/app/painter.go
++++ b/vendor/github.com/vivaui/viva/app/painter.go
+@@ -97,7 +97,8 @@ type painter struct {
+ 	labelNamePeak      int
+ 	// controls draws the window buttons of a custom titlebar, on platforms where
+ 	// Viva does; it is nil otherwise.
+-	controls *windowControls
++	controls          *windowControls
++	useCustomTitlebar func() bool
+ 	// edge is the window edge the pointer is over, for the resize cursor, on a
+ 	// window whose frame Viva draws (the system supplies the cursor elsewhere).
+ 	edge platform.WindowEdge
+@@ -177,8 +178,12 @@ func newPainterWithClock(canvas *gfx.Canvas, config *Config, clock func() time.D
+ 		}
+ 		return value
+ 	}
+-	if config.WindowMode == WindowCustomTitlebar && controlsDrawnByViva {
++	if controlsDrawnByViva && (config.WindowMode == WindowCustomTitlebar ||
++		config.WindowMode == WindowTitled && config.UseCustomTitlebar != nil) {
+ 		painter.controls = newWindowControls(config)
++		if config.WindowMode == WindowTitled {
++			painter.useCustomTitlebar = config.UseCustomTitlebar
++		}
+ 	}
+ 	if _, err := painter.publish(); err != nil {
+ 		return nil, err
+@@ -495,13 +500,18 @@ func rangeIsSpace(value string, r text.Range) bool {
+ 
+ // isWindowControl reports whether id is one of the window buttons Viva draws.
+ func (painter *painter) isWindowControl(id gfx.ID) bool {
+-	if painter.controls == nil || painter.fullscreen {
++	if !painter.drawsWindowControls() {
+ 		return false
+ 	}
+ 	_, ok := painter.controls.control(id)
+ 	return ok
+ }
+ 
++func (painter *painter) drawsWindowControls() bool {
++	return painter.controls != nil && !painter.fullscreen &&
++		(painter.useCustomTitlebar == nil || painter.useCustomTitlebar())
++}
++
+ // shortcut offers one modified printable chord to the application before the
+ // native text system. An unhandled chord must remain available to that system.
+ // shortcutHandler is what a window hands the platform for modified chords: the
+@@ -931,7 +941,7 @@ func (painter *painter) paintCanvas() {
+ 	painter.canvas.SetScroll(painter.scrollX, painter.scrollY)
+ 	painter.canvas.BeginFrame()
+ 	painter.paint(painter.canvas, painter.size)
+-	if painter.controls != nil && !painter.fullscreen {
++	if painter.drawsWindowControls() {
+ 		painter.controls.paint(painter.canvas, painter.size)
+ 	}
+ 	painter.canvas.EndFrame()
+diff --git a/vendor/github.com/vivaui/viva/app/run_canvas.go b/vendor/github.com/vivaui/viva/app/run_canvas.go
+index 29ee649..c9cfef7 100644
+--- a/vendor/github.com/vivaui/viva/app/run_canvas.go
++++ b/vendor/github.com/vivaui/viva/app/run_canvas.go
+@@ -167,6 +167,7 @@ func nativeWindowConfig(normalized *Config, painter *painter) (platform.Config,
+ 		MinWidth: normalized.MinWidth, MinHeight: normalized.MinHeight,
+ 		Origin: normalized.originPoint(), HasOrigin: normalized.Origin != nil,
+ 		WindowMode:        platform.WindowMode(normalized.WindowMode),
++		UseCustomTitlebar: normalized.UseCustomTitlebar,
+ 		WindowMaterials:   normalized.windowMaterials(),
+ 		TitlebarHeight:    normalized.TitlebarHeight,
+ 		TrafficLightScale: normalized.TrafficLightScale,
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/contract.go b/vendor/github.com/vivaui/viva/internal/platform/contract.go
+index 54350c6..f7fda1c 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/contract.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/contract.go
+@@ -40,9 +40,10 @@ type Config struct {
+ 	MinHeight int
+ 	// Origin, when HasOrigin, is where the top-left of the content area opens, in
+ 	// screen coordinates. Without one the system places the window.
+-	Origin     gfx.Point
+-	HasOrigin  bool
+-	WindowMode WindowMode
++	Origin            gfx.Point
++	HasOrigin         bool
++	WindowMode        WindowMode
++	UseCustomTitlebar func() bool
+ 	// TitlebarHeight is the height in logical pixels of the strip a custom
+ 	// titlebar leaves for the application. Zero means DefaultTitlebarHeight.
+ 	TitlebarHeight    float32
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/border_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/border_windows.go
+index 900aa07..293ae8c 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/border_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/border_windows.go
+@@ -16,6 +16,7 @@ const (
+ 	dwmTextColor    = 36
+ 	// dwmColorDefault is DWMWA_COLOR_DEFAULT: the system's own border color.
+ 	dwmColorDefault = 0xFFFFFFFF
++	dwmColorNone    = 0xFFFFFFFE
+ )
+ 
+ // colorRef is a color as the COLORREF DwmSetWindowAttribute takes, a
+@@ -33,9 +34,14 @@ func (state *windowState) applyBorderColor() {
+ 	if state.window == 0 {
+ 		return
+ 	}
+-	titled := state.config.WindowMode == platform.WindowTitled
++	titled := state.config.WindowMode == platform.WindowTitled && !state.customTitlebar
+ 	systemColors := state.backdropActive || state.backdropPolicy.highContrast
+ 	value, colored := windowBorderColor(state.config, state.customFrame(), systemColors)
++	drawnEdge := state.customTitlebar || (state.customFrame() && state.backdropActive && state.config.WindowBorderColor != nil)
++	if drawnEdge && !state.backdropPolicy.highContrast {
++		// The application draws this edge with the same tint as its caption.
++		value, colored = dwmColorNone, true
++	}
+ 	if !colored && !state.borderColored {
+ 		return
+ 	}
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/window_controls_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/window_controls_windows.go
+index 4b94e1f..1cfc911 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/window_controls_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/window_controls_windows.go
+@@ -60,7 +60,24 @@ type margins struct{ Left, Right, Top, Bottom int32 }
+ 
+ // customFrame reports whether the application draws the whole window.
+ func (state *windowState) customFrame() bool {
+-	return state.config.WindowMode == platform.WindowCustomTitlebar
++	return state.config.WindowMode == platform.WindowCustomTitlebar || state.customTitlebar
++}
++
++func (state *windowState) syncCustomTitlebar() {
++	if state.config.WindowMode != platform.WindowTitled || state.config.UseCustomTitlebar == nil {
++		return
++	}
++	custom := state.config.UseCustomTitlebar()
++	if state.customTitlebar == custom {
++		return
++	}
++	state.customTitlebar = custom
++	state.installFrame()
++	// The extended area changes even when the material stays the same.
++	state.backdropApplied = false
++	state.applyBackdrop()
++	state.applyBorderColor()
++	setWindowPosition.Call(state.window, 0, 0, 0, 0, 0, 0x37) // FRAMECHANGED, no move, size, z-order or activation
+ }
+ 
+ func (state *windowState) zoomed() bool {
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/window_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/window_windows.go
+index c5a3fad..3c15aae 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/window_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/window_windows.go
+@@ -103,6 +103,7 @@ type windowState struct {
+ 	// visibility reported to OnVisibility, with ok set once one has been.
+ 	hiddenByShow, shownVisible, shownKnown bool
+ 	maximized                              bool
++	customTitlebar                         bool
+ 	lastFrame                              gfx.Rect
+ 	scale                                  float32
+ 	scaleFixed                             bool // VIVA_SCALE set it: the display's own scale is ignored
+@@ -310,6 +311,9 @@ func (application *windowsApplication) OpenWindow(config platform.Config) (platf
+ 		return nil, err
+ 	}
+ 	state := &windowState{application: application, config: config, scale: 1, started: time.Now()}
++	if config.WindowMode == platform.WindowTitled && config.UseCustomTitlebar != nil {
++		state.customTitlebar = config.UseCustomTitlebar()
++	}
+ 	if err := state.initializeText(); err != nil {
+ 		return nil, err
+ 	}
+@@ -595,6 +599,7 @@ func windowProc(window, kind, first, second uintptr) (result uintptr) {
+ 		}
+ 		return 0
+ 	case wmRedraw:
++		state.syncCustomTitlebar()
+ 		// Keep posted redraws coalesced until WM_PAINT lets hardware input run first.
+ 		state.redrawRequested = true
+ 		// A hidden or minimized window never receives WM_PAINT, so a wake that

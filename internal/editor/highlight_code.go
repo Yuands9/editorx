@@ -85,6 +85,15 @@ func (h *syntaxLine) code(line string, state configLexState, syntax *codeSyntax)
 			at++
 			continue
 		}
+		if syntax.options&codeSQLQuotes != 0 && (character == '?' || character == ',') {
+			color := h.punctuation
+			if character == '?' {
+				color = h.literal
+			}
+			h.add(at, at+1, color)
+			at++
+			continue
+		}
 		if character >= '0' && character <= '9' || character == '.' && len(rest) > 1 && rest[1] >= '0' && rest[1] <= '9' {
 			match := codeNumber.FindString(rest)
 			at += len(match)
@@ -100,7 +109,9 @@ func (h *syntaxLine) code(line string, state configLexState, syntax *codeSyntax)
 		if character == '@' || character == '#' && (css || syntax.options&codePreprocessor != 0) {
 			at = codeWordEnd(line, at+1, css)
 			color := h.symbol
-			if character == '#' && !css {
+			if character == '@' && !css {
+				color = h.annotation
+			} else if character == '#' && !css {
 				color = h.keyword
 			} else if character == '#' && state.codeCSSValue && cssHexColor(line[start+1:at]) {
 				color = h.number
@@ -223,12 +234,16 @@ func (h *syntaxLine) codeWordColor(word, tail string, cssValue bool, syntax *cod
 	if cssValue {
 		return h.value
 	}
+	if syntax.options&codeCSSProperties == 0 && strings.HasPrefix(tail, "(") {
+		return h.call
+	}
 	if strings.HasPrefix(tail, ":") && !strings.HasPrefix(tail, "::") ||
-		strings.HasPrefix(tail, "=") && !strings.HasPrefix(tail, "==") && !strings.HasPrefix(tail, "=>") {
+		strings.HasPrefix(tail, "=") && !strings.HasPrefix(tail, "==") && !strings.HasPrefix(tail, "=>") ||
+		syntax.options&codeSQLQuotes != 0 {
 		return h.key
 	}
 	first, _ := utf8.DecodeRuneInString(word)
-	if strings.HasPrefix(tail, "(") || syntax.options&codeCSSProperties != 0 ||
+	if syntax.options&codeCSSProperties != 0 ||
 		syntax.options&codeFoldWords == 0 && unicode.IsUpper(first) {
 		return h.symbol
 	}

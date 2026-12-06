@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/text/find"
 	"github.com/vivaui/viva/ui"
@@ -131,35 +132,92 @@ func (g *searchResultGroup) collectLines() {
 }
 
 type searchResultRow struct {
+	run         int // 0 is the current run, positive values index the history
 	group, line int // group -1 for the query, line -1 for a file heading
 }
 
+type searchResultRun struct {
+	query     string
+	options   searchOptions
+	groups    []searchResultGroup
+	total     int
+	files     int
+	truncated bool
+	collapsed bool
+}
+
+const (
+	searchHistoryRunLimit    = 11
+	searchHistoryMatchLimit  = 60_000
+	searchHistorySourceLimit = 48 << 20
+)
+
 type searchResults struct {
+	searchResultRun
+	history                  []searchResultRun
 	open, allOpen            bool
 	fixed                    bool
 	origin                   *editorTab
 	pane                     *editorPane
-	query                    string
-	options                  searchOptions
 	scope                    *documentSearchScope
-	groups                   []searchResultGroup
 	rows                     []searchResultRow
-	total                    int
-	truncated                bool
 	dirty                    bool
-	collapsed                bool
-	files                    int
+	panelCollapsed           bool
+	panelBounds              gfx.Rect
 	lineDigits, previewCells int
 	cellWidth                float32
 	resetHorizontal          bool
 	scroll, scrollX          float32
 	list                     ui.ListState
 	selection                searchResultSelection
+	jump                     searchResultJump
 	split                    ui.SplitterState
 }
 
+func (r *searchResults) run(index int) *searchResultRun {
+	if index == 0 {
+		return &r.searchResultRun
+	}
+	return &r.history[index-1]
+}
+
+func (r *searchResults) hasRuns() bool { return r.query != "" || len(r.history) != 0 }
+
+func (r *searchResults) archiveCurrent() {
+	if r.query == "" {
+		return
+	}
+	// Excerpts and matches are immutable once published. Retain their slices
+	// without rescanning text or copying a large file for each new search.
+	old := r.searchResultRun
+	old.groups = nil
+	for _, group := range r.groups {
+		if group.count() > 0 {
+			old.groups = append(old.groups, group)
+		}
+	}
+	old.collapsed = true
+	r.history = append(r.history, old)
+	matches, sourceBytes := 0, 0
+	keep := len(r.history)
+	for keep > 0 && len(r.history)-keep < searchHistoryRunLimit {
+		run := r.history[keep-1]
+		matches += run.total
+		for _, group := range run.groups {
+			sourceBytes += len(group.source)
+		}
+		if matches > searchHistoryMatchLimit || sourceBytes > searchHistorySourceLimit {
+			break
+		}
+		keep--
+	}
+	r.history = slices.Delete(r.history, 0, keep)
+}
+
 func (r *searchResults) begin() {
+	r.clearJump()
 	r.open, r.collapsed, r.resetHorizontal = true, false, true
+	r.panelCollapsed = false
 	r.scroll, r.scrollX = 0, 0
 	if r.split.Ratio == 0 {
 		r.split.Ratio = 0.60
@@ -184,6 +242,7 @@ func (m *editorApp) findAll(t *editorTab, allOpen bool) {
 		return
 	}
 	r := &m.results
+	r.archiveCurrent()
 	r.allOpen, r.origin, r.pane, r.query, r.options = allOpen, t, s.target, s.query.String(), s.options
 	r.scope = nil
 	if s.selectionOnly {
@@ -282,26 +341,34 @@ func (r *searchResults) refresh(m *editorApp) {
 func (r *searchResults) buildRows() {
 	r.selection = searchResultSelection{}
 	r.rows = r.rows[:0]
-	r.files, r.lineDigits, r.previewCells = 0, 1, 0
-	if r.total == 0 {
-		return
+	r.lineDigits, r.previewCells = 1, 0
+	if r.query != "" || r.total != 0 {
+		r.appendRunRows(0)
 	}
-	r.rows = append(r.rows, searchResultRow{group: -1, line: -1})
-	for i, g := range r.groups {
+	for index := len(r.history); index > 0; index-- {
+		r.appendRunRows(index)
+	}
+}
+
+func (r *searchResults) appendRunRows(index int) {
+	run := r.run(index)
+	run.files = 0
+	r.rows = append(r.rows, searchResultRow{run: index, group: -1, line: -1})
+	for i, g := range run.groups {
 		if len(g.lines) == 0 {
 			continue
 		}
-		r.files++
-		if r.collapsed {
+		run.files++
+		if run.collapsed {
 			continue
 		}
-		r.rows = append(r.rows, searchResultRow{group: i, line: -1})
+		r.rows = append(r.rows, searchResultRow{run: index, group: i, line: -1})
 		if g.collapsed {
 			continue
 		}
 		r.lineDigits = max(r.lineDigits, len(strconv.Itoa(g.lines[len(g.lines)-1].number)))
 		for j, line := range g.lines {
-			r.rows = append(r.rows, searchResultRow{group: i, line: j})
+			r.rows = append(r.rows, searchResultRow{run: index, group: i, line: j})
 			cells := line.cells
 			if line.clippedLeft {
 				cells++
@@ -319,10 +386,11 @@ func (r *searchResults) buildRows() {
 
 func (r *searchResults) rowLabel(index int) string {
 	row := r.rows[index]
+	run := r.run(row.run)
 	if row.group < 0 {
-		return "结果搜索词 " + r.query
+		return "结果搜索词 " + run.query
 	}
-	group := r.groups[row.group]
+	group := run.groups[row.group]
 	if row.line < 0 {
 		return "结果分组 " + group.tab.title()
 	}
@@ -336,12 +404,15 @@ func (m *editorApp) chooseSearchResult(index int) {
 		return
 	}
 	row := r.rows[index]
+	run := r.run(row.run)
 	if row.group < 0 {
-		r.collapsed = !r.collapsed
-		r.buildRows()
+		if run.total > 0 {
+			run.collapsed = !run.collapsed
+			r.buildRows()
+		}
 		return
 	}
-	group := &r.groups[row.group]
+	group := &run.groups[row.group]
 	if row.line < 0 {
 		group.collapsed = !group.collapsed
 		r.buildRows()
@@ -349,18 +420,22 @@ func (m *editorApp) chooseSearchResult(index int) {
 	}
 	line := group.lines[row.line]
 	if group.stream != nil {
-		m.chooseLargeSearchResult(group, line.first)
+		m.chooseLargeSearchResult(run, group, line.first)
+		if row.run != 0 && r.jump.tab == group.tab {
+			group.tab.largeText.selectedResult = -1
+		}
 		return
 	}
 	if !slices.Contains(m.tabs, group.tab) || group.source != group.pane.text.String() {
-		r.refresh(m)
-		if r.fixed {
+		if row.run != 0 || r.fixed {
 			m.status = uiText("内容已变化，请重新查找")
 		} else {
+			r.refresh(m)
 			m.status = uiText("搜索内容已更新，请重新选择结果")
 		}
 		return
 	}
+	r.clearJump()
 	tab := group.tab
 	m.activate(tab)
 	if group.pane == tab.comparison {
@@ -373,10 +448,11 @@ func (m *editorApp) chooseSearchResult(index int) {
 	}
 	s := &tab.search
 	s.query.SetSelection(text.Range{Start: 0, End: s.query.RuneCount()})
-	s.query.Insert(r.query)
-	s.target, s.options, s.matches, s.current, s.ready = group.pane, r.options, group.matches, line.first, false
+	s.query.Insert(run.query)
+	s.target, s.options, s.matches, s.current, s.ready = group.pane, run.options, group.matches, line.first, false
 	s.replacing = s.replacing && group.pane == tab.source
 	s.reveal()
+	r.recordJump(tab, group.pane)
 	group.pane.view.Snapshot.Marks = group.matches
 	group.pane.focus = true
 	tab.source.focus = group.pane == tab.source
@@ -386,14 +462,43 @@ func (m *editorApp) chooseSearchResult(index int) {
 func (m *editorApp) copySearchResults() {
 	r := &m.results
 	var out strings.Builder
-	fmt.Fprintf(&out, "搜索 %q · %d 个匹配\n", r.query, r.total)
+	if r.query != "" {
+		r.writeReport(&out)
+	}
+	for i := len(r.history) - 1; i >= 0; i-- {
+		if out.Len() > 0 {
+			out.WriteByte('\n')
+		}
+		r.history[i].writeReport(&out)
+	}
+	m.setSearchResultsClipboard(out.String())
+}
+
+func (m *editorApp) clearSearchResults() {
+	r := &m.results
+	r.clearJump()
+	*r = searchResults{split: r.split}
+	if m.searchBatch != nil && !m.searchBatch.replacing {
+		m.searchBatch.origin.search.message = ""
+		m.searchBatch = nil
+	}
+	for _, tab := range m.tabs {
+		if tab.largeText != nil {
+			tab.largeText.allMatches = nil
+		}
+	}
+	m.focusActiveSource()
+}
+
+func (r *searchResultRun) writeReport(out *strings.Builder) {
+	fmt.Fprintf(out, "搜索 %q · %d 个匹配\n", r.query, r.total)
 	for _, g := range r.groups {
 		if g.count() == 0 {
 			continue
 		}
-		fmt.Fprintf(&out, "%s (%d 个匹配)\n", g.name(), g.count())
+		fmt.Fprintf(out, "%s (%d 个匹配)\n", g.name(), g.count())
 		for _, line := range g.lines {
-			fmt.Fprintf(&out, "  行 %d: ", line.number)
+			fmt.Fprintf(out, "  行 %d: ", line.number)
 			if g.stream == nil {
 				out.WriteString(strings.TrimSuffix(g.source[line.sourceStart:line.sourceEnd], "\r"))
 			} else {
@@ -411,7 +516,6 @@ func (m *editorApp) copySearchResults() {
 	if r.truncated {
 		out.WriteString("仅包含前 10,000 个匹配。\n")
 	}
-	m.setSearchResultsClipboard(out.String())
 }
 
 func (m *editorApp) setSearchResultsClipboard(value string) {
@@ -424,22 +528,53 @@ func (m *editorApp) setSearchResultsClipboard(value string) {
 
 // 结果面板即使隐藏，也不能继续引用已关闭文档和其大段原文。
 func (r *searchResults) removeTab(tab *editorTab) {
+	if r.jump.tab == tab {
+		r.jump = searchResultJump{}
+	}
+	changed := false
+	for i := range r.history {
+		if r.history[i].removeDocument(tab) {
+			changed = true
+			if len(r.history[i].groups) == 0 {
+				r.history[i].query = ""
+			}
+		}
+	}
+	r.history = slices.DeleteFunc(r.history, func(run searchResultRun) bool {
+		return run.query == ""
+	})
 	if r.origin == tab && len(r.groups) == 1 && r.groups[0].stream != nil {
-		*r = searchResults{split: r.split}
+		if len(r.history) == 0 {
+			*r = searchResults{split: r.split}
+			return
+		}
+		r.searchResultRun = searchResultRun{}
+		r.origin, r.pane, r.scope, r.fixed = nil, nil, nil, true
+		r.buildRows()
 		return
 	}
 	if r.origin == tab {
 		r.origin, r.pane, r.scope = nil, nil, nil
 	}
+	if r.searchResultRun.removeDocument(tab) {
+		r.dirty = true
+		changed = true
+	}
+	if changed {
+		r.buildRows()
+	}
+}
+
+func (r *searchResultRun) removeDocument(tab *editorTab) bool {
 	previous := len(r.groups)
 	r.groups = slices.DeleteFunc(r.groups, func(group searchResultGroup) bool { return group.tab == tab })
 	if len(r.groups) == previous {
-		return
+		return false
 	}
-	r.total, r.dirty, r.truncated = 0, true, false
+	r.total, r.truncated = 0, false
 	for _, group := range r.groups {
 		r.total += group.count()
 		r.truncated = r.truncated || group.truncated
 	}
-	r.buildRows()
+	return true
 }

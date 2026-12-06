@@ -427,7 +427,7 @@ func (m *editorApp) markdownTextEditor(c ui.C, tab *editorTab) {
 		}
 	}
 	ui.Overlay(c.Part("markdown-text-editor"), ui.OverlaySpec{Band: ui.LayerPaneChrome, Bounds: bounds}).Children(func() {
-		ui.Column(c).Fill().Radius(6).Pad(6).Gap(4).Border(1, m.theme.Border).Background(m.theme.Card).
+		m.workbenchFrame(ui.Column(c).Fill().Pad(6).Gap(4), 6).Background(m.theme.Card).
 			Draw(func(d *ui.DrawContext) { d.Canvas.Block(d.Rect) }).Children(func() {
 			var field ui.Box
 			if edit.heading {

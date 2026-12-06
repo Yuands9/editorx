@@ -91,8 +91,8 @@ func (m *editorApp) splitDocumentView(c ui.C, tab *editorTab, blocked bool) {
 	ui.Row(c.Part("ordinary-split")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		for _, right := range []bool{false, true} {
 			if right {
-				workspaceSplitter(ui.Splitter(c.Part("divider"), &s.divider).Mins(140, 140).SplitterThickness(6).
-					Label(uiText("调整分屏宽度")), m.theme.Background)
+				ui.Splitter(c.Part("divider"), &s.divider).Mins(140, 140).SplitterThickness(6).
+					Label(uiText("调整分屏宽度"))
 			}
 			part := c.Key("left")
 			target := s.left

@@ -13,20 +13,25 @@ import (
 type syntaxPalette struct {
 	key, value, number, literal, comment gfx.Color
 	keyword, symbol, punctuation, alert  gfx.Color
+	call, annotation, warning, metadata  gfx.Color
 }
 
 func syntaxColors(light bool) syntaxPalette {
 	if light {
 		return syntaxPalette{
-			key: gfx.RGB(28, 86, 157), value: gfx.RGB(30, 109, 64), number: gfx.RGB(152, 73, 17),
-			literal: gfx.RGB(111, 56, 156), comment: gfx.RGB(93, 103, 116), keyword: gfx.RGB(139, 48, 113),
-			symbol: gfx.RGB(3, 105, 117), punctuation: gfx.RGB(93, 107, 128), alert: gfx.RGB(174, 45, 59),
+			key: gfx.RGB(37, 83, 147), value: gfx.RGB(39, 106, 66), number: gfx.RGB(151, 68, 40),
+			literal: gfx.RGB(134, 52, 112), comment: gfx.RGB(98, 108, 122), keyword: gfx.RGB(102, 60, 161),
+			symbol: gfx.RGB(22, 105, 113), punctuation: gfx.RGB(94, 108, 128), alert: gfx.RGB(176, 41, 65),
+			call: gfx.RGB(0, 94, 154), annotation: gfx.RGB(125, 86, 24),
+			warning: gfx.RGB(133, 83, 6), metadata: gfx.RGB(84, 106, 127),
 		}
 	}
 	return syntaxPalette{
-		key: gfx.RGB(149, 193, 250), value: gfx.RGB(164, 211, 151), number: gfx.RGB(237, 184, 121),
-		literal: gfx.RGB(202, 163, 247), comment: gfx.RGB(147, 157, 171), keyword: gfx.RGB(232, 159, 200),
-		symbol: gfx.RGB(116, 207, 206), punctuation: gfx.RGB(154, 166, 185), alert: gfx.RGB(251, 151, 155),
+		key: gfx.RGB(153, 187, 233), value: gfx.RGB(166, 205, 146), number: gfx.RGB(234, 174, 143),
+		literal: gfx.RGB(229, 155, 192), comment: gfx.RGB(147, 157, 174), keyword: gfx.RGB(199, 171, 242),
+		symbol: gfx.RGB(131, 203, 199), punctuation: gfx.RGB(148, 161, 182), alert: gfx.RGB(246, 142, 155),
+		call: gfx.RGB(134, 198, 243), annotation: gfx.RGB(217, 191, 139),
+		warning: gfx.RGB(236, 196, 116), metadata: gfx.RGB(148, 171, 195),
 	}
 }
 
@@ -170,7 +175,7 @@ func (h *syntaxLine) scan(language, line string, state configLexState) configLex
 		}
 	case "日志":
 		if h.value.Alpha > 0 {
-			h.plain(line, true)
+			h.log(line)
 		}
 	case "CSV":
 		return h.delimited(line, state, ',')

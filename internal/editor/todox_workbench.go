@@ -80,7 +80,7 @@ func (m *editorApp) submitTodoX(operation func(context.Context, *todo.Store) err
 }
 
 func (m *editorApp) hasTodoXView() bool {
-	return m.todoPanel != nil || m.appSettings.open && m.appSettings.section == settingsTodoX
+	return m.todoPanel != nil || m.appSettings.open && (m.appSettings.section == settingsTodoX || m.appSettings.section == settingsTodoXBall)
 }
 
 func (d *editorDesktop) refreshTodoXViews() {
@@ -97,27 +97,41 @@ func (d *editorDesktop) refreshTodoXViews() {
 
 func (d *editorDesktop) submitTodoX(operation func(context.Context, *todo.Store) error, after func(error)) bool {
 	service := &d.todoWorkbench
+	wakeWindow := d.todoXWindow(false)
 	if d.exiting || !d.preferences.TodoXEnabled || !service.start(operation, after, func() {
-		d.application.Post(func() {
-			if !d.preferences.TodoXEnabled {
-				service.close()
-				return
-			}
-			previous := service.current
-			service.poll()
-			if service.current != nil && previous != service.current {
-				d.refreshTodoXReminder(service.current)
-			}
-			if service.current != nil && (previous == nil || previous.settings.FocusEnd != service.current.settings.FocusEnd) {
-				d.syncTodoXDesktop()
-			}
-			d.refreshTodoXViews()
-		})
+		d.application.Post(d.finishTodoXWork)
+		// Native modal loops can discard thread messages. A window redraw can also consume the result.
+		if wakeWindow != nil {
+			wakeWindow.invalidator.Invalidate()
+		}
 	}, d.todoDesktop.reminder) {
 		return false
 	}
 	d.refreshTodoXViews()
 	return true
+}
+
+func (d *editorDesktop) finishTodoXWork() {
+	service := &d.todoWorkbench
+	if len(service.pending) == 0 {
+		return
+	}
+	if !d.preferences.TodoXEnabled {
+		service.close()
+		return
+	}
+	previous := service.current
+	service.poll()
+	if service.current != nil && previous != service.current {
+		d.refreshTodoXReminder(service.current)
+	}
+	if service.current != nil && (previous == nil || previous.settings.FocusEnd != service.current.settings.FocusEnd) {
+		if previous == nil && service.current.placement.Saved && d.preferences.FloatingBall.Placement == nil {
+			d.closeTodoXBall()
+		}
+		d.syncTodoXDesktop()
+	}
+	d.refreshTodoXViews()
 }
 
 func (service *todoXWorkbench) start(operation func(context.Context, *todo.Store) error, after func(error), notify func(), displayed ...todo.Task) bool {

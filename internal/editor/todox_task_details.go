@@ -451,8 +451,7 @@ func (m *editorApp) todoXAttachments(c ui.C, p *todoXPanel, f *todoXTaskForm, bl
 		})
 	}
 	const uploadLabel = "拖入或点击上传"
-	upload := ui.Row(c.Part("upload")).FillWidth().Height(36).Center().Gap(6).Radius(8).
-		Border(1, m.theme.Border).Dashed()
+	upload := m.workbenchFrame(ui.Row(c.Part("upload")).FillWidth().Height(36).Center().Gap(6), 8).Dashed()
 	f.uploadID = ui.ID(c.Part("upload-action"))
 	upload.HitWith(f.uploadID, uiText(uploadLabel), gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked}).
 		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover)).
@@ -468,7 +467,7 @@ func (m *editorApp) todoXAttachments(c ui.C, p *todoXPanel, f *todoXTaskForm, bl
 		card := c.KeyInt(index)
 		container := ui.Column(card).FillWidth().Radius(8).Pad(5).Gap(4).Background(m.theme.CardElevated)
 		if editing {
-			container.Pad(8).Gap(6).Border(1, m.theme.Border)
+			m.workbenchFrame(container.Pad(8).Gap(6), 8)
 		}
 		container.Children(func() {
 			if todoXIsPictureAttachment(attachment) && attachment.Size > 0 {

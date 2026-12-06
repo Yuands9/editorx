@@ -369,10 +369,10 @@ func (m *editorApp) showDocumentSearchResults() {
 func (m *editorApp) ideFindPanel(c ui.C, blocked bool) {
 	dock := &m.ide.dock
 	hasUsages := len(m.ide.java.locations) != 0 || len(m.ide.python.locations) != 0 || len(m.ide.frontend.locations) != 0
-	if m.results.query != "" || hasUsages {
+	if m.results.hasRuns() || hasUsages {
 		ui.Row(c.Part("scopes")).FillWidth().PadX(8).Gap(4).Children(func() {
 			for index, label := range []string{"项目文件", "打开的文件", "查找用法"} {
-				if index == 1 && m.results.query == "" || index == 2 && !hasUsages {
+				if index == 1 && !m.results.hasRuns() || index == 2 && !hasUsages {
 					continue
 				}
 				button := ui.Button(c.Key(label), uiText(label)).Ghost().Height(26).Disabled(blocked)
@@ -401,7 +401,7 @@ func (m *editorApp) ideFindPanel(c ui.C, blocked bool) {
 		} else {
 			m.ideJavaPanel(c.Part("java-usages"), blocked)
 		}
-	} else if dock.findInDocuments && m.results.query != "" {
+	} else if dock.findInDocuments && m.results.hasRuns() {
 		m.searchResultsView(c.Part("documents"))
 	} else if m.directorySearch != nil && m.directorySearch.panelOpen {
 		m.directoryResultsPanel(c.Part("directory"), blocked)

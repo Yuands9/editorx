@@ -41,8 +41,8 @@ func (m *editorApp) aboutSettings(c ui.C) {
 		name, modeDescription = applicationIDEName, "在 Windows 上编辑、运行和构建开发项目。"
 	}
 	modeDescription = strings.ReplaceAll(modeDescription, "Windows", platform)
-	ui.Row(c.Part("editorx")).FillWidth().Pad(16).Gap(16).Items(ui.Center).
-		Background(m.theme.Card).Radius(14).Border(1, m.theme.Border).Children(func() {
+	m.workbenchFrame(ui.Row(c.Part("editorx")).FillWidth().Pad(16).Gap(16).Items(ui.Center), 14).
+		Background(m.theme.Card).Children(func() {
 		ui.Image(c, editorLogo(m.light)).Size(56, 56).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
 			ui.Text(c, name).FontSize(23).Bold()
@@ -70,8 +70,8 @@ func (m *editorApp) aboutSettings(c ui.C) {
 		}
 	})
 	ui.Text(c, uiText("版本信息")).Bold().FontSize(14)
-	ui.Column(c.Part("version-info")).FillWidth().Pad(12).Gap(8).
-		Background(m.theme.Card).Radius(12).Border(1, m.theme.Border).Children(func() {
+	m.workbenchFrame(ui.Column(c.Part("version-info")).FillWidth().Pad(12).Gap(8), 12).
+		Background(m.theme.Card).Children(func() {
 		for row := 0; row < len(fields); row += 2 {
 			ui.Row(c.KeyInt(row)).FillWidth().Gap(8).Children(func() {
 				for _, field := range fields[row : row+2] {

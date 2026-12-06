@@ -101,6 +101,7 @@ func TestSaveConfirmationCanBeDisabledAndRestored(t *testing.T) {
 	}
 
 	click("button:设置")
+	click("button:通用")
 	click("关闭标签时询问保存")
 	checkPreference(false)
 	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
@@ -356,7 +357,7 @@ func TestDesktopExitSaveConfirmationSetting(t *testing.T) {
 	store.attach(window)
 	window.desktop = desktop
 	window.active.source.replace("关闭询问后恢复的草稿")
-	window.showSettings(settingsAppearance)
+	window.showSettings(settingsGeneral)
 	session := openTestSession(t, window)
 	check(session.ClickLabel("switch:退出时询问保存"))
 	saved, err := readApplicationPreferences(directory)
@@ -380,7 +381,7 @@ func TestDesktopExitSaveConfirmationSetting(t *testing.T) {
 	window = reopened.windows[0]
 	desktop = &editorDesktop{store: reopened, preferences: saved}
 	window.desktop = desktop
-	window.showSettings(settingsAppearance)
+	window.showSettings(settingsGeneral)
 	session = openTestSession(t, window)
 	check(session.ClickLabel("switch:退出时询问保存"))
 	window.closeSettings()

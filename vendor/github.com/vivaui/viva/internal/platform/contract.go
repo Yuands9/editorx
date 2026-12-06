@@ -40,22 +40,20 @@ type Config struct {
 	MinHeight int
 	// Origin, when HasOrigin, is where the top-left of the content area opens, in
 	// screen coordinates. Without one the system places the window.
-	Origin     gfx.Point
-	HasOrigin  bool
-	WindowMode WindowMode
+	Origin            gfx.Point
+	HasOrigin         bool
+	WindowMode        WindowMode
+	UseCustomTitlebar func() bool
 	// TitlebarHeight is the height in logical pixels of the strip a custom
 	// titlebar leaves for the application. Zero means DefaultTitlebarHeight.
 	TitlebarHeight    float32
 	TrafficLightScale float32
 	ClearColor        Color
 	// WindowBorderColor, when set, is read on the window thread with every
-	// frame and names the color of the border the desktop draws around a
-	// custom-titlebar window. Windows 11 composites that border against what
-	// is behind the window rather than against the window's own pixels, so
-	// the background shows through it; a color that matches the window's own
-	// edge makes the border continuous instead. Nil, or a color that is not
-	// opaque, leaves the system's border. Adapters without such a border
-	// ignore it.
+	// frame. Windows 11 uses the given opaque color for the native border
+	// and caption. Nil uses ClearColor for a custom titlebar and leaves
+	// native titlebars with system colors. A transparent color leaves
+	// the system chrome. Other adapters ignore it.
 	WindowBorderColor func() Color
 	WindowMaterials
 	Rectangles    []render.Rectangle

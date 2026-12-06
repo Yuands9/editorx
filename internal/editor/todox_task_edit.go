@@ -51,7 +51,7 @@ func (m *editorApp) todoXEditTaskTabs(c ui.C, p *todoXPanel, f *todoXTaskForm, d
 	titles := [...]string{"任务内容", "排期与提醒", "任务步骤", "任务附件"}
 	section := c.KeyInt(int(f.section))
 	ui.Scroll(section.Part("scroll")).FillWidth().Grow(1).MinHeight(0).Scrollbars().Children(func() {
-		ui.Column(section).FillWidth().Pad(12).Gap(8).Radius(10).Border(1, m.theme.Border).Children(func() {
+		m.workbenchFrame(ui.Column(section).FillWidth().Pad(12).Gap(8), 10).Children(func() {
 			if f.section == todoXTaskStatusTab {
 				m.todoXEditTaskStatus(section, p, f, data, blocked)
 				return

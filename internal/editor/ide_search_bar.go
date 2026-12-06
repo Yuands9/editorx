@@ -19,8 +19,8 @@ func (m *editorApp) ideSearchBar(c ui.C, tab *editorTab, blocked bool) {
 	disabled := inputBlocked || search.query.String() == "" ||
 		search.errorText != "" || large && tab.largeText.busyEditing()
 
-	ui.Column(c).FillWidth().MarginX(4).MarginY(4).Pad(5).Gap(4).
-		Radius(7).Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
+	m.workbenchFrame(ui.Column(c).FillWidth().MarginX(4).MarginY(4).Pad(5).Gap(4), 7).
+		Background(m.theme.Card).Children(func() {
 		ui.Row(c.Part("toolbar")).FillWidth().Gap(5).Children(func() {
 			toggle := ui.Button(c.Part("toggle-replace"), uiText("替换")).Icon(chevronRightIcon).
 				IconOnly().Ghost().Size(26, 30).Tooltip(m.shortcutHint("替换", shortcutReplace)).Disabled(inputBlocked)
@@ -39,7 +39,7 @@ func (m *editorApp) ideSearchBar(c ui.C, tab *editorTab, blocked bool) {
 				m.ideSearchInput(c.Part("find"), search, blocked)
 				if search.replacing {
 					ui.TextArea(c.Part("replacement"), &search.replaceField, uiText("替换为"), uiText("替换为（留空删除）")).
-						FillWidth().MinHeight(30).Height(30).PadX(8).PadY(3).Radius(5).Border(1, m.theme.Border).
+						FillWidth().MinHeight(30).Height(30).PadX(8).PadY(3).Radius(5).Border(1, m.workbenchEdge()).
 						OnKey(search.inputKey).Disabled(blocked)
 				}
 			})
@@ -89,8 +89,8 @@ func (m *editorApp) ideSearchBar(c ui.C, tab *editorTab, blocked bool) {
 }
 
 func (m *editorApp) ideSearchInput(c ui.C, search *documentSearch, blocked bool) {
-	ui.Row(c).FillWidth().Height(30).PadRight(2).Items(ui.Center).
-		Radius(5).Border(1, m.theme.Border).Background(m.theme.Muted).Children(func() {
+	m.workbenchFrame(ui.Row(c).FillWidth().Height(30).PadRight(2).Items(ui.Center), 5).
+		Background(m.theme.Muted).Children(func() {
 		ui.Icon(c.Part("icon"), searchIcon).Size(15, 15).MarginLeft(6).Shrink(0).Color(m.theme.MutedForeground)
 		field := ui.TextArea(c.Part("query"), &search.field, uiText("搜索内容"), uiText("输入查找内容")).
 			Grow(1).MinWidth(0).MinHeight(28).Height(28).PadX(8).PadY(3).Radius(4).OnKey(search.inputKey).Disabled(blocked)

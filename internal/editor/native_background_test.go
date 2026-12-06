@@ -15,6 +15,7 @@ import (
 	"unsafe"
 
 	"github.com/vivaui/viva/app"
+	"golang.org/x/sys/windows"
 )
 
 func TestNativeEditorBackground(t *testing.T) {
@@ -91,6 +92,40 @@ func TestNativeEditorBackground(t *testing.T) {
 		}
 	}
 	const closeMessage = 0x0010
+
+	t.Run("caption and border follow the window's palette", func(t *testing.T) {
+		if windows.RtlGetVersion().BuildNumber < 22000 {
+			t.Skip("Windows 11 is required for native caption colors")
+		}
+		for _, appearance := range []struct{ name, tone, style, palette string }{
+			{"default dark", themeDark, "", ""},
+			{"default light", themeLight, "", ""},
+			{"midnight dark", themeDark, flushWorkbench, "midnight-blue"},
+			{"midnight light", themeLight, flushWorkbench, "midnight-blue"},
+		} {
+			t.Run(appearance.name, func(t *testing.T) {
+				directory := filepath.Join(t.TempDir(), "data")
+				preferences := defaultApplicationPreferences()
+				preferences.ShowTrayIcon = false
+				preferences.Theme = appearance.tone
+				preferences.WorkbenchStyle, preferences.WorkbenchPalette = appearance.style, appearance.palette
+				if err := preferences.save(directory); err != nil {
+					t.Fatal(err)
+				}
+				window, _ := openWindow(t, newLaunch(t, directory))
+				defer send(t, window, closeMessage, 0)
+				card := styledWorkbenchTheme(appearance.style, appearance.palette, "", appearance.tone == themeLight).Card
+				bytes := func(value float32) uint32 { return uint32(value*255 + .5) }
+				want := bytes(card.Red) | bytes(card.Green)<<8 | bytes(card.Blue)<<16
+				var actual uint32
+				waitForNativeEditor(t, "caption and border use the selected palette", func() bool {
+					actual = sampleNativeCaption(window)
+					return actual == want
+				})
+				t.Logf("caption color %#06x", actual)
+			})
+		}
+	})
 
 	t.Run("hide and activate the same window", func(t *testing.T) {
 		root := t.TempDir()
@@ -444,6 +479,43 @@ func TestNativeEditorBackground(t *testing.T) {
 			t.Fatalf("a fresh EXE did not follow the Windows app theme: want light=%v, %v", wantLight, err)
 		}
 	})
+}
+
+func sampleNativeCaption(window uintptr) uint32 {
+	const invalidPixel = 0xFFFFFFFF
+	dc, _, _ := editorUser.NewProc("GetWindowDC").Call(window)
+	if dc == 0 {
+		return invalidPixel
+	}
+	defer editorUser.NewProc("ReleaseDC").Call(window, dc)
+	var bounds struct{ Left, Top, Right, Bottom int32 }
+	if ok, _, _ := editorUser.NewProc("GetWindowRect").Call(window, uintptr(unsafe.Pointer(&bounds))); ok == 0 {
+		return invalidPixel
+	}
+	width, height := uintptr(bounds.Right-bounds.Left), uintptr(bounds.Bottom-bounds.Top)
+	if width == 0 || height == 0 {
+		return invalidPixel
+	}
+	gdi := syscall.NewLazyDLL("gdi32.dll")
+	copyDC, _, _ := gdi.NewProc("CreateCompatibleDC").Call(dc)
+	if copyDC == 0 {
+		return invalidPixel
+	}
+	defer gdi.NewProc("DeleteDC").Call(copyDC)
+	bitmap, _, _ := gdi.NewProc("CreateCompatibleBitmap").Call(dc, width, height)
+	if bitmap == 0 {
+		return invalidPixel
+	}
+	defer gdi.NewProc("DeleteObject").Call(bitmap)
+	selectObject := gdi.NewProc("SelectObject")
+	old, _, _ := selectObject.Call(copyDC, bitmap)
+	defer selectObject.Call(copyDC, old)
+	if ok, _, _ := editorUser.NewProc("PrintWindow").Call(window, copyDC, 2); ok == 0 {
+		return invalidPixel
+	}
+	dpi, _, _ := editorUser.NewProc("GetDpiForWindow").Call(window)
+	color, _, _ := gdi.NewProc("GetPixel").Call(copyDC, width/2, 16*max(dpi, 96)/96)
+	return uint32(color)
 }
 
 func waitForNativeEditor(t *testing.T, description string, condition func() bool) {

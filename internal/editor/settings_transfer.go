@@ -116,7 +116,7 @@ func mergeSettingsExport(current, backup applicationPreferences, scope settingsS
 
 func (m *editorApp) configurationTransferSettings(c ui.C) {
 	settings := &m.appSettings
-	ui.Column(c).FillWidth().Pad(14).Gap(8).Radius(12).Border(1, m.theme.Border).
+	m.workbenchFrame(ui.Column(c).FillWidth().Pad(14).Gap(8), 12).
 		Background(m.theme.Background).Children(func() {
 		ui.Text(c, uiText("应用配置")).FontSize(14).Bold()
 		ui.Row(c.Part("transfer-actions")).FillWidth().Gap(8).Items(ui.Center).Children(func() {

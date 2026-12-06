@@ -96,6 +96,36 @@ func TestTodoXWorkbenchDoesNotCopyStandaloneOnlyData(t *testing.T) {
 	}
 }
 
+func TestTodoXWorkbenchWakeConsumesUnpostedResult(t *testing.T) {
+	m := newEditorApp()
+	m.dataDirectory = t.TempDir()
+	m.todoXEnabled = true
+	preferences := defaultApplicationPreferences()
+	preferences.TodoXEnabled, preferences.TodoXFloatingBall, preferences.TodoXBackground = true, false, false
+	desktop := &editorDesktop{
+		application:   &app.Application{}, // The application cannot deliver posted callbacks.
+		preferences:   preferences,
+		store:         &sessionStore{directory: m.dataDirectory, windows: []*editorApp{m}},
+		todoWorkbench: todoXWorkbench{directory: filepath.Join(m.dataDirectory, embeddedTodoXDirectory)},
+	}
+	m.desktop = desktop
+	t.Cleanup(desktop.todoWorkbench.close)
+	m.openTodoXPanel()
+	session := openTestSession(t, m)
+	if err := session.WaitFor(func(app.Snapshot) bool {
+		return len(desktop.todoWorkbench.pending) > 0
+	}, 3*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	m.handleWindowWake()
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Locate("button:新建任务"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTodoXFloatingBallFollowsActiveWindowTheme(t *testing.T) {
 	editor, ide := newEditorApp(), newIDEEditorApp()
 	desktop := &editorDesktop{

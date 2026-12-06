@@ -67,7 +67,7 @@ func (m *editorApp) passwordVaultPage(c ui.C, blocked bool) {
 				c.After(m.closePasswordVault)
 			}
 		})
-		ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
+		ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 		if v.store == nil {
 			m.passwordGate(c.Part("gate"), v, blocked)
 			return
@@ -850,7 +850,7 @@ func (m *editorApp) passwordDetail(c ui.C, v *passwordVaultView, blocked bool) {
 						})
 					}
 					if len(entry.Tags) > 0 && entry.Note != "" {
-						ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
+						ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 					}
 					if entry.Note != "" {
 						ui.Column(c.Part("note")).FillWidth().Gap(5).Children(func() {

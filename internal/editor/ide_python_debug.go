@@ -277,8 +277,8 @@ func (m *editorApp) idePythonKey(event gfx.KeyEvent) bool {
 
 func (m *editorApp) pythonDebugPanel(c ui.C, blocked bool) {
 	d := &m.ide.python.debug
-	ui.Column(c).FillWidth().Grow(1).MinHeight(0).MarginX(8).Pad(8).Gap(5).
-		Background(m.theme.Background).Border(1, m.theme.Border).Radius(9).Children(func() {
+	m.workbenchFrame(ui.Column(c).FillWidth().Grow(1).MinHeight(0).MarginX(8).Pad(8).Gap(5), 9).
+		Background(m.theme.Background).Children(func() {
 		ui.Row(c.Part("actions")).FillWidth().Gap(5).Items(ui.Center).Children(func() {
 			ui.Text(c, uiText("Python 调试")).Bold().FontSize(13).Shrink(0)
 			if d.state.session == nil && d.launch == nil {

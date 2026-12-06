@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 )
 
 func TestTodoXDesktopPreferencesDefaultOffAndPreserveOptions(t *testing.T) {
@@ -76,6 +77,7 @@ func TestApplicationSettingsPersistFromMenu(t *testing.T) {
 	if !m.appSettings.open || m.appSettings.section != settingsAppearance || len(m.tabs) != 0 {
 		t.Fatal("the settings button must work with no tabs")
 	}
+	click("button:通用")
 	closeGear, err := session.Locate("button:关闭设置")
 	if err != nil || closeGear.Bounds != gear.Bounds {
 		t.Fatalf("settings gear moved from %v to %v: %v", gear.Bounds, closeGear.Bounds, err)
@@ -120,6 +122,9 @@ func TestApplicationSettingsPersistFromMenu(t *testing.T) {
 	click("menuitem:设置")
 	another.openApplicationSettings()
 	click("外观")
+	if err := session.Scroll(gfx.ScrollEvent{X: 620, Y: 420, DeltaY: -500, Precise: true}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := session.Locate("button:跟随系统"); err != nil {
 		t.Fatal("appearance settings must offer Windows system theme")
 	}

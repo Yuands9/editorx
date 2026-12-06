@@ -326,10 +326,10 @@ func (p *editorPane) highlightLine(language, line string, dst []components.CodeE
 	case "JSON", "JSON Lines":
 		highlight.json(line)
 	case "日志":
-		highlight.plain(line, true)
+		highlight.log(line)
 	case "纯文本":
 		if !p.syntaxDisabled {
-			highlight.plain(line, false)
+			highlight.plain(line)
 		}
 	}
 	return highlight.runs

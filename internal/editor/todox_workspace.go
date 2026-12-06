@@ -124,7 +124,7 @@ func (m *editorApp) todoXWorkspaceTabs(c ui.C, p *todoXPanel, blocked bool) {
 	} else {
 		layout = ui.Flow(c).FillWidth().Gap(3).LineGap(3)
 	}
-	layout.Pad(4).Radius(12).Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
+	m.workbenchFrame(layout.Pad(4), 12).Background(m.theme.Card).Children(func() {
 		for _, view := range []struct {
 			id, label string
 			icon      gfx.Icon
@@ -209,7 +209,8 @@ func (m *editorApp) todoXListHeading(c ui.C, heading string, count int) {
 }
 
 func (m *editorApp) todoXFilterSidebar(c ui.C, p *todoXPanel, categories []todo.Category, tasks []todo.Task, now time.Time, blocked bool) {
-	ui.Column(c).Width(168).Shrink(0).MinHeight(0).Pad(8).Gap(6).Radius(12).Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
+	m.workbenchFrame(ui.Column(c).Width(168).Shrink(0).MinHeight(0).Pad(8).Gap(6), 12).
+		Background(m.theme.Card).Children(func() {
 		ui.Scroll(c.Part("filters")).FillWidth().Grow(1).MinHeight(0).Gap(3).Scrollbars().Children(func() {
 			for index, filter := range todoXListFilters {
 				if index == 2 {
@@ -228,7 +229,7 @@ func (m *editorApp) todoXFilterSidebar(c ui.C, p *todoXPanel, categories []todo.
 			if len(categories) == 0 {
 				return
 			}
-			ui.Slot(c.Part("divider")).FillWidth().Height(1).MarginY(6).Background(m.theme.Border)
+			ui.Slot(c.Part("divider")).FillWidth().Height(1).MarginY(6).Background(m.workbenchEdge())
 			ui.Text(c.Part("category-heading"), uiText("分类")).Muted().FontSize(12).PadLeft(8)
 			counts := make(map[int64]int, len(categories))
 			total := 0
@@ -421,7 +422,7 @@ func (m *editorApp) todoXBoard(c ui.C, p *todoXPanel, data *todoXSnapshot, tasks
 		ui.Grid(c.Part("columns"), 245).FillWidth().Gap(8).Children(func() {
 			for index, tasks := range groups {
 				column := c.KeyInt(index)
-				ui.Column(column).FillWidth().Pad(8).Gap(6).Radius(9).Border(1, m.theme.Border).Children(func() {
+				m.workbenchFrame(ui.Column(column).FillWidth().Pad(8).Gap(6), 9).Children(func() {
 					ui.Row(column.Part("stage")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
 						ui.Text(column, headings[index]).Bold().Grow(1).MinWidth(0).Ellipsis()
 						ui.Text(column, fmt.Sprint(len(tasks))).Muted().FontSize(12)

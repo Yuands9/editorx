@@ -20,6 +20,53 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
+func TestNativeFloatingBallActionsAfterDialog(t *testing.T) {
+	if os.Getenv("VIVA_NATIVE_SMOKE") != "1" {
+		t.Skip("requires a Windows desktop")
+	}
+	title := fmt.Sprintf("EditorX floating ball message test %d", os.Getpid())
+	name, _ := syscall.UTF16PtrFromString(title)
+	var completed []string
+	err := app.RunApplication(func(application *app.Application) error {
+		window, err := ui.OpenWindow(application, app.Config{Title: title + " host", Width: 240, Height: 120},
+			ui.PageConfig{View: func(c ui.C) { ui.Text(c, title) }})
+		if err != nil {
+			return err
+		}
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				dialog, _, _ := editorUser.NewProc("FindWindowW").Call(0, uintptr(unsafe.Pointer(name)))
+				if dialog != 0 {
+					application.Post(func() { completed = append(completed, "hover") })
+					editorUser.NewProc("PostMessageW").Call(dialog, 0x0010, 0, 0)
+					return
+				}
+				select {
+				case <-done:
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+		if result, _, err := editorUser.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), 0); result == 0 {
+			return err
+		}
+		application.Post(func() {
+			completed = append(completed, "click")
+			window.Close()
+		})
+		time.AfterFunc(2*time.Second, window.Close)
+		return nil
+	})
+	if err != nil || strings.Join(completed, ",") != "hover,click" {
+		t.Fatalf("floating ball UI callbacks after a native dialog: %v, %v", completed, err)
+	}
+}
+
 func TestNativeTodoXBallPreview(t *testing.T) {
 	if os.Getenv("VIVA_NATIVE_SMOKE") != "1" {
 		t.Skip("native floating card check is opt-in")

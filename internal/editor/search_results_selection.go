@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
@@ -13,6 +14,71 @@ import (
 
 type searchResultPosition struct {
 	row, offset int
+}
+
+type searchResultJump struct {
+	tab      *editorTab
+	pane     *editorPane
+	selected text.Range
+	mark     text.Span
+	edit     *largeEditView
+	position largeEditPosition
+}
+
+func (r *searchResults) recordJump(tab *editorTab, pane *editorPane) {
+	r.jump = searchResultJump{tab: tab, pane: pane, selected: pane.text.Selection(), mark: pane.view.Snapshot.CurrentMark}
+	if tab.hasLargeEdit() {
+		r.jump.edit = tab.largeText.editing
+		r.jump.position = r.jump.edit.position
+	}
+}
+
+func (r *searchResults) clearJump() {
+	jump := r.jump
+	r.jump = searchResultJump{}
+	if jump.pane == nil {
+		return
+	}
+	pane, tab := jump.pane, jump.tab
+	if pane.view.Snapshot.CurrentMark == jump.mark {
+		pane.view.Snapshot.CurrentMark = text.Span{}
+	}
+	if jump.edit == nil {
+		if pane.text.Selection() == jump.selected {
+			pane.text.MoveTo(pane.text.Caret(), false)
+		}
+	} else if tab.hasLargeEdit() && tab.largeText.editing == jump.edit && jump.edit.position == jump.position {
+		caret := jump.position.caret
+		jump.edit.searchSelected = false
+		tab.moveLargeEdit(largeEditPosition{anchor: caret, caret: caret}, false)
+	}
+	if tab.largeText != nil {
+		tab.largeText.selectedResult = -1
+	}
+}
+
+func (m *editorApp) withSearchResultPointer(config app.Config) app.Config {
+	pointer := config.OnPointer
+	config.OnPointer = func(event gfx.PointerEvent) gfx.EventResult {
+		r := &m.results
+		changed := false
+		if event.Kind == gfx.PointerDown && event.Button == gfx.PointerButtonPrimary &&
+			(r.jump.pane != nil || r.list.Selected() >= 0) {
+			panel := r.panelBounds
+			visible := r.open && !m.appSettings.open && (m.ide == nil ||
+				m.ideToolVisible(ideFind) && m.ide.dock.findInDocuments && !m.ide.dock.findUsages)
+			if !visible || event.X < panel.X || event.X >= panel.Right() || event.Y < panel.Y || event.Y >= panel.Bottom() {
+				r.clearJump()
+				r.list.Select(-1)
+				r.selection = searchResultSelection{}
+				changed = true
+			}
+		}
+		result := pointer(event)
+		result.Repaint = result.Repaint || changed
+		return result
+	}
+	return config
 }
 
 type searchResultSelection struct {
@@ -50,10 +116,11 @@ func (s searchResultSelection) rangeOnRow(row, length int) (int, int) {
 }
 
 func (r *searchResults) heading(row searchResultRow) (label string, collapsed bool, indent float32) {
+	run := r.run(row.run)
 	if row.group < 0 {
-		return r.summary(), r.collapsed, 6
+		return run.summary(), run.collapsed, 6
 	}
-	group := &r.groups[row.group]
+	group := &run.groups[row.group]
 	return group.name() + "  (" + searchResultCount(group.count()) + uiText(" 处匹配") + ")", group.collapsed, 22
 }
 
@@ -68,7 +135,7 @@ func (r *searchResults) rowText(index int) searchResultRowText {
 		label, _, _ := r.heading(row)
 		return searchResultRowText{label: label}
 	}
-	line := &r.groups[row.group].lines[row.line]
+	line := &r.run(row.run).groups[row.group].lines[row.line]
 	return searchResultRowText{label: "行 " + strconv.Itoa(line.number), excerpt: line.excerpt, line: line}
 }
 

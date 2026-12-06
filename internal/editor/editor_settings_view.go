@@ -150,8 +150,7 @@ func (m *editorApp) editorWrapSettings(c ui.C, draft *editorPreferences) {
 		}
 	})
 	if settings.wrapTypesOpen {
-		ui.Grid(c.Part("types-list"), 140).FillWidth().Pad(12).Gap(6).Radius(12).
-			Border(1, m.theme.Border).Children(func() {
+		m.workbenchFrame(ui.Grid(c.Part("types-list"), 140).FillWidth().Pad(12).Gap(6), 12).Children(func() {
 			for _, language := range editorWrapLanguages {
 				enabled := draft.wraps(language)
 				if ui.Switch(c.Key(language), &enabled, uiText(language)).FontSize(13).Height(30).HitExact().Changed() {

@@ -2,8 +2,7 @@ package base
 
 import "github.com/vivaui/viva/gfx"
 
-// splitterThickness is how wide the strip is that can be grabbed; the line drawn in
-// it is one pixel, three while the pointer is on it.
+// splitterThickness is how wide the strip is that can be grabbed.
 const (
 	splitterThickness = 8
 	splitterStep      = 16 // what an arrow key moves a focused splitter, unless StepFraction says
@@ -278,33 +277,24 @@ func (f *Frame) PaintSplitter(n *Node) {
 		}
 	}
 
-	theme := f.Palette
-	pressed := canvas.Pressed() == n.ID
-	hovered := canvas.Hovered() == n.ID
-	line, thickness := theme.Border, float32(1)
-	switch {
-	case pressed:
-		line, thickness = theme.Primary, 3
-	case hovered:
-		line, thickness = theme.Ring, 3
-	}
-	var bar Rect
 	cursor := gfx.PointerCursorResizeVertical
 	if row {
-		bar = Rect{X: r.X + (r.Width-thickness)/2, Y: r.Y, Width: thickness, Height: r.Height}
 		cursor = gfx.PointerCursorResizeHorizontal
-	} else {
-		bar = Rect{X: r.X, Y: r.Y + (r.Height-thickness)/2, Width: r.Width, Height: thickness}
 	}
-	if canvas.FocusVisible() == n.ID {
-		ring := theme.Ring
-		ring.Alpha *= 0.5
-		canvas.Rounded(Rect{X: bar.X - 1, Y: bar.Y - 1, Width: bar.Width + 2, Height: bar.Height + 2}, 2, ring)
-	}
-	if thickness > 1 {
-		canvas.Rounded(bar, 1, line)
-	} else {
-		canvas.Fill(bar, line)
+	pressed := s.dragging || canvas.Pressed() == n.ID
+	focused := canvas.FocusVisible() == n.ID
+	if pressed || focused || canvas.Hovered() == n.ID {
+		grip := f.Palette.MutedForeground
+		opacity := float32(.35)
+		if pressed || focused {
+			opacity = .65
+		}
+		grip.Alpha *= opacity
+		width, height := min(r.Width, 24), min(r.Height, 2)
+		if row {
+			width, height = min(r.Width, 2), min(r.Height, 24)
+		}
+		canvas.Rounded(Rect{X: r.X + (r.Width-width)/2, Y: r.Y + (r.Height-height)/2, Width: width, Height: height}, 1, grip)
 	}
 	label := n.Label
 	if label == "" {

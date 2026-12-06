@@ -9,6 +9,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/vivaui/viva/app"
 	"golang.org/x/sys/windows"
 )
 
@@ -53,6 +54,7 @@ var (
 	setCapture          = user32.NewProc("SetCapture")
 	releaseCapture      = user32.NewProc("ReleaseCapture")
 	getAsyncKeyState    = user32.NewProc("GetAsyncKeyState")
+	getDoubleClickTime  = user32.NewProc("GetDoubleClickTime")
 	setTimer            = user32.NewProc("SetTimer")
 	killTimer           = user32.NewProc("KillTimer")
 	updateLayeredWindow = user32.NewProc("UpdateLayeredWindow")
@@ -75,6 +77,9 @@ const (
 	wmMouseMove      = 0x0200
 	wmLeftDown       = 0x0201
 	wmLeftUp         = 0x0202
+	wmDoubleClick    = 0x0203
+	wmDropFiles      = 0x0233
+	ballClickTimer   = 4
 	wmRightUp        = 0x0205
 	wmPowerBroadcast = 0x0218
 	wmDPIChanged     = 0x02e0
@@ -106,6 +111,10 @@ type Ball struct {
 	closed                                      chan struct{}
 	onAction                                    func(Action, Anchor)
 	onMove                                      func(Placement)
+	onDrop                                      func([]string)
+	stopDrop                                    func()
+	legacyDrop                                  func(uintptr)
+	pendingClick, doubleClick, fileHover        bool
 	placement                                   Placement
 	position                                    Point
 	work, screen                                Rect
@@ -158,8 +167,8 @@ type bitmapInfo struct {
 	Colors, ImportantColors uint32
 }
 
-func NewBall(visible, light bool, appearance BallAppearance, placement Placement, dock DockOptions, onAction func(Action, Anchor), onMove func(Placement)) (*Ball, error) {
-	ball := &Ball{closed: make(chan struct{}), placement: placement, onAction: onAction, onMove: onMove,
+func NewBall(visible, light bool, appearance BallAppearance, placement Placement, dock DockOptions, onAction func(Action, Anchor), onMove func(Placement), onDrop func([]string)) (*Ball, error) {
+	ball := &Ball{closed: make(chan struct{}), placement: placement, onAction: onAction, onMove: onMove, onDrop: onDrop,
 		visible: visible, light: light, appearance: appearance, dock: dock}
 	if ball.dock.Opacity == 0 {
 		ball.dock.Opacity = 100
@@ -186,7 +195,7 @@ func (ball *Ball) run(ready chan<- error) {
 	thread := windows.GetCurrentThreadId()
 	ballsByThread.Store(thread, ball)
 	defer ballsByThread.Delete(thread)
-	class := windowClass{Proc: ballWindowCallback(), Instance: instance, Cursor: cursor, ClassName: className}
+	class := windowClass{Style: 0x0008 /* CS_DBLCLKS */, Proc: ballWindowCallback(), Instance: instance, Cursor: cursor, ClassName: className}
 	class.Size = uint32(unsafe.Sizeof(class))
 	if ok, _, err := registerClass.Call(uintptr(unsafe.Pointer(&class))); ok == 0 {
 		ready <- fmt.Errorf("注册浮球窗口：%w", err)
@@ -226,6 +235,10 @@ func (ball *Ball) run(ready chan<- error) {
 		showWindow.Call(window, swShowNoActivate)
 		ball.animate(now)
 	}
+	ball.stopDrop, ball.legacyDrop = app.BindNativeFileDrop(window, func(over bool) bool {
+		ball.setFileHover(ball.visible && over)
+		return ball.visible && over
+	}, ball.dropFiles)
 	ready <- nil
 	var msg message
 	for {
@@ -325,7 +338,11 @@ func (ball *Ball) windowProc(window uintptr, id uint32, w, l uintptr) uintptr {
 		}
 		ball.updatePointer(time.Now())
 		return 0
-	case wmLeftDown:
+	case wmLeftDown, wmDoubleClick:
+		if id == wmDoubleClick {
+			ball.cancelClick()
+		}
+		ball.doubleClick = id == wmDoubleClick
 		if ball.retracted {
 			ball.waitEdgeExit = false
 			ball.updatePointer(time.Now())
@@ -337,6 +354,13 @@ func (ball *Ball) windowProc(window uintptr, id uint32, w, l uintptr) uintptr {
 		ball.animate(time.Now())
 		return 0
 	case wmTimer:
+		if w == ballClickTimer {
+			if ball.pendingClick {
+				ball.cancelClick()
+				ball.onAction(TogglePanel, ball.anchor())
+			}
+			return 0
+		}
 		if w == ballPointerTimer {
 			ball.updatePointer(time.Now())
 			return 0
@@ -359,7 +383,13 @@ func (ball *Ball) windowProc(window uintptr, id uint32, w, l uintptr) uintptr {
 		}
 		ball.release()
 		return 0
+	case wmDropFiles:
+		if ball.legacyDrop != nil {
+			ball.legacyDrop(w)
+		}
+		return 0
 	case wmRightUp:
+		ball.cancelClick()
 		ball.onAction(BallContextMenu, ball.anchor())
 		return 0
 	case wmDPIChanged:
@@ -395,6 +425,8 @@ func (ball *Ball) windowProc(window uintptr, id uint32, w, l uintptr) uintptr {
 			showWindow.Call(window, swShowNoActivate)
 			ball.updatePointer(now)
 		} else {
+			ball.cancelClick()
+			ball.setFileHover(false)
 			if ball.pressing {
 				releaseCapture.Call()
 				killTimer.Call(window, 1)
@@ -440,6 +472,10 @@ func (ball *Ball) windowProc(window uintptr, id uint32, w, l uintptr) uintptr {
 		ball.react(BallReaction(w))
 		return 0
 	case wmClose:
+		if ball.stopDrop != nil {
+			ball.stopDrop()
+			ball.stopDrop = nil
+		}
 		destroyWindow.Call(window)
 		return 0
 	case wmDestroy:
@@ -538,7 +574,17 @@ func (ball *Ball) release() {
 	if !ball.dragging {
 		ball.previewRequested = true
 		ball.react(BallProgress)
-		ball.onAction(TogglePanel, ball.anchor())
+		if ball.doubleClick {
+			ball.doubleClick = false
+			ball.onAction(OpenEditor, ball.anchor())
+			return
+		}
+		delay, _, _ := getDoubleClickTime.Call()
+		timer, _, _ := setTimer.Call(ball.window, ballClickTimer, delay, 0)
+		ball.pendingClick = timer != 0
+		if !ball.pendingClick {
+			ball.onAction(TogglePanel, ball.anchor())
+		}
 		return
 	}
 	ball.dragging = false
@@ -557,6 +603,19 @@ func (ball *Ball) release() {
 	}
 	ball.react(ballLanded)
 	ball.onMove(placement)
+}
+
+func (ball *Ball) cancelClick() {
+	if ball.pendingClick {
+		killTimer.Call(ball.window, ballClickTimer)
+		ball.pendingClick = false
+	}
+	ball.doubleClick = false
+}
+
+func (ball *Ball) updateFileHover() {
+	ball.previewRequested = true
+	ball.updateDockVisibility(time.Now())
 }
 
 func (ball *Ball) anchor() Anchor {
@@ -613,6 +672,9 @@ func (ball *Ball) paint() error {
 	size := int(ball.diameter)
 	pixels := unsafe.Slice((*uint32)(ball.surface.memory), size*size)
 	opacity := max(1, min(100, ball.dock.Opacity))
+	if ball.fileHover {
+		opacity = 100
+	}
 	if ball.retracted {
 		opacity = 100
 		ball.paintEdgeHandle(pixels)
@@ -620,7 +682,11 @@ func (ball *Ball) paint() error {
 		art := newBallArtwork(ball.light, ball.focused, ball.appearance, ball.animation.frame)
 		for y := range size {
 			for x := range size {
-				pixels[y*size+x] = art.pixel(x, y, size)
+				pixel := art.pixel(x, y, size)
+				if ball.fileHover {
+					pixel = ballDropRing(pixel, x, y, size)
+				}
+				pixels[y*size+x] = pixel
 			}
 		}
 	}

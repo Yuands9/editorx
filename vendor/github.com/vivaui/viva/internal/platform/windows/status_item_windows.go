@@ -19,8 +19,7 @@ const (
 	wmStatusNotify = 0x8010
 	// wmStatusRemove asks the status window to remove the item named in wParam.
 	wmStatusRemove = 0x8011
-	// wmQuitApplication and wmPost are posted to the event-loop thread, not to
-	// a window: the first ends it, the second drains the work Post accepted.
+	// Quitting is handled by the outer loop. Posted callbacks use the hidden HWND.
 	wmQuitApplication = 0x8012
 	wmPost            = 0x8013
 	// wmHideWindow and wmShowWindow are posted to a window.
@@ -133,6 +132,7 @@ const panelDismissWindow = 350 * time.Millisecond
 // statusState is what the application keeps for its status items: one hidden
 // window that receives their messages.
 type statusState struct {
+	application    *windowsApplication
 	class          *uint16
 	window         uintptr
 	taskbarCreated uint32
@@ -203,7 +203,7 @@ func (application *windowsApplication) ensureStatusWindow() error {
 	created, _ := syscall.UTF16PtrFromString("TaskbarCreated")
 	message, _, _ := registerWindowMessage.Call(uintptr(unsafe.Pointer(created)))
 	// ID 1 belongs to the notification of SendNotification.
-	application.status = &statusState{class: name, window: window, taskbarCreated: uint32(message), nextID: 2, items: make(map[uint32]*statusItem)}
+	application.status = &statusState{application: application, class: name, window: window, taskbarCreated: uint32(message), nextID: 2, items: make(map[uint32]*statusItem)}
 	statusStates.Store(window, application.status)
 	statusWindowHandle.Store(window)
 	return nil
@@ -221,6 +221,9 @@ func (application *windowsApplication) closeStatus() {
 	if status == nil {
 		return
 	}
+	application.postMu.Lock()
+	application.postWindow, application.posts = 0, nil
+	application.postMu.Unlock()
 	for _, item := range status.items {
 		item.delete()
 	}
@@ -359,6 +362,9 @@ func statusProc(window, kind, first, second uintptr) (result uintptr) {
 	}
 	status := value.(*statusState)
 	switch {
+	case kind == wmPost:
+		status.application.drainPosts()
+		return 0
 	case kind == wmStatusNotify:
 		status.notified(window, first, second)
 		return 0

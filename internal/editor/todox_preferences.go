@@ -20,8 +20,7 @@ const (
 
 type todoXPreferencesForm struct {
 	sortByDue, wide           bool
-	floatingBall, background  bool
-	ball                      todoXBallSettingsState
+	background                bool
 	shortcutEdit              shortcutEditState
 	stageEdit                 *todoXStageEdit
 	categoryEdit              *todoXCategoryEdit
@@ -57,12 +56,10 @@ const (
 	todoXSettingsStages     = "阶段"
 	todoXSettingsCategories = "分类"
 	todoXSettingsReminders  = "提醒"
-	settingsTodoXBall       = "浮球设置"
 )
 
 var todoXSettingsSections = [...]settingSection{
 	{todoXSettingsGeneral, "任务排序、交付时间、添加时间", settingsIcon},
-	{settingsTodoXBall, "桌面浮球、位置、动画、外形、透明度", todoXBallIcon},
 	{settingsStorage, "数据库、附件、备份、存储、空间、压缩", folderIcon},
 	{settingsShortcuts, "全局打开待办、全局快速添加、热键", keyboardIcon},
 	{todoXSettingsStages, "任务阶段、看板、进行中", todoXStepsIcon},
@@ -91,7 +88,7 @@ func (m *editorApp) todoXPreferences(c ui.C, active **todoXPreferencesForm, dock
 	if m.todoXEnabled && service.current != nil && (*active == nil || (*active).section == "") {
 		preferences, err := m.applicationPreferences()
 		form := newTodoXPreferences(service.current.settings)
-		form.floatingBall, form.background = preferences.TodoXFloatingBall, preferences.TodoXBackground
+		form.background = preferences.TodoXBackground
 		if err != nil {
 			form.problem = err.Error()
 		}
@@ -150,7 +147,6 @@ func (m *editorApp) todoXPreferences(c ui.C, active **todoXPreferencesForm, dock
 			return
 		}
 		if m.desktop != nil {
-			form.floatingBall = m.desktop.preferences.TodoXFloatingBall
 			form.background = m.desktop.preferences.TodoXBackground
 		}
 		form.wide = wide
@@ -158,21 +154,16 @@ func (m *editorApp) todoXPreferences(c ui.C, active **todoXPreferencesForm, dock
 	})
 }
 
-func (m *editorApp) saveTodoXDesktopOptions(form *todoXPreferencesForm, floatingBall, background *bool) {
+func (m *editorApp) saveTodoXBackground(form *todoXPreferencesForm, background bool) {
 	preferences, err := m.applicationPreferences()
 	if err != nil {
 		form.problem = err.Error()
 		return
 	}
-	if floatingBall != nil {
-		preferences.TodoXFloatingBall = *floatingBall
-	}
-	if background != nil {
-		preferences.TodoXBackground = *background
-	}
+	preferences.TodoXBackground = background
 	form.problem = ""
 	if m.persistApplicationSettings(preferences) {
-		form.floatingBall, form.background = preferences.TodoXFloatingBall, preferences.TodoXBackground
+		form.background = background
 	} else {
 		form.problem = m.appSettings.problem
 	}
@@ -190,7 +181,7 @@ func (m *editorApp) todoXPreferencesLayout(c ui.C, form *todoXPreferencesForm, d
 			})
 		}
 		ui.Column(c.Part("page")).Grow(1).MinWidth(0).MinHeight(0).Gap(8).Pad(12).Radius(12).
-			Border(1, m.theme.Border).Children(func() {
+			Border(1, m.workbenchEdge()).Children(func() {
 			ui.TextField(c.Part("search"), &form.query, uiText("搜索 TodoX 设置"), uiText("搜索设置")).
 				Icon(searchIcon).FillWidth().Height(34).Disabled(blocked)
 			matching := make([]string, 0, len(todoXSettingsSections))
@@ -220,7 +211,6 @@ func (m *editorApp) todoXPreferencesLayout(c ui.C, form *todoXPreferencesForm, d
 
 func (m *editorApp) setTodoXSettingsSection(form *todoXPreferencesForm, section string) {
 	if form.section != section {
-		m.leaveTodoXBallSettings(form)
 		form.shortcutEdit = shortcutEditState{}
 		form.section, form.problem = section, ""
 	}
@@ -291,15 +281,11 @@ func (m *editorApp) todoXSettingsPage(c ui.C, form *todoXPreferencesForm, data *
 		})
 	case settingsShortcuts:
 		m.todoXShortcutSettings(c.Part("shortcuts"), form, data.settings, blocked)
-	case settingsTodoXBall:
-		ui.Scroll(c.Part("ball")).FillWidth().Grow(1).MinHeight(0).Gap(8).Scrollbars().Children(func() {
-			m.todoXBallSettings(c.Part("ball-options"), form, data.settings, blocked)
-		})
 	}
 }
 
 func (m *editorApp) todoXBackupSettings(c ui.C, form *todoXPreferencesForm, blocked bool) {
-	ui.Column(c).FillWidth().Pad(12).Gap(8).Radius(10).Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
+	m.workbenchFrame(ui.Column(c).FillWidth().Pad(12).Gap(8), 10).Background(m.theme.Card).Children(func() {
 		m.todoXNumberField(c.Part("backup-keep"), "保留备份数", &form.backupKeep, todoXMinBackupKeep, todoXMaxBackupKeep, blocked)
 		ui.Text(c.Part("auto-label"), uiText("自动备份")).Muted().FontSize(12)
 		ui.Select(c.Part("auto"), &form.autoBackup, []string{"", "daily", "weekly"}, func(value string) string {
@@ -341,7 +327,7 @@ func (m *editorApp) todoXSettingsList(c ui.C, list *ui.ListState, count int, lab
 	ui.List(c, list, count, func(item ui.ListRow) {
 		item.Element.Height(rowHeight).MinHeight(rowHeight).PadX(3).Gap(6).Items(ui.Center).Children(func() {
 			if item.Index+1 < count {
-				ui.Slot(item.C.Part("divider")).Absolute().Left(0).Right(0).Bottom(0).Height(1).Background(m.theme.Border)
+				ui.Slot(item.C.Part("divider")).Absolute().Left(0).Right(0).Bottom(0).Height(1).Background(m.workbenchEdge())
 			}
 			draw(item)
 		})
@@ -367,7 +353,7 @@ func (m *editorApp) todoXSettingsGrip(c ui.C, list *ui.ListState, index int, nam
 }
 
 func (m *editorApp) todoXSortSettings(c ui.C, form *todoXPreferencesForm, blocked bool) {
-	ui.Column(c).FillWidth().Pad(10).Gap(5).Radius(9).Border(1, m.theme.Border).Children(func() {
+	m.workbenchFrame(ui.Column(c).FillWidth().Pad(10).Gap(5), 9).Children(func() {
 		ui.Text(c, uiText("任务排序")).Bold()
 		ui.Wrap(c, uiText("加急优先，已完成按完成时间从新到旧。")).FillWidth().FontSize(12).Muted()
 		ui.Flow(c.Part("options")).FillWidth().Gap(3).LineGap(3).Children(func() {
@@ -393,7 +379,7 @@ type todoXStageEdit struct {
 }
 
 func (m *editorApp) todoXStageSettings(c ui.C, form *todoXPreferencesForm, stages []todo.Stage, blocked bool) {
-	ui.Column(c).FillWidth().MinHeight(0).Shrink(1).Pad(10).Gap(6).Radius(10).Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
+	m.workbenchFrame(ui.Column(c).FillWidth().MinHeight(0).Shrink(1).Pad(10).Gap(6), 10).Background(m.theme.Card).Children(func() {
 		ui.Wrap(c.Part("description"), uiText("阶段用于看板分栏，以及任务的开始和推进。")).FillWidth().FontSize(12).Muted()
 		list := &form.stageList
 		list.Key = func(index int) int { return int(stages[index].ID) }
@@ -497,7 +483,7 @@ func (m *editorApp) saveTodoXStages(form *todoXPreferencesForm, stages []todo.St
 
 func (m *editorApp) todoXReminderSettings(c ui.C, form *todoXPreferencesForm, blocked bool) {
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.Column(c.Part("duration")).FillWidth().Pad(10).Gap(6).Radius(9).Border(1, m.theme.Border).Children(func() {
+		m.workbenchFrame(ui.Column(c.Part("duration")).FillWidth().Pad(10).Gap(6), 9).Children(func() {
 			ui.Text(c, uiText("提醒与专注")).Bold()
 			ui.Wrap(c, uiText("设置专注计时和稍后提醒的默认时长。")).FillWidth().FontSize(12).Muted()
 			ui.Grid(c.Part("minutes"), 143).FillWidth().Gap(8).Children(func() {
@@ -505,7 +491,7 @@ func (m *editorApp) todoXReminderSettings(c ui.C, form *todoXPreferencesForm, bl
 				m.todoXNumberField(c.Part("snooze"), "稍后提醒分钟数", &form.snooze, 10, 180, blocked)
 			})
 		})
-		ui.Column(c.Part("quiet")).FillWidth().Pad(10).Gap(8).Radius(9).Border(1, m.theme.Border).Children(func() {
+		m.workbenchFrame(ui.Column(c.Part("quiet")).FillWidth().Pad(10).Gap(8), 9).Children(func() {
 			ui.Row(c.Part("toggle")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
 				ui.Column(c.Part("description")).Grow(1).Gap(4).Children(func() {
 					ui.Text(c, uiText("免打扰")).Bold()

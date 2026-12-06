@@ -15,7 +15,7 @@ import (
 
 func (m *editorApp) todoXTaskCard(c ui.C, p *todoXPanel, task todo.Task, data *todoXSnapshot, showDate, blocked bool) {
 	stages := data.stages
-	ui.Column(c).FillWidth().Pad(8).Gap(4).Radius(9).Border(1, m.theme.Border).
+	m.workbenchFrame(ui.Column(c).FillWidth().Pad(8).Gap(4), 9).
 		Background(m.theme.Card).Children(func() {
 		done := task.State == todo.Done
 		ui.Row(c.Part("summary")).FillWidth().Gap(3).Items(ui.Center).Children(func() {

@@ -118,6 +118,7 @@ func TestCompanionModeSettingsControlLaunchEntrypoints(t *testing.T) {
 			_, err := session.Locate("button:" + test.openLabel)
 			check(err)
 			check(session.ClickLabel("button:设置"))
+			check(session.ClickLabel("button:通用"))
 			_, err = session.Locate("button:" + test.openLabel)
 			check(err)
 			check(session.ClickLabel("switch:" + test.toggle))
@@ -131,6 +132,7 @@ func TestCompanionModeSettingsControlLaunchEntrypoints(t *testing.T) {
 				t.Fatal("disabled mode still has a toolbar launch action")
 			}
 			check(session.ClickLabel("button:设置"))
+			check(session.ClickLabel("button:通用"))
 			check(session.ClickLabel("switch:" + test.toggle))
 			check(session.ClickLabel("button:关闭设置页"))
 			_, err = session.Locate("button:" + test.openLabel)

@@ -3,8 +3,10 @@ package desktop
 import (
 	"os"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 )
 
@@ -37,7 +39,7 @@ func TestNativeBallRecovery(t *testing.T) {
 	moved := make(chan Placement, 1)
 	ball, err := NewBall(false, false, ParseBallAppearance("folded-ear", "c"),
 		Placement{X: work.Left + 100, Y: work.Top + 100, Saved: true}, DockOptions{Opacity: 1, AutoHide: true},
-		func(Action, Anchor) {}, func(placement Placement) { moved <- placement })
+		func(Action, Anchor) {}, func(placement Placement) { moved <- placement }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,6 +65,87 @@ func TestNativeBallRecovery(t *testing.T) {
 	}
 }
 
+func TestNativeBallClickAndFileDrop(t *testing.T) {
+	if os.Getenv("TODOX_DESKTOP_TEST") != "1" {
+		t.Skip("requires a Windows desktop")
+	}
+	clicks := make(chan Action, 4)
+	dropped := make(chan []string, 1)
+	ball, err := NewBall(true, false, BallAppearance{}, Placement{}, DockOptions{Opacity: 100},
+		func(action Action, _ Anchor) {
+			if action == TogglePanel || action == OpenEditor {
+				clicks <- action
+			}
+		}, func(Placement) {}, func(paths []string) { dropped <- paths })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ball.Close()
+	waitAction := func(expected Action) {
+		t.Helper()
+		select {
+		case got := <-clicks:
+			if got != expected {
+				t.Fatalf("ball action = %d, want %d", got, expected)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("ball did not dispatch action %d", expected)
+		}
+	}
+	send := user32.NewProc("SendMessageW")
+	var client uintptr
+	send.Call(ball.window, wmLeftDown, 1, client)
+	send.Call(ball.window, wmLeftUp, 0, client)
+	waitAction(TogglePanel)
+	send.Call(ball.window, wmLeftDown, 1, client)
+	send.Call(ball.window, wmLeftUp, 0, client)
+	send.Call(ball.window, wmDoubleClick, 1, client)
+	send.Call(ball.window, wmLeftUp, 0, client)
+	waitAction(OpenEditor)
+	delay, _, _ := getDoubleClickTime.Call()
+	timeout := time.NewTimer(time.Duration(delay)*time.Millisecond + 100*time.Millisecond)
+inputs:
+	for {
+		select {
+		case action := <-clicks:
+			if action == TogglePanel || action == OpenEditor {
+				t.Fatal("double-click also opened the single-click panel")
+			}
+		case <-timeout.C:
+			break inputs
+		}
+	}
+	paths := []string{t.TempDir(), t.TempDir() + "\\待办.md"}
+	// DROPFILES starts with a 20-byte header followed by a wide double-NUL list.
+	names := make([]uint16, 10)
+	names[0], names[8] = 20, 1
+	for _, path := range paths {
+		names = append(names, utf16.Encode([]rune(path))...)
+		names = append(names, 0)
+	}
+	names = append(names, 0)
+	handle, _, err := kernel32.NewProc("GlobalAlloc").Call(2, uintptr(len(names)*2))
+	if handle == 0 {
+		t.Fatal(err)
+	}
+	address, _, err := kernel32.NewProc("GlobalLock").Call(handle)
+	if address == 0 {
+		kernel32.NewProc("GlobalFree").Call(handle)
+		t.Fatal(err)
+	}
+	copy(unsafe.Slice((*uint16)(unsafe.Pointer(address)), len(names)), names)
+	kernel32.NewProc("GlobalUnlock").Call(handle)
+	send.Call(ball.window, wmDropFiles, handle, 0)
+	select {
+	case got := <-dropped:
+		if !slices.Equal(got, paths) {
+			t.Fatalf("dropped paths = %q, want %q", got, paths)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ball did not forward the native file drop")
+	}
+}
+
 func TestNativeBallDesktop(t *testing.T) {
 	if os.Getenv("TODOX_DESKTOP_TEST") != "1" {
 		t.Skip("requires an unlocked Windows desktop")
@@ -78,7 +161,7 @@ func TestNativeBallDesktop(t *testing.T) {
 	work := screenInfo(Point{}).Work
 	actions := make(chan Action, 8)
 	ball, err := NewBall(true, false, BallAppearance{Material: BallPearl, Eyes: BallEyesArc}, Placement{X: work.Left + 100, Y: work.Top + 100, Saved: true}, DockOptions{Opacity: 100},
-		func(action Action, _ Anchor) { actions <- action }, func(Placement) {})
+		func(action Action, _ Anchor) { actions <- action }, func(Placement) {}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,6 +211,15 @@ func TestNativeBallDesktop(t *testing.T) {
 	var original Point
 	getCursorPos.Call(uintptr(unsafe.Pointer(&original)))
 	setCursor := user32.NewProc("SetCursorPos")
+	moveCursor := func(want Point) {
+		t.Helper()
+		if ok, _, err := setCursor.Call(uintptr(want.X), uintptr(want.Y)); ok == 0 {
+			t.Fatalf("cannot move the cursor from the test process; run on the Windows input desktop: %v", err)
+		}
+		if got := cursorPosition(); got != want {
+			t.Fatalf("system cursor at %+v after moving to %+v", got, want)
+		}
+	}
 	center := Point{(bounds.Left + bounds.Right) / 2, (bounds.Top + bounds.Bottom) / 2}
 	away := Point{bounds.Left - 15, bounds.Top - 15}
 	defer func() {
@@ -135,11 +227,11 @@ func TestNativeBallDesktop(t *testing.T) {
 			setCursor.Call(uintptr(original.X), uintptr(original.Y))
 		}
 	}()
-	setCursor.Call(uintptr(center.X), uintptr(center.Y))
+	moveCursor(center)
 	waitAction(PreviewBall)
-	setCursor.Call(uintptr(away.X), uintptr(away.Y))
+	moveCursor(away)
 	waitAction(LeaveBall)
-	setCursor.Call(uintptr(center.X), uintptr(center.Y))
+	moveCursor(center)
 	waitAction(PreviewBall)
 	if point(center.X, center.Y) != ball.window {
 		t.Fatal("the floating ball did not receive the mouse")
@@ -154,7 +246,7 @@ func TestNativeBallDesktop(t *testing.T) {
 
 	moved := make(chan Placement, 1)
 	docked, err := NewBall(true, false, BallAppearance{}, Placement{Edge: "right", Fraction: .4, Saved: true},
-		DockOptions{Opacity: 100, AutoHide: true}, func(action Action, _ Anchor) { actions <- action }, func(placement Placement) { moved <- placement })
+		DockOptions{Opacity: 100, AutoHide: true}, func(action Action, _ Anchor) { actions <- action }, func(placement Placement) { moved <- placement }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,13 +282,13 @@ func TestNativeBallDesktop(t *testing.T) {
 			setCursor.Call(uintptr(original.X), uintptr(original.Y))
 		}
 	}()
-	setCursor.Call(uintptr(edge.X), uintptr(edge.Y))
+	moveCursor(edge)
 	waitAction(PreviewBall)
 	if !ballIsOut() || !docked.ContainsCursor() {
 		t.Fatal("edge hotspot did not show the ball and keep its preview active")
 	}
 	away = Point{dockBounds.Left - 30, dockBounds.Top}
-	setCursor.Call(uintptr(away.X), uintptr(away.Y))
+	moveCursor(away)
 	waitAction(LeaveBall)
 	waitFor(func() bool { return !ballIsOut() }, "docked ball did not retract after leaving the edge")
 	docked.Show(false)

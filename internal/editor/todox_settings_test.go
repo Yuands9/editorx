@@ -120,9 +120,9 @@ func TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference(t *testing
 	if !other.Selected {
 		t.Fatal("the TodoX subpage should keep Other selected in the main settings navigation")
 	}
-	selectTodoXSettingsSection(t, session, m, settingsTodoXBall)
+	check(session.ClickLabel("button:浮球设置"))
 	check(session.ClickLabel("switch:显示桌面浮球"))
-	check(session.ClickLabel("button:返回上一页"))
+	check(session.ClickLabel("button:其他"))
 	check(session.ClickLabel("button:打开待办"))
 	check(session.WaitFor(func(app.Snapshot) bool { return m.todoPanel != nil && m.todoWorkbench().current != nil }, time.Second))
 	m.showSettings(settingsOther)
@@ -130,7 +130,7 @@ func TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference(t *testing
 	check(session.ClickLabel("switch:启用内置 TodoX"))
 	preferences, err = readApplicationPreferences(m.dataDirectory)
 	check(err)
-	if preferences.TodoXEnabled || preferences.TodoXFloatingBall || m.todoPanel != nil || m.todoWorkbench().database != nil {
+	if preferences.TodoXEnabled || preferences.floatingBallEnabled() || m.todoPanel != nil || m.todoWorkbench().database != nil {
 		t.Fatal("disabling TodoX did not close the workbench or retain its settings")
 	}
 	if _, err := session.Locate("button:打开独立版"); err != nil {
@@ -139,7 +139,7 @@ func TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference(t *testing
 	check(session.ClickLabel("switch:启用内置 TodoX"))
 	preferences, err = readApplicationPreferences(m.dataDirectory)
 	check(err)
-	if !preferences.TodoXEnabled || preferences.TodoXFloatingBall {
+	if !preferences.TodoXEnabled || preferences.floatingBallEnabled() {
 		t.Fatal("re-enabling TodoX lost the manual floating-ball preference")
 	}
 	check(session.ClickLabel("button:内置 TodoX 设置"))

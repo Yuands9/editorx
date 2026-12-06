@@ -81,7 +81,8 @@ func (m *editorApp) todoXCategoryFilters(c ui.C, p *todoXPanel, categories []tod
 }
 
 func (m *editorApp) todoXCategorySettings(c ui.C, form *todoXPreferencesForm, categories []todo.Category, blocked bool) {
-	ui.Column(c).FillWidth().MinHeight(0).Shrink(1).Gap(6).Pad(10).Radius(10).Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
+	m.workbenchFrame(ui.Column(c).FillWidth().MinHeight(0).Shrink(1).Gap(6).Pad(10), 10).
+		Background(m.theme.Card).Children(func() {
 		if len(categories) == 0 {
 			ui.Text(c.Part("empty"), uiText("还没有任务分类")).Muted().FontSize(13)
 			return
@@ -156,7 +157,7 @@ func (m *editorApp) todoXCategorySettings(c ui.C, form *todoXPreferencesForm, ca
 			for _, color := range todo.CategoryColors() {
 				option := c.Key(color.Name)
 				selected, label := color.Color == edit.category.Color, uiText(color.Name)
-				button := ui.Row(option).FillWidth().Height(30).Center().Radius(6).Border(1, m.theme.Border).
+				button := m.workbenchFrame(ui.Row(option).FillWidth().Height(30).Center(), 6).
 					HitWith(ui.ID(option), label, gfx.HitOptions{Role: gfx.RoleButton, Selected: selected, Disabled: blocked}).
 					Tooltip(label).Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Ring(1, m.theme.Ring))
 				if selected {

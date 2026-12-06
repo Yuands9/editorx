@@ -13,6 +13,54 @@ import (
 	"github.com/vivaui/viva/text"
 )
 
+func TestSearchResultsKeepPreviousRunsAndClear(t *testing.T) {
+	m := newEditorApp()
+	tab := m.addTab(document{saved: "first hit\nsecond hit\nfirst again", eol: "LF"}, "sample.log")
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	search := func(query string) {
+		tab.openSearch()
+		tab.search.field.SetText(query)
+		m.findAll(tab, false)
+		check(s.Frame())
+	}
+	search("first")
+	original := &m.results.groups[0].lines[0]
+	search("second")
+	search("no match")
+	r := &m.results
+	if r.total != 0 || len(r.history) != 2 || len(r.rows) != 3 || r.history[0].query != "first" ||
+		r.history[1].query != "second" || &r.history[0].groups[0].lines[0] != original {
+		t.Fatal("previous runs must keep their original matches even when the latest run has none")
+	}
+	check(s.ClickLabel("结果搜索词 first"))
+	check(s.DoubleClickLabel("结果 sample.log 行 1 列 1"))
+	selection := tab.source.text.Selection()
+	if tab.source.text.String()[selection.Start:selection.End] != "first" || r.query != "no match" {
+		t.Fatal("an older match should navigate without replacing the current search run")
+	}
+	check(s.ClickLabel("button:收起搜索结果"))
+	check(s.ClickLabel("button:展开搜索结果"))
+	if len(r.history) != 2 || r.history[0].collapsed {
+		t.Fatal("hiding the panel should preserve the open history group")
+	}
+	check(s.ClickLabel("button:清空搜索结果"))
+	if r.hasRuns() || r.open || len(r.rows) != 0 || r.jump.pane != nil {
+		t.Fatal("clear must release current and historical results")
+	}
+	for index := 0; index < searchHistoryRunLimit+3; index++ {
+		search(fmt.Sprintf("query %d", index))
+	}
+	if len(r.history) != searchHistoryRunLimit || r.history[0].query != "query 2" {
+		t.Fatal("the oldest runs must be evicted when the history reaches its limit")
+	}
+}
+
 func TestSearchResultsLineGroupingAndScroll(t *testing.T) {
 	m := newEditorApp()
 	m.addTab(document{saved: strings.Repeat("<fee_type>USD</fee_type> "+strings.Repeat(" ", 180)+"\n", 48)}, "sample.log")
@@ -188,6 +236,27 @@ func TestLargeEditGroupedSearchResultsReveal(t *testing.T) {
 	if tab.largeText.selectedResult != 1 || m.results.list.Selected() != 2 ||
 		tab.source.view.Snapshot.CurrentMark == (text.Span{}) {
 		t.Fatal("F3 must advance to the second hit without choosing a different row")
+	}
+	check(s.Driver().Click(edit.bounds.X+175, edit.bounds.Y+44))
+	if m.results.list.Selected() >= 0 || tab.source.view.Snapshot.CurrentMark != (text.Span{}) ||
+		edit.position.anchor != edit.position.caret || m.results.total != expectedHits {
+		t.Fatal("a click outside the results must dismiss the active hit and retain the results")
+	}
+	height := edit.bounds.Height
+	check(s.ClickLabel("button:收起搜索结果"))
+	if !m.results.open || !m.results.panelCollapsed || edit.bounds.Height <= height {
+		t.Fatal("collapsing should preserve the results and give the space back to the editor")
+	}
+	if _, err := s.Locate("搜索结果列表"); err == nil {
+		t.Fatal("the collapsed results should not expose the list")
+	}
+	check(s.ClickLabel("button:展开搜索结果"))
+	if m.results.panelCollapsed || m.results.total != expectedHits || edit.bounds.Height != height {
+		t.Fatal("reopening should restore the same results and panel height")
+	}
+	check(s.DoubleClickLabel(fmt.Sprintf("结果 %s 行 %d 列 %d", tab.title(), first.number, first.column)))
+	if start, end := edit.position.rangeOffsets(); start != int64(hit.span.Start) || end != int64(hit.span.End) {
+		t.Fatal("the restored list should still navigate to its result")
 	}
 	if os.Getenv("VIVA_SEARCH_RESULTS_LOG") != "" {
 		t.Logf("%d matches, %d displayed lines", m.results.total, len(g.lines))

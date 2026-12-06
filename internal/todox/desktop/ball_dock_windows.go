@@ -49,7 +49,7 @@ func (ball *Ball) atDockEdge(point Point) bool {
 }
 
 func (ball *Ball) updatePointer(now time.Time) {
-	if !ball.visible || ball.pressing {
+	if !ball.visible || ball.pressing || ball.fileHover {
 		return
 	}
 	point := cursorPosition()
@@ -74,7 +74,7 @@ func (ball *Ball) updatePointer(now time.Time) {
 		ball.updateDockVisibility(now)
 		ball.animate(now)
 	}
-	if inside && !ball.previewRequested && now.Sub(ball.hoverAt) >= ballHoverDelay {
+	if inside && !ball.previewRequested && !ball.pendingClick && now.Sub(ball.hoverAt) >= ballHoverDelay {
 		ball.previewRequested = true
 		ball.onAction(PreviewBall, ball.anchor())
 	}
@@ -86,7 +86,7 @@ func (ball *Ball) updateDockVisibility(now time.Time) {
 		return
 	}
 	docked := ball.dock.AutoHide && ball.placement.Edge != ""
-	hide := docked && !ball.hover && !ball.previewTracking && !ball.pressing && !now.Before(ball.hideAt)
+	hide := docked && !ball.hover && !ball.previewTracking && !ball.pressing && !ball.fileHover && !now.Before(ball.hideAt)
 	if hide != ball.retracted {
 		ball.retracted = hide
 		_ = ball.paint()

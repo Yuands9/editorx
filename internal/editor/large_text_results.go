@@ -288,7 +288,9 @@ pages:
 
 func (m *editorApp) showLargeSearchResults(tab *editorTab, query string, result largeSearchResults) {
 	r := &m.results
+	r.archiveCurrent()
 	r.allOpen, r.origin, r.pane, r.query, r.options = false, tab, tab.source, query, searchOptions{CaseSensitive: true}
+	r.scope = nil
 	r.fixed, r.dirty = true, false
 	r.groups = []searchResultGroup{{tab: tab, stream: &result, lines: result.lines, truncated: result.truncated}}
 	r.total, r.truncated = len(result.hits), result.truncated
@@ -307,7 +309,8 @@ func (m *editorApp) stepLargeSearch(tab *editorTab, direction int) {
 	if large {
 		query, options = tab.search.query.CommittedString(), tab.search.options
 	}
-	if state.selectedResult >= 0 && r.origin == tab && len(r.groups) == 1 && r.groups[0].stream != nil && r.query == query && r.options == options {
+	if state.selectedResult >= 0 && r.origin == tab && len(r.groups) == 1 && r.groups[0].stream != nil &&
+		state.selectedResult < r.groups[0].count() && r.query == query && r.options == options {
 		group := &r.groups[0]
 		next := state.selectedResult + direction
 		if next < 0 || next >= group.count() {
@@ -326,8 +329,8 @@ func (m *editorApp) stepLargeSearch(tab *editorTab, direction int) {
 				return
 			}
 		}
-		m.chooseLargeSearchResult(group, next)
-		if r.open && !r.collapsed && !group.collapsed && state.selectedResult == next {
+		m.chooseLargeSearchResult(&r.searchResultRun, group, next)
+		if r.open && !r.panelCollapsed && !r.collapsed && !group.collapsed && state.selectedResult == next {
 			line := sort.Search(len(group.lines), func(i int) bool { return group.lines[i].end > next })
 			// A streamed search has one file, after the query heading.
 			r.list.Select(line + 2)
@@ -342,10 +345,10 @@ func (m *editorApp) stepLargeSearch(tab *editorTab, direction int) {
 	}
 }
 
-func (m *editorApp) chooseLargeSearchResult(group *searchResultGroup, index int) {
+func (m *editorApp) chooseLargeSearchResult(run *searchResultRun, group *searchResultGroup, index int) {
 	tab := group.tab
 	hit := group.stream.hits[index]
-	query := m.results.query
+	query := run.query
 	if tab.largeText == nil || tab.largeText.busyEditing() {
 		return
 	}
@@ -357,13 +360,14 @@ func (m *editorApp) chooseLargeSearchResult(group *searchResultGroup, index int)
 		if _, composing := tab.source.text.Composition(); composing {
 			return
 		}
+		m.results.clearJump()
 		m.activate(tab)
 		state := tab.largeText
 		s := &tab.search
 		if s.query.CommittedString() != query {
 			s.field.SetText(query)
 		}
-		s.options = m.results.options
+		s.options = run.options
 		tab.refreshLargeEditSearch()
 		edit.searchJob = nil
 		if !tab.selectLargeEditMatch(hit.span) {
@@ -371,6 +375,7 @@ func (m *editorApp) chooseLargeSearchResult(group *searchResultGroup, index int)
 		}
 		state.selectedResult = index
 		tab.markLargeTextMatches()
+		m.results.recordJump(tab, tab.source)
 		tab.source.focus = true
 		m.status = fmt.Sprintf(uiText("已定位 %s · 行 %d，列 %d"), tab.title(), hit.line, hit.column)
 		return
@@ -394,6 +399,7 @@ func (m *editorApp) chooseLargeSearchResult(group *searchResultGroup, index int)
 		m.status = err.Error()
 		return
 	}
+	m.results.clearJump()
 	m.activate(tab)
 	tab.largeText.search, tab.largeText.found = nil, -1
 	page.selectionStart = utf8.RuneCountInString(page.value[:hit.span.Start])
@@ -404,6 +410,7 @@ func (m *editorApp) chooseLargeSearchResult(group *searchResultGroup, index int)
 	}
 	tab.largeText.selectedResult = index
 	tab.applyLargeTextPage(page)
+	m.results.recordJump(tab, tab.source)
 	tab.source.focus = true
 	m.status = fmt.Sprintf(uiText("已定位 %s · 行 %d，列 %d"), tab.title(), hit.line, hit.column)
 }

@@ -97,7 +97,8 @@ type painter struct {
 	labelNamePeak      int
 	// controls draws the window buttons of a custom titlebar, on platforms where
 	// Viva does; it is nil otherwise.
-	controls *windowControls
+	controls          *windowControls
+	useCustomTitlebar func() bool
 	// edge is the window edge the pointer is over, for the resize cursor, on a
 	// window whose frame Viva draws (the system supplies the cursor elsewhere).
 	edge platform.WindowEdge
@@ -177,8 +178,12 @@ func newPainterWithClock(canvas *gfx.Canvas, config *Config, clock func() time.D
 		}
 		return value
 	}
-	if config.WindowMode == WindowCustomTitlebar && controlsDrawnByViva {
+	if controlsDrawnByViva && (config.WindowMode == WindowCustomTitlebar ||
+		config.WindowMode == WindowTitled && config.UseCustomTitlebar != nil) {
 		painter.controls = newWindowControls(config)
+		if config.WindowMode == WindowTitled {
+			painter.useCustomTitlebar = config.UseCustomTitlebar
+		}
 	}
 	if _, err := painter.publish(); err != nil {
 		return nil, err
@@ -495,11 +500,16 @@ func rangeIsSpace(value string, r text.Range) bool {
 
 // isWindowControl reports whether id is one of the window buttons Viva draws.
 func (painter *painter) isWindowControl(id gfx.ID) bool {
-	if painter.controls == nil || painter.fullscreen {
+	if !painter.drawsWindowControls() {
 		return false
 	}
 	_, ok := painter.controls.control(id)
 	return ok
+}
+
+func (painter *painter) drawsWindowControls() bool {
+	return painter.controls != nil && !painter.fullscreen &&
+		(painter.useCustomTitlebar == nil || painter.useCustomTitlebar())
 }
 
 // shortcut offers one modified printable chord to the application before the
@@ -931,7 +941,7 @@ func (painter *painter) paintCanvas() {
 	painter.canvas.SetScroll(painter.scrollX, painter.scrollY)
 	painter.canvas.BeginFrame()
 	painter.paint(painter.canvas, painter.size)
-	if painter.controls != nil && !painter.fullscreen {
+	if painter.drawsWindowControls() {
 		painter.controls.paint(painter.canvas, painter.size)
 	}
 	painter.canvas.EndFrame()

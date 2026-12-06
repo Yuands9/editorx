@@ -21,16 +21,17 @@ type searchResultColors struct {
 }
 
 func (m *editorApp) resultColors() searchResultColors {
+	theme := m.theme
+	query := theme.Card.Mix(theme.Ring, .16)
+	file := theme.Card.Mix(theme.Success, .14)
 	if m.light {
 		return searchResultColors{
-			query: gfx.RGB(219, 225, 252), queryText: gfx.RGB(43, 58, 112),
-			file: gfx.RGB(228, 239, 235), fileText: gfx.RGB(29, 92, 71), guide: gfx.RGB(190, 201, 219),
+			query: query, queryText: theme.Foreground, file: file, fileText: theme.Foreground, guide: theme.Border,
 			number: gfx.RGB(141, 72, 30), mark: gfx.RGB(255, 234, 160), markText: gfx.RGB(139, 45, 19),
 		}
 	}
 	return searchResultColors{
-		query: gfx.RGB(48, 56, 86), queryText: gfx.RGB(214, 224, 255),
-		file: gfx.RGB(35, 62, 58), fileText: gfx.RGB(165, 224, 204), guide: gfx.RGB(65, 81, 103),
+		query: query, queryText: theme.Foreground, file: file, fileText: theme.Foreground, guide: theme.Border,
 		number: gfx.RGB(228, 163, 114), mark: gfx.RGB(86, 62, 25), markText: gfx.RGB(255, 219, 139),
 	}
 }
@@ -42,7 +43,7 @@ func searchResultCount(count int) string {
 	return fmt.Sprintf("%d,%03d", count/1000, count%1000)
 }
 
-func (r *searchResults) summary() string {
+func (r *searchResultRun) summary() string {
 	mode := "普通"
 	switch r.options.mode {
 	case searchEscapes:
@@ -64,26 +65,59 @@ func (m *editorApp) searchResultsView(c ui.C) {
 	r.refresh(m)
 	colors := m.resultColors()
 	face := gfx.MonoFamily(m.editorPrefs.FontFamily)
-	ui.Column(c.Part("search-results")).FillWidth().Grow(1).MinHeight(0).Clip().Background(m.theme.Background).
-		Draw(func(d *ui.DrawContext) {
-			if width, _ := d.Canvas.MonoCellSize(searchResultFontSize, face); width > 0 && width != r.cellWidth {
-				r.cellWidth = width
-				d.Canvas.RequestFrame()
-			}
-		}).Children(func() {
+	panel := ui.Column(c.Part("search-results")).FillWidth().MinHeight(0).Clip().Background(m.theme.Background)
+	if r.panelCollapsed {
+		panel.Height(29).Shrink(0)
+	} else {
+		panel.Grow(1)
+	}
+	panel.Draw(func(d *ui.DrawContext) {
+		r.panelBounds = d.Rect
+		if r.panelCollapsed {
+			return
+		}
+		if width, _ := d.Canvas.MonoCellSize(searchResultFontSize, face); width > 0 && width != r.cellWidth {
+			r.cellWidth = width
+			d.Canvas.RequestFrame()
+		}
+	}).Children(func() {
 		ui.Row(c.Part("toolbar")).FillWidth().Height(29).PadX(10).Gap(6).Items(ui.Center).Background(m.theme.CardElevated).Children(func() {
+			if m.ide == nil {
+				label, icon := uiText("收起搜索结果"), chevronDownIcon
+				if r.panelCollapsed {
+					label, icon = uiText("展开搜索结果"), chevronRightIcon
+				}
+				if ui.Button(c.Part("collapse"), label).Icon(icon).IconOnly().Ghost().Size(24, 24).Tooltip(label).Clicked() {
+					c.After(func() {
+						r.panelCollapsed = !r.panelCollapsed
+						r.clearJump()
+						r.list.Select(-1)
+						r.selection = searchResultSelection{}
+						if r.panelCollapsed {
+							m.focusActiveSource()
+						}
+					})
+				}
+			}
 			ui.Text(c, uiText("搜索结果")).Bold().FontSize(12)
-			ui.Text(c, searchResultCount(r.total)+uiText(" 处匹配")).FontSize(11).Muted().Grow(1).MinWidth(0).Ellipsis()
+			count := searchResultCount(r.total) + uiText(" 处匹配")
+			if len(r.history) != 0 {
+				runs := len(r.history)
+				if r.query != "" {
+					runs++
+				}
+				count = fmt.Sprintf(uiText("%d 次搜索"), runs)
+			}
+			ui.Text(c, count).FontSize(11).Muted().Grow(1).MinWidth(0).Ellipsis()
 			if ui.Button(c, uiText("复制搜索结果")).Icon(copyIcon).IconOnly().Ghost().Size(24, 24).Tooltip(uiText("复制搜索结果")).Clicked() {
 				c.After(m.copySearchResults)
 			}
 			if ui.Button(c, uiText("清空搜索结果")).Ghost().Height(24).FontSize(11).Clicked() {
-				c.After(func() {
-					*r = searchResults{split: r.split}
-					m.focusActiveSource()
-				})
+				c.After(m.clearSearchResults)
 			}
 			if ui.Button(c, uiText("关闭搜索结果")).Icon(closeIcon).IconOnly().Ghost().Size(24, 24).Tooltip(uiText("关闭结果面板")).Clicked() {
+				r.clearJump()
+				r.list.Select(-1)
 				if m.ide != nil {
 					c.After(m.hideIDETools)
 				} else {
@@ -92,7 +126,10 @@ func (m *editorApp) searchResultsView(c ui.C) {
 				}
 			}
 		})
-		if r.total == 0 {
+		if r.panelCollapsed {
+			return
+		}
+		if r.total == 0 && len(r.history) == 0 {
 			ui.Row(c).FillWidth().Height(22).PadX(10).Items(ui.Center).Background(colors.query).Children(func() {
 				ui.Text(c, r.summary()).Color(colors.queryText).Bold().FontSize(12).Grow(1).MinWidth(0).Ellipsis()
 			})
@@ -127,9 +164,9 @@ func (m *editorApp) searchResultsView(c ui.C) {
 				}
 				searchResultHeading(item, label, collapsed, indent, background, foreground)
 			} else {
-				line := r.groups[row.group].lines[row.line]
+				line := r.run(row.run).groups[row.group].lines[row.line]
 				if item.Selected() {
-					item.Element.Background(m.theme.CardElevated)
+					item.Element.Background(m.theme.Selection)
 				} else if item.Element.State().Hovered {
 					item.Element.Background(m.theme.Card)
 				}
@@ -148,9 +185,7 @@ func (m *editorApp) searchResultsView(c ui.C) {
 			}
 		}).FillWidth().Grow(1).MinHeight(0).Sideways().AlwaysScrollbars().ScrollbarSize(7).
 			ScrollbarLabels("纵向滚动搜索结果", "横向滚动搜索结果").Label(uiText("搜索结果列表"))
-		if m.ide != nil {
-			preserveIDEToolScroll(list, &r.scroll, &r.scrollX)
-		}
+		preserveIDEToolScroll(list, &r.scroll, &r.scrollX)
 		if r.resetHorizontal {
 			list.ScrollState().ScrollToX(0)
 			r.resetHorizontal = false

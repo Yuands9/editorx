@@ -92,7 +92,11 @@ func (m *editorApp) focusToolbarProject(path string) {
 func (m *editorApp) workspaceTopBar(c ui.C, blocked bool) {
 	project := m.currentToolbarProject()
 	multipleProjects := m.projectsInTopBar()
-	ui.Row(c).FillWidth().Height(workspaceToolbarHeight).PadX(8).Gap(6).Items(ui.Center).Background(m.theme.Card).Children(func() {
+	bar := ui.Row(c).FillWidth().Height(workspaceToolbarHeight).PadX(8).Gap(6).Items(ui.Center)
+	if !m.backdropActive {
+		bar.Background(m.wallpaperSurface(m.theme.Card))
+	}
+	bar.Children(func() {
 		m.mainMenu(c.Part("main-menu"), m.active, blocked)
 		m.projectToolbarButton(c.Part("project"), project, multipleProjects, blocked)
 		if !multipleProjects && project != "" && m.projectPanelEdge() == "left" {
@@ -126,6 +130,7 @@ func (m *editorApp) workspaceTopBar(c ui.C, blocked bool) {
 			m.windowModeButton(c.Part("text-editor"), blocked)
 		}
 	})
+	m.workbenchRule(c.Part("rule"))
 }
 
 func (m *editorApp) workspaceProjectTabs(c ui.C, project string, blocked bool) {

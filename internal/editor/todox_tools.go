@@ -200,7 +200,6 @@ func (m *editorApp) todoXRestoreView(c ui.C, p *todoXPanel, blocked bool) {
 								if window == nil {
 									return
 								}
-								window.leaveTodoXBallSettings(window.appSettings.todoX)
 								window.appSettings.todoX = nil
 								window.closeDockedTodoXSettings()
 								panel := window.todoPanel

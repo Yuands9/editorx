@@ -245,7 +245,7 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 		}
 		return historySize(bytes)
 	}
-	ui.Column(c.Part("total")).FillWidth().Pad(14).Gap(9).Radius(12).Border(1, m.theme.Border).Background(m.theme.Background).Children(func() {
+	m.workbenchFrame(ui.Column(c.Part("total")).FillWidth().Pad(14).Gap(9), 12).Background(m.theme.Background).Children(func() {
 		ui.Row(c.Part("heading")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Text(c, uiText("EditorX 总占用")).FontSize(13).Muted()
@@ -281,7 +281,7 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 			}
 		})
 	})
-	ui.Column(c.Part("data")).FillWidth().Pad(14).Gap(10).Radius(12).Border(1, m.theme.Border).Background(m.theme.Background).Children(func() {
+	m.workbenchFrame(ui.Column(c.Part("data")).FillWidth().Pad(14).Gap(10), 12).Background(m.theme.Background).Children(func() {
 		ui.Row(c.Part("data-heading")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Text(c, uiText("应用数据")).FontSize(14).Bold()

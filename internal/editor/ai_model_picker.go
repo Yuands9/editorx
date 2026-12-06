@@ -144,7 +144,7 @@ func (m *editorApp) aiProfilePicker(c ui.C, blocked bool) {
 			if m.aiModelMenuRow(c.Part("reasoning-link"), "推理等级", reasoning) {
 				c.After(func() { picker.reasoning = true })
 			}
-			ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
+			ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 			ui.Row(c.Part("footer")).FillWidth().Gap(5).Items(ui.Center).Children(func() {
 				ui.Text(c, fmt.Sprintf(uiText("请求上下文 · %s"), budget)).FontSize(11).Muted().PadX(8).Grow(1)
 				if ui.Button(c.Part("settings"), uiText("模型设置")).Ghost().Height(32).FontSize(12).Clicked() {
@@ -190,7 +190,7 @@ func (m *editorApp) aiReasoningChoices(c ui.C, profile aiSettings) {
 		}
 		ui.Text(c, uiText("推理等级")).FontSize(13).Bold()
 	})
-	ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
+	ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 	for index, level := range profile.reasoningLevels() {
 		label := aiReasoningLabel(level)
 		selected := m.ai.effort == level
@@ -368,7 +368,7 @@ func (m *editorApp) aiModelOptions(c ui.C, active aiSettings) {
 		ui.Column(c).FillWidth().PadRight(4).Gap(3).Children(func() {
 			for index, provider := range providers {
 				if index > 0 {
-					ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
+					ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 				}
 				ui.Column(c.Key(provider)).FillWidth().Gap(2).Children(func() {
 					choices := groups[provider]
@@ -378,7 +378,7 @@ func (m *editorApp) aiModelOptions(c ui.C, active aiSettings) {
 						return
 					}
 					ui.Row(c.Part("group")).FillWidth().PadLeft(20).PadBottom(3).Gap(5).Children(func() {
-						ui.Slot(c).Width(1).FillHeight().Background(m.theme.Border)
+						ui.Slot(c).Width(1).FillHeight().Background(m.workbenchEdge())
 						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 							for _, choice := range choices {
 								ui.Column(c.KeyInt(choice.profile.ID)).FillWidth().Gap(1).Children(func() {

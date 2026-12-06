@@ -30,8 +30,13 @@ func (m *editorApp) searchDialog(c ui.C, t *editorTab) {
 	s.bounds.Width, s.bounds.Height = width, height
 	s.bounds.X = max(12, min(s.bounds.X, viewport.Width-width-12))
 	s.bounds.Y = max(12, min(s.bounds.Y, viewport.Height-height-12))
+	surface := m.theme.Card
+	if m.workbenchStyle == flushWorkbench {
+		surface = m.theme.Popover
+	}
 	ui.Overlay(c.Part("find-dialog"), ui.OverlaySpec{Band: ui.LayerPaneChrome, Bounds: s.bounds}).Children(func() {
-		ui.Column(c).Fill().Radius(18).Border(1, m.theme.Border).Background(m.theme.Card).Clip().Pad(16).Gap(10).Draw(func(d *ui.DrawContext) { d.Canvas.Block(d.Rect) }).Children(func() {
+		m.workbenchFrame(ui.Column(c).Fill(), 18).Background(surface).Clip().Pad(16).Gap(10).
+			Draw(func(d *ui.DrawContext) { d.Canvas.Block(d.Rect) }).Children(func() {
 			ui.Row(c).FillWidth().Height(26).Items(ui.Center).Children(func() {
 				ui.Control(c, uiText("拖动查找窗口"), &s.header).Grow(1).Height(26).HitOutset(16, 44, 10, 16).Draw(func(d *ui.DrawContext) {
 					d.Canvas.Label(title, d.Rect, gfx.TextStyle{Size: 16, Weight: gfx.WeightBold, Color: m.theme.Foreground})
@@ -40,7 +45,7 @@ func (m *editorApp) searchDialog(c ui.C, t *editorTab) {
 					c.After(s.close)
 				}
 			})
-			ui.Slot(c).Height(1).FillWidth().Background(m.theme.Border)
+			ui.Slot(c).Height(1).FillWidth().Background(m.workbenchEdge())
 			ui.Row(c).FillWidth().Grow(1).MinHeight(0).Gap(20).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(9).Children(func() {
 					ui.Row(c.Part("find-mode")).Gap(5).Children(func() {

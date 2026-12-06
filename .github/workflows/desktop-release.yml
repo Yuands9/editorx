@@ -170,6 +170,9 @@ jobs:
           export GOTMPDIR="$RUNNER_TEMP"
           ./dev-macos.sh test
           ./dev-macos.sh release "$GO_BUILD_ARCH"
+      - name: Open the native floating ball on macOS
+        run: |
+          VIVA_NATIVE_SMOKE=1 go test -mod=vendor -tags editorx_public -count=1 -timeout 90s -run '^TestTodoXFloatingBallNativeWithoutWorkbench$' -v ./internal/editor
       - name: Verify the signed app bundle from the ZIP
         run: |
           package="dist/EditorX-macos-$GO_BUILD_ARCH.zip"
@@ -179,6 +182,25 @@ jobs:
           test "$(lipo -archs "$app/Contents/MacOS/EditorX")" = "$MACH_ARCH"
           expected=$(sed -n 's/^const Number = "\(.*\)"/\1/p' internal/version/version.go)
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$expected"
+      - name: Open a JSON document with the packaged macOS app
+        run: |
+          export VIVA_EDITOR_DATA_DIR="$RUNNER_TEMP/editorx-startup-data"
+          mkdir -p "$VIVA_EDITOR_DATA_DIR"
+          printf '%s\n' '{"workbenchStyle":"frosted","floatingBall":{"visible":true},"disableAutoUpdate":true}' > "$VIVA_EDITOR_DATA_DIR/application-settings.json"
+          sample="$RUNNER_TEMP/editorx-startup.json"
+          printf '%s\n' '{"editor":"EditorX"}' > "$sample"
+          "$RUNNER_TEMP/editorx-macos-unzipped/EditorX.app/Contents/MacOS/EditorX" "$sample" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..60}; do
+            kill -0 "$pid"
+            if grep -Fq 'editorx-startup.json' "$VIVA_EDITOR_DATA_DIR/session.json" 2>/dev/null; then
+              exit 0
+            fi
+            sleep .5
+          done
+          echo 'The packaged app did not open and record the JSON document.' >&2
+          exit 1
       - uses: actions/upload-artifact@v7
         with:
           name: editorx-macos-${{ matrix.arch }}

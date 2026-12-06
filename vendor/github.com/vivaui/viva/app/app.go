@@ -74,6 +74,9 @@ type Config struct {
 	// really is.
 	Origin     *gfx.Point
 	WindowMode WindowMode
+	// UseCustomTitlebar switches a titled Windows canvas window to custom
+	// chrome on redraw. The page supplies the title strip when this returns true.
+	UseCustomTitlebar func() bool
 	// TitlebarHeight is the height in logical pixels of the strip the
 	// application paints under a custom titlebar's traffic lights, where the
 	// window buttons Viva draws sit and on macOS the traffic lights are centered.
@@ -96,14 +99,11 @@ type Config struct {
 	// supplied it. Without one the panel is centered on the screen.
 	Anchor     StatusAnchor
 	ClearColor Color
-	// WindowBorderColor is read at every paint and names the color of the
-	// border Windows 11 draws around a custom-titlebar window. The system
-	// composites that border against what is behind the window rather than
-	// against the window's own pixels, so the desktop shows through it as a
-	// seam about a pixel wide at 100% scale and proportionally wider at higher
-	// scale. Return the color the window's own edge is painted with to make it
-	// continuous. Nil uses ClearColor; a transparent color leaves the system's
-	// border. Other platforms ignore it.
+	// WindowBorderColor names the color of the window's edge, read on the
+	// window thread at each paint. Windows 11 uses it for the native border
+	// and, for a titled window, its caption. A transparent color leaves the
+	// system chrome. Nil uses ClearColor for a custom titlebar and keeps
+	// system colors for a native titlebar. Other platforms ignore it.
 	WindowBorderColor func() Color
 	// WindowBackdrop is read on the window thread after each paint. Windows
 	// 11 22H2+ supports all materials; Windows 10 1809 through 11 21H2 supports

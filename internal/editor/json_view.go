@@ -195,7 +195,6 @@ func (m *editorApp) jsonView(c ui.C, t *editorTab, blocked bool) {
 			} else {
 				divider.Mins(210, 260).SplitterThickness(10)
 			}
-			workspaceSplitter(divider, m.theme.Background)
 		}
 		result := ui.Column(c).Fill().Grow(1).MinWidth(0).MinHeight(0).Radius(16).Background(m.theme.Card).Clip()
 		result.Children(func() { m.jsonResultPane(c, t, blocked, foldable, resultMatchesSource) })
@@ -240,7 +239,7 @@ func (m *editorApp) jsonResultPane(c ui.C, t *editorTab, blocked, foldable, resu
 		if ui.Button(c, uiText("另存")).Icon(exportIcon).IconOnly().Ghost().Width(28).Height(28).Disabled(blocked || t.jsonPreview != nil || t.resultError != "").Tooltip(uiText("另存处理结果")).Clicked() {
 			c.After(func() { m.exportResult(t) })
 		}
-		ui.Slot(c).Width(1).Height(14).Background(m.theme.Border)
+		ui.Slot(c).Width(1).Height(14).Background(m.workbenchEdge())
 		if ui.Button(c, uiText("展开")).Icon(expandIcon).IconOnly().Ghost().Width(28).Height(28).Disabled(blocked || !foldable).Tooltip(uiText("展开全部结构（仅多行 JSON）")).Clicked() {
 			c.After(func() { t.result.foldAll(false) })
 		}

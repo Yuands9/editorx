@@ -246,8 +246,7 @@ func (m *editorApp) ideSidebarButtonSettings(c ui.C) {
 	ui.Row(c).FillWidth().Gap(12).Children(func() {
 		for _, edge := range []string{"left", "right"} {
 			scope := c.Key(edge)
-			ui.Column(scope).Grow(1).Basis(0).MinWidth(0).Pad(12).Gap(5).Radius(12).
-				Border(1, m.theme.Border).Children(func() {
+			m.workbenchFrame(ui.Column(scope).Grow(1).Basis(0).MinWidth(0).Pad(12).Gap(5), 12).Children(func() {
 				toggle := func(label string, flag *bool, inverted bool) {
 					visible := *flag != inverted
 					if settingsSwitchRow(scope.Key(label), label, &visible) {
@@ -337,7 +336,7 @@ func (m *editorApp) sidebarSettings(c ui.C) {
 			sidebarToggle{"颜色主题", &draft.Sidebar.HideTheme, true},
 			sidebarToggle{"设置", &draft.Sidebar.HideSettings, true},
 		)
-		ui.Column(c).FillWidth().Pad(12).Gap(8).Radius(12).Border(1, m.theme.Border).Children(func() {
+		m.workbenchFrame(ui.Column(c).FillWidth().Pad(12).Gap(8), 12).Children(func() {
 			for row := 0; row < len(options); row += 2 {
 				ui.Row(c.KeyInt(row)).FillWidth().Gap(16).Children(func() {
 					for _, item := range options[row:min(row+2, len(options))] {
@@ -393,25 +392,4 @@ func (m *editorApp) sidebarSettings(c ui.C) {
 		})
 	}
 	ui.Wrap(c, uiText("模板库、翻译和密码本默认隐藏。隐藏设置按钮后，可从主菜单打开设置。")).FillWidth().Muted().FontSize(12)
-	ui.Text(c, uiText("项目树")).Bold().FontSize(14)
-	m.applicationSetting(c.Part("project-open-action"), uiText("项目树打开方式"), uiText("双击模式下，单击选中项目树中的文件或目录。"), func() {
-		double := draft.Sidebar.projectDoubleClick(m.ide != nil)
-		if ui.Select(c.Part("open-action"), &double, []bool{false, true}, func(value bool) string {
-			if value {
-				return uiText("双击打开")
-			}
-			return uiText("单击打开")
-		}).Label(uiText("项目树打开方式")).Width(136).Height(32).Changed() {
-			draft.Sidebar.ProjectOpenAction = "single"
-			if double {
-				draft.Sidebar.ProjectOpenAction = "double"
-			}
-			c.After(m.saveApplicationSettings)
-		}
-	})
-	m.applicationSetting(c.Part("show-hidden-files"), uiText("显示隐藏文件"), uiText("在项目树中显示点号开头或标记为隐藏的项。"), func() {
-		if ui.Switch(c.Part("toggle"), &draft.Sidebar.ShowHiddenProjectFiles, "").Label(uiText("显示隐藏文件")).Changed() {
-			c.After(m.saveApplicationSettings)
-		}
-	})
 }

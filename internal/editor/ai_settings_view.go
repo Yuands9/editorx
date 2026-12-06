@@ -79,8 +79,8 @@ func (m *editorApp) aiSettingsOverview(c ui.C) {
 			}
 		})
 		if len(a.profiles.Profiles) == 0 {
-			ui.Wrap(c, uiText("添加服务商配置后，即可问答、起草文档和生成修改。")).
-				FillWidth().Pad(18).Radius(13).Border(1, m.theme.Border).Color(m.theme.MutedForeground).FontSize(13)
+			notice := ui.Wrap(c, uiText("添加服务商配置后，即可问答、起草文档和生成修改。")).FillWidth().Pad(18)
+			m.workbenchFrame(notice, 13).Color(m.theme.MutedForeground).FontSize(13)
 		}
 		for _, profile := range a.profiles.Profiles {
 			m.aiProfileCard(c.KeyInt(profile.ID), profile)
@@ -102,8 +102,11 @@ func (m *editorApp) aiProfileCard(c ui.C, profile aiSettings) {
 	if isDefault {
 		border, background = m.theme.Ring, tint.Over(background)
 	}
-	ui.Row(c).FillWidth().Height(66).PadX(12).Gap(10).Items(ui.Center).Radius(13).
-		Border(1, border).Background(background).Children(func() {
+	card := ui.Row(c).FillWidth().Height(66).PadX(12).Gap(10).Items(ui.Center).Background(background)
+	if m.workbenchStyle != flushWorkbench {
+		card.Radius(13).Border(1, border)
+	}
+	card.Children(func() {
 		ui.Row(c).Size(36, 36).Shrink(0).Pad(9).Radius(10).Items(ui.Center).Background(tint.Over(background)).Children(func() {
 			m.aiProviderMark(c, profile.Provider, 18)
 		})
@@ -159,8 +162,8 @@ func (m *editorApp) aiChatPreferences(c ui.C) {
 func (m *editorApp) aiProviderPicker(c ui.C, disabled bool) {
 	a, e := &m.ai, &m.ai.settings
 	m.aiSettingsRow(c, "服务商", func() {
-		trigger := ui.Row(c).Width(222).Height(36).PadX(10).Gap(7).Items(ui.Center).
-			Radius(9).Border(1, m.theme.Border).Background(m.theme.Card)
+		trigger := m.workbenchFrame(ui.Row(c).Width(222).Height(36).PadX(10).Gap(7).Items(ui.Center), 9).
+			Background(m.theme.Card)
 		trigger.HitWith(ui.ID(c), uiText("服务商预设"), gfx.HitOptions{
 			Role: gfx.RoleCombobox, Value: aiProviderLabel(e.provider), Expandable: true, Expanded: e.providersOpen, Disabled: disabled,
 		}).Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Border(m.theme.Ring))
@@ -188,7 +191,7 @@ func (m *editorApp) aiProviderPicker(c ui.C, disabled bool) {
 						if id == aiClaudeCLI {
 							ui.Text(c, uiText("命令行")).Muted().FontSize(11).PadX(9).Height(22)
 						} else if id == "custom" {
-							ui.Slot(c).FillWidth().MarginY(2).Height(1).Background(m.theme.Border)
+							ui.Slot(c).FillWidth().MarginY(2).Height(1).Background(m.workbenchEdge())
 						}
 						label := aiProviderLabel(id)
 						selected := label == aiProviderLabel(e.provider)
@@ -347,7 +350,7 @@ func (m *editorApp) aiProfileForm(c ui.C, disabled bool, submitted *bool) {
 			}
 		})
 		if !cli {
-			ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
+			ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 			advancedIcon := chevronRightIcon
 			if e.advanced {
 				advancedIcon = chevronDownIcon

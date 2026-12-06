@@ -30,11 +30,11 @@ func (state *historyCompareState) view(c ui.C) {
 	ui.Column(c).Fill().MinHeight(0).Pad(workspaceInset).Gap(8).Background(m.theme.Card).Children(func() {
 		ui.Row(c.Part("panes")).FillWidth().Grow(1).MinHeight(0).Gap(8).Children(func() {
 			if !state.generic {
-				m.workspacePanel(c.Part("timeline")).Width(174).Shrink(0).Children(func() {
+				m.workspaceReadingPanel(c.Part("timeline")).Width(174).Shrink(0).Children(func() {
 					m.historyVersionList(c.Part("versions"), state, blocked)
 				})
 			}
-			m.workspacePanel(c.Part("comparison")).Grow(1).MinWidth(0).Children(func() {
+			m.workspaceReadingPanel(c.Part("comparison")).Grow(1).MinWidth(0).Children(func() {
 				m.historyComparisonToolbar(c.Part("toolbar"), state, blocked)
 				m.historyComparisonBody(c.Part("body"), state, blocked)
 			})

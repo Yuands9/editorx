@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	tododesktop "github.com/Yuands9/editorx/internal/todox/desktop"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 )
@@ -31,7 +30,6 @@ type editorDesktop struct {
 	debug                editorDebugLog
 	todoWorkbench        todoXWorkbench
 	todoDesktop          todoXDesktop
-	todoBallPlacement    *tododesktop.Placement
 	history              *localHistoryStore
 	nextHistoryCleanup   time.Time
 	historyWork          sync.WaitGroup

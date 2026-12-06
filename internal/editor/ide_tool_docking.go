@@ -143,7 +143,7 @@ func (m *editorApp) ideDockedEditor(c ui.C, tab *editorTab, blocked bool) {
 			if horizontal {
 				minTool, minEditor, adjust = 220, 320, "调整工具窗口宽度"
 			}
-			splitter := workspaceSplitter(ui.Splitter(scope.Part("split"), dimensions).Label(uiText(adjust)), m.theme.Card)
+			splitter := ui.Splitter(scope.Part("split"), dimensions).Label(uiText(adjust))
 			if toolFirst {
 				splitter.Mins(minTool, minEditor)
 				drawEditor(false)

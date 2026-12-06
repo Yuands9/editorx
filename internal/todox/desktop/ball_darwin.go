@@ -9,6 +9,7 @@ package desktop
 import "C"
 
 import (
+	"encoding/json"
 	"errors"
 	"runtime/cgo"
 	"strconv"
@@ -22,6 +23,8 @@ type Ball struct {
 	handle                                                                         cgo.Handle
 	onAction                                                                       func(Action, Anchor)
 	onMove                                                                         func(Placement)
+	onDrop                                                                         func([]string)
+	pendingClick, doubleClick, fileHover                                           bool
 	placement                                                                      Placement
 	position, pressPoint, pressPosition                                            Point
 	diameter                                                                       int32
@@ -32,8 +35,8 @@ type Ball struct {
 	pixels                                                                         []uint32
 }
 
-func NewBall(visible, light bool, appearance BallAppearance, placement Placement, dock DockOptions, onAction func(Action, Anchor), onMove func(Placement)) (*Ball, error) {
-	ball := &Ball{light: light, appearance: appearance, placement: placement, diameter: 54, onAction: onAction, onMove: onMove}
+func NewBall(visible, light bool, appearance BallAppearance, placement Placement, dock DockOptions, onAction func(Action, Anchor), onMove func(Placement), onDrop func([]string)) (*Ball, error) {
+	ball := &Ball{light: light, appearance: appearance, placement: placement, diameter: 54, onAction: onAction, onMove: onMove, onDrop: onDrop}
 	ball.handle = cgo.NewHandle(ball)
 	ball.panel = C.tx_create(C.uintptr_t(ball.handle))
 	if ball.panel == nil {
@@ -67,6 +70,8 @@ func (ball *Ball) Show(visible bool) {
 		C.tx_show(ball.panel, 1)
 		ball.delayHide()
 	} else {
+		ball.cancelClick()
+		ball.setFileHover(false)
 		C.tx_defer(ball.panel, C.TXHover, 0)
 		C.tx_defer(ball.panel, C.TXHide, 0)
 		ball.hover, ball.pressing, ball.dragging, ball.previewTracking, ball.retracted = false, false, false, false, false
@@ -126,7 +131,7 @@ func (ball *Ball) TrackPreview(active bool) {
 
 func (ball *Ball) delayHide() {
 	ms := 0
-	if ball.visible && ball.dock.AutoHide && ball.placement.Edge != "" && !ball.hover && !ball.previewTracking && !ball.pressing {
+	if ball.visible && ball.dock.AutoHide && ball.placement.Edge != "" && !ball.hover && !ball.previewTracking && !ball.pressing && !ball.fileHover {
 		ms = 650
 	}
 	C.tx_defer(ball.panel, C.TXHide, C.int(ms))
@@ -161,7 +166,11 @@ func (ball *Ball) paint() error {
 	art := newBallArtwork(ball.light, ball.focused, ball.appearance, ball.animation.frame)
 	for y := range size {
 		for x := range size {
-			ball.pixels[y*size+x] = art.pixel(x, y, size)
+			pixel := art.pixel(x, y, size)
+			if ball.fileHover {
+				pixel = ballDropRing(pixel, x, y, size)
+			}
+			ball.pixels[y*size+x] = pixel
 		}
 	}
 	C.tx_paint(ball.panel, unsafe.Pointer(&ball.pixels[0]), C.int(size))
@@ -252,9 +261,43 @@ func (ball *Ball) release() {
 		ball.onMove(ball.placement)
 	} else {
 		ball.react(BallProgress)
-		ball.onAction(TogglePanel, ball.anchor())
+		if ball.doubleClick {
+			ball.doubleClick = false
+			ball.onAction(OpenEditor, ball.anchor())
+		} else {
+			ball.pendingClick = true
+			C.tx_click_timer(ball.panel, 1)
+		}
 	}
 	ball.delayHide()
+}
+
+func (ball *Ball) cancelClick() {
+	ball.doubleClick = false
+	if ball.pendingClick {
+		ball.pendingClick = false
+		C.tx_click_timer(ball.panel, 0)
+	}
+}
+
+func (ball *Ball) updateFileHover() {
+	if ball.fileHover {
+		ball.retract(false)
+		C.tx_defer(ball.panel, C.TXHover, 0)
+		C.tx_opacity(ball.panel, 1)
+	} else {
+		C.tx_opacity(ball.panel, C.double(max(1, min(100, ball.dock.Opacity)))/100)
+	}
+	ball.delayHide()
+}
+
+//export todoXBallDrop
+func todoXBallDrop(handle C.uintptr_t, data unsafe.Pointer, length C.int) {
+	ball := cgo.Handle(handle).Value().(*Ball)
+	var paths []string
+	if json.Unmarshal(C.GoBytes(data, length), &paths) == nil {
+		ball.dropFiles(paths)
+	}
 }
 
 //export todoXBallEvent
@@ -286,14 +329,27 @@ func todoXBallEvent(handle C.uintptr_t, event C.int) {
 		ball.delayHide()
 		ball.animate(time.Now())
 	case C.TXHover:
-		if ball.hover && !ball.pressing {
+		if ball.hover && !ball.pressing && !ball.pendingClick && !ball.fileHover {
 			ball.onAction(PreviewBall, ball.anchor())
 		}
 	case C.TXHide:
-		if !ball.hover && !ball.pressing && !ball.previewTracking && ball.dock.AutoHide && ball.placement.Edge != "" {
+		if !ball.hover && !ball.pressing && !ball.fileHover && !ball.previewTracking && ball.dock.AutoHide && ball.placement.Edge != "" {
 			ball.retract(true)
 		}
-	case C.TXDown:
+	case C.TXFilesOver:
+		ball.setFileHover(true)
+	case C.TXFilesLeave:
+		ball.setFileHover(false)
+	case C.TXSingle:
+		if ball.pendingClick {
+			ball.cancelClick()
+			ball.onAction(TogglePanel, ball.anchor())
+		}
+	case C.TXDown, C.TXDoubleDown:
+		if event == C.TXDoubleDown {
+			ball.cancelClick()
+		}
+		ball.doubleClick = event == C.TXDoubleDown
 		C.tx_defer(ball.panel, C.TXHover, 0)
 		ball.pressing = true
 		ball.dragging = false
@@ -306,6 +362,7 @@ func todoXBallEvent(handle C.uintptr_t, event C.int) {
 	case C.TXUp:
 		ball.release()
 	case C.TXMenu:
+		ball.cancelClick()
 		ball.onAction(BallContextMenu, ball.anchor())
 	}
 }

@@ -32,8 +32,8 @@ func todoXLogo(light bool) gfx.Bitmap {
 
 func (m *editorApp) todoXSettings(c ui.C) {
 	m.embeddedTodoXSettings(c.Part("embedded"))
-	ui.Row(c.Part("standalone")).FillWidth().PadX(14).PadY(10).Gap(12).Items(ui.Center).
-		Radius(12).Border(1, m.theme.Border).Background(m.theme.Background).Children(func() {
+	m.workbenchFrame(ui.Row(c.Part("standalone")).FillWidth().PadX(14).PadY(10).Gap(12).Items(ui.Center), 12).
+		Background(m.theme.Background).Children(func() {
 		ui.Image(c.Part("logo"), todoXLogo(m.light)).Size(38, 38).Shrink(0)
 		ui.Column(c.Part("name")).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Text(c, uiText("TodoX（独立版）")).FontSize(14).Bold()
@@ -49,8 +49,8 @@ func (m *editorApp) todoXSettings(c ui.C) {
 
 func (m *editorApp) embeddedTodoXSettings(c ui.C) {
 	draft := &m.appSettings.draft
-	ui.Column(c).FillWidth().PadX(14).PadY(10).Gap(8).
-		Radius(12).Border(1, m.theme.Border).Background(m.theme.Background).Children(func() {
+	m.workbenchFrame(ui.Column(c).FillWidth().PadX(14).PadY(10).Gap(8), 12).
+		Background(m.theme.Background).Children(func() {
 		ui.Row(c.Part("overview")).FillWidth().Gap(12).Items(ui.Center).Children(func() {
 			ui.Image(c.Part("logo"), todoXLogo(m.light)).Size(38, 38).Shrink(0)
 			ui.Text(c, uiText(todoXBuiltInLabel)).FontSize(14).Bold().Grow(1).MinWidth(0)

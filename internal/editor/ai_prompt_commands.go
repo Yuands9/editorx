@@ -65,8 +65,8 @@ func (m *editorApp) aiPromptCommandList(c ui.C, blocked bool) {
 	}
 	const rowHeight = 23
 	visibleRows := min(len(commands), max(2, int((m.aiPromptSplit.Pos-10)/rowHeight)))
-	scroll := ui.Scroll(c).FillWidth().Height(float32(visibleRows*rowHeight+8)).Shrink(0).Scrollbars().
-		Radius(8).Border(1, m.theme.Border).Background(m.theme.CardElevated)
+	scroll := m.workbenchFrame(ui.Scroll(c).FillWidth().Height(float32(visibleRows*rowHeight+8)).Shrink(0).Scrollbars(), 8).
+		Background(m.theme.CardElevated)
 	if visibleRows < len(commands) {
 		state := scroll.ScrollState()
 		top := float32(a.commandIndex * rowHeight)

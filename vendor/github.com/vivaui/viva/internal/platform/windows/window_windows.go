@@ -103,6 +103,7 @@ type windowState struct {
 	// visibility reported to OnVisibility, with ok set once one has been.
 	hiddenByShow, shownVisible, shownKnown bool
 	maximized                              bool
+	customTitlebar                         bool
 	lastFrame                              gfx.Rect
 	scale                                  float32
 	scaleFixed                             bool // VIVA_SCALE set it: the display's own scale is ignored
@@ -184,8 +185,8 @@ type windowsApplication struct {
 	windows       int
 	firstErr      error
 	renderDevices renderDevicePool
-	// thread is the event-loop thread, which Quit posts to; status holds the
-	// application's status items, once it has any.
+	// Quit targets the event-loop thread. The hidden status window receives
+	// tray events and posted callbacks throughout the application's lifetime.
 	thread uint32
 	status *statusState
 	// oleReady is set once OLE is initialized on the event-loop thread, which
@@ -197,11 +198,11 @@ type windowsApplication struct {
 	// again.
 	taskbar      uintptr
 	taskbarTried bool
-	// posts are the functions other goroutines handed to Post; they are drained
-	// on the event-loop thread. postWake coalesces the messages that wake it.
-	postMu   sync.Mutex
-	posts    []func()
-	postWake atomic.Bool
+	// The hidden window receives posted work even during native dialog loops.
+	postMu     sync.Mutex
+	posts      []func()
+	postWindow uintptr
+	postWake   bool
 }
 
 type nativeWindow struct {
@@ -270,6 +271,10 @@ func RunApplication(start platform.ApplicationStart) error {
 	application := &windowsApplication{className: name, instance: instance}
 	thread, _, _ := getCurrentThread.Call()
 	application.thread = uint32(thread)
+	if err := application.ensureStatusWindow(); err != nil {
+		return err
+	}
+	application.postWindow = application.status.window
 	defer application.closeStatus()
 	defer application.closeOLE()
 	if err := start(application); err != nil {
@@ -290,10 +295,6 @@ func RunApplication(start platform.ApplicationStart) error {
 			application.closeAll()
 			continue
 		}
-		if event.Window == 0 && event.Kind == wmPost {
-			application.drainPosts()
-			continue
-		}
 		// A handled printable shortcut must never reach TranslateMessage:
 		// it would enqueue WM_CHAR even if windowProc consumes WM_KEYDOWN.
 		if offerQueuedShortcut(&event) {
@@ -310,6 +311,9 @@ func (application *windowsApplication) OpenWindow(config platform.Config) (platf
 		return nil, err
 	}
 	state := &windowState{application: application, config: config, scale: 1, started: time.Now()}
+	if config.WindowMode == platform.WindowTitled && config.UseCustomTitlebar != nil {
+		state.customTitlebar = config.UseCustomTitlebar()
+	}
 	if err := state.initializeText(); err != nil {
 		return nil, err
 	}
@@ -595,6 +599,7 @@ func windowProc(window, kind, first, second uintptr) (result uintptr) {
 		}
 		return 0
 	case wmRedraw:
+		state.syncCustomTitlebar()
 		// Keep posted redraws coalesced until WM_PAINT lets hardware input run first.
 		state.redrawRequested = true
 		// A hidden or minimized window never receives WM_PAINT, so a wake that

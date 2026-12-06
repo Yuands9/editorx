@@ -28,24 +28,35 @@ type todoXBallPreview struct {
 	watch         *time.Timer
 	list          ui.ListState
 	tasks         []todo.Task
+	mode          floatingBallHover
+	paths         []recentPath
 	snapshot      *todoXSnapshot
 	width, height int
 	scale         float32
 	menu          *todoXPreviewMenu
 }
 
-func (d *editorDesktop) showTodoXPreview(anchor tododesktop.Anchor) {
-	if d.exiting || d.todoWorkbench.current == nil {
+func (d *editorDesktop) showFloatingBallPreview(anchor tododesktop.Anchor, mode floatingBallHover) {
+	if d.exiting || mode == ballHoverNone {
 		return
 	}
 	if preview := d.todoDesktop.preview; preview != nil {
 		preview.lastInside = time.Now()
 		return
 	}
-	preview := &todoXBallPreview{anchor: anchor, lastInside: time.Now()}
+	preview := &todoXBallPreview{anchor: anchor, mode: mode, lastInside: time.Now()}
 	d.todoDesktop.preview = preview
 	d.refreshTodoXPreview()
 	width, height := todoXPreviewSize(anchor, len(preview.tasks))
+	if mode != ballHoverTodo {
+		preview.paths = d.floatingBallPreviewPaths(mode)
+		width, height = todoXPreviewSize(anchor, len(preview.paths))
+		if mode == ballHoverDrop {
+			width, height = 114, 30
+		} else {
+			height += 21
+		}
+	}
 	bounds := todoXPreviewBounds(anchor, todoXPreviewScale(width, anchor.DPI), todoXPreviewScale(height, anchor.DPI), false)
 	origin := gfx.Point{X: float32(bounds.Left), Y: float32(bounds.Top)}
 	window, err := ui.OpenWindow(d.application, app.Config{
@@ -73,12 +84,12 @@ func (d *editorDesktop) showTodoXPreview(anchor tododesktop.Anchor) {
 func (d *editorDesktop) refreshTodoXPreview() {
 	preview := d.todoDesktop.preview
 	data := d.todoWorkbench.current
-	if preview == nil || data == nil {
+	if preview == nil {
 		return
 	}
 	preview.theme = d.todoXPreviewTheme()
 	preview.light, _ = d.todoXBallAppearance()
-	if data != preview.snapshot {
+	if (preview.mode == "" || preview.mode == ballHoverTodo) && data != nil && data != preview.snapshot {
 		preview.snapshot = data
 		preview.tasks = todoXPreviewTasks(data, time.Now())
 		width, height := todoXPreviewSize(preview.anchor, len(preview.tasks))
@@ -147,13 +158,19 @@ func (d *editorDesktop) releaseTodoXPreview(preview *todoXBallPreview) {
 func (d *editorDesktop) closeTodoXPreview() {
 	if preview := d.todoDesktop.preview; preview != nil {
 		d.releaseTodoXPreview(preview)
-		preview.window.Hide()
-		preview.window.Close()
+		if preview.window != nil {
+			preview.window.Hide()
+			preview.window.Close()
+		}
 	}
 }
 
 func (d *editorDesktop) todoXPreviewView(c ui.C, preview *todoXBallPreview) {
 	preview.scale = tododesktop.PreviewCoordinateScale(c.Canvas().PixelScale())
+	if preview.mode != "" && preview.mode != ballHoverTodo {
+		d.floatingBallPreviewView(c, preview)
+		return
+	}
 	data := preview.snapshot
 	blocked := d.exiting || d.todoWorkbench.pending != nil
 	ui.Column(c).Fill().Pad(6).Radius(todoXPreviewRadius).Border(1, preview.theme.Border).Background(preview.theme.Card).Children(func() {
@@ -161,6 +178,30 @@ func (d *editorDesktop) todoXPreviewView(c ui.C, preview *todoXBallPreview) {
 			ui.Row(c.Part("empty")).FillWidth().Grow(1).Items(ui.Center).PadX(5).Gap(6).Children(func() {
 				light, _ := d.todoXBallAppearance()
 				ui.Image(c.Part("icon"), todoXLogo(light)).Size(16, 16)
+				if !d.preferences.TodoXEnabled {
+					ui.Text(c, uiText("TodoX 未启用")).Muted().FontSize(12).Grow(1)
+					if ui.Button(c, uiText("启用 TodoX")).Ghost().Height(26).FontSize(11).Clicked() {
+						c.After(func() {
+							d.closeTodoXPreview()
+							if window := d.todoXWindow(true); window != nil && !window.otherInteractionsBlocked() {
+								window.promptTodoXEnable(true)
+								window.invalidator.Invalidate()
+							}
+						})
+					}
+					return
+				}
+				if data == nil {
+					if d.todoWorkbench.problem != nil {
+						ui.Text(c, uiText("无法打开待办")).Muted().FontSize(12).Grow(1)
+						if ui.Button(c, uiText("重试")).Ghost().Height(26).FontSize(11).Disabled(blocked).Clicked() {
+							c.After(func() { d.submitTodoX(nil, nil) })
+						}
+					} else {
+						ui.Text(c, uiText("正在打开待办…")).Muted().FontSize(12)
+					}
+					return
+				}
 				ui.Text(c, uiText("没有待办")).Muted().FontSize(12).Grow(1)
 				if ui.Button(c, uiText("新建任务")).Icon(plusIcon).Ghost().Height(26).FontSize(11).Disabled(blocked).Clicked() {
 					c.After(func() {
@@ -178,6 +219,55 @@ func (d *editorDesktop) todoXPreviewView(c ui.C, preview *todoXBallPreview) {
 				row.Element.Background(preview.theme.Card.Mix(preview.theme.Selection, .48))
 			}
 			d.todoXPreviewTaskCard(row.C.KeyInt(int(task.ID)), preview, task, data, row.Index == 0, blocked)
+		}).FillWidth().Grow(1).MinHeight(0).Scrollbars()
+	})
+}
+
+func (d *editorDesktop) floatingBallPreviewPaths(mode floatingBallHover) []recentPath {
+	var items []recentPath
+	switch mode {
+	case ballHoverRecent:
+		items = d.floatingBallRecent()
+	case ballHoverPinned:
+		items = d.loadFloatingBallTools().data.Pinned
+	case ballHoverContinue:
+		if window := d.todoXWindow(false); window != nil {
+			if tab := window.active; tab != nil && tab.doc.path != "" {
+				items = append(items, recentPath{Path: tab.doc.path})
+			}
+			if path := window.activeTextProject(window.active); path != "" {
+				items = append(items, recentPath{Path: path, Directory: true})
+			}
+		}
+		if len(items) == 0 {
+			items = d.floatingBallRecent()
+			items = items[:min(len(items), 1)]
+		}
+	}
+	items = filterFloatingBallPaths(items, "")
+	return items[:min(len(items), 5)]
+}
+
+func (d *editorDesktop) floatingBallPreviewView(c ui.C, preview *todoXBallPreview) {
+	title := floatingBallHoverLabel(preview.mode)
+	panel := ui.Column(c).Fill().Pad(6).Radius(todoXPreviewRadius).Border(1, preview.theme.Border).Background(preview.theme.Card)
+	panel.Children(func() {
+		if preview.mode == ballHoverDrop {
+			ui.Text(c.Part("drop"), title).Fill().TextCenter().FontSize(12).Bold()
+			return
+		}
+		ui.Text(c.Part("title"), title).FontSize(12).Bold().PadX(5).Height(21)
+		if len(preview.paths) == 0 {
+			ui.Text(c.Part("empty"), uiText("没有匹配项")).FontSize(12).Muted().Pad(5)
+			return
+		}
+		ui.List(c.Part("paths"), &preview.list, len(preview.paths), func(row ui.ListRow) {
+			item := preview.paths[row.Index]
+			row.Element.Height(todoXPreviewRowHeight)
+			floatingBallPathButton(row.C.Key(item.Path), item, preview.theme, func() {
+				d.closeTodoXPreview()
+				d.activate([]string{item.Path})
+			})
 		}).FillWidth().Grow(1).MinHeight(0).Scrollbars()
 	})
 }

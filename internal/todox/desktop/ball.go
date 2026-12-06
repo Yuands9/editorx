@@ -1,6 +1,9 @@
 package desktop
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 type Point struct{ X, Y int32 }
 type Rect struct{ Left, Top, Right, Bottom int32 }
@@ -33,6 +36,9 @@ const (
 	DragBall
 	BallContextMenu
 	NewProject
+	OpenEditor
+	FilesOverBall
+	FilesLeaveBall
 )
 
 type BallMenuItem struct {
@@ -104,6 +110,41 @@ func dockBallPlacement(position, cursor Point, work Rect, size, edgeDistance int
 	}
 	return placement
 }
+func (ball *Ball) setFileHover(over bool) {
+	if ball.fileHover == over {
+		return
+	}
+	ball.fileHover = over
+	ball.updateFileHover()
+	_ = ball.paint()
+	action := FilesLeaveBall
+	if over {
+		ball.cancelClick()
+		action = FilesOverBall
+	}
+	ball.onAction(action, ball.anchor())
+}
+
+func (ball *Ball) dropFiles(paths []string) bool {
+	if !ball.visible || len(paths) == 0 || ball.onDrop == nil {
+		return false
+	}
+	ball.setFileHover(false)
+	ball.onDrop(paths)
+	return true
+}
+
+func ballDropRing(pixel uint32, x, y, size int) uint32 {
+	center := float64(size) / 2
+	distance := math.Hypot(float64(x)+.5-center, float64(y)+.5-center)
+	stroke := coverage(float64(size)*.025 - math.Abs(distance-float64(size)*.45))
+	if stroke == 0 {
+		return pixel
+	}
+	color := blendRGB(0, 0x52aaff, stroke)
+	return (stroke+(pixel>>24)*(255-stroke)/255)<<24 | (color + blendRGB(0, pixel&0xffffff, 255-stroke))
+}
+
 func (ball *Ball) drag(point Point) {
 	x, y := point.X-ball.pressPoint.X, point.Y-ball.pressPoint.Y
 	threshold := ball.scale(5)
@@ -111,6 +152,7 @@ func (ball *Ball) drag(point Point) {
 		return
 	}
 	if !ball.dragging {
+		ball.cancelClick()
 		ball.dragging = true
 		ball.onAction(DragBall, ball.anchor())
 		ball.animate(time.Now())

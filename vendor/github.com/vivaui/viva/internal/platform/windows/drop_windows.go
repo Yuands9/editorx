@@ -3,6 +3,7 @@
 package windows
 
 import (
+	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -76,7 +77,9 @@ type storageMedium struct {
 type dropTarget struct {
 	table    *[7]uintptr
 	refs     int32
-	state    *windowState
+	window   uintptr
+	scale    func() float32
+	report   func(platform.FileDropEvent) bool
 	hasFiles bool // the drag in progress carries files
 	accepts  bool // and the application takes them where the pointer is
 }
@@ -149,15 +152,15 @@ func filesOf(data uintptr) []string {
 // the calling convention packs into one register) into logical window pixels.
 func (target *dropTarget) point(packed uintptr) (x, y float32) {
 	screen := point{X: int32(uint32(packed)), Y: int32(uint32(packed >> 32))}
-	screenToClient.Call(target.state.window, uintptr(unsafe.Pointer(&screen)))
-	scale := target.state.scale
+	screenToClient.Call(target.window, uintptr(unsafe.Pointer(&screen)))
+	scale := target.scale()
 	return float32(screen.X) / scale, float32(screen.Y) / scale
 }
 
 // step tells the application one step of the drag and records whether the point
 // takes files.
 func (target *dropTarget) step(phase platform.FileDropPhase, x, y float32, paths []string) {
-	target.accepts = target.state.reportFileDrop(platform.FileDropEvent{Phase: phase, X: x, Y: y, Paths: paths})
+	target.accepts = target.report(platform.FileDropEvent{Phase: phase, X: x, Y: y, Paths: paths})
 }
 
 func (state *windowState) reportFileDrop(event platform.FileDropEvent) bool {
@@ -247,16 +250,16 @@ func (state *windowState) acceptFiles() {
 	if !elevated() && state.registerDropTarget() {
 		return
 	}
-	state.allowDropMessages()
+	allowDropMessages(state.window)
 }
 
 // allowDropMessages lets the legacy drop messages reach an elevated window
 // from an Explorer running at a lower integrity level.
-func (state *windowState) allowDropMessages() {
+func allowDropMessages(window uintptr) {
 	if changeWindowMsgFilter.Find() == nil {
-		changeWindowMsgFilter.Call(state.window, wmDropFiles, msgfltAllow, 0)
-		changeWindowMsgFilter.Call(state.window, wmCopyGlobal, msgfltAllow, 0)
-		changeWindowMsgFilter.Call(state.window, wmCopyData, msgfltAllow, 0)
+		changeWindowMsgFilter.Call(window, wmDropFiles, msgfltAllow, 0)
+		changeWindowMsgFilter.Call(window, wmCopyGlobal, msgfltAllow, 0)
+		changeWindowMsgFilter.Call(window, wmCopyData, msgfltAllow, 0)
 	}
 }
 
@@ -269,13 +272,60 @@ func (state *windowState) registerDropTarget() bool {
 		}
 		state.application.oleReady = true
 	}
+	state.drop = bindDropTarget(state.window, func() float32 { return state.scale }, state.reportFileDrop)
+	return state.drop != nil
+}
+
+func bindDropTarget(window uintptr, scale func() float32, report func(platform.FileDropEvent) bool) *dropTarget {
 	dropTableOnce.Do(newDropTable)
-	target := &dropTarget{table: &dropTable, refs: 1, state: state}
-	if status, _, _ := registerDragDrop.Call(state.window, uintptr(unsafe.Pointer(target))); hresult(status) != nil {
-		return false
+	target := &dropTarget{table: &dropTable, refs: 1, window: window, scale: scale, report: report}
+	if status, _, _ := registerDragDrop.Call(window, uintptr(unsafe.Pointer(target))); hresult(status) != nil {
+		return nil
 	}
-	state.drop = target
-	return true
+	return target
+}
+
+// BindNativeFileDrop attaches to a window with a custom message loop. Call stop
+// on the owning thread before destroying the window.
+func BindNativeFileDrop(window uintptr, over func(bool) bool, dropped func([]string) bool) (stop func(), legacyDrop func(uintptr)) {
+	dragAcceptFiles.Call(window, 1)
+	var target *dropTarget
+	oleReady := false
+	if !elevated() {
+		status, _, _ := oleInitialize.Call(0)
+		oleReady = int32(uint32(status)) >= 0
+		if oleReady {
+			target = bindDropTarget(window, func() float32 { return 1 }, func(event platform.FileDropEvent) bool {
+				switch event.Phase {
+				case platform.FileDropOver:
+					return over(true)
+				case platform.FileDropLeave:
+					over(false)
+				case platform.FileDropDrop:
+					return dropped(event.Paths)
+				}
+				return false
+			})
+		}
+	}
+	if target == nil {
+		allowDropMessages(window)
+	}
+	return func() {
+			if target != nil {
+				revokeDragDrop.Call(window)
+			}
+			dragAcceptFiles.Call(window, 0)
+			if oleReady {
+				oleUninitialize.Call()
+			}
+			runtime.KeepAlive(target)
+		}, func(handle uintptr) {
+			defer dragFinish.Call(handle)
+			if paths := droppedPaths(handle); len(paths) != 0 {
+				dropped(paths)
+			}
+		}
 }
 
 // closeDrop takes the window out of the shell's list of drop targets.

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Yuands9/editorx/internal/todox/todo"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 )
 
@@ -31,6 +32,8 @@ type todoXPanel struct {
 	ai                     *ui.EffectState[todoXDraft, int]
 	aiForm                 *todoXTaskForm
 	aiProfileID            int
+	floating               floatingBallPanel
+	bounds                 gfx.Rect
 }
 
 func (m *editorApp) toggleTodoXPanel() {
@@ -44,7 +47,9 @@ func (m *editorApp) toggleTodoXPanel() {
 
 func (m *editorApp) closeTodoXPanel() {
 	if m.todoPanel != nil {
-		m.leaveTodoXBallSettings(m.todoPanel.preferences)
+		if m.desktop != nil && m.desktop.todoDesktop.ballTools.panel == m {
+			m.desktop.todoDesktop.ballTools.panel = nil
+		}
 		m.todoPanel = nil
 		if m.maximizedPanel == panelTodoX {
 			m.maximizedPanel = panelNone
@@ -67,12 +72,19 @@ func (m *editorApp) closeDockedTodoXSettings() {
 	if p == nil || p.preferences == nil {
 		return
 	}
-	m.leaveTodoXBallSettings(p.preferences)
 	p.preferences = nil
 }
 
 func (m *editorApp) openTodoXPanel() {
-	if !m.todoXEnabled || m.todoPanel != nil {
+	if m.todoXEnabled && m.todoPanel != nil && m.todoPanel.floating.page != "" {
+		m.selectFloatingBallPage(ballPageTodo)
+		return
+	}
+	m.openTodoXPanelAt("")
+}
+
+func (m *editorApp) openTodoXPanelAt(page floatingBallPage) {
+	if (!m.todoXEnabled && page == "") || m.todoPanel != nil {
 		return
 	}
 	m.revealWorkbenchPanel(panelTodoX)
@@ -87,6 +99,10 @@ func (m *editorApp) openTodoXPanel() {
 		split.Ratio = .66
 	}
 	m.todoPanel = &todoXPanel{split: split, page: "list", filter: "today", date: time.Now()}
+	m.todoPanel.floating.page = page
+	if !m.todoXEnabled || page != "" {
+		return
+	}
 	service := m.todoWorkbench()
 	if service.current == nil && service.pending == nil {
 		m.submitTodoX(nil, nil)
@@ -96,6 +112,7 @@ func (m *editorApp) openTodoXPanel() {
 func (m *editorApp) todoXPanelView(c ui.C, blocked bool) {
 	p := m.todoPanel
 	panel := m.workspacePanel(c).Grow(1).MarginRight(workspaceInset).Pad(12).DrawOver(func(d *ui.DrawContext) {
+		p.bounds = d.Rect
 		if wide := d.Rect.Width >= 660; wide != p.wide {
 			p.wide = wide
 			d.Canvas.RequestFrame()
@@ -113,15 +130,20 @@ func (m *editorApp) todoXPanelView(c ui.C, blocked bool) {
 	}
 	panel.Gap(8).Children(func() {
 		ui.Row(c.Part("header")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
-			ui.Image(c.Part("logo"), todoXLogo(m.light)).Size(20, 20)
-			ui.Text(c, "TodoX").Bold().FontSize(15).Grow(1)
-			if service.current != nil {
+			todoPage := p.floating.page == "" || p.floating.page == ballPageTodo
+			title := applicationName
+			if todoPage {
+				ui.Image(c.Part("logo"), todoXLogo(m.light)).Size(20, 20)
+				title = "TodoX"
+			}
+			ui.Text(c, title).Bold().FontSize(15).Grow(1)
+			if todoPage && m.todoXEnabled && service.current != nil {
 				if !p.wide && p.detail == nil && p.project == nil {
 					m.todoXNewTaskButton(c.Part("new-task"), p, service.current, blocked || service.pending != nil)
 				}
 				m.todoXTools(c.Part("tools"), p, blocked || service.pending != nil)
 			}
-			if ui.Button(c.Part("settings"), uiText(settingsTodoX)).Icon(settingsIcon).IconOnly().Ghost().Size(28, 28).
+			if todoPage && m.todoXEnabled && ui.Button(c.Part("settings"), uiText(settingsTodoX)).Icon(settingsIcon).IconOnly().Ghost().Size(28, 28).
 				Tooltip(uiText(settingsTodoX)).Disabled(blocked).Clicked() {
 				c.After(m.openDockedTodoXSettings)
 			}
@@ -130,6 +152,19 @@ func (m *editorApp) todoXPanelView(c ui.C, blocked bool) {
 				c.After(m.toggleTodoXPanel)
 			}
 		})
+		if p.floating.page != "" {
+			m.floatingBallTabs(c.Part("ball-tabs"), p, blocked)
+			if p.floating.page != ballPageTodo {
+				m.floatingBallToolsView(c.Part("ball-page"), &p.floating)
+				return
+			}
+			if !m.todoXEnabled {
+				if ui.Button(c.Part("enable"), uiText("启用 TodoX")).Secondary().Disabled(blocked).Clicked() {
+					c.After(func() { m.promptTodoXEnable(true) })
+				}
+				return
+			}
+		}
 		if service.problem != nil {
 			ui.Wrap(c.Part("error"), uiText(service.problem.Error())).FillWidth().Color(m.theme.Danger).FontSize(12)
 		}

@@ -60,7 +60,7 @@ func (m *editorApp) aiPanel(c ui.C, blocked bool) {
 				c.After(m.toggleAIPanel)
 			}
 		})
-		ui.Row(c).FillWidth().Height(1).Shrink(0).Background(m.theme.Border)
+		ui.Row(c).FillWidth().Height(1).Shrink(0).Background(m.workbenchEdge())
 		fontSize := float32(a.profiles.chatFontSize())
 		// Viva lays out each text area row at the font size plus seven pixels.
 		promptHeight := 3*(fontSize+7) + 2*aiPromptPadY
@@ -90,32 +90,10 @@ func (m *editorApp) aiPanel(c ui.C, blocked bool) {
 				m.aiPromptCommandList(c.Part("commands"), blocked || a.responding())
 			})
 			ui.Splitter(c, &m.aiPromptSplit).Mins(90, composerMin).SplitterThickness(8).
-				Label(uiText("调整 AI 输入框高度")).DrawOver(func(d *ui.DrawContext) {
-				paintSplitterGap(d, m.theme.Background)
-				if m.aiPromptSplit.Dragging() || d.Canvas.Hovered() == m.aiPromptSplit.ID || d.Canvas.FocusVisible() == m.aiPromptSplit.ID {
-					d.Canvas.Rounded(gfx.Rect{X: d.Rect.X + d.Rect.Width/2 - 13, Y: d.Rect.Y + d.Rect.Height/2 - 1, Width: 26, Height: 2}, 1, d.Fade(m.theme.MutedForeground))
-				}
-			})
+				Label(uiText("调整 AI 输入框高度"))
 			m.aiComposer(c.Part("composer"), blocked, fontSize, promptHeight)
 		})
 	})
-}
-
-func (m *editorApp) drawAIResizeGrip(d *ui.DrawContext, split *ui.SplitterState, vertical bool) {
-	color := m.theme.MutedForeground
-	if split.Dragging() || d.Canvas.Hovered() == split.ID || d.Canvas.FocusVisible() == split.ID {
-		color = m.theme.Ring
-	}
-	x, y := d.Rect.X+d.Rect.Width/2-1.5, d.Rect.Y+d.Rect.Height/2-1.5
-	for _, offset := range []float32{-6, 0, 6} {
-		dot := gfx.Rect{X: x, Y: y, Width: 3, Height: 3}
-		if vertical {
-			dot.Y += offset
-		} else {
-			dot.X += offset
-		}
-		d.Canvas.Rounded(dot, 1.5, d.Fade(color))
-	}
 }
 
 func (m *editorApp) aiTranscript(c ui.C, blocked bool) {
@@ -244,7 +222,7 @@ func (m *editorApp) aiActivityCard(c ui.C, turn *aiTurn, blocked bool) {
 			text = steps[len(steps)-1]
 		}
 	}
-	ui.Column(c).FillWidth().Gap(3).Pad(5).Radius(7).Border(1, m.theme.Border).Background(m.theme.Card).Children(func() {
+	m.workbenchFrame(ui.Column(c).FillWidth().Gap(3).Pad(5), 7).Background(m.theme.Card).Children(func() {
 		control := ui.Button(c.Part("toggle"), text).Icon(chevronDownIcon).Ghost().Height(27).FillWidth().
 			FontSize(12).Tooltip(uiText("查看任务活动")).Disabled(blocked || len(steps) == 0)
 		if control.Clicked() {
@@ -280,7 +258,7 @@ func (m *editorApp) aiComposer(c ui.C, blocked bool, fontSize, promptHeight floa
 	a := &m.ai
 	busy := a.responding()
 	surface := m.theme.CardElevated
-	border := m.theme.Border
+	border := m.workbenchEdge()
 	if !a.prompt.ID.IsZero() && c.Canvas().Focused() == a.prompt.ID {
 		border = m.theme.Ring
 	}

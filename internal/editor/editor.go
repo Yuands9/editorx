@@ -267,66 +267,73 @@ type editorApp struct {
 	lastMacro          *editorMacro
 	workflow           *workflowDialog
 
-	directorySearch    *directorySearchState
-	textOpens          []*textOpenJob
-	eolMenu            bool
-	palette            *navigationPalette
-	paletteProjects    map[string]paletteProjectResult
-	closedTabs         []closedEditorTab
-	editorSplit        *editorSplitState
-	navigation         editorNavigation
-	savingAll          bool
-	saveConflict       *saveConflictState
-	passwordVault      *passwordVaultView
-	linkedFile         linkedFileState
-	imageOCR           *imageOCRDialog
-	imageAI            *imageAIDialog
-	theme              gfx.Theme
-	light              bool
-	tabs               []*editorTab
-	active             *editorTab
-	nextID             int
-	status             string
-	errorText          string
-	showError          bool
-	confirm            bool
-	confirmFocus       bool
-	dontAskToSave      bool
-	confirmTab         *editorTab
-	pending            func()
-	workspace          *folderTree
-	showFiles          bool
-	showOutline        bool
-	outlinePopup       bool
-	filesSplit         ui.SplitterState
-	outlineSplit       ui.SplitterState
-	aiEditorSplit      ui.SplitterState
-	toolDockSplit      ui.SplitterState
-	maximizedPanel     workbenchPanelID
-	sidebarSplitOnLeft bool
-	aiPromptSplit      ui.SplitterState
-	newWindow          func()
-	ide                *ideWindowState
-	tabReveal          bool
-	tabActionsCompact  bool
-	tabDrag            ui.DragState
-	tabScrollAt        time.Duration
-	tabEndHit          gfx.ID
-	tabGhost           *editorTab
-	groupGhost         *tabGroup
-	tabGrabX           float32
-	nextGroupID        int
-	groupClick         tabGroupClick
-	rename             tabRenameState
-	fileMenu           bool
-	newFileMenu        bool
-	templateDialog     *templateDialogState
-	projectFolder      *projectFolderDialog
-	projectRename      *projectRenameDialog
-	docTool            *documentToolDialog
-	caseCycle          *namingCycle
-	projectDelete      *projectDeleteDialog
-	projectRemoval     *fileNode
+	directorySearch         *directorySearchState
+	textOpens               []*textOpenJob
+	eolMenu                 bool
+	palette                 *navigationPalette
+	paletteProjects         map[string]paletteProjectResult
+	closedTabs              []closedEditorTab
+	editorSplit             *editorSplitState
+	navigation              editorNavigation
+	savingAll               bool
+	saveConflict            *saveConflictState
+	passwordVault           *passwordVaultView
+	linkedFile              linkedFileState
+	imageOCR                *imageOCRDialog
+	imageAI                 *imageAIDialog
+	theme                   gfx.Theme
+	light                   bool
+	workbenchStyle          string
+	translucentWindowFrame  bool
+	windowFrameTransparency int
+	workbenchPalette        string
+	workbenchBackground     workbenchBackground
+	workbenchAccent         string
+	backdropActive          bool
+	tabs                    []*editorTab
+	active                  *editorTab
+	nextID                  int
+	status                  string
+	errorText               string
+	showError               bool
+	confirm                 bool
+	confirmFocus            bool
+	dontAskToSave           bool
+	confirmTab              *editorTab
+	pending                 func()
+	workspace               *folderTree
+	showFiles               bool
+	showOutline             bool
+	outlinePopup            bool
+	filesSplit              ui.SplitterState
+	outlineSplit            ui.SplitterState
+	aiEditorSplit           ui.SplitterState
+	toolDockSplit           ui.SplitterState
+	maximizedPanel          workbenchPanelID
+	sidebarSplitOnLeft      bool
+	aiPromptSplit           ui.SplitterState
+	newWindow               func()
+	ide                     *ideWindowState
+	tabReveal               bool
+	tabActionsCompact       bool
+	tabDrag                 ui.DragState
+	tabScrollAt             time.Duration
+	tabEndHit               gfx.ID
+	tabGhost                *editorTab
+	groupGhost              *tabGroup
+	tabGrabX                float32
+	nextGroupID             int
+	groupClick              tabGroupClick
+	rename                  tabRenameState
+	fileMenu                bool
+	newFileMenu             bool
+	templateDialog          *templateDialogState
+	projectFolder           *projectFolderDialog
+	projectRename           *projectRenameDialog
+	docTool                 *documentToolDialog
+	caseCycle               *namingCycle
+	projectDelete           *projectDeleteDialog
+	projectRemoval          *fileNode
 
 	templatePanel      *templateDialogState
 	sidebarPrefs       sidebarPreferences
@@ -825,7 +832,7 @@ func (m *editorApp) openWithEncoding(enc textEncoding) {
 	}
 	paths, err := app.OpenFiles(app.OpenFileOptions{
 		Title: title, AllowMultiple: true,
-		Filters: []app.FileFilter{{Name: uiText("所有文件"), Pattern: "*.*"}, {Name: uiText("代码与配置"), Pattern: "*.xml;*.json;*.md;*.yaml;*.yml;*.properties;*.toml;*.ini;*.env;.env.*;*.go;*.java;*.txt;*.html;*.htm;*.css;*.js;*.svg;*.code-workspace"}, {Name: uiText("Excel 工作簿"), Pattern: "*.xlsx"}, {Name: uiText("PDF 与思维导图"), Pattern: "*.pdf;*.xmind"}, {Name: uiText("图片"), Pattern: "*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.tif;*.tiff"}},
+		Filters: []app.FileFilter{{Name: uiText("所有文件"), Pattern: "*.*"}, {Name: uiText("代码与配置"), Pattern: "*.xml;*.json;*.md;*.yaml;*.yml;*.properties;*.toml;*.ini;*.env;.env.*;*.go;*.java;*.txt;*.html;*.htm;*.css;*.js;*.svg;*.code-workspace"}, {Name: uiText("Excel 工作簿"), Pattern: "*.xlsx"}, {Name: uiText("PDF 与思维导图"), Pattern: "*.pdf;*.xmind"}, {Name: uiText("图片"), Pattern: imageFilePatterns}},
 	})
 	m.focusActiveSource()
 	if errors.Is(err, app.ErrCanceled) {
@@ -1097,9 +1104,9 @@ func (m *editorApp) openFolder() {
 }
 
 func openEditorWindow(application *app.Application, m *editorApp) error {
-	page := ui.NewPage(ui.PageConfig{View: m.page, Theme: &m.theme, Styles: &editorControlStyles, Appearance: app.SystemAppearance})
+	page := m.newWindowPage()
 	page.SetApplication(application)
-	config := m.withTodoXPaste(ui.Configure(page, m.editorWindowConfig(application)))
+	config := m.withSearchResultPointer(m.withTodoXPaste(ui.Configure(page, m.editorWindowConfig(application))))
 	window, err := application.OpenWindow(config, new(gfx.Canvas))
 	if err != nil {
 		page.Close()
@@ -1152,18 +1159,34 @@ func (m *editorApp) editorWindowConfig(application *app.Application) app.Config 
 		title = applicationIDEName
 		modifierTap = m.ideModifierTap
 	}
+	windowMode := app.WindowTitled
+	if runtime.GOOS == "windows" {
+		windowMode = app.WindowCustomTitlebar
+	}
 	return app.Config{
 		Title: title, Icon: themedApplicationIcon(m.light), Width: width, Height: height, MinWidth: 900, MinHeight: 560, Origin: origin, Web: &m.webHost,
-		ClearColor:    app.Color{Red: float64(m.theme.Card.Red), Green: float64(m.theme.Card.Green), Blue: float64(m.theme.Card.Blue), Alpha: 1},
-		Invalidator:   &m.invalidator,
-		OnShortcut:    m.windowShortcut,
-		OnKey:         m.functionShortcut,
-		OnModifierTap: modifierTap,
-		OnFileDrop:    m.dropFiles,
-		OnWake:        m.openDroppedFiles,
+		ClearColor:     app.Color{Red: float64(m.theme.Card.Red), Green: float64(m.theme.Card.Green), Blue: float64(m.theme.Card.Blue), Alpha: 1},
+		WindowBackdrop: m.workbenchBackdrop,
+		OnBackdropChange: func(active bool) {
+			m.backdropActive = active
+		},
+		WindowBorderColor: m.workbenchWindowBorder,
+		WindowMode:        windowMode,
+		TitlebarHeight:    editorTitlebarHeight,
+		WindowControls:    m.windowControlsStyle,
+		Invalidator:       &m.invalidator,
+		OnShortcut:        m.windowShortcut,
+		OnKey:             m.functionShortcut,
+		OnModifierTap:     modifierTap,
+		OnFileDrop:        m.dropFiles,
+		OnPointer:         m.floatingBallPointer,
+		OnWake:            m.handleWindowWake,
 		OnActivate: func() {
 			m.checkFiles = true
 			if m.desktop != nil && !m.nativeWindow.Hidden() {
+				if panel := m.desktop.todoDesktop.ballTools.panel; panel != nil && panel != m {
+					m.desktop.closeFloatingBallPanel()
+				}
 				m.desktop.lastActive = m
 				setUILanguage(m.displayLanguage())
 				app.SetNativeAppearance(themeAppearance(m.desktop.preferences.forMode(m.ide != nil).Theme))
@@ -1305,6 +1328,7 @@ func runEditor(paths []string) (installedEditorUpdate, bool, []string, error) {
 		if preferences.TodoXEnabled {
 			firstWindow.submitTodoX(nil, nil)
 		}
+		desktop.syncFloatingBall()
 		if settingsErr != nil {
 			firstWindow.status = uiText("无法读取应用设置，已使用默认值：") + settingsErr.Error()
 		}
@@ -1428,6 +1452,13 @@ func (m *editorApp) dropFiles(event gfx.FileDropEvent) gfx.EventResult {
 	return gfx.EventResult{Handled: true}
 }
 
+func (m *editorApp) handleWindowWake() {
+	if m.desktop != nil && m.desktop.application != nil {
+		m.desktop.finishTodoXWork()
+	}
+	m.openDroppedFiles()
+}
+
 func (m *editorApp) openDroppedFiles() {
 	paths := m.droppedPaths
 	m.droppedPaths = nil
@@ -1487,9 +1518,13 @@ func (m *editorApp) releaseWindowState() {
 			}
 		}
 	}
+	if m.desktop != nil && m.desktop.todoDesktop.ballTools.panel == m {
+		m.desktop.todoDesktop.ballTools.panel = nil
+	}
 	m.windowClosed = true
 	m.stopPreviewReclaim()
 	m.backgroundPreviews = nil
+	m.workbenchBackground = workbenchBackground{}
 	m.documentComponentDownload, m.documentResources = nil, nil
 	m.debug = editorDebugLog{}
 	m.closeFileWatches()

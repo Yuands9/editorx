@@ -204,6 +204,7 @@ func (m *editorApp) updateSearchBatch(c ui.C) {
 		return
 	}
 	r := &m.results
+	r.archiveCurrent()
 	r.allOpen, r.origin, r.pane, r.query, r.options = job.allOpen, job.origin, s.target, job.query, job.options
 	r.scope = nil
 	r.fixed, r.dirty, r.truncated, r.total = true, false, false, 0

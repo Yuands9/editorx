@@ -111,8 +111,7 @@ func (log *editorDebugLog) record(event string, err error) {
 func (m *editorApp) diagnosticSettings(c ui.C) {
 	log := m.diagnosticLog()
 	enabled := log.enabled
-	ui.Column(c).FillWidth().Pad(14).Gap(10).
-		Radius(12).Border(1, m.theme.Border).Background(m.theme.Background).Children(func() {
+	m.workbenchFrame(ui.Column(c).FillWidth().Pad(14).Gap(10), 12).Background(m.theme.Background).Children(func() {
 		ui.Row(c.Part("header")).FillWidth().Gap(16).Items(ui.Center).Children(func() {
 			label := uiText("启用调试日志")
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {

@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,7 @@ func TestTodoXFloatingBallSettings(t *testing.T) {
 	m := newIDEEditorApp()
 	m.dataDirectory = t.TempDir()
 	t.Setenv("LOCALAPPDATA", t.TempDir())
-	t.Cleanup(m.localTodoWorkbench.close)
+	m.localTodoWorkbench.problem = errors.New("无法复制旧待办数据")
 	m.showSettings(settingsOther)
 	session := openTestSession(t, m)
 	check := func(err error) {
@@ -25,94 +26,79 @@ func TestTodoXFloatingBallSettings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	waitForSave := func(match func(todo.Settings) bool) {
-		t.Helper()
-		check(session.WaitFor(func(app.Snapshot) bool {
-			workbench := m.todoWorkbench()
-			return workbench.pending == nil && workbench.current != nil && match(workbench.current.settings)
-		}, 3*time.Second))
-	}
-	check(session.Resize(1220, 1040))
-	if _, err := session.Locate("button:内置 TodoX 设置"); err == nil {
-		t.Fatal("the floating ball settings link should wait for TodoX to be enabled")
-	}
-	check(session.ClickLabel("switch:启用内置 TodoX"))
-	for _, hit := range session.Snapshot().Hits {
-		if hit.Role == gfx.RoleButton && (hit.Label == "浮球" || hit.Label == settingsTodoXBall) {
-			t.Fatal("the floating ball should not have a top-level settings category")
-		}
-	}
+	check(session.Resize(1220, 1270))
 	m.appSettings.query.SetText("浮球透明度")
 	check(session.Frame())
-	check(session.ClickLabel("button:打开 其他"))
-	check(session.ClickLabel("button:内置 TodoX 设置"))
-	waitForSave(func(settings todo.Settings) bool { return settings.BallOpacity == 100 })
-	selectTodoXSettingsSection(t, session, m, settingsTodoXBall)
-	if !m.todoXBallSettingsOpen() || !session.HasText("浮球外观") {
-		t.Fatal("the TodoX settings page did not show the floating ball controls")
+	check(session.ClickLabel("button:打开 浮球设置"))
+	if m.appSettings.section != settingsTodoXBall || !session.HasText("浮球外观") || m.todoWorkbench().pending != nil {
+		t.Fatal("the standalone floating ball page must open without initializing TodoX")
 	}
-	back, err := session.Locate("button:返回上一页")
-	check(err)
-	if !paintedTextInBounds(session.Snapshot().Texts, "返回上一页", back.Bounds) {
-		t.Fatal("the TodoX settings page needs a labeled back button")
+	if m.appSettings.draft.FloatingBall.hoverMode() != ballHoverTodo || m.appSettings.draft.FloatingBall.clickPage() != ballPageTodo {
+		t.Fatal("the legacy settings did not default to the TodoX preview and panel")
 	}
-	preview, err := session.Locate("浮球搭配预览")
-	check(err)
-	check(session.Move(preview.Bounds.X+30, preview.Bounds.Y+30))
-	form := m.activeTodoXSettings()
-	if form.ball.preview.entered.IsZero() || form.ball.preview.pointer.X == 0 {
-		t.Fatal("hovering the appearance sample did not start the preview")
-	}
+	check(session.ClickLabel("combobox:悬停时显示"))
+	check(session.ClickLabel("option:固定入口"))
+	check(session.ClickLabel("combobox:单击时打开"))
+	check(session.ClickLabel("option:记一笔"))
 	check(session.ClickLabel("button:查看更多"))
 	check(session.ClickLabel("button:猫猫"))
-	waitForSave(func(settings todo.Settings) bool { return settings.BallMaterial == "folded-ear" })
 	check(session.ClickLabel("button:C 星屑眼"))
-	waitForSave(func(settings todo.Settings) bool {
-		material, eyes := settings.BallAppearanceKeys()
-		return material == "folded-ear" && eyes == "c"
-	})
 	check(session.ClickLabel("button:收起"))
 	check(session.ClickLabel("slider:浮球透明度"))
-	waitForSave(func(todo.Settings) bool { return true })
-	previous := m.todoWorkbench().current.settings.BallOpacity
+	before := m.appSettings.draft.FloatingBall.applyTo(nil).BallOpacity
 	check(session.Driver().Key(gfx.KeyLeft, 0))
-	waitForSave(func(settings todo.Settings) bool { return settings.BallOpacity == previous-1 })
+	check(session.WaitFor(func(app.Snapshot) bool { return m.appSettings.draft.FloatingBall.Opacity == before-1 }, time.Second))
 	check(session.ClickLabel("switch:贴边自动隐藏"))
-	waitForSave(func(settings todo.Settings) bool { return !settings.BallAutoHide })
 	check(session.ClickLabel("switch:浮球动画"))
-	waitForSave(func(settings todo.Settings) bool { return !settings.BallAnimations })
-	check(session.Move(preview.Bounds.X+30, preview.Bounds.Y+30))
-	if !form.ball.preview.entered.IsZero() {
-		t.Fatal("appearance preview still animated with the setting off")
-	}
-	check(session.ClickLabel("switch:显示桌面浮球"))
-	if m.appSettings.draft.TodoXFloatingBall {
-		t.Fatal("the desktop ball visibility switch did not save")
-	}
 	check(session.ClickLabel("button:找回浮球"))
-	waitForSave(func(settings todo.Settings) bool {
-		return settings.BallOpacity == 100 && m.appSettings.draft.TodoXFloatingBall
-	})
-	stored, err := m.todoWorkbench().database.Settings()
+	stored, err := readApplicationPreferences(m.dataDirectory)
 	check(err)
-	if stored.BallMaterial != "folded-ear" || stored.BallEyes != "c" || stored.BallOpacity != 100 || stored.BallAutoHide || stored.BallAnimations {
-		t.Fatalf("floating ball settings were not saved together: %+v", stored)
+	if stored.FloatingBall.hoverMode() != ballHoverPinned || stored.FloatingBall.clickPage() != ballPageNote {
+		t.Fatalf("the hover and click settings did not persist independently: %+v", stored.FloatingBall)
 	}
-	if output := os.Getenv("VIVA_PREVIEW_DIR"); output != "" {
-		check(session.ClickLabel("button:查看更多"))
-		check(session.Screenshot(filepath.Join(output, "todox-ball-settings.png")))
+	options := stored.FloatingBall.applyTo(nil)
+	if !stored.floatingBallEnabled() || stored.TodoXEnabled || options.BallMaterial != "folded-ear" ||
+		options.BallEyes != "c" || options.BallOpacity != 100 || options.BallAutoHide || options.BallAnimations {
+		t.Fatalf("floating ball settings did not persist independently: %+v", options)
 	}
-	check(session.ClickLabel("button:返回上一页"))
-	if m.appSettings.section != settingsOther || m.appSettings.query.Text() != "" {
-		t.Fatal("the floating ball settings page did not return to Other")
+	if m.todoWorkbench().pending != nil || m.todoWorkbench().database != nil {
+		t.Fatal("changing floating ball settings opened TodoX")
 	}
-	check(session.ClickLabel("button:返回上一页"))
-	if m.appSettings.query.Text() != "浮球透明度" || !session.HasText("搜索结果") {
-		t.Fatal("returning again did not restore the settings search")
+
+	legacy := todo.DefaultSettings()
+	legacy.BallMaterial, legacy.BallEyes, legacy.BallOpacity = "ceramic-key", "b", 64
+	legacy.BallAutoHide, legacy.BallAnimations = false, false
+	snapshot := &todoXSnapshot{settings: legacy}
+	overrides := floatingBallPreferences{Opacity: 80}
+	inherited := overrides.applyTo(snapshot)
+	if inherited.BallMaterial != legacy.BallMaterial || inherited.BallEyes != legacy.BallEyes ||
+		inherited.BallAutoHide != legacy.BallAutoHide || inherited.BallAnimations != legacy.BallAnimations ||
+		inherited.BallOpacity != 80 || snapshot.settings.BallOpacity != 64 {
+		t.Fatalf("editing opacity should preserve the other legacy settings: %+v", inherited)
 	}
-	check(session.ClickLabel("button:返回上一页"))
-	if m.appSettings.section != settingsOther || m.appSettings.query.Text() != "" {
-		t.Fatal("leaving settings search did not restore Other")
+}
+
+func TestTodoXFloatingBallNativeWithoutWorkbench(t *testing.T) {
+	if os.Getenv("VIVA_NATIVE_SMOKE") != "1" {
+		t.Skip("native floating ball check is opt-in")
+	}
+	visible := true
+	desktop := &editorDesktop{store: &sessionStore{directory: t.TempDir()}, preferences: defaultApplicationPreferences()}
+	desktop.preferences.FloatingBall.Visible = &visible
+	if err := runNativeTestApplication(func(application *app.Application) error {
+		desktop.application = application
+		if _, err := application.OpenWindow(app.Config{Title: "Floating ball settings test", Width: 320, Height: 200}, nil); err != nil {
+			return err
+		}
+		defer application.Quit()
+		defer desktop.closeTodoXBall()
+		desktop.syncFloatingBall()
+		if desktop.todoDesktop.ball == nil || !desktop.todoDesktop.ballVisible || desktop.todoWorkbench.pending != nil {
+			t.Errorf("the floating ball did not open independently: %s", desktop.todoDesktop.problem)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -166,11 +152,11 @@ func verifyTodoXWorkbenchSettings(t *testing.T, m *editorApp) {
 	if m.appSettings.open || m.maximizedPanel != panelNone {
 		t.Fatal("TodoX settings should stay docked when opened from the sidebar")
 	}
-	selectTodoXSettingsSection(t, session, m, settingsTodoXBall)
-	visibility, err := session.Locate("switch:显示桌面浮球")
+	selectTodoXSettingsSection(t, session, m, settingsShortcuts)
+	visibility, err := session.Locate("switch:全局待办快捷键")
 	check(err)
-	if visibility.Checked || !m.todoXBallSettingsOpen() || !session.HasText("浮球外观") || panel.toolsMenu {
-		t.Fatal("the TodoX settings gear should open the subpage even when the floating ball is hidden")
+	if session.HasText("浮球外观") || panel.toolsMenu {
+		t.Fatal("the docked TodoX settings should leave floating ball settings to EditorX")
 	}
 	editor, err := session.Locate("代码编辑区")
 	check(err)
@@ -202,13 +188,13 @@ func verifyTodoXWorkbenchSettings(t *testing.T, m *editorApp) {
 	if _, err := session.Locate("代码编辑区"); err == nil {
 		t.Fatal("the editor should be hidden while TodoX settings fill the work area")
 	}
-	selectTodoXSettingsSection(t, session, m, settingsTodoXBall)
+	selectTodoXSettingsSection(t, session, m, settingsShortcuts)
 	form := panel.preferences
 	check(session.ClickLabel("button:还原面板大小"))
 	check(session.WaitFor(func(app.Snapshot) bool {
 		return !form.wide
 	}, 2*time.Second))
-	if panel.preferences != form || form.section != settingsTodoXBall || m.maximizedPanel != panelNone {
+	if panel.preferences != form || form.section != settingsShortcuts || m.maximizedPanel != panelNone {
 		t.Fatal("restoring the panel should preserve the selected settings page")
 	}
 	check(session.ClickLabel("button:全屏显示面板"))

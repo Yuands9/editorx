@@ -261,7 +261,7 @@ func (m *editorApp) releaseHistorySettings(c ui.C) {
 
 func (m *editorApp) releaseHistoryEntry(c ui.C, history *editorReleaseHistory, entry editorReleasedVersion, newVersion bool) {
 	expanded := history.expanded == entry.tag
-	ui.Column(c).FillWidth().Radius(10).Border(1, m.theme.Border).Background(m.theme.Background).Children(func() {
+	m.workbenchFrame(ui.Column(c).FillWidth(), 10).Background(m.theme.Background).Children(func() {
 		header := ui.Row(c.Part("summary")).FillWidth().Height(42).PadX(12).Gap(10).Items(ui.Center).Radius(9)
 		header.HitWith(ui.ID(c), entry.tag, gfx.HitOptions{Role: gfx.RoleButton, Selected: expanded}).
 			Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover))
@@ -296,7 +296,7 @@ func (m *editorApp) releaseHistoryEntry(c ui.C, history *editorReleaseHistory, e
 		if !expanded {
 			return
 		}
-		ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
+		ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 		ui.Column(c.Part("detail")).FillWidth().Pad(12).Gap(8).Children(func() {
 			if entry.notes == "" {
 				ui.Text(c, uiText("此版本没有更新说明。")).Muted().FontSize(12)

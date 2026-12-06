@@ -83,6 +83,7 @@ func (state *windowState) applyTitlebarTheme() (changed bool) {
 // say nothing about it, and cost nothing.
 func (state *windowState) settingsChanged() {
 	state.refreshBackdrop()
+	state.applyBorderColor()
 	if state.applyTitlebarTheme() && state.ready && redrawWindow.Find() == nil {
 		redrawWindow.Call(state.window, 0, 0, rdwFrame)
 	}

@@ -55,34 +55,63 @@ func TestPolishedWorkbenchPalette(t *testing.T) {
 		}
 		return .2126*linear(color.Red) + .7152*linear(color.Green) + .0722*linear(color.Blue)
 	}
-	for _, light := range []bool{false, true} {
-		model := newIDEEditorApp()
-		model.setLightMode(light)
+	checkColors := func(model *editorApp, name string) {
+		light := model.light
 		theme := model.theme
-		if !light && (theme.Background != gfx.RGB(24, 24, 24) || theme.Card != gfx.RGB(29, 30, 32) || theme.CardElevated != gfx.RGB(47, 49, 54)) {
-			t.Fatal("dark workbench should use the original black and gray surfaces")
+		if theme.Background == theme.Card || theme.Card == theme.CardElevated {
+			t.Fatal("workbench surfaces should have distinct levels")
 		}
+		results := model.resultColors()
 		for _, pair := range [][2]gfx.Color{
 			{theme.Foreground, theme.Background}, {theme.MutedForeground, theme.Background},
 			{theme.MutedForeground, theme.Card}, {theme.SecondaryForeground, theme.Secondary},
 			{theme.PrimaryForeground, theme.Primary}, {theme.PopoverForeground, theme.Popover.Over(theme.Card)},
+			{theme.SelectionForeground, theme.Selection},
+			{results.queryText, results.query}, {results.fileText, results.file}, {results.markText, results.mark},
 		} {
 			fg, bg := luminance(pair[0]), luminance(pair[1])
 			if contrast := (max(fg, bg) + .05) / (min(fg, bg) + .05); contrast < 4.5 {
-				t.Fatalf("insufficient chrome contrast in light=%t: %.2f", light, contrast)
+				t.Fatalf("insufficient chrome contrast in %s: %.2f", name, contrast)
+			}
+		}
+		for _, scheme := range editorSyntaxSchemes {
+			colors := editorSyntaxColors(scheme, light)
+			if colors.call == colors.symbol || colors.annotation == colors.keyword || colors.warning == colors.number {
+				t.Fatalf("syntax roles merged in scheme %q, light=%t", scheme, light)
+			}
+			for _, color := range [...]gfx.Color{colors.key, colors.value, colors.number, colors.literal, colors.comment,
+				colors.keyword, colors.symbol, colors.punctuation, colors.alert, colors.call, colors.annotation,
+				colors.warning, colors.metadata} {
+				fg, bg := luminance(color), luminance(theme.Background)
+				if contrast := (max(fg, bg) + .05) / (min(fg, bg) + .05); contrast < 4.5 {
+					t.Fatalf("scheme %q in %s, color %+v has insufficient contrast: %.2f", scheme, name, color, contrast)
+				}
 			}
 		}
 		if theme.Popover.Alpha <= .9 || theme.Popover.Alpha >= 1 {
 			t.Fatal("floating surfaces should remain legible with subtle translucency")
 		}
+	}
+	for _, preset := range workbenchThemePresets {
+		for _, light := range []bool{false, true} {
+			model := newIDEEditorApp()
+			model.workbenchPalette = preset.id
+			model.setLightMode(light)
+			checkColors(model, preset.id)
+		}
+	}
+	for _, light := range []bool{false, true} {
+		model := newIDEEditorApp()
+		model.setLightMode(light)
+		name := "dark"
+		if light {
+			name = "light"
+		}
+		checkColors(model, name)
 		if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
 			model.dataDirectory = t.TempDir()
 			model.addTab(document{saved: "{\n  \"project\": \"EditorX\",\n  \"mode\": \"workspace\"\n}", eol: "LF"}, "settings.json")
 			session := openTestSession(t, model)
-			name := "dark"
-			if light {
-				name = "light"
-			}
 			if err := session.Screenshot(filepath.Join(preview, "workbench-"+name+".png")); err != nil {
 				t.Fatal(err)
 			}
@@ -124,19 +153,30 @@ func TestWorkspaceDividersUseIdleGapsAndStillDrag(t *testing.T) {
 			}{{project, model.theme.Card}, {json, model.theme.Background}} {
 				x := divider.hit.Bounds.X + divider.hit.Bounds.Width/2
 				y := divider.hit.Bounds.Y + divider.hit.Bounds.Height/2
-				frame := session.Snapshot()
-				var painted gfx.Color
-				for i := len(frame.Primitives) - 1; i >= 0; i-- {
-					shape := frame.Primitives[i]
-					r := shape.Bounds
-					if x >= r.X && x < r.X+r.Width && y >= r.Y && y < r.Y+r.Height && shape.Color.Alpha > 0 {
-						painted = shape.Color
-						break
+				colorAt := func(px, py float32) gfx.Color {
+					frame := session.Snapshot()
+					for i := len(frame.Primitives) - 1; i >= 0; i-- {
+						shape := frame.Primitives[i]
+						r := shape.Bounds
+						if px >= r.X && px < r.X+r.Width && py >= r.Y && py < r.Y+r.Height && shape.Color.Alpha > 0 {
+							return shape.Color
+						}
 					}
+					return gfx.Color{}
 				}
-				if painted != divider.surface {
+				if painted := colorAt(x, y); painted != divider.surface {
 					t.Fatalf("idle divider %q painted %v, want the surrounding surface %v", divider.hit.Label, painted, divider.surface)
 				}
+				check(session.Move(x, y))
+				check(session.Frame())
+				if grip := colorAt(x, y); grip.Alpha <= 0 || grip.Alpha >= .5 {
+					t.Fatalf("hovered divider %q painted %v, want a muted grip", divider.hit.Label, grip)
+				}
+				if painted := colorAt(x, y-32); painted != divider.surface {
+					t.Fatalf("hovered divider %q also painted a line outside its grip: %v", divider.hit.Label, painted)
+				}
+				check(session.Move(2, 2))
+				check(session.Frame())
 			}
 			if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
 				check(session.Screenshot(filepath.Join(preview, "black-"+name+".png")))

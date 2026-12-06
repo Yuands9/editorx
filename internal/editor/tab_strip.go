@@ -317,8 +317,31 @@ func (m *editorApp) drawTabCard(c ui.C, tab *editorTab, index int, width, dx flo
 		background := m.theme.Background
 		if active {
 			background = m.theme.CardElevated
+			if m.workbenchAccent != "" {
+				background = m.theme.Selection
+			}
 		}
-		card.Radius(tabStripRadius).Background(background)
+		if m.nativeGlassActive() {
+			if active {
+				background = background.Mix(m.theme.Foreground, .08).WithAlpha(.86)
+			} else {
+				background = gfx.Color{}
+			}
+		}
+		if m.workbenchStyle == flushWorkbench || m.workbenchStyle == gridWorkbench && active {
+			if active {
+				card.DrawOver(func(d *ui.DrawContext) {
+					bounds := d.Rect
+					d.Canvas.Fill(gfx.Rect{X: bounds.X + 4, Y: bounds.Y + bounds.Height - 2,
+						Width: max(0, bounds.Width-8), Height: 2}, d.Fade(m.theme.Ring))
+				})
+			}
+		} else {
+			card.Radius(m.workbenchTabRadius()).Background(background)
+		}
+		if m.workbenchStyle == gridWorkbench || m.workbenchStyle == classicWorkbench {
+			card.Border(1, m.theme.Border)
+		}
 	}
 	buttonRecipe := m.pinButtonRecipe
 	if tab.group != nil {
@@ -331,7 +354,7 @@ func (m *editorApp) drawTabCard(c ui.C, tab *editorTab, index int, width, dx flo
 			label = "● " + label
 		}
 		target := ui.Row(c).FillWidth().Grow(1).PadLeft(tabStripPaddingLeft).PadRight(tabStripPaddingRight).
-			Gap(tabStripGap).Items(ui.Center).Radius(tabStripRadius).Hover(ui.Look{}.Background(m.theme.Hover))
+			Gap(tabStripGap).Items(ui.Center).Radius(m.workbenchTabRadius()).Hover(ui.Look{}.Background(m.theme.Hover))
 		target.HitWith(ui.ID(c), label, gfx.HitOptions{Role: gfx.RoleButton, Selected: active, Disabled: blocked})
 		if tab.group != nil {
 			target.DrawOver(func(d *ui.DrawContext) {
@@ -436,7 +459,7 @@ func (m *editorApp) drawTabGroupHeader(c ui.C, group *tabGroup, members int, dx 
 	if joining {
 		tint := group.accent()
 		tint.Alpha = .22
-		header.Radius(tabStripRadius).Background(tint.Over(m.theme.Background)).
+		header.Radius(m.workbenchTabRadius()).Background(tint.Over(m.theme.Background)).
 			Border(1, group.accent())
 	}
 	description := fmt.Sprintf(uiText("%d 个标签"), members)
@@ -557,8 +580,9 @@ func (m *editorApp) paintTabGhost(d *ui.DrawContext, slotWidth float32, count in
 			accent = tab.group.accent()
 		}
 	}
-	d.Canvas.Elevate(bounds, tabStripRadius, gfx.ShadowSM)
-	d.Canvas.RoundedBorder(bounds, tabStripRadius, 1, accent, m.theme.CardElevated)
+	radius := m.workbenchTabRadius()
+	d.Canvas.Elevate(bounds, radius, gfx.ShadowSM)
+	d.Canvas.RoundedBorder(bounds, radius, 1, accent, m.theme.CardElevated)
 	d.Canvas.DrawIcon(icon, gfx.Rect{X: bounds.X + tabStripPaddingLeft, Y: bounds.Y + (tabStripItemSize-tabStripIconSize)/2, Width: tabStripIconSize, Height: tabStripIconSize}, tint)
 	style := gfx.TextStyle{Size: tabStripTitleSize, Color: m.theme.Foreground}
 	textBounds := gfx.Rect{X: bounds.X + textLeft, Y: bounds.Y + (tabStripItemSize-24)/2, Width: bounds.Width - textLeft - tabStripPaddingRight, Height: 24}

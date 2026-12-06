@@ -9,6 +9,67 @@ import (
 	"github.com/vivaui/viva/gfx"
 )
 
+func TestWorkbenchThemePresetsApplyAndPersist(t *testing.T) {
+	m := newEditorApp()
+	m.dataDirectory = t.TempDir()
+	tab := m.addTab(document{saved: "INFO Ready", eol: "LF"}, "sample.log")
+	session := openTestSession(t, m)
+	click := func(label string) {
+		t.Helper()
+		if err := session.ClickLabel(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("button:设置")
+	click("外观")
+	click("button:深色")
+	for _, preset := range workbenchThemePresets {
+		click("combobox:整窗配色")
+		click("option:" + preset.label)
+		saved, err := readApplicationPreferences(m.dataDirectory)
+		if err != nil || saved.WorkbenchPalette != preset.id || saved.Theme != themeDark ||
+			m.theme != styledWorkbenchTheme("", preset.id, "", false) ||
+			m.light || tab.source.light || tab.source.text.String() != "INFO Ready" {
+			t.Fatalf("scheme %s did not update the current window and persist: %+v, %v", preset.id, saved, err)
+		}
+	}
+	click("button:浅色")
+	if !m.light || m.workbenchPalette != "lavender-mist" ||
+		m.theme != styledWorkbenchTheme("", "lavender-mist", "", true) {
+		t.Fatal("changing appearance did not keep the color scheme")
+	}
+	click("combobox:整窗配色")
+	click("option:默认主题")
+	saved, err := readApplicationPreferences(m.dataDirectory)
+	if err != nil || saved.Theme != themeLight || saved.WorkbenchPalette != "" ||
+		m.theme != styledWorkbenchTheme("", "", "", true) {
+		t.Fatalf("default color scheme did not preserve appearance: %q, %q, %v", saved.Theme, saved.WorkbenchPalette, err)
+	}
+}
+
+func TestWorkbenchMigratesLegacyColorSchemes(t *testing.T) {
+	preferences, err := decodeApplicationPreferences([]byte(`{"theme":"warm-paper","ide":{"theme":"pine-green"},"workbenchStyle":"frosted","workbenchAccent":"#228b72"}`))
+	if err != nil || preferences.Theme != themeLight || preferences.WorkbenchPalette != "warm-paper" ||
+		preferences.IDE.Theme != themeDark || preferences.IDE.WorkbenchPalette != "pine-green" ||
+		preferences.WorkbenchStyle != frostedWorkbench || preferences.WorkbenchAccent != "#228B72" {
+		t.Fatalf("legacy settings lost their appearance: %+v, %v", preferences, err)
+	}
+	for _, scope := range []settingsScope{settingsTextMode, settingsIDEMode, settingsBothModes} {
+		data, err := encodeSettingsExport(preferences, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		backup, restoredScope, err := decodeSettingsExport(data)
+		if err != nil || restoredScope != scope {
+			t.Fatalf("decode %s: %s, %v", scope, restoredScope, err)
+		}
+		if scope != settingsIDEMode && backup.WorkbenchPalette != preferences.WorkbenchPalette ||
+			scope != settingsTextMode && (backup.IDE == nil || backup.IDE.WorkbenchPalette != preferences.IDE.WorkbenchPalette) {
+			t.Fatalf("color scheme did not survive export and import in %s", scope)
+		}
+	}
+}
+
 func TestThemeSwitchAndDefaultSidebar(t *testing.T) {
 	m := newEditorApp()
 	m.dataDirectory = t.TempDir()
@@ -38,7 +99,7 @@ func TestThemeSwitchAndDefaultSidebar(t *testing.T) {
 	check(session.ClickLabel("外观"))
 	check(session.ClickLabel("浅色"))
 	check(session.ClickLabel("关闭设置"))
-	if !m.light || m.theme.Background != gfx.RGB(255, 255, 255) || tab.source.text.Selection() != selection || tab.source.text.String() != source || !tab.search.open {
+	if !m.light || m.theme.Background != lightEditorTheme().Background || tab.source.text.Selection() != selection || tab.source.text.String() != source || !tab.search.open {
 		t.Fatal("theme switch lost document/search state")
 	}
 	darkPane := newEditorPane("", false)

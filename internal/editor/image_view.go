@@ -1,6 +1,8 @@
 package editor
 
 import (
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 	"image/draw"
@@ -23,6 +25,8 @@ import (
 
 var imageSequence atomic.Uint64
 
+const imageFilePatterns = "*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.tif;*.tiff;*.avif"
+
 type imageDocument struct {
 	errorText        string
 	bitmap           gfx.Bitmap
@@ -36,7 +40,7 @@ type imageDocument struct {
 
 func isImageFile(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff":
+	case ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".avif":
 		return true
 	default:
 		return false
@@ -44,6 +48,10 @@ func isImageFile(path string) bool {
 }
 
 func readImage(path string) (*imageDocument, error) {
+	return readImageAtSize(path, image.Point{})
+}
+
+func readImageAtSize(path string, target image.Point) (*imageDocument, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -53,7 +61,40 @@ func readImage(path string) (*imageDocument, error) {
 	if err != nil {
 		return nil, err
 	}
-	return decodeImage(file, info.Size())
+	picture, err := decodeImageAtSize(file, info.Size(), target)
+	if !errors.Is(err, image.ErrFormat) || !isAVIFImage(file) {
+		return picture, err
+	}
+	bitmap, err := decodeAVIFFile(path, target)
+	if err != nil {
+		return nil, fmt.Errorf(uiText("无法解码 AVIF 图片：%w"), err)
+	}
+	bitmap.ID, bitmap.Version = imageSequence.Add(1), 1
+	return newImageDocument(bitmap, "avif", info.Size()), nil
+}
+
+func isAVIFImage(file *os.File) bool {
+	var header [64]byte
+	n, _ := file.ReadAt(header[:], 0)
+	if n < 16 || string(header[4:8]) != "ftyp" {
+		return false
+	}
+	major := string(header[8:12])
+	if major == "avif" || major == "avis" {
+		return true
+	}
+	end := min(n, int(binary.BigEndian.Uint32(header[:4])))
+	for offset := 16; offset+4 <= end; offset += 4 {
+		brand := string(header[offset : offset+4])
+		if brand == "avif" || brand == "avis" {
+			return true
+		}
+	}
+	return false
+}
+
+func errAVIFUnsupported() error {
+	return errors.New(uiText("系统没有可用的 AVIF 图像解码器。"))
 }
 
 func decodeImage(source io.ReadSeeker, size int64) (*imageDocument, error) {
@@ -65,34 +106,45 @@ func decodeImageAtSize(source io.ReadSeeker, size int64, target image.Point) (*i
 	if err != nil {
 		return nil, fmt.Errorf(uiText("无法识别图片或图片已损坏：%w"), err)
 	}
-	// 先检查尺寸再解码，避免巨大像素分配和超过 D3D 纹理的单边上限。
-	if config.Width <= 0 || config.Height <= 0 || config.Width > 16384 || config.Height > 16384 || int64(config.Width)*int64(config.Height) > 40_000_000 {
-		return nil, fmt.Errorf(uiText("图片尺寸 %d × %d 超出查看范围（最多 4000 万像素，单边不超过 16384）"), config.Width, config.Height)
+	if err := validateImageSize(config.Width, config.Height); err != nil {
+		return nil, err
 	}
 	if _, err = source.Seek(0, io.SeekStart); err != nil {
 		return nil, err
+	}
+	orientation := 1
+	if kind == "jpeg" {
+		orientation = jpegOrientation(source)
+		if _, err := source.Seek(0, io.SeekStart); err != nil {
+			return nil, err
+		}
 	}
 	decoded, _, err := image.Decode(source)
 	if err != nil {
 		return nil, fmt.Errorf(uiText("图片解码失败：%w"), err)
 	}
-	if target.X > 0 && target.Y > 0 {
-		scale := min(float64(target.X)/float64(config.Width), float64(target.Y)/float64(config.Height))
-		if scale < 1 {
-			thumbnail := image.NewRGBA(image.Rect(0, 0, max(1, int(float64(config.Width)*scale)), max(1, int(float64(config.Height)*scale))))
-			bounds := decoded.Bounds()
-			for y := range thumbnail.Bounds().Dy() {
-				sourceY := bounds.Min.Y + (2*y+1)*bounds.Dy()/(2*thumbnail.Bounds().Dy())
-				for x := range thumbnail.Bounds().Dx() {
-					sourceX := bounds.Min.X + (2*x+1)*bounds.Dx()/(2*thumbnail.Bounds().Dx())
-					thumbnail.Set(x, y, decoded.At(sourceX, sourceY))
-				}
-			}
-			decoded = thumbnail
-		}
+	return newImageDocument(imageToVivaBitmap(orientAndResizeImage(decoded, orientation, target)), kind, size), nil
+}
+
+func validateImageSize(width, height int) error {
+	// Bound the decoded allocation and the size of the eventual GPU texture.
+	if width <= 0 || height <= 0 || width > 16384 || height > 16384 || int64(width)*int64(height) > 40_000_000 {
+		return fmt.Errorf(uiText("图片尺寸 %d × %d 超出查看范围（最多 4000 万像素，单边不超过 16384）"), width, height)
 	}
+	return nil
+}
+
+func fitImageSize(size, target image.Point) image.Point {
+	if target.X <= 0 || target.Y <= 0 || size.X <= target.X && size.Y <= target.Y {
+		return size
+	}
+	scale := min(float64(target.X)/float64(size.X), float64(target.Y)/float64(size.Y))
+	return image.Pt(max(1, int(float64(size.X)*scale)), max(1, int(float64(size.Y)*scale)))
+}
+
+func newImageDocument(bitmap gfx.Bitmap, kind string, size int64) *imageDocument {
 	picture := &imageDocument{
-		bitmap: imageToVivaBitmap(decoded),
+		bitmap: bitmap,
 		kind:   strings.ToUpper(kind), bytes: size, scale: 1,
 	}
 	picture.handlers.Pointer = picture.pointer
@@ -108,7 +160,7 @@ func decodeImageAtSize(source io.ReadSeeker, size int64, target image.Point) (*i
 		picture.changeZoom(factor)
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
-	return picture, nil
+	return picture
 }
 
 // imageToVivaBitmap takes ownership of the decoded pixels and switches them to premultiplied BGRA.
@@ -222,8 +274,8 @@ func (m *editorApp) imageViewport(c ui.C, picture *imageDocument) {
 
 func (m *editorApp) imageStatus(c ui.C, t *editorTab) {
 	picture := t.picture
-	ui.Slot(c).FillWidth().Height(1).Background(m.theme.Border)
-	ui.Row(c).FillWidth().Height(28).PadX(14).Gap(18).Items(ui.Center).Background(m.theme.Card).Children(func() {
+	ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
+	m.statusBarRow(c, m.theme.Card).Children(func() {
 		ui.Text(c, uiText("图片 · 只读查看")).FontSize(12).Muted().Grow(1)
 		if picture.kind == "GIF" {
 			ui.Text(c, uiText("GIF 首帧")).FontSize(12).Muted()

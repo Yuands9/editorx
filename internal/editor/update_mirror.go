@@ -171,8 +171,7 @@ func (m *editorApp) updateMirrorSettings(c ui.C) {
 		})
 		return
 	}
-	ui.Row(c.Part("mirror")).FillWidth().PadX(12).PadY(8).Gap(8).Items(ui.Center).
-		Radius(10).Border(1, m.theme.Border).Children(func() {
+	m.workbenchFrame(ui.Row(c.Part("mirror")).FillWidth().PadX(12).PadY(8).Gap(8).Items(ui.Center), 10).Children(func() {
 		label := uiText("CNB 镜像仓库")
 		ui.Text(c, label).Muted().FontSize(12)
 		ui.TextFieldBase(c.Part("address"), &settings.mirrorField, label, officialCNBRepository).

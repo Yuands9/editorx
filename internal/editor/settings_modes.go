@@ -10,16 +10,18 @@ import (
 )
 
 type modePreferences struct {
-	Theme                string              `json:"theme,omitempty"`
-	MenuLanguage         menuLanguage        `json:"menuLanguage,omitempty"`
-	Editor               editorPreferences   `json:"editor"`
-	Sidebar              sidebarPreferences  `json:"sidebar"`
-	Shortcuts            shortcutOverrides   `json:"shortcuts,omitempty"`
-	ShortcutPreset       string              `json:"shortcutPreset,omitempty"`
-	SkipSaveConfirmation bool                `json:"skipSaveConfirmation,omitempty"`
-	TranslationEnabled   bool                `json:"translationEnabled"`
-	ProjectWindow        string              `json:"projectWindow,omitempty"`
-	Tools                *ideToolPreferences `json:"tools,omitempty"`
+	Theme                string                         `json:"theme,omitempty"`
+	WorkbenchPalette     string                         `json:"workbenchPalette,omitempty"`
+	WorkbenchBackground  workbenchBackgroundPreferences `json:"workbenchBackground,omitzero"`
+	MenuLanguage         menuLanguage                   `json:"menuLanguage,omitempty"`
+	Editor               editorPreferences              `json:"editor"`
+	Sidebar              sidebarPreferences             `json:"sidebar"`
+	Shortcuts            shortcutOverrides              `json:"shortcuts,omitempty"`
+	ShortcutPreset       string                         `json:"shortcutPreset,omitempty"`
+	SkipSaveConfirmation bool                           `json:"skipSaveConfirmation,omitempty"`
+	TranslationEnabled   bool                           `json:"translationEnabled"`
+	ProjectWindow        string                         `json:"projectWindow,omitempty"`
+	Tools                *ideToolPreferences            `json:"tools,omitempty"`
 }
 
 type ideToolPreferences struct {
@@ -173,9 +175,19 @@ func defaultIDEModePreferences() modePreferences {
 }
 
 func (mode modePreferences) normalized() modePreferences {
+	if preset := findWorkbenchPalette(mode.Theme); preset != nil {
+		if mode.WorkbenchPalette == "" {
+			mode.WorkbenchPalette = preset.id
+		}
+		mode.Theme = preset.legacyTone
+	}
 	if mode.Theme != themeDark && mode.Theme != themeLight {
 		mode.Theme = themeSystem
 	}
+	if findWorkbenchPalette(mode.WorkbenchPalette) == nil {
+		mode.WorkbenchPalette = ""
+	}
+	mode.WorkbenchBackground = mode.WorkbenchBackground.normalized()
 	if mode.MenuLanguage != menuEnglish {
 		mode.MenuLanguage = menuChinese
 	}
@@ -190,7 +202,8 @@ func (mode modePreferences) normalized() modePreferences {
 
 func (preferences applicationPreferences) modeSettings() modePreferences {
 	return modePreferences{
-		Theme: preferences.Theme, MenuLanguage: preferences.MenuLanguage, Editor: preferences.Editor,
+		Theme: preferences.Theme, WorkbenchPalette: preferences.WorkbenchPalette, WorkbenchBackground: preferences.WorkbenchBackground,
+		MenuLanguage: preferences.MenuLanguage, Editor: preferences.Editor,
 		Sidebar: preferences.Sidebar, Shortcuts: preferences.Shortcuts, ShortcutPreset: preferences.ShortcutPreset,
 		SkipSaveConfirmation: preferences.SkipSaveConfirmation, TranslationEnabled: preferences.TranslationEnabled,
 		ProjectWindow: preferences.ProjectWindow,
@@ -199,6 +212,8 @@ func (preferences applicationPreferences) modeSettings() modePreferences {
 
 func (preferences *applicationPreferences) applyModeSettings(mode modePreferences) {
 	preferences.Theme, preferences.MenuLanguage, preferences.Editor = mode.Theme, mode.MenuLanguage, mode.Editor
+	preferences.WorkbenchPalette = mode.WorkbenchPalette
+	preferences.WorkbenchBackground = mode.WorkbenchBackground
 	preferences.Sidebar, preferences.Shortcuts, preferences.ShortcutPreset = mode.Sidebar, mode.Shortcuts, mode.ShortcutPreset
 	preferences.SkipSaveConfirmation, preferences.TranslationEnabled = mode.SkipSaveConfirmation, mode.TranslationEnabled
 	preferences.ProjectWindow = mode.ProjectWindow
