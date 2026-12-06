@@ -1032,6 +1032,7 @@
   "窗口边框透明度": "Window frame transparency",
   "调节标题栏、窗口边缘、面板间隙和状态栏的透明度。0% 为实色，100% 显示完整磨砂效果。": "Adjust transparency for the title bar, window edges, gaps between panels, and status bar. 0% is solid and 100% shows the full frosted effect.",
   "Windows 当前未提供透明效果。请检查系统的透明效果和节能设置。": "Windows transparency is unavailable. Check your transparency and energy saver settings.",
+  "请在系统设置的“辅助功能 → 显示”中检查“减少透明度”。": "Check Reduce Transparency in System Settings → Accessibility → Display.",
   "最小化": "Minimize",
   "最大化": "Maximize",
   "还原窗口": "Restore window",

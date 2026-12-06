@@ -1,0 +1,373 @@
+diff --git a/vendor/github.com/vivaui/viva/app/app.go b/vendor/github.com/vivaui/viva/app/app.go
+index e7bc29d..ebef093 100644
+--- a/vendor/github.com/vivaui/viva/app/app.go
++++ b/vendor/github.com/vivaui/viva/app/app.go
+@@ -107,7 +107,8 @@ type Config struct {
+ 	WindowBorderColor func() Color
+ 	// WindowBackdrop is read on the window thread after each paint. Windows
+ 	// 11 22H2+ supports all materials; Windows 10 1809 through 11 21H2 supports
+-	// Acrylic through an undocumented accent policy. Other cases use ClearColor.
++	// Acrylic through an undocumented accent policy. On macOS, titled windows
++	// support Acrylic unless Reduce Transparency is enabled.
+ 	// High contrast and disabled transparency suppress all materials; battery
+ 	// saver suppresses Acrylic. Use an opaque ClearColor for a solid fallback.
+ 	// Nil keeps the ordinary renderer. A non-nil callback opts into composition
+@@ -115,8 +116,8 @@ type Config struct {
+ 	// later material changes without rebuilding the application.
+ 	WindowBackdrop func() BackdropStyle
+ 	// OnBackdropChange reports API activation initially and when it changes.
+-	// Windows may still substitute a solid color. Other platforms do not call
+-	// it. Update paint state without blocking; a change schedules a repaint.
++	// Windows may still substitute a solid color. Update paint state without
++	// blocking. A change schedules a repaint on Windows and macOS.
+ 	OnBackdropChange func(active bool)
+ 	// Paint, when set, repaints the whole canvas whenever the window size
+ 	// changes. It runs on the window thread and must not block.
+diff --git a/vendor/github.com/vivaui/viva/app/backdrop.go b/vendor/github.com/vivaui/viva/app/backdrop.go
+index e1daa71..25846a6 100644
+--- a/vendor/github.com/vivaui/viva/app/backdrop.go
++++ b/vendor/github.com/vivaui/viva/app/backdrop.go
+@@ -10,7 +10,8 @@ const (
+ 	BackdropNone BackdropKind = iota
+ 	// BackdropMica requires Windows 11 22H2 or later.
+ 	BackdropMica
+-	// BackdropAcrylic uses the system backdrop on Windows 11 22H2 and later.
++	// BackdropAcrylic uses the behind-window material on macOS and the system
++	// backdrop on Windows 11 22H2 and later.
+ 	// Windows 10 1809 through Windows 11 21H2 use an undocumented accent policy.
+ 	BackdropAcrylic
+ 	// BackdropMicaAlt is the alternate Mica material for tabbed windows.
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/darwin/callback.go b/vendor/github.com/vivaui/viva/internal/platform/darwin/callback.go
+index de78887..3df0239 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/darwin/callback.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/darwin/callback.go
+@@ -204,6 +204,37 @@ func vivaWindowOccluded(handle C.uintptr_t, view unsafe.Pointer, visible C.int)
+ 	state.visibilityHandler(visible != 0)
+ }
+ 
++// AppKit also calls this before showing the window and when Reduce Transparency changes.
++//
++//export vivaRefreshBackdrop
++func vivaRefreshBackdrop(handle C.uintptr_t, view unsafe.Pointer) {
++	if state, ok := runStateFor(handle); ok && !state.closed {
++		state.syncBackdrop(view, true)
++	}
++}
++
++func (state *runState) syncBackdrop(view unsafe.Pointer, refresh bool) {
++	if state.materials.WindowBackdrop == nil {
++		return
++	}
++	style := state.materials.WindowBackdrop()
++	if !refresh && state.backdropKnown && style == state.backdropStyle {
++		return
++	}
++	active := C.viva_view_set_backdrop(view, C.int(boolInt(style.Kind == platform.BackdropAcrylic)), C.int(boolInt(style.Dark))) != 0
++	changed := !state.backdropKnown || active != state.backdropActive
++	state.backdropKnown, state.backdropStyle, state.backdropActive = true, style, active
++	if changed {
++		state.backdropChanged = true
++		if notify := state.materials.OnBackdropChange; notify != nil {
++			notify(active)
++		}
++		if state.redrawHandler != nil {
++			C.viva_request_redraw(C.uintptr_t(state.callbackHandle))
++		}
++	}
++}
++
+ //export vivaRedrawRequested
+ func vivaRedrawRequested(handle C.uintptr_t, view unsafe.Pointer) {
+ 	state := cgo.Handle(handle).Value().(*runState)
+@@ -635,6 +666,9 @@ func (state *runState) recoverResources(view unsafe.Pointer, cause error) error
+ }
+ 
+ func presentFrameOnce(state *runState, view unsafe.Pointer, frame Frame, syncRender bool) error {
++	if state != nil {
++		state.syncBackdrop(view, false)
++	}
+ 	if state != nil && state.rebuildNextFrame {
+ 		// The window made its Metal resources again since the last frame, so
+ 		// the instance buffers hold nothing: a partial update would be
+@@ -665,7 +699,10 @@ func presentFrameOnce(state *runState, view unsafe.Pointer, frame Frame, syncRen
+ 		state.web.frame(frame)
+ 	}
+ 	if !frame.Update.Empty() || frame.TextLabels != nil || frame.Accessibility != nil ||
+-		frame.TextInput.Changed || state != nil && state.textEventRedraw {
++		frame.TextInput.Changed || state != nil && (state.textEventRedraw || state.backdropChanged) {
++		if state != nil {
++			state.backdropChanged = false
++		}
+ 		if syncRender {
+ 			C.viva_view_render_sync(view)
+ 		} else {
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/darwin/native.h b/vendor/github.com/vivaui/viva/internal/platform/darwin/native.h
+index bdc325a..c22ae69 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/darwin/native.h
++++ b/vendor/github.com/vivaui/viva/internal/platform/darwin/native.h
+@@ -337,6 +337,7 @@ typedef struct {
+     int file_drop_enabled;
+     int redraw_events_enabled;
+     int dynamic_text_input;
++    int backdrop_enabled;
+     int window_mode;
+     float titlebar_height;
+     float traffic_light_scale;
+@@ -424,6 +425,7 @@ int viva_view_update_rectangles(
+  * renderer lost its resources; the scene must be sent again as a rebuild.
+  * Returns 0 on success. */
+ int viva_view_recover(void *view);
++int viva_view_set_backdrop(void *view, int requested, int dark);
+ int viva_view_update_labels(
+     void *view,
+     const viva_text_label *labels,
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/darwin/native.m b/vendor/github.com/vivaui/viva/internal/platform/darwin/native.m
+index a46f4d7..c161dad 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/darwin/native.m
++++ b/vendor/github.com/vivaui/viva/internal/platform/darwin/native.m
+@@ -491,6 +491,7 @@ extern void vivaViewResized(
+     double height
+ );
+ 
++extern void vivaRefreshBackdrop(uintptr_t callbackHandle, void *view);
+ extern void vivaRedrawRequested(
+     uintptr_t callbackHandle,
+     void *view
+@@ -3860,6 +3861,8 @@ static void viva_encode_scene(
+ 
+ @interface VivaMetalView : NSView <NSTextInputClient> {
+     CAMetalLayer *_metalLayer;
++    NSVisualEffectView *_backdrop;
++    NSView *_canvasSurface;
+     id<MTLCommandQueue> _commandQueue;
+     id<MTLRenderPipelineState> _rectanglePipeline;
+     id<MTLBuffer> _rectangleBuffer;
+@@ -3964,9 +3967,11 @@ static void viva_encode_scene(
+                   keyEventsEnabled:(BOOL)keyEventsEnabled
+                 scrollEventsEnabled:(BOOL)scrollEventsEnabled
+                       windowMode:(int)windowMode
++                    backdropEnabled:(BOOL)backdropEnabled
+                      callbackHandle:(uintptr_t)callbackHandle
+                         clearColor:(MTLClearColor)clearColor;
+ - (void)enableFileDrops;
++- (BOOL)setBackdropRequested:(BOOL)requested dark:(BOOL)dark;
+ - (void)setModifierTapsEnabled:(BOOL)enabled;
+ - (void)render;
+ - (void)renderWaitingForSchedule:(BOOL)wait;
+@@ -4094,7 +4099,8 @@ static int viva_navigation_command(SEL selector) {
+                  keyEventsEnabled:(BOOL)keyEventsEnabled
+                 scrollEventsEnabled:(BOOL)scrollEventsEnabled
+                      windowMode:(int)windowMode
+-                    callbackHandle:(uintptr_t)callbackHandle
++                backdropEnabled:(BOOL)backdropEnabled
++                 callbackHandle:(uintptr_t)callbackHandle
+                        clearColor:(MTLClearColor)clearColor {
+     self = [super initWithFrame:frame];
+     if (self != nil) {
+@@ -4182,7 +4188,30 @@ static int viva_navigation_command(SEL selector) {
+         _metalLayer.allowsNextDrawableTimeout = YES;
+ 
+         self.wantsLayer = YES;
+-        self.layer = _metalLayer;
++        if (backdropEnabled) {
++            // Keep the responder and WKWebView host in place for the window's lifetime.
++            // Both the effect and the Metal surface are behind its interactive subviews.
++            _backdrop = [[[NSVisualEffectView alloc] initWithFrame:self.bounds] autorelease];
++            self.layer.opaque = NO;
++            _backdrop.material = NSVisualEffectMaterialUnderWindowBackground;
++            _backdrop.blendingMode = NSVisualEffectBlendingModeBehindWindow;
++            _backdrop.state = NSVisualEffectStateFollowsWindowActiveState;
++            _backdrop.hidden = YES;
++            _backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
++            [_backdrop setAccessibilityElement:NO];
++            [self addSubview:_backdrop];
++            _canvasSurface = [[[NSView alloc] initWithFrame:self.bounds] autorelease];
++            _canvasSurface.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
++            _metalLayer.opaque = NO;
++            _canvasSurface.layer = _metalLayer;
++            _canvasSurface.wantsLayer = YES;
++            [_canvasSurface setAccessibilityElement:NO];
++            [self addSubview:_canvasSurface positioned:NSWindowAbove relativeTo:_backdrop];
++            [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:self
++                selector:@selector(backdropAccessibilityChanged:) name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
++        } else {
++            self.layer = _metalLayer;
++        }
+         if (windowMode == VIVA_WINDOW_PANEL) {
+             _metalLayer.cornerRadius = VIVA_PANEL_CORNER_RADIUS;
+             _metalLayer.masksToBounds = YES;
+@@ -4266,6 +4295,9 @@ static int viva_navigation_command(SEL selector) {
+ - (void)dealloc {
+     [[NSNotificationCenter defaultCenter] removeObserver:self];
+     _textInputEnabled = NO;
++    if (_backdrop != nil) {
++        [[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:self];
++    }
+     [self syncSecureEventInput];
+     [self stopCaretBlink];
+     free(_compositeCommands);
+@@ -4329,7 +4361,35 @@ static int viva_navigation_command(SEL selector) {
+ }
+ 
+ - (BOOL)isOpaque {
+-    return _windowMode != VIVA_WINDOW_PANEL && _windowMode != VIVA_WINDOW_PREVIEW && _windowMode != VIVA_WINDOW_NOTIFICATION;
++    return _backdrop == nil && _windowMode != VIVA_WINDOW_PANEL && _windowMode != VIVA_WINDOW_PREVIEW && _windowMode != VIVA_WINDOW_NOTIFICATION;
++}
++
++- (NSView *)hitTest:(NSPoint)point {
++    NSView *hit = [super hitTest:point];
++    if (_backdrop != nil && hit != nil && (hit == _canvasSurface || hit == _backdrop || [hit isDescendantOf:_backdrop])) {
++        return self;
++    }
++    return hit;
++}
++
++- (BOOL)setBackdropRequested:(BOOL)requested dark:(BOOL)dark {
++    if (_backdrop == nil) {
++        return NO;
++    }
++    BOOL active = requested && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
++    if (active) {
++        _backdrop.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
++    }
++    _backdrop.hidden = !active;
++    return active;
++}
++
++- (void)backdropAccessibilityChanged:(NSNotification *)notification {
++    dispatch_async(dispatch_get_main_queue(), ^{
++        if (self->_callbackHandle != 0) {
++            vivaRefreshBackdrop(self->_callbackHandle, self);
++        }
++    });
+ }
+ 
+ - (BOOL)acceptsFirstResponder {
+@@ -5239,7 +5299,7 @@ static void viva_set_secure_event_input(BOOL on) {
+         pass.colorAttachments[0].texture = drawable.texture;
+         pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+         pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+-        pass.colorAttachments[0].clearColor = _clearColor;
++        pass.colorAttachments[0].clearColor = _backdrop != nil && !_backdrop.hidden ? MTLClearColorMake(0, 0, 0, 0) : _clearColor;
+ 
+         id<MTLCommandBuffer> commandBuffer = [_commandQueue commandBuffer];
+         id<MTLRenderCommandEncoder> encoder =
+@@ -6377,6 +6437,7 @@ static void viva_set_secure_event_input(BOOL on) {
+     CGFloat _titlebarHeight;
+     CGFloat _trafficLightScale;
+     BOOL _placingTrafficLights;
++    BOOL _backdropEnabled;
+     NSMutableArray<NSView *> *_titlebarWatched; /* views whose frame changes re-center the traffic lights */
+     BOOL _fullscreenTarget;
+     BOOL _fullscreenTransition;
+@@ -6491,6 +6552,7 @@ static void viva_set_secure_event_input(BOOL on) {
+         _windowMode = windowMode;
+         _titlebarHeight = config.titlebar_height > 0 ? config.titlebar_height : VIVA_DEFAULT_TITLEBAR_HEIGHT;
+         _trafficLightScale = config.traffic_light_scale;
++        _backdropEnabled = config.backdrop_enabled && (windowMode == VIVA_WINDOW_CUSTOM_TITLEBAR || windowMode == VIVA_WINDOW_TITLED);
+         _closeInterceptEnabled = closeInterceptEnabled;
+         _callbackHandle = callbackHandle;
+         _hasAnchor = config.has_anchor != 0;
+@@ -6598,7 +6660,7 @@ static void viva_set_secure_event_input(BOOL on) {
+         _window.hasShadow = YES;
+     } else if (_windowMode == VIVA_WINDOW_CUSTOM_TITLEBAR) {
+         _window.minSize = NSMakeSize(320, 200);
+-        if (_clearColor.alpha < 1.0) {
++        if (_backdropEnabled || _clearColor.alpha < 1.0) {
+             _window.backgroundColor = [NSColor clearColor];
+             _window.opaque = NO;
+         }
+@@ -6607,7 +6669,7 @@ static void viva_set_secure_event_input(BOOL on) {
+         _window.movableByWindowBackground = NO;
+     } else {
+         _window.minSize = NSMakeSize(320, 200);
+-        if (_clearColor.alpha < 1.0) {
++        if (_backdropEnabled || _clearColor.alpha < 1.0) {
+             _window.backgroundColor = [NSColor clearColor];
+             _window.opaque = NO;
+         }
+@@ -6632,6 +6694,7 @@ static void viva_set_secure_event_input(BOOL on) {
+                                   keyEventsEnabled:_keyEventsEnabled
+                                     scrollEventsEnabled:_scrollEventsEnabled
+                                       windowMode:_windowMode
++                                 backdropEnabled:_backdropEnabled
+                                      callbackHandle:_callbackHandle
+                                         clearColor:_clearColor];
+     if (view == nil) {
+@@ -6640,6 +6703,9 @@ static void viva_set_secure_event_input(BOOL on) {
+         return;
+     }
+     _window.contentView = view;
++    if (_backdropEnabled) {
++        vivaRefreshBackdrop(_callbackHandle, view);
++    }
+     if (_fileDropEnabled) {
+         [view enableFileDrops];
+     }
+@@ -7907,6 +7973,10 @@ int viva_view_update_rectangles(
+     }
+ }
+ 
++int viva_view_set_backdrop(void *view, int requested, int dark) {
++    return [(VivaMetalView *)view setBackdropRequested:requested != 0 dark:dark != 0];
++}
++
+ int viva_view_recover(void *view) {
+     if (view == NULL) {
+         return 1;
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/darwin/platform.go b/vendor/github.com/vivaui/viva/internal/platform/darwin/platform.go
+index 88470ea..51d17f5 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/darwin/platform.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/darwin/platform.go
+@@ -150,6 +150,11 @@ type runState struct {
+ 	callbackHandle    cgo.Handle
+ 	onClosed          func()
+ 	waker             *platform.Waker
++	materials         platform.WindowMaterials
++	backdropStyle     platform.BackdropStyle
++	backdropKnown     bool
++	backdropActive    bool
++	backdropChanged   bool
+ 	closed            bool
+ 	pointerHandler    PointerHandler
+ 	pressAt           func(x, y float32) platform.PressKind
+@@ -394,6 +399,7 @@ func (application *nativeApplication) OpenWindow(config Config) (platform.Window
+ 	state := &runState{application: application, onClosed: config.OnClosed, waker: config.Waker, closeHandler: config.OnCloseRequest, pressAt: config.PressAt,
+ 		frameHandler: config.OnFrameChange, minimizeHandler: config.OnMinimize, visibilityHandler: config.OnVisibility, fullscreenHandler: config.OnFullscreen, onReopen: config.OnReopen, onActivate: config.OnActivate}
+ 	state.pointerHandler = config.OnPointer
++	state.materials = config.WindowMaterials
+ 	state.resizeHandler = config.OnResize
+ 	state.keyHandler = config.OnKey
+ 	state.focusLostHandler = config.OnFocusLost
+@@ -466,6 +472,7 @@ func (application *nativeApplication) OpenWindow(config Config) (platform.Window
+ 		file_drop_enabled:         C.int(boolInt(config.OnFileDrop != nil)),
+ 		redraw_events_enabled:     C.int(boolInt(config.OnRedraw != nil)),
+ 		dynamic_text_input:        C.int(boolInt(config.DynamicTextInput)),
++		backdrop_enabled:          C.int(boolInt(config.WindowBackdrop != nil)),
+ 		window_mode:               C.int(int(config.WindowMode)),
+ 		titlebar_height:           C.float(config.TitlebarStrip()),
+ 		traffic_light_scale:       C.float(config.TrafficLightScale),
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/materials.go b/vendor/github.com/vivaui/viva/internal/platform/materials.go
+index fa1ada6..9108850 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/materials.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/materials.go
+@@ -4,7 +4,8 @@ package platform
+ type WindowMaterials struct {
+ 	// WindowBackdrop is read on the window thread after each paint. Windows
+ 	// 11 22H2+ supports all materials; Windows 10 1809 through 11 21H2 supports
+-	// Acrylic through an undocumented accent policy. Other cases use ClearColor.
++	// Acrylic through an undocumented accent policy. On macOS, titled windows
++	// support Acrylic unless Reduce Transparency is enabled.
+ 	// High contrast and disabled transparency suppress all materials; battery
+ 	// saver suppresses Acrylic. Use an opaque ClearColor for a solid fallback.
+ 	// Nil keeps the ordinary renderer. A non-nil callback opts into composition
+@@ -12,7 +13,7 @@ type WindowMaterials struct {
+ 	// later material changes without rebuilding the application.
+ 	WindowBackdrop func() BackdropStyle
+ 	// OnBackdropChange reports API activation initially and when it changes.
+-	// Windows may still substitute a solid color. Other platforms do not call
+-	// it. Update paint state without blocking; a change schedules a repaint.
++	// Windows may still substitute a solid color. Update paint state without
++	// blocking. A change schedules a repaint on Windows and macOS.
+ 	OnBackdropChange func(active bool)
+ }

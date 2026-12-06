@@ -50,12 +50,14 @@ jobs:
           $env:GOTMPDIR = $env:RUNNER_TEMP
           & $go test -mod=vendor -tags editorx_public -v ./internal/editor -run '^(TestDocumentServerServesPDFWorkerAsJavaScript|TestEfficiencyQuickOpenProjectAndNavigation|TestIDEPaletteSearchesPastLargeFirstProject|TestProjectCatalogSharesWindowsChangesWithPaletteAndJava)$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Verify PDF through native WebView2
+      - name: Verify document rendering through native WebView2
         shell: pwsh
         run: |
           $env:VIVA_NATIVE_SMOKE = '1'
           $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-pdf-webview'
           go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeDocumentOutline$' -v ./internal/editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeDocumentComposition$' -v ./internal/editor
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build and run Windows tests
         shell: pwsh
@@ -170,9 +172,11 @@ jobs:
           export GOTMPDIR="$RUNNER_TEMP"
           ./dev-macos.sh test
           ./dev-macos.sh release "$GO_BUILD_ARCH"
-      - name: Open the native floating ball on macOS
+      - name: Verify the AppKit backdrop, native documents, and floating ball
         run: |
-          VIVA_NATIVE_SMOKE=1 go test -mod=vendor -tags editorx_public -count=1 -timeout 90s -run '^TestTodoXFloatingBallNativeWithoutWorkbench$' -v ./internal/editor
+          for test in TestNativeMacWindowBackdrop TestNativeDocumentOutline TestNativeOfficeEditing TestTodoXFloatingBallNativeWithoutWorkbench; do
+            VIVA_NATIVE_SMOKE=1 go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run "^${test}$" -v ./internal/editor
+          done
       - name: Verify the signed app bundle from the ZIP
         run: |
           package="dist/EditorX-macos-$GO_BUILD_ARCH.zip"

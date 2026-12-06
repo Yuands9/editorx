@@ -10,7 +10,8 @@ const (
 	BackdropNone BackdropKind = iota
 	// BackdropMica requires Windows 11 22H2 or later.
 	BackdropMica
-	// BackdropAcrylic uses the system backdrop on Windows 11 22H2 and later.
+	// BackdropAcrylic uses the behind-window material on macOS and the system
+	// backdrop on Windows 11 22H2 and later.
 	// Windows 10 1809 through Windows 11 21H2 use an undocumented accent policy.
 	BackdropAcrylic
 	// BackdropMicaAlt is the alternate Mica material for tabbed windows.

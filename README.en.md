@@ -38,7 +38,7 @@ On Windows, check System type under Settings → System → About. [GitHub relea
 
 Drop a file or folder into the window to open it. Use the editor for documents, logs, and data files. For multi-project navigation, tests, or debugging, select **IDE** in the top bar to open a dedicated development window.
 
-Under Settings → Appearance, choose the interface language, theme, or a background image for the entire window. Windows also offers frosted glass and adjustable title bar and window edge transparency. Settings → Updates lets you choose GitHub or CNB as the download source.
+Under Settings → Appearance, choose the interface language, theme, or a background image for the entire window. On Windows and macOS, the transparency slider adjusts the native frosted material across the title bar, window edges, panel gaps, and status bar. Settings → Updates lets you choose GitHub or CNB as the download source.
 
 ## Editing and documents
 

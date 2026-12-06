@@ -10,6 +10,21 @@ import (
 	"github.com/vivaui/viva/app"
 )
 
+const nativeMindMap = `[{"title":"First","rootTopic":{"title":"Project","children":{"attached":[{"title":"Task"}]}}},{"title":"Second","rootTopic":{"title":"Next"}}]`
+
+const checkNativeMindMap = `
+	const branch = document.querySelector('button[data-topic]');
+	branch.click();
+	if (branch.getAttribute('aria-expanded') !== 'false') throw new Error('branch did not collapse');
+	branch.click();
+	const sheet = document.getElementById('sheet');
+	sheet.value = '1';
+	sheet.dispatchEvent(new Event('change'));
+	document.getElementById('larger').click();
+	if (document.querySelector('main section:not([hidden]) .node').textContent !== 'Next' ||
+		document.querySelector('output').value !== '110%') throw new Error('sheet or zoom did not change');
+`
+
 func TestNativeDocumentOutline(t *testing.T) {
 	if os.Getenv("VIVA_NATIVE_SMOKE") != "1" {
 		t.Skip("native document outline check is opt-in")
