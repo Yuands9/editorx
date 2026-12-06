@@ -3,6 +3,7 @@
 package editor
 
 import (
+	"errors"
 	"image"
 	"testing"
 
@@ -34,6 +35,9 @@ func TestFrostedPanelsKeepReadingSurfacesSolid(t *testing.T) {
 			t.Fatal(err)
 		}
 		picture, err := s.Image()
+		if errors.Is(err, headless.ErrNoRenderer) {
+			t.Skip("the macOS pixel check uses the vivahead build tag")
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

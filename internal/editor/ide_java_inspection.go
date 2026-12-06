@@ -354,6 +354,12 @@ func (m *editorApp) updateJavaInspections(c ui.C) {
 			s.job = nil
 			if err == nil {
 				s.result, s.list, s.scroll = result, ui.ListState{}, 0
+				// Inspections may have consumed a newer batch of filesystem events
+				// than the warm index. Reuse that disk index when returning to this project.
+				if catalog != nil && result.index.catalogSnapshot != nil && len(result.index.drafts) == 0 &&
+					result.index.catalogSnapshot.watchVersion == catalog.version.Load() {
+					m.ide.java.index, s.index = result.index, result.index
+				}
 			}
 		}
 	}

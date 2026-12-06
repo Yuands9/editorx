@@ -177,16 +177,28 @@ func TestIDEUnifiedTestsRunSelectedAndFilter(t *testing.T) {
 	if err := s.Frame(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.WaitFor(func(app.Snapshot) bool { _, err := s.Locate("button:ExplorerTest.chosen"); return err == nil }, 5*time.Second); err != nil {
-		t.Fatal(err)
+	state := &m.ide.tests
+	clickTestRow := func(label string) {
+		t.Helper()
+		var row int
+		if err := s.WaitFor(func(app.Snapshot) bool {
+			row = slices.IndexFunc(state.rows, func(item ideTestTreeRow) bool { return item.label == label })
+			return row >= 0
+		}, 5*time.Second); err != nil {
+			t.Fatalf("test row %q: %v", label, err)
+		}
+		state.list.ScrollIntoView(row)
+		if err := s.Frame(); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ClickLabel("button:" + label); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := s.ClickLabel("button:ExplorerTest.chosen"); err != nil {
-		t.Fatal(err)
-	}
+	clickTestRow("ExplorerTest.chosen")
 	if err := s.ClickLabel("button:运行所选测试"); err != nil {
 		t.Fatal(err)
 	}
-	state := &m.ide.tests
 	if err := s.WaitFor(func(app.Snapshot) bool { return state.run != nil && state.run.run == nil && len(state.results) == 2 }, 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -203,9 +215,7 @@ func TestIDEUnifiedTestsRunSelectedAndFilter(t *testing.T) {
 	if len(state.visible) != 1 || state.visible[0].test.name != "chosen" || !m.ideToolVisible(ideTests) {
 		t.Fatalf("bad failed view: %+v", state.visible)
 	}
-	if err := s.ClickLabel("button:失败 · chosen"); err != nil {
-		t.Fatal(err)
-	}
+	clickTestRow("失败 · chosen")
 	if err := s.ClickLabel("button:失败详情"); err != nil {
 		t.Fatal(err)
 	}
