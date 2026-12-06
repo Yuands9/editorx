@@ -98,6 +98,20 @@ jobs:
           if ((Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath "dist/$env:TEST_EXE").Hash) {
               throw 'The EXE in the ZIP differs from the standalone EXE'
           }
+          # The floating ball is also a top-level window owned by this process.
+          Add-Type -Name EditorWindow -Namespace Smoke -MemberDefinition @'
+          [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+          [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+          [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+          public static IntPtr FindEditor(int pid) {
+              IntPtr window = IntPtr.Zero;
+              while ((window = FindWindowEx(IntPtr.Zero, window, "VivaNativeWindow", "EditorX")) != IntPtr.Zero) {
+                  GetWindowThreadProcessId(window, out uint owner);
+                  if (owner == pid) { return window; }
+              }
+              return IntPtr.Zero;
+          }
+          '@
           $process = Start-Process -FilePath $exe -ArgumentList ('"{0}"' -f $sample) -PassThru
           try {
               $deadline = (Get-Date).AddSeconds(30)
@@ -106,13 +120,14 @@ jobs:
                   $process.Refresh()
                   if ($process.HasExited) { throw "EditorX exited at startup ($($process.ExitCode))" }
                   $json = Get-Content -LiteralPath $session -Raw -ErrorAction SilentlyContinue
-                  if ($process.MainWindowHandle -ne 0 -and $json -like '*editorx-startup.txt*') { break }
+                  $editorWindow = [Smoke.EditorWindow]::FindEditor($process.Id)
+                  if ($editorWindow -ne 0 -and $json -like '*editorx-startup.txt*') { break }
                   Start-Sleep -Milliseconds 300
               } while ((Get-Date) -lt $deadline)
-              if ($process.MainWindowHandle -eq 0 -or $json -notlike '*editorx-startup.txt*') {
+              if ($editorWindow -eq 0 -or $json -notlike '*editorx-startup.txt*') {
                   throw 'EditorX did not open the sample in a native window'
               }
-              if (!$process.CloseMainWindow() -or !$process.WaitForExit(15000) -or $process.ExitCode -ne 0) {
+              if (![Smoke.EditorWindow]::PostMessage($editorWindow, 0x10, 0, 0) -or !$process.WaitForExit(15000) -or $process.ExitCode -ne 0) {
                   throw 'EditorX failed to exit cleanly'
               }
           } finally {
