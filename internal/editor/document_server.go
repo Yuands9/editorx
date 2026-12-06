@@ -18,6 +18,7 @@ import (
 )
 
 // serveLocalDocument gives each viewer a private loopback route for its assets and document.
+// A nil assets filesystem leaves all requests to route.
 func serveLocalDocument(assets fs.FS, route func(http.ResponseWriter, *http.Request, string) bool) (*http.Server, string, error) {
 	var secret [24]byte
 	if _, err := rand.Read(secret[:]); err != nil {
@@ -38,7 +39,14 @@ func serveLocalDocument(assets fs.FS, route func(http.ResponseWriter, *http.Requ
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if !route(w, r, path) && !serveCompressedOfficeAsset(w, r, assets, path) {
+		if route(w, r, path) {
+			return
+		}
+		if assets == nil {
+			http.NotFound(w, r)
+			return
+		}
+		if !serveCompressedOfficeAsset(w, r, assets, path) {
 			if contentType := scriptAssetContentType(filepath.Ext(path)); contentType != "" {
 				w.Header().Set("Content-Type", contentType)
 			}
