@@ -2356,7 +2356,6 @@ static id<MTLTexture> viva_text_input_texture(
                                      width:pixelWidth
                                     height:pixelHeight
                                  mipmapped:NO];
-    descriptor.storageMode = MTLStorageModeShared;
     descriptor.usage = MTLTextureUsageShaderRead;
     id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
     if (texture != nil) {
@@ -3039,7 +3038,6 @@ static void viva_label_window(size_t full, size_t limit, BOOL visible, size_t le
                                          width:uploadWidth
                                         height:uploadHeight
                                      mipmapped:NO];
-        descriptor.storageMode = MTLStorageModeShared;
         descriptor.usage = MTLTextureUsageShaderRead;
         id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
         if (texture != nil) {
@@ -3125,7 +3123,6 @@ static void viva_label_window(size_t full, size_t limit, BOOL visible, size_t le
                                          width:pixelWidth
                                         height:pixelHeight
                                      mipmapped:NO];
-        descriptor.storageMode = MTLStorageModeShared;
         descriptor.usage = MTLTextureUsageShaderRead;
         id<MTLTexture> nextTexture = [device newTextureWithDescriptor:descriptor];
         if (nextTexture != nil) {
@@ -8498,7 +8495,6 @@ int viva_unregister_font_file(const char *path) {
                                      width:pixelWidth
                                     height:pixelHeight
                                  mipmapped:NO];
-    descriptor.storageMode = MTLStorageModeShared;
     descriptor.usage = MTLTextureUsageRenderTarget;
     id<MTLTexture> target = [_device newTextureWithDescriptor:descriptor];
     if (target == nil) {
@@ -8519,6 +8515,12 @@ int viva_unregister_font_file(const char *path) {
                      _commands, _commandCount, _labels, _inputTexture, _inputFrame, _inputLayer, viewport,
                      pixelWidth, pixelHeight);
     [encoder endEncoding];
+    // Intel GPUs use managed textures. Make the rendered pixels visible to getBytes: on the CPU.
+    if (target.storageMode == MTLStorageModeManaged) {
+        id<MTLBlitCommandEncoder> readback = [commandBuffer blitCommandEncoder];
+        [readback synchronizeResource:target];
+        [readback endEncoding];
+    }
     [commandBuffer commit];
     [commandBuffer waitUntilCompleted];
     BOOL ok = commandBuffer.status == MTLCommandBufferStatusCompleted;

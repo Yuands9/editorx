@@ -122,7 +122,7 @@ index bdc325a..c22ae69 100644
      void *view,
      const viva_text_label *labels,
 diff --git a/vendor/github.com/vivaui/viva/internal/platform/darwin/native.m b/vendor/github.com/vivaui/viva/internal/platform/darwin/native.m
-index a46f4d7..c161dad 100644
+index a46f4d7..cb1b0fc 100644
 --- a/vendor/github.com/vivaui/viva/internal/platform/darwin/native.m
 +++ b/vendor/github.com/vivaui/viva/internal/platform/darwin/native.m
 @@ -491,6 +491,7 @@ extern void vivaViewResized(
@@ -133,7 +133,31 @@ index a46f4d7..c161dad 100644
  extern void vivaRedrawRequested(
      uintptr_t callbackHandle,
      void *view
-@@ -3860,6 +3861,8 @@ static void viva_encode_scene(
+@@ -2355,7 +2356,6 @@ static id<MTLTexture> viva_text_input_texture(
+                                      width:pixelWidth
+                                     height:pixelHeight
+                                  mipmapped:NO];
+-    descriptor.storageMode = MTLStorageModeShared;
+     descriptor.usage = MTLTextureUsageShaderRead;
+     id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
+     if (texture != nil) {
+@@ -3038,7 +3038,6 @@ static void viva_label_window(size_t full, size_t limit, BOOL visible, size_t le
+                                          width:uploadWidth
+                                         height:uploadHeight
+                                      mipmapped:NO];
+-        descriptor.storageMode = MTLStorageModeShared;
+         descriptor.usage = MTLTextureUsageShaderRead;
+         id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
+         if (texture != nil) {
+@@ -3124,7 +3123,6 @@ static void viva_label_window(size_t full, size_t limit, BOOL visible, size_t le
+                                          width:pixelWidth
+                                         height:pixelHeight
+                                      mipmapped:NO];
+-        descriptor.storageMode = MTLStorageModeShared;
+         descriptor.usage = MTLTextureUsageShaderRead;
+         id<MTLTexture> nextTexture = [device newTextureWithDescriptor:descriptor];
+         if (nextTexture != nil) {
+@@ -3860,6 +3858,8 @@ static void viva_encode_scene(
  
  @interface VivaMetalView : NSView <NSTextInputClient> {
      CAMetalLayer *_metalLayer;
@@ -142,7 +166,7 @@ index a46f4d7..c161dad 100644
      id<MTLCommandQueue> _commandQueue;
      id<MTLRenderPipelineState> _rectanglePipeline;
      id<MTLBuffer> _rectangleBuffer;
-@@ -3964,9 +3967,11 @@ static void viva_encode_scene(
+@@ -3964,9 +3964,11 @@ static void viva_encode_scene(
                    keyEventsEnabled:(BOOL)keyEventsEnabled
                  scrollEventsEnabled:(BOOL)scrollEventsEnabled
                        windowMode:(int)windowMode
@@ -154,7 +178,7 @@ index a46f4d7..c161dad 100644
  - (void)setModifierTapsEnabled:(BOOL)enabled;
  - (void)render;
  - (void)renderWaitingForSchedule:(BOOL)wait;
-@@ -4094,7 +4099,8 @@ static int viva_navigation_command(SEL selector) {
+@@ -4094,7 +4096,8 @@ static int viva_navigation_command(SEL selector) {
                   keyEventsEnabled:(BOOL)keyEventsEnabled
                  scrollEventsEnabled:(BOOL)scrollEventsEnabled
                       windowMode:(int)windowMode
@@ -164,7 +188,7 @@ index a46f4d7..c161dad 100644
                         clearColor:(MTLClearColor)clearColor {
      self = [super initWithFrame:frame];
      if (self != nil) {
-@@ -4182,7 +4188,30 @@ static int viva_navigation_command(SEL selector) {
+@@ -4182,7 +4185,30 @@ static int viva_navigation_command(SEL selector) {
          _metalLayer.allowsNextDrawableTimeout = YES;
  
          self.wantsLayer = YES;
@@ -196,7 +220,7 @@ index a46f4d7..c161dad 100644
          if (windowMode == VIVA_WINDOW_PANEL) {
              _metalLayer.cornerRadius = VIVA_PANEL_CORNER_RADIUS;
              _metalLayer.masksToBounds = YES;
-@@ -4266,6 +4295,9 @@ static int viva_navigation_command(SEL selector) {
+@@ -4266,6 +4292,9 @@ static int viva_navigation_command(SEL selector) {
  - (void)dealloc {
      [[NSNotificationCenter defaultCenter] removeObserver:self];
      _textInputEnabled = NO;
@@ -206,7 +230,7 @@ index a46f4d7..c161dad 100644
      [self syncSecureEventInput];
      [self stopCaretBlink];
      free(_compositeCommands);
-@@ -4329,7 +4361,35 @@ static int viva_navigation_command(SEL selector) {
+@@ -4329,7 +4358,35 @@ static int viva_navigation_command(SEL selector) {
  }
  
  - (BOOL)isOpaque {
@@ -243,7 +267,7 @@ index a46f4d7..c161dad 100644
  }
  
  - (BOOL)acceptsFirstResponder {
-@@ -5239,7 +5299,7 @@ static void viva_set_secure_event_input(BOOL on) {
+@@ -5239,7 +5296,7 @@ static void viva_set_secure_event_input(BOOL on) {
          pass.colorAttachments[0].texture = drawable.texture;
          pass.colorAttachments[0].loadAction = MTLLoadActionClear;
          pass.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -252,7 +276,7 @@ index a46f4d7..c161dad 100644
  
          id<MTLCommandBuffer> commandBuffer = [_commandQueue commandBuffer];
          id<MTLRenderCommandEncoder> encoder =
-@@ -6377,6 +6437,7 @@ static void viva_set_secure_event_input(BOOL on) {
+@@ -6377,6 +6434,7 @@ static void viva_set_secure_event_input(BOOL on) {
      CGFloat _titlebarHeight;
      CGFloat _trafficLightScale;
      BOOL _placingTrafficLights;
@@ -260,7 +284,7 @@ index a46f4d7..c161dad 100644
      NSMutableArray<NSView *> *_titlebarWatched; /* views whose frame changes re-center the traffic lights */
      BOOL _fullscreenTarget;
      BOOL _fullscreenTransition;
-@@ -6491,6 +6552,7 @@ static void viva_set_secure_event_input(BOOL on) {
+@@ -6491,6 +6549,7 @@ static void viva_set_secure_event_input(BOOL on) {
          _windowMode = windowMode;
          _titlebarHeight = config.titlebar_height > 0 ? config.titlebar_height : VIVA_DEFAULT_TITLEBAR_HEIGHT;
          _trafficLightScale = config.traffic_light_scale;
@@ -268,7 +292,7 @@ index a46f4d7..c161dad 100644
          _closeInterceptEnabled = closeInterceptEnabled;
          _callbackHandle = callbackHandle;
          _hasAnchor = config.has_anchor != 0;
-@@ -6598,7 +6660,7 @@ static void viva_set_secure_event_input(BOOL on) {
+@@ -6598,7 +6657,7 @@ static void viva_set_secure_event_input(BOOL on) {
          _window.hasShadow = YES;
      } else if (_windowMode == VIVA_WINDOW_CUSTOM_TITLEBAR) {
          _window.minSize = NSMakeSize(320, 200);
@@ -277,7 +301,7 @@ index a46f4d7..c161dad 100644
              _window.backgroundColor = [NSColor clearColor];
              _window.opaque = NO;
          }
-@@ -6607,7 +6669,7 @@ static void viva_set_secure_event_input(BOOL on) {
+@@ -6607,7 +6666,7 @@ static void viva_set_secure_event_input(BOOL on) {
          _window.movableByWindowBackground = NO;
      } else {
          _window.minSize = NSMakeSize(320, 200);
@@ -286,7 +310,7 @@ index a46f4d7..c161dad 100644
              _window.backgroundColor = [NSColor clearColor];
              _window.opaque = NO;
          }
-@@ -6632,6 +6694,7 @@ static void viva_set_secure_event_input(BOOL on) {
+@@ -6632,6 +6691,7 @@ static void viva_set_secure_event_input(BOOL on) {
                                    keyEventsEnabled:_keyEventsEnabled
                                      scrollEventsEnabled:_scrollEventsEnabled
                                        windowMode:_windowMode
@@ -294,7 +318,7 @@ index a46f4d7..c161dad 100644
                                       callbackHandle:_callbackHandle
                                          clearColor:_clearColor];
      if (view == nil) {
-@@ -6640,6 +6703,9 @@ static void viva_set_secure_event_input(BOOL on) {
+@@ -6640,6 +6700,9 @@ static void viva_set_secure_event_input(BOOL on) {
          return;
      }
      _window.contentView = view;
@@ -304,7 +328,7 @@ index a46f4d7..c161dad 100644
      if (_fileDropEnabled) {
          [view enableFileDrops];
      }
-@@ -7907,6 +7973,10 @@ int viva_view_update_rectangles(
+@@ -7907,6 +7970,10 @@ int viva_view_update_rectangles(
      }
  }
  
@@ -315,6 +339,27 @@ index a46f4d7..c161dad 100644
  int viva_view_recover(void *view) {
      if (view == NULL) {
          return 1;
+@@ -8428,7 +8495,6 @@ int viva_unregister_font_file(const char *path) {
+                                      width:pixelWidth
+                                     height:pixelHeight
+                                  mipmapped:NO];
+-    descriptor.storageMode = MTLStorageModeShared;
+     descriptor.usage = MTLTextureUsageRenderTarget;
+     id<MTLTexture> target = [_device newTextureWithDescriptor:descriptor];
+     if (target == nil) {
+@@ -8449,6 +8515,12 @@ int viva_unregister_font_file(const char *path) {
+                      _commands, _commandCount, _labels, _inputTexture, _inputFrame, _inputLayer, viewport,
+                      pixelWidth, pixelHeight);
+     [encoder endEncoding];
++    // Intel GPUs use managed textures. Make the rendered pixels visible to getBytes: on the CPU.
++    if (target.storageMode == MTLStorageModeManaged) {
++        id<MTLBlitCommandEncoder> readback = [commandBuffer blitCommandEncoder];
++        [readback synchronizeResource:target];
++        [readback endEncoding];
++    }
+     [commandBuffer commit];
+     [commandBuffer waitUntilCompleted];
+     BOOL ok = commandBuffer.status == MTLCommandBufferStatusCompleted;
 diff --git a/vendor/github.com/vivaui/viva/internal/platform/darwin/platform.go b/vendor/github.com/vivaui/viva/internal/platform/darwin/platform.go
 index 88470ea..51d17f5 100644
 --- a/vendor/github.com/vivaui/viva/internal/platform/darwin/platform.go
