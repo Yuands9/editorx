@@ -14,8 +14,6 @@
 
 ## 下载与安装
 
-v0.56.1 修复了 macOS HTML 预览无法加载同目录 CSS 和 JavaScript，以及 IDE 窄窗口查找框宽度不足的问题。[版本说明](https://github.com/Yuands9/editorx/releases/tag/v0.56.1)
-
 | 系统 | 精简 EXE | 完整 ZIP |
 | --- | --- | --- |
 | Windows 10/11 · Intel 或 AMD（x64） | [下载 EXE](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) | [下载离线 ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-x64.zip) |
@@ -41,6 +39,12 @@ Windows 的「设置 → 系统 → 关于」会显示系统类型。 [GitHub �
 把文件或文件夹拖进窗口即可打开。Windows 用 Ctrl+O 打开文件、Ctrl+Shift+O 添加项目、Ctrl+P 快速打开文件、Ctrl+Shift+P 打开命令面板。macOS 的常用组合键使用 ⌘。顶栏「IDE」可打开独立的项目开发窗口。
 
 「设置 → 外观 → 界面语言」可在简体中文和英文之间切换。「设置 → 更新」可手动检查版本，并选择 GitHub 或 CNB 下载源。
+
+## 外观
+
+在「设置 → 外观」可为编辑器和 IDE 选择磨砂玻璃、高对比网格、悬浮面板、极简无边框或经典方角布局。整窗配色提供星夜蓝、松林绿、暖砂白和薄雾紫，可分别设置深浅模式、强调色、本地背景图片及其透明度。Windows 还可调节半透明窗口边框的透明度。
+
+![EditorX 外观设置中的悬浮面板布局与薄雾紫配色](docs/images/appearance.png)
 
 ## 编辑与文档
 

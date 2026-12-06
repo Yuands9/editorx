@@ -14,8 +14,6 @@
 
 ## Download and install
 
-v0.56.1 fixes loading local CSS and JavaScript in macOS HTML previews and gives the IDE Find field more room in narrow windows. [Release notes](https://github.com/Yuands9/editorx/releases/tag/v0.56.1)
-
 | System | Slim EXE | Complete ZIP |
 | --- | --- | --- |
 | Windows 10/11 · Intel or AMD (x64) | [Download EXE](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) | [Download offline ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-x64.zip) |
@@ -41,6 +39,12 @@ On Windows, check System type under Settings → System → About. [GitHub relea
 Drop files or folders into the window. On Windows, use Ctrl+O to open a file, Ctrl+Shift+O to add a project, Ctrl+P to find a file, and Ctrl+Shift+P for the command palette. The corresponding Mac shortcuts use ⌘. The IDE button opens a dedicated project window.
 
 Switch between Simplified Chinese and English under Settings → Appearance → Interface language. Check for updates and choose GitHub or CNB under Settings → Updates.
+
+## Appearance
+
+Under Settings → Appearance, choose a frosted glass, high-contrast grid, floating panel, borderless, or classic layout for the editor and IDE. Pick a window palette such as Midnight Blue, Pine Green, Warm Paper, or Lavender Mist, then set the light or dark mode, accent color, and local background image with its own transparency. Windows also has an adjustable translucent window frame.
+
+![EditorX Appearance settings showing the floating panel layout and Lavender Mist palette](docs/images/appearance.png)
 
 ## Editing and documents
 
