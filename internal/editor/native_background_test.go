@@ -119,7 +119,7 @@ func TestNativeEditorBackground(t *testing.T) {
 				want := bytes(card.Red) | bytes(card.Green)<<8 | bytes(card.Blue)<<16
 				var actual uint32
 				waitForNativeEditor(t, "caption and border use the selected palette", func() bool {
-					actual = sampleNativeCaption(window)
+					actual = sampleNativeWindowPixel(window, 16)
 					return actual == want
 				})
 				t.Logf("caption color %#06x", actual)
@@ -481,7 +481,7 @@ func TestNativeEditorBackground(t *testing.T) {
 	})
 }
 
-func sampleNativeCaption(window uintptr) uint32 {
+func sampleNativeWindowPixel(window, y uintptr) uint32 {
 	const invalidPixel = 0xFFFFFFFF
 	dc, _, _ := editorUser.NewProc("GetWindowDC").Call(window)
 	if dc == 0 {
@@ -514,7 +514,7 @@ func sampleNativeCaption(window uintptr) uint32 {
 		return invalidPixel
 	}
 	dpi, _, _ := editorUser.NewProc("GetDpiForWindow").Call(window)
-	color, _, _ := gdi.NewProc("GetPixel").Call(copyDC, width/2, 16*max(dpi, 96)/96)
+	color, _, _ := gdi.NewProc("GetPixel").Call(copyDC, width/2, y*max(dpi, 96)/96)
 	return uint32(color)
 }
 

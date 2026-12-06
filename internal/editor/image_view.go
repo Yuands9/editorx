@@ -276,7 +276,7 @@ func (m *editorApp) imageStatus(c ui.C, t *editorTab) {
 	picture := t.picture
 	ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 	m.statusBarRow(c, m.theme.Card).Children(func() {
-		ui.Text(c, uiText("图片 · 只读查看")).FontSize(12).Muted().Grow(1)
+		m.statusMessage(c, uiText("图片 · 只读查看"), m.theme.MutedForeground)
 		if picture.kind == "GIF" {
 			ui.Text(c, uiText("GIF 首帧")).FontSize(12).Muted()
 		}

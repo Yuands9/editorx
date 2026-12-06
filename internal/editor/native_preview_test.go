@@ -24,7 +24,7 @@ func TestNativeHTMLPreview(t *testing.T) {
 	t.Setenv("WEBVIEW2_USER_DATA_FOLDER", filepath.Join(dataDirectory, "WebView2"))
 	fixtures := map[string][]byte{
 		"页面.html": []byte(`<!doctype html><html><head><link rel="stylesheet" href="样式.css"><script src="逻辑.js"></script></head><body><h1 id="title">中文页面</h1><img id="picture" src="图标.png"><div style="height:3000px">滚动区域</div></body></html>`),
-		"样式.css":  []byte(`h1{color:rgb(18, 52, 86)} body{margin:0}`),
+		"样式.css":  []byte(`h1{color:rgb(18, 52, 86)} body{margin:0;background:#345678}`),
 		"逻辑.js":   []byte(`window.externalScriptLoaded="中文脚本"`),
 		"图标.png":  applicationIconPNG,
 	}
@@ -42,6 +42,7 @@ func TestNativeHTMLPreview(t *testing.T) {
 	originalPath := filepath.Join(directory, "页面.html")
 	m.load(originalPath)
 	tab := m.active
+	tab.htmlMode = "预览"
 	m.windowFrame = gfx.Rect{X: 50, Y: 50, Width: 1100, Height: 760}
 	var failure error
 	var originalPreview *app.WebView
@@ -107,6 +108,15 @@ func TestNativeHTMLPreview(t *testing.T) {
 								return
 							}
 							if tab.html.scroll.Y != 731 {
+								return
+							}
+							// A loaded DOM can still be hidden by the main window's composition layer.
+							window, _, _ := editorUser.NewProc("GetActiveWindow").Call()
+							pixel := sampleNativeWindowPixel(window, 300)
+							// The display color profile can shift the WebView's sRGB values.
+							red, green, blue := byte(pixel), byte(pixel>>8), byte(pixel>>16)
+							if red < 36 || red > 68 || green < 70 || green > 102 || blue < 104 || blue > 136 {
+								finish(fmt.Errorf("HTML preview background pixel = %#x, want #345678", pixel))
 								return
 							}
 							// Apply a model proposal through the same path as the AI review dialog.
@@ -238,5 +248,5 @@ func TestNativeHTMLPreview(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	t.Log("真实 WebView2：中文 DOM、相对 CSS/JavaScript/图片、未保存内容刷新、预览滚动、会话恢复和闲置回收通过；原文件不变，浏览器数据位于 D 盘测试目录。")
+	t.Log("已验证 WebView2 页面显示、中文路径、相对资源、草稿刷新、滚动与会话恢复，以及闲置预览回收")
 }

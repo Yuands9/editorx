@@ -7,10 +7,18 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 )
 
 const javaIndexIdleTimeout = time.Minute
+const javaRecentIndexLimit = 16 << 20
+
+type recentJavaProject struct {
+	index      *javaSourceIndex
+	inspection ideJavaInspection
+	until      time.Time
+}
 
 type ideJavaWarmResult struct {
 	index *javaSourceIndex
@@ -19,6 +27,7 @@ type ideJavaWarmResult struct {
 
 type javaIndexProgress struct {
 	total, done atomic.Int32
+	started     time.Time
 }
 
 func (m *editorApp) updateJavaIndexWarm(c ui.C) {
@@ -47,14 +56,18 @@ func (m *editorApp) updateJavaIndexWarm(c ui.C) {
 	if (s.warmRoot == "" || reopen) && s.request == nil && hasJava {
 		s.warmRoot = root
 		s.indexIdleAt = time.Time{}
-		if s.index == nil || !editorPathsEqual(s.index.root, root) {
+		previous := s.index
+		catalog := m.watchedProjectCatalog(root)
+		if s.recent.index != nil && s.recent.index.sourceBytes > javaRecentIndexLimit {
+			s.recent = recentJavaProject{}
+		}
+		if previous == nil || catalog == nil || previous.catalogSnapshot == nil || previous.catalogSnapshot.watchVersion != catalog.version.Load() {
 			directory, invalidator := ideIndexCacheDirectory(m.dataDirectory), &m.invalidator
-			catalog := m.watchedProjectCatalog(root)
-			progress := &javaIndexProgress{}
+			progress := &javaIndexProgress{started: time.Now()}
 			s.warmProgress = progress
 			s.warm = ui.NewEffect[ideJavaWarmResult, int](func(ctx context.Context) (ideJavaWarmResult, error) {
 				var last time.Time
-				index, cache, err := prepareIDEJavaProjectIndex(ctx, directory, root, nil, nil, func(done, total int) {
+				index, cache, err := prepareIDEJavaProjectIndex(ctx, directory, root, previous, nil, func(done, total int) {
 					progress.total.Store(int32(total))
 					progress.done.Store(int32(done))
 					if done == 0 || done == total || time.Since(last) > 80*time.Millisecond {
@@ -122,23 +135,11 @@ func (m *editorApp) updateJavaIndexCache(c ui.C) {
 	}
 }
 
-func (s *ideJavaState) rememberJavaIndex(index *javaSourceIndex) {
-	const retainedSourceLimit = 16 << 20
-	var size int64
-	for _, file := range index.files {
-		size += file.size
-		if size > retainedSourceLimit {
-			return
-		}
-	}
-	s.recentIndex, s.recentIndexUntil = index, time.Now().Add(javaIndexIdleTimeout)
-}
-
 func (m *editorApp) releaseIdleJavaIndex(c ui.C) {
 	s := &m.ide.java
-	if s.recentIndex != nil {
-		if left := time.Until(s.recentIndexUntil); left <= 0 || m.projectRoot(s.recentIndex.root) == "" {
-			s.recentIndex = nil
+	if s.recent.index != nil {
+		if left := time.Until(s.recent.until); left <= 0 || m.projectRoot(s.recent.index.root) == "" {
+			s.recent = recentJavaProject{}
 		} else if canvas := c.Canvas(); canvas != nil {
 			canvas.RequestFrameIn(left)
 		}
@@ -162,22 +163,34 @@ func (m *editorApp) releaseIdleJavaIndex(c ui.C) {
 	}
 }
 
-func (m *editorApp) javaIndexProgressBar(c ui.C) {
-	s := &m.ide.java
-	if s.warmProgress == nil {
+func (m *editorApp) statusMessage(c ui.C, message string, color gfx.Color) {
+	var progress *javaIndexProgress
+	if m.ide != nil {
+		progress = m.ide.java.warmProgress
+	}
+	if progress != nil {
+		if delay := time.Until(progress.started.Add(250 * time.Millisecond)); delay > 0 {
+			if canvas := c.Canvas(); canvas != nil {
+				canvas.RequestFrameIn(delay)
+			}
+			progress = nil
+		}
+	}
+	if progress == nil {
+		ui.Text(c, message).Color(color).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
 		return
 	}
-	total, done := s.warmProgress.total.Load(), s.warmProgress.done.Load()
-	label := fmt.Sprintf(uiText("正在检查 %s 的 Java 索引…"), filepath.Base(s.warmRoot))
+	total, done := progress.total.Load(), progress.done.Load()
+	project := filepath.Base(m.ide.java.warmRoot)
+	label := fmt.Sprintf(uiText("正在检查 %s 的 Java 索引…"), project)
 	var fraction float32
 	if total > 0 {
-		label = fmt.Sprintf(uiText("正在索引 %s · %d/%d 个 Java 文件"), filepath.Base(s.warmRoot), done, total)
+		label = fmt.Sprintf(uiText("正在索引 %s · %d/%d 个 Java 文件"), project, done, total)
 		fraction = float32(done) / float32(total)
 	}
-	ui.Row(c).FillWidth().Height(25).PadX(12).Gap(10).Items(ui.Center).Background(m.theme.Card).Children(func() {
-		ui.Slot(c.Part("space")).Grow(1)
-		ui.Text(c.Part("label"), label).FontSize(11).Muted().MinWidth(0).Ellipsis()
-		bar := ui.Progress(c.Part("bar"), fraction).Width(116).Height(5)
+	ui.Row(c).Grow(1).MinWidth(0).Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(c.Part("label"), label).FontSize(12).Muted().MinWidth(0).Ellipsis()
+		bar := ui.Progress(c.Part("bar"), fraction).Width(72).Height(4)
 		if total == 0 {
 			bar.Indeterminate()
 		}

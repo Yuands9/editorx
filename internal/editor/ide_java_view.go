@@ -24,8 +24,7 @@ type ideJavaState struct {
 	refactorUndo              []javaRefactorUndoFile
 	index                     *javaSourceIndex
 	indexIdleAt               time.Time
-	recentIndex               *javaSourceIndex
-	recentIndexUntil          time.Time
+	recent                    recentJavaProject
 	inspection                ideJavaInspection
 	looseDirectory, looseRoot string
 	warmRoot                  string
@@ -93,7 +92,7 @@ func (state *ideJavaState) stop() {
 		}
 	}
 	state.server, state.cancel, state.request, state.dependency = nil, nil, nil, nil
-	state.root, state.tab, state.index, state.recentIndex = "", nil, nil, nil
+	state.root, state.tab, state.index, state.recent = "", nil, nil, recentJavaProject{}
 	state.indexIdleAt = time.Time{}
 	state.structure = javaStructureState{}
 	state.inspection = ideJavaInspection{}
@@ -188,17 +187,26 @@ func (m *editorApp) updateIDEJava(c ui.C) {
 		}
 	}
 	requestedRoot := m.javaSymbolRoot()
-	if s.root != "" && len(m.projectDirectories()) > 0 && m.workspaceToolbar.project != "" &&
+	var departing recentJavaProject
+	if s.root != "" && m.workspaceToolbar.project != "" &&
 		m.projectRoot(s.root) != "" && !editorPathsEqual(s.root, requestedRoot) && s.debug.session == nil && s.debug.starting == nil {
-		old, recent, expires := s.index, s.recentIndex, s.recentIndexUntil
+		if s.index != nil && (!m.javaTab(m.active) || s.index.sourceBytes <= javaRecentIndexLimit) {
+			departing = recentJavaProject{index: s.index, until: time.Now().Add(javaIndexIdleTimeout)}
+			if s.inspection.job == nil && s.inspection.catalog != nil && s.inspection.index == s.index && s.inspection.result.index != nil {
+				departing.inspection = s.inspection
+			}
+		}
+		recent := s.recent
 		s.stop()
 		s.status = ""
-		if recent != nil && editorPathsEqual(recent.root, requestedRoot) && time.Now().Before(expires) {
-			s.root, s.index = recent.root, recent
-		}
-		if old != nil && m.projectRoot(old.root) != "" && !editorPathsEqual(old.root, requestedRoot) {
-			s.rememberJavaIndex(old)
-		}
+		s.recent = recent
+	}
+	if s.index == nil && s.recent.index != nil && editorPathsEqual(s.recent.index.root, requestedRoot) && time.Now().Before(s.recent.until) {
+		s.root, s.index, s.inspection = requestedRoot, s.recent.index, s.recent.inspection
+		s.recent = recentJavaProject{}
+	}
+	if departing.index != nil {
+		s.recent = departing
 	}
 	m.updateJavaIndexWarm(c.Part("warm"))
 	defer m.updateJavaIndexCache(c.Part("cache"))

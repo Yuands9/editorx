@@ -80,7 +80,7 @@ func TestIDEProjectContentSearch(t *testing.T) {
 		t.Fatalf("matched file count: %d", search.result.matchedFiles)
 	}
 	for _, hit := range search.result.hits {
-		if hit.path == draftFile && (hit.preview == nil || hit.preview.before != "first line" || hit.preview.after != "last line") {
+		if hit.path == draftFile && (hit.preview == nil || !slices.Equal(hit.preview.before, []string{"first line"}) || !slices.Equal(hit.preview.after, []string{"last line"})) {
 			t.Fatal("preview did not use the unsaved file content")
 		}
 	}
@@ -101,6 +101,15 @@ func TestIDEProjectContentSearch(t *testing.T) {
 	expectPaths(deep, local)
 	check(s.ClickLabel("checkbox:包含子目录"))
 	expectPaths(local)
+	if !slices.Equal(search.recentDirectories, []string{module}) {
+		t.Fatalf("recent search directories: %v", search.recentDirectories)
+	}
+	search.directory.SetText(beta)
+	check(s.Frame())
+	expectPaths(betaFile, draftFile)
+	check(s.ClickLabel("button:最近搜索目录"))
+	check(s.ClickLabel("menuitem:" + filepath.Base(module)))
+	expectPaths(local)
 
 	check(s.ClickLabel("button:范围"))
 	expectPaths(projectFile, draftFile)
@@ -110,6 +119,7 @@ func TestIDEProjectContentSearch(t *testing.T) {
 
 	check(s.ClickLabel("button:项目"))
 	search.project = ""
+	check(s.ClickLabel("checkbox:文件掩码"))
 	search.mask.SetText("*.go")
 	check(s.Frame())
 	expectPaths(deep)
@@ -193,5 +203,87 @@ func TestIDEProjectContentIncludesOtherOpenIDEWindows(t *testing.T) {
 	m.openProjectContentSearch(true)
 	if !slices.Equal(m.ide.contentSearch.projects, []string{mainProject, otherProject}) {
 		t.Fatalf("unexpected project scope: %v", m.ide.contentSearch.projects)
+	}
+}
+
+func TestIDEProjectContentGroupedMatchesAndMasks(t *testing.T) {
+	root := t.TempDir()
+	production := filepath.Join(root, "service.go")
+	testFile := filepath.Join(root, "service_test.go")
+	files := map[string]string{
+		production:                      "one\ntwo\nthree\n开头 needle + needle\nfive\nsix\nseven\nneedle again",
+		testFile:                        "needle in a test",
+		filepath.Join(root, "notes.md"): "needle in notes",
+	}
+	for path, value := range files {
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := newIDEEditorApp()
+	m.watchFiles, m.dataDirectory = true, t.TempDir()
+	defer m.closeProjectWatches()
+	m.addProjects(root)
+	session := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(session.Keys("Ctrl+H"))
+	s := m.ide.contentSearch
+	defer s.cache.close()
+	field, err := session.Locate("textfield:项目查找内容")
+	check(err)
+	check(session.ClickLabel("checkbox:文件掩码"))
+	s.mask.SetText("*.go, *.md; !*_test.go, !notes.*")
+	check(session.ClickLabel("textfield:项目查找内容"))
+	check(session.Type("needle"))
+	wait := func(hits, rows int) {
+		t.Helper()
+		check(session.WaitFor(func(app.Snapshot) bool {
+			return !s.loading && s.result.query != nil && len(s.result.hits) == hits && len(s.result.rows) == rows
+		}, 5*time.Second))
+	}
+	wait(3, 2)
+	line := s.result.hits[0].preview
+	if !slices.Equal(s.result.rows, []int{0, 2}) || len(line.line.marks) != 2 || line != s.result.hits[1].preview ||
+		!slices.Equal(line.before, []string{"one", "two", "three"}) || !slices.Equal(line.after, []string{"five", "six", "seven"}) {
+		t.Fatalf("same-line matches and context: %+v, rows %v", line, s.result.rows)
+	}
+	after, err := session.Locate("textfield:项目查找内容")
+	check(err)
+	if field.Bounds != after.Bounds {
+		t.Fatalf("results moved the query field from %v to %v", field.Bounds, after.Bounds)
+	}
+	check(session.ClickLabel("checkbox:文件掩码"))
+	wait(5, 4)
+	check(session.ClickLabel("button:范围"))
+	s.scope = contentTestFiles
+	check(session.Frame())
+	wait(1, 1)
+	if s.result.hits[0].path != testFile {
+		t.Fatalf("test scope returned %s", s.result.hits[0].path)
+	}
+	s.scope = contentNonTestFiles
+	check(session.Frame())
+	wait(4, 3)
+	check(session.ClickLabel("checkbox:文件掩码"))
+	wait(3, 2)
+	check(session.ClickLabel("textfield:项目查找内容"))
+	check(session.Keys("Down"))
+	if s.list.Selected() != 1 || !session.HasText("   8") {
+		t.Fatal("the next result should preview the second matching line")
+	}
+	check(session.Keys("Enter"))
+	check(session.WaitFor(func(app.Snapshot) bool { return m.active != nil && m.active.doc.path == production }, 5*time.Second))
+	editor := m.active.source.text
+	if start := editor.ByteOffset(editor.Selection().Start); start != strings.LastIndex(files[production], "needle") {
+		t.Fatalf("Enter opened byte %d on the wrong line", start)
+	}
+	check(session.Keys("Ctrl+H"))
+	if s.mode != contentInScope || s.scope != contentNonTestFiles || !s.maskEnabled {
+		t.Fatal("reopening search lost the selected scope or mask")
 	}
 }

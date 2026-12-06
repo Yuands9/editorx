@@ -1127,7 +1127,7 @@ func (m *editorApp) largeEditStatusBar(c ui.C, t *editorTab, blocked bool) {
 	}
 	status, color := m.fileStatus(t, status, m.theme.MutedForeground)
 	m.statusBarRow(c, m.theme.Card).Children(func() {
-		ui.Text(c, status).Color(color).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
+		m.statusMessage(c, status, color)
 		if err == nil {
 			ui.Text(c, fmt.Sprintf(uiText("行 %d · 共 %d 行"), line+1, edit.revision.breaks+1)).Muted().FontSize(12)
 		}

@@ -12,6 +12,66 @@ import (
 	"github.com/vivaui/viva/app"
 )
 
+func TestIDEJavaHTMLProjectSwitchKeepsEditorBoundsAndIndex(t *testing.T) {
+	javaRoot, webRoot := t.TempDir(), t.TempDir()
+	javaPath, webPath := filepath.Join(javaRoot, "Main.java"), filepath.Join(webRoot, "页面.html")
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(os.WriteFile(javaPath, []byte("class Main {}"), 0600))
+	check(os.WriteFile(webPath, []byte("<title>HTML</title>"), 0600))
+	m := newIDEEditorApp()
+	m.dataDirectory, m.watchFiles = t.TempDir(), true
+	defer m.closeProjectWatches()
+	m.addProjects(javaRoot, webRoot)
+	m.load(webPath)
+	m.load(javaPath)
+	m.focusToolbarProject(javaRoot)
+	session := openTestSession(t, m)
+	state := &m.ide.java
+	check(session.WaitFor(func(app.Snapshot) bool {
+		return state.warm == nil && state.index != nil && state.inspection.result.index != nil
+	}, 6*time.Second))
+	index, inspected := state.index, state.inspection.result.index
+	editor, err := session.Locate("textfield:代码编辑区")
+	check(err)
+	state.warmProgress = &javaIndexProgress{started: time.Now().Add(-time.Second)}
+	state.warmProgress.total.Store(10)
+	state.warmProgress.done.Store(4)
+	check(session.Frame())
+	progressEditor, err := session.Locate("textfield:代码编辑区")
+	check(err)
+	if progressEditor.Bounds != editor.Bounds || !session.HasText("4/10") {
+		t.Fatalf("index progress moved the editor or was not shown: %v -> %v", editor.Bounds, progressEditor.Bounds)
+	}
+	state.warmProgress = nil
+	for range 2 {
+		m.focusToolbarProject(webRoot)
+		check(session.Frame())
+		if m.active.doc.path != webPath || state.recent.index != index {
+			t.Fatal("leaving Java for HTML discarded the prepared index")
+		}
+		m.focusToolbarProject(javaRoot)
+		check(session.Frame())
+		if state.index != index || state.warm != nil || state.inspection.result.index != inspected || state.inspection.job != nil {
+			t.Fatal("returning to an unchanged Java project restarted indexing or inspections")
+		}
+	}
+	m.focusToolbarProject(webRoot)
+	check(session.Frame())
+	catalog := m.watchedProjectCatalog(javaRoot)
+	generation := catalog.version.Load()
+	check(os.WriteFile(filepath.Join(javaRoot, "Added.java"), []byte("class Added {}"), 0600))
+	check(session.WaitFor(func(app.Snapshot) bool { return catalog.version.Load() != generation }, 5*time.Second))
+	m.focusToolbarProject(javaRoot)
+	check(session.WaitFor(func(app.Snapshot) bool {
+		return state.warm == nil && state.index != nil && len(state.index.types["Added"]) == 1 && state.inspection.result.index != nil
+	}, 6*time.Second))
+}
+
 func TestIDEJavaInspectsRenamedMethod(t *testing.T) {
 	root := t.TempDir()
 	paths := []string{filepath.Join(root, "Service.java"), filepath.Join(root, "Caller.java")}

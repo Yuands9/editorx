@@ -27,6 +27,9 @@ const (
 const (
 	contentOpenFiles = iota
 	contentUnsavedFiles
+	contentProjectFiles
+	contentTestFiles
+	contentNonTestFiles
 )
 
 type projectContentKey struct {
@@ -47,6 +50,8 @@ type projectContentSearch struct {
 	recursive, regexp            bool
 	caseSensitive, wholeWord     bool
 	query, mask, directory       ui.Field
+	recentDirectories            []string
+	directoryMenu, maskEnabled   bool
 	list                         ui.ListState
 	key                          projectContentKey
 	result                       directorySearchResult
@@ -59,7 +64,7 @@ type projectContentSearch struct {
 	searchedSources              map[string]*projectContentSource
 }
 
-func (m *editorApp) openProjectContentSearch(resetScope bool) {
+func (m *editorApp) openProjectContentSearch(useSelection bool) {
 	s := m.ide.contentSearch
 	if s == nil {
 		s = &projectContentSearch{recursive: true}
@@ -76,15 +81,19 @@ func (m *editorApp) openProjectContentSearch(resetScope bool) {
 	}
 	s.modules, s.moduleRequest, s.modulesLoaded = nil, nil, false
 	s.key = projectContentKey{}
-	if !resetScope {
+	if !slices.Contains(s.projects, s.project) {
+		s.project = ""
+	}
+	if !useSelection {
 		return
 	}
-	s.mode, s.project, s.module = contentInProject, "", ""
 	s.activePath = m.currentToolbarProject()
 	if tab := m.active; tab != nil && historyEditableTab(tab) {
 		if tab.doc.path != "" {
 			s.activePath = tab.doc.path
-			s.directory.SetText(filepath.Dir(tab.doc.path))
+			if s.directory.Text() == "" {
+				s.directory.SetText(filepath.Dir(tab.doc.path))
+			}
 		}
 		editor := tab.source.text
 		if !editor.CompositionActive() {
@@ -117,7 +126,7 @@ func (m *editorApp) projectContentWindows() []*editorApp {
 }
 
 func (s *projectContentSearch) close() {
-	s.open, s.loading = false, false
+	s.open, s.loading, s.directoryMenu = false, false, false
 	s.result, s.request, s.progress, s.moduleRequest = directorySearchResult{}, nil, nil, nil
 	s.list = ui.ListState{}
 	s.searchedSources = nil
@@ -166,6 +175,9 @@ func (s *projectContentSearch) updateModules(c ui.C) {
 	ui.Effect(c, s.moduleRequest, 0)
 	if modules, _, done := s.moduleRequest.Take(); done {
 		s.modules, s.moduleRequest, s.modulesLoaded = modules, nil, true
+		if len(modules) == 0 {
+			s.module = ""
+		}
 		if !slices.Contains(modules, s.module) && len(modules) > 0 {
 			s.module = modules[0]
 			nearest := 0
@@ -183,11 +195,16 @@ func (s *projectContentSearch) currentKey() projectContentKey {
 		mode: s.mode, query: s.query.Text(), mask: s.mask.Text(), scope: s.scope,
 		recursive: s.recursive, regexp: s.regexp, caseSensitive: s.caseSensitive, wholeWord: s.wholeWord,
 	}
+	if !s.maskEnabled {
+		key.mask = ""
+	}
 	switch s.mode {
 	case contentInProject:
 		key.target = s.project
 	case contentInModule:
-		key.target = s.module
+		if s.modulesLoaded {
+			key.target = s.module
+		}
 	case contentInDirectory:
 		key.target = strings.TrimSpace(s.directory.Text())
 	}
@@ -220,8 +237,17 @@ func (m *editorApp) updateProjectContentResults(c ui.C, s *projectContentSearch)
 		}
 		if err != nil {
 			s.problem = err.Error()
+		} else if s.key.mode == contentInDirectory {
+			s.rememberDirectory(s.key.target)
 		}
 	}
+}
+
+func (s *projectContentSearch) rememberDirectory(path string) {
+	path = filepath.Clean(path)
+	s.recentDirectories = slices.DeleteFunc(s.recentDirectories, func(old string) bool { return editorPathsEqual(old, path) })
+	s.recentDirectories = slices.Insert(s.recentDirectories, 0, path)
+	s.recentDirectories = s.recentDirectories[:min(8, len(s.recentDirectories))]
 }
 
 func (m *editorApp) startProjectContentSearch(s *projectContentSearch) {
@@ -233,6 +259,7 @@ func (m *editorApp) startProjectContentSearch(s *projectContentSearch) {
 	if key.query == "" {
 		return
 	}
+	openOnly := key.mode == contentInScope && (key.scope == contentOpenFiles || key.scope == contentUnsavedFiles)
 	var roots []string
 	switch {
 	case key.target != "":
@@ -246,7 +273,7 @@ func (m *editorApp) startProjectContentSearch(s *projectContentSearch) {
 	default:
 		roots = projectContentRoots(s.projects)
 	}
-	if len(roots) == 0 {
+	if len(roots) == 0 && !openOnly {
 		s.problem = uiText("没有打开的项目")
 		return
 	}
@@ -259,13 +286,26 @@ func (m *editorApp) startProjectContentSearch(s *projectContentSearch) {
 		s.problem = err.Error()
 		return
 	}
-	include, err := directoryPatterns(key.mask)
+	patterns, err := directoryPatterns(strings.ReplaceAll(key.mask, ",", ";"))
 	if err != nil {
 		s.problem = err.Error()
 		return
 	}
 	exclude, _ := directoryPatterns(directorySearchDefaultExclude)
 	scan := directoryScanOptions{withPreview: true, nonRecursive: key.mode == contentInDirectory && !key.recursive}
+	var include []string
+	for _, pattern := range patterns {
+		if excluded, ok := strings.CutPrefix(pattern, "!"); ok {
+			if excluded != "" {
+				scan.excludeFiles = append(scan.excludeFiles, excluded)
+			}
+		} else {
+			include = append(include, pattern)
+		}
+	}
+	if key.mode == contentInScope {
+		scan.scope = key.scope
+	}
 	if key.mode == contentInModule {
 		scan.skipDirectories = map[string]bool{}
 		for _, module := range s.modules {
@@ -290,7 +330,7 @@ func (m *editorApp) startProjectContentSearch(s *projectContentSearch) {
 			if _, exists := buffers[pathKey]; exists {
 				continue
 			}
-			if !slices.ContainsFunc(roots, func(root string) bool { return gitPathWithin(root, path) }) {
+			if !openOnly && !slices.ContainsFunc(roots, func(root string) bool { return gitPathWithin(root, path) }) {
 				continue
 			}
 			if tab.format() == "JSON" {
@@ -298,13 +338,13 @@ func (m *editorApp) startProjectContentSearch(s *projectContentSearch) {
 			}
 			value := tab.source.text.CommittedString()
 			buffers[pathKey] = value
-			if key.mode == contentInScope {
+			if openOnly {
 				files = append(files, openFile{path, value})
 			}
 		}
 	}
 	delay := 200 * time.Millisecond
-	if key.mode != contentInScope && m.watchFiles {
+	if !openOnly && m.watchFiles {
 		scan.contentSources = s.cache.prepare(s.projects, roots, m.invalidator.Invalidate)
 		s.searchedSources = scan.contentSources
 		if len(scan.contentSources) == len(roots) {
@@ -320,7 +360,7 @@ func (m *editorApp) startProjectContentSearch(s *projectContentSearch) {
 	s.progress, s.loading = progress, true
 	invalidator := &m.invalidator
 	s.request = ui.NewEffect[directorySearchResult, int](func(ctx context.Context) (directorySearchResult, error) {
-		if key.mode == contentInScope {
+		if openOnly {
 			result := directorySearchResult{query: query}
 			foldedQuery := foldedDirectoryQuery(query)
 			for _, file := range files {
@@ -330,7 +370,7 @@ func (m *editorApp) startProjectContentSearch(s *projectContentSearch) {
 				}
 				if len(file.value) > directorySearchFileLimit {
 					result.skipped++
-				} else if len(include) == 0 || matchesDirectoryPattern(filepath.Base(file.path), include) {
+				} else if projectContentFileInScope("", file.path, include, scan) {
 					result.addFile(file.path, file.value, query, foldedQuery, true)
 				}
 			}
@@ -391,7 +431,9 @@ func (m *editorApp) projectContentSearchFields(c ui.C, s *projectContentSearch) 
 		if ideSearchOption(c.Part("regex"), ".*", "正则表达式", s.regexp, false) {
 			s.regexp = !s.regexp
 		}
-		ui.TextField(c.Part("mask"), &s.mask, uiText("文件掩码"), uiText("文件掩码（如 *.java）")).Width(166).Height(34)
+		ui.Checkbox(c.Part("use-mask"), &s.maskEnabled, uiText("文件掩码")).FontSize(12)
+		ui.TextField(c.Part("mask"), &s.mask, uiText("文件掩码"), "*.java, !*Test.java").
+			Tooltip(uiText("用逗号分隔文件名规则，前置 ! 可排除文件")).Disabled(!s.maskEnabled).Width(153).MinWidth(60).Shrink(1).Height(34)
 	})
 }
 
@@ -423,7 +465,10 @@ func (m *editorApp) projectContentScopeControls(c ui.C, s *projectContentSearch)
 			ui.Select(c.Part("project"), &s.project, choices, label).Label(uiText("搜索项目")).Width(372).MinWidth(0).Shrink(1).Height(30)
 		case contentInModule:
 			if len(s.modules) > 0 {
-				ui.Select(c.Part("module"), &s.module, s.modules, label).Label(uiText("搜索模块")).Width(372).MinWidth(0).Shrink(1).Height(30)
+				ui.Combobox(c.Part("module"), &s.module, s.modules, filepath.Base, uiText("搜索模块")).Describe(func(i int) ui.ComboboxOption {
+					path := s.modules[i]
+					return ui.ComboboxOption{Label: filepath.Base(path), Detail: filepath.Dir(path), Search: path}
+				}).Width(372).MinWidth(0).Shrink(1).Height(30)
 			} else if s.modulesLoaded {
 				ui.Text(c, uiText("已打开项目中没有识别到模块")).Muted().FontSize(12)
 			} else {
@@ -431,25 +476,46 @@ func (m *editorApp) projectContentScopeControls(c ui.C, s *projectContentSearch)
 			}
 		case contentInDirectory:
 			ui.TextField(c.Part("directory"), &s.directory, uiText("搜索目录"), uiText("目录路径")).Width(430).MinWidth(64).Shrink(1).Height(30)
+			history := ui.Button(c.Part("history"), "").Icon(chevronDownIcon).Label(uiText("最近搜索目录")).
+				Tooltip(uiText("最近搜索目录")).Ghost().Width(28).Height(29).Disabled(len(s.recentDirectories) == 0)
+			if history.Clicked() {
+				s.directoryMenu = !s.directoryMenu
+			}
+			ui.Menu(c, history, &s.directoryMenu, func(menu *ui.MenuItems) {
+				menu.WidthRange(260, 560)
+				for _, path := range s.recentDirectories {
+					if menu.Item(filepath.Base(path)).Description(path).Checked(editorPathsEqual(path, s.directory.Text())).Clicked() {
+						s.directory.SetText(path)
+					}
+				}
+			})
 			if ui.Button(c.Part("browse"), uiText("选择目录…")).Outline().Height(29).Clicked() {
 				c.After(func() {
 					paths, err := app.OpenDirectories(app.OpenDirectoryOptions{Title: uiText("搜索目录")})
 					if err == nil && len(paths) > 0 {
 						s.directory.SetText(paths[0])
+						s.rememberDirectory(paths[0])
 					}
 				})
 			}
 			ui.Checkbox(c.Part("recursive"), &s.recursive, uiText("包含子目录")).FontSize(12)
 		case contentInScope:
-			ui.Select(c.Part("preset"), &s.scope, []int{contentOpenFiles, contentUnsavedFiles}, projectContentScopeName).
+			ui.Select(c.Part("preset"), &s.scope, []int{contentProjectFiles, contentOpenFiles, contentUnsavedFiles, contentTestFiles, contentNonTestFiles}, projectContentScopeName).
 				Label(uiText("自定义范围")).Width(372).MinWidth(0).Shrink(1).Height(30)
 		}
 	})
 }
 
 func projectContentScopeName(scope int) string {
-	if scope == contentUnsavedFiles {
+	switch scope {
+	case contentUnsavedFiles:
 		return uiText("有未保存修改的文件")
+	case contentProjectFiles:
+		return uiText("项目文件")
+	case contentTestFiles:
+		return uiText("项目测试文件")
+	case contentNonTestFiles:
+		return uiText("排除测试的项目文件")
 	}
 	return uiText("仅已打开的文件")
 }
@@ -477,18 +543,27 @@ func (m *editorApp) projectContentMatches(c ui.C, s *projectContentSearch) {
 	}
 	ui.Text(c.Part("status"), message).Muted().FontSize(12).FillWidth().Ellipsis()
 
-	s.list.Label = func(index int) string { return projectContentHitLocation(hits[index]) }
-	ui.List(c.Part("list"), &s.list, len(hits), func(row ui.ListRow) {
-		hit := hits[row.Index]
+	rows := s.result.rows
+	contextLines := 3
+	if c.Bounds().Height < 500 {
+		contextLines = 1
+	} else if c.Bounds().Height < 620 {
+		contextLines = 2
+	}
+	previewHeight := float32(48 + 2*contextLines*18)
+	listHeight := max(58, min(355, c.Bounds().Height-previewHeight-270))
+	s.list.Label = func(index int) string { return projectContentHitLocation(hits[rows[index]]) }
+	ui.List(c.Part("list"), &s.list, len(rows), func(row ui.ListRow) {
+		hit := hits[rows[row.Index]]
 		if row.Selected() {
 			row.Element.Radius(5).Background(m.theme.Selection)
 		}
 		row.Element.Height(29).PadX(9).Gap(10).Items(ui.Center).Tooltip(hit.path).Children(func() {
 			m.projectContentExcerpt(row.C, hit, 29)
-			ui.Text(row.C, projectContentHitLocation(hit)).Muted().FontSize(12).MaxWidth(215).Ellipsis()
+			ui.Text(row.C, projectContentHitLocation(hit)).Muted().FontSize(12).MaxWidth(260).Ellipsis()
 		})
-	}).FillWidth().Height(max(125, min(355, c.Bounds().Height-353))).MinHeight(0).Radius(6).Background(m.theme.Background)
-	if len(hits) > 0 && s.list.Selected() < 0 {
+	}).FillWidth().Height(listHeight).MinHeight(0).Radius(6).Background(m.theme.Background)
+	if len(rows) > 0 && s.list.Selected() < 0 {
 		s.list.Select(0)
 		s.list.ScrollTo(0, ui.ListStart)
 		m.invalidator.Invalidate()
@@ -496,13 +571,15 @@ func (m *editorApp) projectContentMatches(c ui.C, s *projectContentSearch) {
 	if index, ok := s.list.Submitted(); ok {
 		c.After(func() { m.openProjectContentHit(s, index) })
 	}
-	if index := s.list.Selected(); index >= 0 && index < len(hits) && hits[index].preview != nil {
-		m.projectContentPreview(c.Part("preview"), hits[index])
-	}
+	ui.Column(c.Part("preview")).FillWidth().Height(previewHeight).MinHeight(0).PadX(8).PadY(3).Clip().Radius(6).Background(m.theme.Background).Children(func() {
+		if index := s.list.Selected(); index >= 0 && index < len(rows) {
+			m.projectContentPreview(c, hits[rows[index]], contextLines)
+		}
+	})
 }
 
 func projectContentHitLocation(hit directorySearchHit) string {
-	return fmt.Sprintf("%s:%d:%d", filepath.Base(hit.path), hit.line, hit.column)
+	return fmt.Sprintf("%s:%d:%d", filepath.Join(filepath.Base(filepath.Dir(hit.path)), filepath.Base(hit.path)), hit.line, hit.column)
 }
 
 func (m *editorApp) projectContentExcerpt(c ui.C, hit directorySearchHit, height float32) {
@@ -511,24 +588,33 @@ func (m *editorApp) projectContentExcerpt(c ui.C, hit directorySearchHit, height
 		return
 	}
 	ui.Slot(c).Grow(1).MinWidth(0).Height(height).Clip().Draw(func(d *ui.DrawContext) {
-		searchResultExcerpt(d, hit.preview.line, d.Rect, gfx.TextStyle{Size: 13, Mono: true}, m.resultColors())
+		line, bounds, style := hit.preview.line, d.Rect, gfx.TextStyle{Size: 13, Mono: true}
+		if len(line.marks) > 0 {
+			prefix := strings.ReplaceAll(line.excerpt[:line.marks[0].Start], "\t", "    ")
+			if width := d.Canvas.TextWidthStyle(prefix, style); width > bounds.Width*0.65 {
+				bounds.X -= width - bounds.Width*0.35
+			}
+		}
+		searchResultExcerpt(d, line, bounds, style, m.resultColors())
 	})
 }
 
-func (m *editorApp) projectContentPreview(c ui.C, hit directorySearchHit) {
-	ui.Column(c).FillWidth().Pad(7).Gap(2).Radius(6).Background(m.theme.Background).Children(func() {
-		ui.Text(c.Part("path"), hit.path).Muted().FontSize(11).FillWidth().Ellipsis()
-		if hit.preview.before != "" {
-			ui.Text(c, fmt.Sprintf("%4d  %s", hit.line-1, hit.preview.before)).FontSize(12).Muted().Mono().FillWidth().Ellipsis()
-		}
-		ui.Row(c.Part("line")).FillWidth().Items(ui.Center).Gap(10).Background(m.theme.Muted).Children(func() {
-			ui.Text(c, fmt.Sprintf("%4d", hit.line)).FontSize(12).Muted().Mono().PadLeft(1)
-			m.projectContentExcerpt(c, hit, 21)
-		})
-		if hit.preview.after != "" {
-			ui.Text(c, fmt.Sprintf("%4d  %s", hit.line+1, hit.preview.after)).FontSize(12).Muted().Mono().FillWidth().Ellipsis()
-		}
+func (m *editorApp) projectContentPreview(c ui.C, hit directorySearchHit, contextLines int) {
+	ui.Text(c.Part("path"), filepath.Base(hit.path)+"  ·  "+filepath.Dir(hit.path)).Muted().FontSize(11).Height(20).FillWidth().Ellipsis()
+	contextLine := func(number int, value string) {
+		ui.Text(c, fmt.Sprintf("%4d  %s", number, strings.ReplaceAll(value, "\t", "    "))).FontSize(12).Height(18).Mono().FillWidth().Ellipsis()
+	}
+	before := hit.preview.before
+	for i := max(0, len(before)-contextLines); i < len(before); i++ {
+		contextLine(hit.line-len(before)+i, before[i])
+	}
+	ui.Row(c.Part("line")).FillWidth().Height(21).Items(ui.Center).Gap(10).Background(m.theme.Muted).Children(func() {
+		ui.Text(c, fmt.Sprintf("%4d", hit.line)).FontSize(12).Muted().Mono().PadLeft(1)
+		m.projectContentExcerpt(c, hit, 21)
 	})
+	for i, value := range hit.preview.after[:min(len(hit.preview.after), contextLines)] {
+		contextLine(hit.line+1+i, value)
+	}
 }
 
 func (m *editorApp) projectContentSearchKey(s *projectContentSearch, event gfx.KeyEvent) gfx.EventResult {
@@ -540,7 +626,7 @@ func (m *editorApp) projectContentSearchKey(s *projectContentSearch, event gfx.K
 		m.publishProjectContent(s)
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
-	if event.Modifiers != 0 || len(s.result.hits) == 0 {
+	if event.Modifiers != 0 || len(s.result.rows) == 0 {
 		return gfx.EventResult{}
 	}
 	selected := s.list.Selected()
@@ -549,23 +635,30 @@ func (m *editorApp) projectContentSearchKey(s *projectContentSearch, event gfx.K
 		selected--
 	case gfx.KeyDown:
 		selected++
+	case gfx.KeyPageUp, gfx.KeyPageDown:
+		first, last := s.list.Visible()
+		page := max(1, last-first)
+		if event.Key == gfx.KeyPageUp {
+			page = -page
+		}
+		selected += page
 	case gfx.KeyEnter:
 		m.openProjectContentHit(s, selected)
 		return gfx.EventResult{Handled: true, Repaint: true}
 	default:
 		return gfx.EventResult{}
 	}
-	selected = max(0, min(selected, len(s.result.hits)-1))
+	selected = max(0, min(selected, len(s.result.rows)-1))
 	s.list.Select(selected)
 	s.list.ScrollIntoView(selected)
 	return gfx.EventResult{Handled: true, Repaint: true}
 }
 
 func (m *editorApp) openProjectContentHit(s *projectContentSearch, index int) {
-	if index < 0 || index >= len(s.result.hits) || s.currentKey() != s.key {
+	if index < 0 || index >= len(s.result.rows) || s.currentKey() != s.key {
 		return
 	}
-	hit, query := s.result.hits[index], s.result.query
+	hit, query := s.result.hits[s.result.rows[index]], s.result.query
 	unsavedOnly := s.mode == contentInScope && s.scope == contentUnsavedFiles
 	s.close()
 	m.openProjectContentMatch(hit, query, unsavedOnly)
@@ -598,6 +691,7 @@ func (m *editorApp) publishProjectContent(s *projectContentSearch) {
 	result := s.result
 	// The panel uses its own list and does not need the dialog's context previews.
 	result.hits = slices.Clone(result.hits)
+	result.rows = nil
 	for i := range result.hits {
 		result.hits[i].preview = nil
 	}

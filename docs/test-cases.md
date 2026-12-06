@@ -50,7 +50,7 @@ $go = Initialize-VivaDevEnvironment $PWD.Path
 
 | 场景 | 验收结果 | 自动化入口 |
 | --- | --- | --- |
-| 启用、关闭与隔离 | 新配置默认关闭。确认框预选启用，浮球可独立关闭。恢复启用后悬停卡片能重现。旧共享数据只复制一次，独立版维护自己的任务。 | `TestTodoXSidebarEnablePrompt`、`TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference`、`TestTodoXWorkbenchCopiesPreviouslySharedDataOnce`、`TestTodoXWorkbenchDoesNotCopyStandaloneOnlyData` |
+| 启用、关闭与隔离 | 新配置默认开启，保存过的关闭状态跨启动保留。重新启用时可独立选择浮球。旧共享数据只复制一次，独立版维护自己的任务。 | `TestTodoXDesktopPreferencesDefaultOnAndPreserveOptions`、`TestTodoXSidebarEnablePrompt`、`TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference`、`TestTodoXWorkbenchCopiesPreviouslySharedDataOnce`、`TestTodoXWorkbenchDoesNotCopyStandaloneOnlyData` |
 | 列表、看板与回退 | 分类、来源、完成记录显示正确。调整排序后加急仍优先。自定义阶段出现在看板，阶段回退保留已勾选步骤。已完成任务可恢复到原阶段，阶段缺失时回到未开始。 | `TestTodoXWorkflowAndTaskSorting`、`TestTodoXTaskRollbackWhenStageIsUnavailable`、`TestStagesKeepReferencesThroughRenameAndReorder` |
 | 编辑、排期与删除 | 编辑任务切换五个页签后统一保存。选择日期、点击增加小时和滚动分钟后按所选时间保存。删除须确认，取消保留任务。 | `TestTodoXDatePickerAndDeleteConfirmation` |
 | 提醒和备份数 | 加减按钮和滚轮可改变数值。免打扰可设置跨午夜时段，关闭后清空。备份数保存后可重新读取，点击及滚轮变化限制在 1–99。 | `TestTodoXWorkflowAndTaskSorting` |

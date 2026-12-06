@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -34,12 +35,13 @@ type directorySearchHit struct {
 
 type directoryHitPreview struct {
 	line          searchResultLine
-	before, after string
+	before, after []string
 }
 
 type directorySearchResult struct {
 	query          *find.Query
 	hits           []directorySearchHit
+	rows           []int // First occurrence in each displayed project-search excerpt.
 	files, skipped int
 	matchedFiles   int
 	partial        bool
@@ -144,6 +146,8 @@ type directoryScanOptions struct {
 	skipDirectories map[string]bool
 	foldedQuery     *find.Query
 	contentSources  map[string]*projectContentSource
+	excludeFiles    []string
+	scope           int
 }
 
 func searchDirectoryScopes(ctx context.Context, roots []string, query *find.Query, include, exclude []string, buffers map[string]string, options directoryScanOptions, report func(directorySearchResult)) (directorySearchResult, error) {
@@ -164,6 +168,7 @@ func searchDirectoryScopes(ctx context.Context, roots []string, query *find.Quer
 				update := result
 				// Existing hits are immutable. The worker only appends beyond this prefix.
 				update.hits = result.hits[:shown:shown]
+				update.rows = result.rows[:len(result.rows):len(result.rows)]
 				report(update)
 			}
 		}); err != nil {
@@ -210,7 +215,7 @@ func scanDirectorySearch(ctx context.Context, root string, query *find.Query, in
 			}
 			return nil
 		}
-		if entry.IsDir() || !entry.Type().IsRegular() || len(include) > 0 && !matchesDirectoryPattern(entry.Name(), include) {
+		if entry.IsDir() || !entry.Type().IsRegular() || !projectContentFileInScope(root, path, include, options) {
 			return nil
 		}
 		defer progress()
@@ -317,21 +322,34 @@ func (result *directorySearchResult) addFileMatches(path, value string, spans []
 		result.matchedFiles++
 	}
 	line, start, column, last := 1, 0, 1, 0
+	var preview *directoryHitPreview
 	for _, span := range spans {
-		for next := strings.IndexByte(value[start:span.Start], '\n'); next >= 0; next = strings.IndexByte(value[start:span.Start], '\n') {
-			start += next + 1
-			line++
-		}
-		if last < start {
+		between := value[last:span.Start]
+		if newline := strings.LastIndexByte(between, '\n'); newline >= 0 {
+			line += strings.Count(between, "\n")
+			start = last + newline + 1
 			column, last = 1, start
 		}
 		column += utf8.RuneCountInString(value[last:span.Start])
 		last = span.Start
-		item := newSearchResultLine(line, column, 0, int64(span.Start), value[start:span.Start], value[span.Start:], false)
-		hit := directorySearchHit{path: path, excerpt: item.excerpt, line: line, column: column, span: span}
+		index := len(result.hits)
+		hit := directorySearchHit{path: path, line: line, column: column, span: span}
+		if !withPreview || preview == nil || preview.line.number != line ||
+			preview.line.clippedRight && int64(span.Start) >= preview.line.offset+int64(len(preview.line.excerpt)) {
+			item := newSearchResultLine(line, column, index, int64(span.Start), value[start:span.Start], value[span.Start:], false)
+			hit.excerpt = item.excerpt
+			if withPreview {
+				if preview != nil && preview.line.number == line {
+					preview = &directoryHitPreview{line: item, before: preview.before, after: preview.after}
+				} else {
+					preview = newDirectoryHitPreview(value, start, span.Start, item)
+				}
+				result.rows = append(result.rows, index)
+			}
+		}
 		if withPreview {
-			item.addHit(0, int64(span.Start), int64(span.End))
-			hit.preview = newDirectoryHitPreview(value, start, span.Start, item)
+			preview.line.addHit(index, int64(span.Start), int64(span.End))
+			hit.preview, hit.excerpt = preview, preview.line.excerpt
 		}
 		result.hits = append(result.hits, hit)
 	}
@@ -339,29 +357,31 @@ func (result *directorySearchResult) addFileMatches(path, value string, spans []
 
 func newDirectoryHitPreview(source string, start, match int, line searchResultLine) *directoryHitPreview {
 	preview := &directoryHitPreview{line: line}
-	if start > 0 {
-		prefix := source[max(0, start-385) : start-1]
-		if previous := strings.LastIndexByte(prefix, '\n'); previous >= 0 {
-			prefix = prefix[previous+1:]
-		}
-		for len(prefix) > 0 && !utf8.RuneStart(prefix[0]) {
-			prefix = prefix[1:]
-		}
-		preview.before = strings.Clone(strings.TrimSuffix(prefix, "\r"))
+	for len(preview.before) < 3 && start > 0 {
+		end := start - 1
+		start = strings.LastIndexByte(source[:end], '\n') + 1
+		preview.before = append(preview.before, directoryPreviewText(source[start:end]))
 	}
-	suffix := source[match:min(len(source), match+1024)]
-	if end := strings.IndexByte(suffix, '\n'); end >= 0 {
-		next := source[match+end+1:]
-		end := min(len(next), 384)
-		if newline := strings.IndexByte(next[:end], '\n'); newline >= 0 {
-			end = newline
-		}
-		for end < len(next) && !utf8.RuneStart(next[end]) {
-			end--
-		}
-		preview.after = strings.Clone(strings.TrimSuffix(next[:end], "\r"))
+	slices.Reverse(preview.before)
+	_, rest, _ := strings.Cut(source[match:], "\n")
+	for len(preview.after) < 3 && rest != "" {
+		next, remaining, _ := strings.Cut(rest, "\n")
+		preview.after = append(preview.after, directoryPreviewText(next))
+		rest = remaining
 	}
 	return preview
+}
+
+func directoryPreviewText(value string) string {
+	value = strings.TrimSuffix(value, "\r")
+	if len(value) <= 384 {
+		return strings.Clone(value)
+	}
+	end := 384
+	for !utf8.RuneStart(value[end]) {
+		end--
+	}
+	return value[:end] + "…"
 }
 
 func (m *editorApp) startDirectorySearch() {

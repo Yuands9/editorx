@@ -16,6 +16,7 @@ func TestFloatingBallToolsReadTrialDataAndRememberPage(t *testing.T) {
 	d := &editorDesktop{store: &sessionStore{directory: directory}}
 	m := newEditorApp()
 	m.desktop = d
+	m.todoXEnabled = false // Exercise standalone floating tools with the workbench disabled.
 	m.openTodoXPanelAt(ballPageOpen)
 	d.loadFloatingBallTools().panel = m
 	session := openTestSession(t, m)

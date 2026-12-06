@@ -36,55 +36,45 @@ On Windows, check System type under Settings → System → About. [GitHub relea
 
 ## Getting started
 
-Drop files or folders into the window. On Windows, use Ctrl+O to open a file, Ctrl+Shift+O to add a project, Ctrl+P to find a file, and Ctrl+Shift+P for the command palette. The corresponding Mac shortcuts use ⌘. The IDE button opens a dedicated project window.
+Drop a file or folder into the window to open it. Use the editor for documents, logs, and data files. For multi-project navigation, tests, or debugging, select **IDE** in the top bar to open a dedicated development window.
 
-Switch between Simplified Chinese and English under Settings → Appearance → Interface language. Check for updates and choose GitHub or CNB under Settings → Updates.
+Under Settings → Appearance, choose the interface language, theme, or a background image for the entire window. Windows also offers frosted glass and adjustable title bar and window edge transparency. Settings → Updates lets you choose GitHub or CNB as the download source.
 
 ## Editing and documents
 
-- Tabs, tab groups, multiple windows, and split editing. Configure wrapped tab rows and a maximum number of open files. Move files and folders by dragging them in the project tree.
-- Multiple cursors, column selection, copying the current line with an empty selection, comments, folding, and function and document-word completion. Choose EditorX, VS Code, IntelliJ IDEA, PyCharm, Notepad++, Sublime Text, or EditPlus keyboard presets, then search and customize individual shortcuts.
-- Alt+Shift+U cycles through case and naming formats, Alt+Shift+R renames a project file or folder, and Alt+Shift+D inserts the current date and time, including seconds. Document tools also provide arithmetic, date conversion, and timestamp conversion.
-- Find and replace in the current file, selection, open files, or project directories, with regular expressions, multiline input, result previews, and undo. Browse large text files in pages, edit and save them, search the full file, or follow a growing log.
-- Format, minify, sort keys, convert, and compare JSON. Markdown provides split editing and preview, editable preview tables, an outline, synchronized scrolling, Obsidian-style heading links, and Mermaid diagrams. Export to HTML, DOCX, or PDF with embedded Chinese text.
-- Preview HTML, PDF, XMind, and images, and edit CSV, TSV, and Excel workbooks. Select and copy text in document previews. Idle background previews release their renderers and reload when needed.
-- Local history, text diffs and individual change merging, templates, macros, custom local tools, and optional AI translation, offline Chinese–English translation, and image text recognition.
+| Task | What you can do |
+| --- | --- |
+| Text and code | Work across tabs and split views with multiple cursors, column selection, folding, completion, and regular-expression find and replace. Compare files, merge individual changes, recover edits from local history, and customize shortcuts, macros, and tools. |
+| Logs and large files | Open large text files in pages, search the full file, jump to a match, and save edits. Follow new entries as a log grows. |
+| JSON and spreadsheets | View JSON source and formatted output side by side. Minify, sort keys, convert, or compare JSON, and edit CSV, TSV, and Excel workbooks. |
+| Markdown | Write alongside a synchronized preview, navigate by heading, edit tables, and draw Mermaid diagrams. Export HTML, DOCX, or PDF with embedded Chinese fonts. |
+| Document previews | Preview local HTML, PDF, XMind, and images in the editor. Optional components add image text recognition and offline Chinese–English translation. |
 
 [Complete features and current limits](docs/features.md) · [Usage guide and shortcuts](docs/usage.md)
 
 ## EditorX IDE
 
-The IDE provides workspaces with multiple projects, a project tree, Git, terminals, diagnostics, test results, builds, and debugging panels. It supports Maven, Gradle, and Go build tasks, with project-specific run configurations.
+Manage several projects in one workspace, switch between their file trees and run configurations, and search across files. Run commands in the terminal and navigate from diagnostics, test results, and build output to source.
 
-In the Windows IDE, **Ctrl+H** searches the contents of all open projects, with filters for a project, module, directory, or scope. Results appear during scanning and the IDE can reuse earlier scans. Git shows the active project's repositories, supports reviewing changes before a commit, and refreshes affected repositories after Git operations.
+- **Java** uses a native source index for completion, definitions, implementations, references, Spring endpoints, and navigation between MyBatis Java and XML files. Builds and debugging use the project JDK, with Maven and Gradle support.
+- **Python, Go, and frontend projects** can use Python virtual environments, Pyright, debugpy, pytest, and unittest. Run Go build tasks and use the frontend project's installed ESLint and Prettier.
+- **Git** supports multiple repositories, staging files or individual hunks, reviewing commits, branches, stashes, and conflict resolution. Open commit history in a separate window or ask the AI assistant to draft a message from the changes.
 
-![IDE content search showing scope, matches, and a source preview](docs/images/ide-search.png)
+[IDE workspaces and tool windows](docs/usage.md#editorx-ide-工具窗口与-vs-code-项目)
 
-Java uses a native source index for completion, definition and implementation navigation, references, file structure, Spring endpoint lookup, and navigation between MyBatis Java and XML files. Ctrl-click a method, field, or local variable to open its definition, then Ctrl-click the destination name again to return to the call site. When a Service file is opened directly, Ctrl-click its method declaration to find callers, with a list of candidates when there are several. Editing and source navigation build indexes as needed. Explicit builds and debugging use the project's JDK.
+## AI assistant
 
-Python supports project virtual environments, Pyright completion and navigation, debugpy breakpoints and stepping, and running scripts, modules, pytest, and unittest. Frontend projects can use their installed ESLint and Prettier. Git provides file and diff-hunk staging, commits, branches, stashes, conflict handling, separate commit-history windows, and AI-generated commit messages.
+Connect an API service or an authenticated local CLI under Settings → AI. Attach files, directories, or a selection for explanations and code reviews. In Agent mode, the assistant can edit documents, create drafts, and generate multi-file projects. Providers include OpenAI, Claude, Gemini, DeepSeek, Qwen, and compatible APIs.
 
-[IDE usage](docs/usage.md#快速打开命令与快捷键预设)
-
-## AI assistant and Harness
-
-Add an API service or an authenticated local CLI under Settings → AI, then choose the model, reasoning level, and attachments in the conversation composer. Providers include OpenAI, Claude, Gemini, DeepSeek, Qwen, and compatible APIs. A custom Chat Completions connection accepts either a base URL or a full request URL, supports HTTP on local and private-network addresses, and has a configurable model context window.
-
-The updated AI page provides Ask and Agent modes. Ask offers questions and answers, explanations, summaries, and reviews. New conversations default to Agent · Auto, which selects an answer, file edit, new draft, or project creation based on the instruction. Tasks can also be selected explicitly.
-
-The Harness task loop lists, searches, and reads attached files or folders in pages as needed, shows progress, and supports stopping. Larger collections are read on demand within the configured context window. Validated small edits to the current file and new drafts can be applied directly and undone. Edits to multiple existing files or larger edits open for diff review. Before applying a change, the editor checks the original content to detect edits made while the request was running.
-
-Agent · Create project generates a new project with multiple files from a request. Specify a save location or attach one destination folder; the assistant plans the file list, generates and validates the text files one by one, and writes them to a new directory without overwriting an existing project. When finished, select Open project or continue editing through the conversation. Generation does not automatically install dependencies, build, or run the project.
-
-The source includes the task loop, attachment reading, result validation, approval handling, and updated AI page. See [AI task-loop design and verification](docs/design.md#ai-助手的任务循环).
+The assistant reads relevant files on demand. Apply and undo small edits to the current document or review diffs for larger and multi-file changes. EditorX checks the original content before applying a change so that edits made during the conversation are preserved. [AI task loop](docs/design.md#ai-助手的任务循环)
 
 ## Password vault and TodoX
 
-The password vault provides local encryption, a master password, idle locking, groups, favorites, search, recognition of text and Markdown tables, duplicate-import handling, password generation, and local password-health checks. It supports bulk deletion, recently deleted items and restoration, permanent deletion of individual items, password history, and encrypted backups. Copied sensitive content is cleared from the clipboard according to the configured timeout.
+- **Password vault** protects locally encrypted records with a master password. Group and search entries, generate passwords, configure idle locking, and create encrypted backups. Import from text or Markdown tables and recover records from password history or recently deleted items.
+- **Built-in TodoX** is enabled by default. Open it from the editor or IDE sidebar to manage tasks. Create a task from a line of code and jump back to the source later. Tasks support categories, due dates, reminders, focus timers, and ZIP backups. The main switch is under Settings → Other.
+- **Desktop floating widget** provides a task preview and quick actions. Adjust visibility, appearance, transparency, hover behavior, and click actions under Settings → Floating Widget.
 
-Enable TodoX (built-in) under Settings → Other to manage tasks in EditorX or the IDE. Create linked tasks from the editor's context menu and return to the source file and line from task details. Search tasks by pinyin or initials, right-click the floating widget for quick actions, and set color-coded categories, due dates, multiple reminders, and focus timers. Manage task categories and workflow stages, view disk usage, and compact the database from TodoX settings.
-
-The built-in version uses `todox-embedded` within the EditorX data directory. Standalone TodoX keeps its own data in the system application data directory. On its first launch after upgrading, the built-in version copies previously shared tasks, after which the two versions run independently. Both versions can import and export TodoX ZIP backups. Importing replaces the current version's tasks and settings and automatically keeps a backup of the previous state.
+Built-in tasks are stored in `todox-embedded` inside the EditorX data directory. Standalone TodoX has its own data directory. Use TodoX ZIP backups to transfer tasks between them.
 
 ## Building from source
 

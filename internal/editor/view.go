@@ -161,10 +161,13 @@ func (m *editorApp) page(c ui.C) {
 			})
 			m.toolRail(c.Part("bottom-rail"), "bottom", blocked)
 			if !m.appSettings.open {
-				m.javaIndexProgressBar(c.Part("index-progress"))
+				m.workbenchRule(c.Part("status-rule"))
 				if m.active != nil {
-					m.workbenchRule(c.Part("status-rule"))
 					m.statusBar(c.Part("ide-status"), m.active, blocked)
+				} else {
+					m.statusBarRow(c.Part("ide-status"), m.wallpaperSurface(m.theme.Card)).Children(func() {
+						m.statusMessage(c, m.status, m.theme.MutedForeground)
+					})
 				}
 			}
 		})
@@ -1223,7 +1226,7 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 	if t.largeText != nil {
 		m.statusBarRow(c, m.wallpaperSurface(m.theme.Card)).Children(func() {
 			label, color := m.fileStatus(t, m.status, m.theme.MutedForeground)
-			ui.Text(c, label).Color(color).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
+			m.statusMessage(c, label, color)
 			state := t.largeText
 			if int(state.index) < len(state.lines.breaks) && sameTextFile(state.lines.file, state.file) {
 				value := t.source.text.String()
@@ -1247,7 +1250,7 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 			status = t.office.errorText
 		}
 		m.statusBarRow(c, m.wallpaperSurface(m.theme.Card)).Children(func() {
-			ui.Text(c, status).Muted().FontSize(12).Grow(1).MinWidth(0).Ellipsis()
+			m.statusMessage(c, status, m.theme.MutedForeground)
 			if t.office.grid != nil && t.table != nil && t.office.grid.book != nil {
 				ui.Text(c, tableCellName(t.table.active)).Muted().FontSize(12)
 			}
@@ -1257,7 +1260,7 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 	}
 	if t.preview != nil {
 		m.statusBarRow(c, m.wallpaperSurface(m.theme.Card)).Children(func() {
-			ui.Text(c, m.status).Muted().FontSize(12).Grow(1).MinWidth(0).Ellipsis()
+			m.statusMessage(c, m.status, m.theme.MutedForeground)
 			ui.Text(c, t.preview.kind+uiText(" · 只读预览")).Muted().FontSize(12)
 		})
 		return
@@ -1287,7 +1290,7 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 	status, color = m.fileStatus(t, status, color)
 	m.statusBarRow(c, m.wallpaperSurface(m.theme.Card)).Children(func() {
 		ui.Text(c, "●").FontSize(7).Color(color)
-		ui.Text(c, status).Color(color).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
+		m.statusMessage(c, status, color)
 		if m.ide != nil {
 			m.ideProjectProblemsSummary(c.Part("project-problems"), blocked)
 		}

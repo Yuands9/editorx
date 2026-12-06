@@ -34,13 +34,14 @@ type projectFileEntry struct {
 }
 
 type projectFileSnapshot struct {
-	paths       []string
-	javaFiles   []javaSourceEntry
-	javaSkipped int
-	content     []projectContentFile
-	entryCount  int
-	revision    uint64
-	partial     bool
+	paths        []string
+	javaFiles    []javaSourceEntry
+	javaSkipped  int
+	content      []projectContentFile
+	entryCount   int
+	revision     uint64
+	watchVersion uint64 // Last watcher batch consumed before this scan started.
+	partial      bool
 }
 
 // A window's project watcher feeds both consumers. Only the workers hold the
@@ -119,6 +120,7 @@ func (catalog *projectFileCatalog) current(ctx context.Context) (*projectFileSna
 	defer func() { <-catalog.gate }()
 	catalog.mu.Lock()
 	pending, resync := catalog.pending, catalog.resync
+	watchVersion := catalog.version.Load()
 	catalog.pending, catalog.resync = nil, false
 	catalog.mu.Unlock()
 
@@ -191,7 +193,7 @@ func (catalog *projectFileCatalog) current(ctx context.Context) (*projectFileSna
 		return nil, err
 	}
 
-	snapshot := &projectFileSnapshot{partial: err != nil, entryCount: len(catalog.entries), revision: change}
+	snapshot := &projectFileSnapshot{partial: err != nil, entryCount: len(catalog.entries), revision: change, watchVersion: watchVersion}
 	for _, entry := range catalog.entries {
 		if !entry.directory {
 			if catalog.contentOnly {
@@ -237,9 +239,10 @@ func (catalog *projectFileCatalog) streamContent(ctx context.Context, visited *i
 	}
 	catalog.mu.Lock()
 	catalog.pending, catalog.resync = nil, false
+	watchVersion := catalog.version.Load()
 	catalog.mu.Unlock()
 	catalog.entries = make(map[string]projectFileEntry)
-	snapshot := &projectFileSnapshot{revision: projectCatalogChange.Add(1)}
+	snapshot := &projectFileSnapshot{revision: projectCatalogChange.Add(1), watchVersion: watchVersion}
 	var incomplete bool
 	consume(snapshot, func(yield func(projectContentFile) bool) {
 		err := catalog.walk(ctx, catalog.root, snapshot.revision, func(walkErr error) error {

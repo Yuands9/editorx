@@ -322,9 +322,17 @@ func (source *projectContentSource) scanFiles(ctx context.Context, snapshot *pro
 }
 
 func projectContentFileInScope(root, path string, include []string, options directoryScanOptions) bool {
+	name := filepath.Base(path)
 	if options.nonRecursive && filepath.Dir(path) != root ||
-		len(include) > 0 && !matchesDirectoryPattern(filepath.Base(path), include) {
+		len(include) > 0 && !matchesDirectoryPattern(name, include) ||
+		len(options.excludeFiles) > 0 && matchesDirectoryPattern(name, options.excludeFiles) {
 		return false
+	}
+	if options.scope == contentTestFiles || options.scope == contentNonTestFiles {
+		relative, err := filepath.Rel(root, path)
+		if err != nil || isProjectContentTestFile(relative) != (options.scope == contentTestFiles) {
+			return false
+		}
 	}
 	if len(options.skipDirectories) > 0 {
 		for parent := filepath.Dir(path); parent != root; parent = filepath.Dir(parent) {
@@ -334,6 +342,15 @@ func projectContentFileInScope(root, path string, include []string, options dire
 		}
 	}
 	return true
+}
+
+func isProjectContentTestFile(relative string) bool {
+	path := "/" + strings.ToLower(filepath.ToSlash(relative))
+	base := filepath.Base(relative)
+	name := strings.ToLower(base)
+	return strings.Contains(path, "/test/") || strings.Contains(path, "/tests/") || strings.Contains(path, "/__tests__/") ||
+		strings.HasSuffix(name, "_test.go") || strings.HasSuffix(base, "Test.java") || strings.HasSuffix(base, "Tests.java") ||
+		strings.HasSuffix(name, ".py") && (strings.HasPrefix(name, "test_") || strings.HasSuffix(name, "_test.py")) || isVitestFile(name)
 }
 
 func (source *projectContentSource) searchFile(ctx context.Context, snapshot *projectFileSnapshot, item projectContentRead,
