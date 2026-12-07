@@ -4,7 +4,7 @@
 
 ## 当前工作树专项回归
 
-这些用例对应 `D:\codexProjects\editorx` 的未提交开发。发布版 v0.54.2 的构建、验证和工作树见[开发交接](handoff.md)。
+当前开发树位于 `D:\codexProjects\editorx`。上游基线、已验证的提交和待验项目见 [开发交接](handoff.md)。
 
 | 场景 | 步骤与验收 | 自动化入口 |
 | --- | --- | --- |
@@ -24,6 +24,25 @@ $go = Initialize-VivaDevEnvironment $PWD.Path
 $cases = '^(TestLargeUTF8.*|TestLargeEditWaitsForRunningUTF8Index|TestLargeEditReverseSearchReusesBoundedMatches|TestLargeLogFollowExtendsIndexAndHandlesRotation|TestMarkdown(ClipboardImageAndLocalPreview|RenderedTableCellIMEAndUndo|MermaidAndExportMenu|Polish.*)|TestWorkbenchPanelMaximizeAndRestore|TestCompanionModeSettingsControlLaunchEntrypoints)$'
 & $go test -mod=vendor -tags editorx_public -count=1 -timeout 6m -v ./internal/editor -run $cases
 ```
+
+## 跨平台专项回归
+
+| 场景 | 验收标准 | 自动化入口 |
+| --- | --- | --- |
+| Mac 磨砂与预览层序 | 在 0%、50%、100% 与深浅主题下检查 AppKit 窗口、原生按钮和预览命中。系统减少透明度时原生材质回退至实色。对照有无磨砂检查文档阅读面与独立侧栏透明设置。 | `TestNativeMacWindowBackdrop`、`TestFrostedPanelsKeepReadingSurfacesSolid` |
+| HTML／HTM 分屏与预览 | 中文和空格路径下加载相对 CSS、JS、图片。检查实际画面，再检查未保存刷新、源文件字节和滚动恢复。切换标签、空闲回收后应可重新显示。Windows 原生用例使用隔离 WebView2 配置目录。 | `TestNativeMacHTMLPreview`、`TestNativeHTMLPreview` |
+| PDF、XMind 与 Excel | PDF 首屏、大纲、翻页和缩放可用，XMind 保留显示位置，XLSX 编辑保存后可重新打开。打开设置覆盖预览时，原生内容不会盖住操作区域。 | `TestNativeDocumentOutline`、`TestNativeOfficeEditing`，Windows 另跑 `TestNativeDocumentComposition` |
+| 项目搜索结果标签 | 使用文件掩码、正则和大小写条件打开结果。设置「在新标签中打开结果」，固定一页，再搜索一次。修改测试文件后在固定页点「重新搜索」，核对原条件、更新后的命中和固定状态。 | `TestIDEProjectContentResultTabs` |
+| GitHub 下载失败 | 模拟 GitHub 返回 403，检查失败文件被清理、CNB 偏好立即保存，确认按钮才开始镜像下载，下一次直接使用 CNB。校验不符时不交付可执行文件。 | `TestUpdateOffersAndSavesCNBWhenGitHubDownloadIsBlocked`、`TestEditorCNBMirrorVerificationAndFallback` |
+| AI 外部工具 | 用本地模拟服务测试 stdio 和 Streamable HTTP。核对设置保存、允许列表、两种确认结果、仅查看模式、服务异常和取消时关闭连接。 | `TestMCPConfig`、`TestMCPConfigurationAndApprovalDialog`、`TestMCPApprovalControlsAIExecution`、`TestMCPUnavailableServiceDoesNotBlockAnswer`、`internal/mcp` |
+| TodoX 与 Java 项目切换 | 用新配置直接打开 TodoX，保留已有关闭偏好。切换两个 Java 项目并返回，确认复用索引且定位到活动项目。 | `TestTodoXDesktopPreferencesDefaultOnAndPreserveOptions`、`TestTodoXOpensFromSidebarByDefault`、`TestIDEJavaProjectSwitchReusesCurrentIndex` |
+| 鼠标侧键 | 在编辑器和 IDE 中打开两份文本并跳转。点击后退和前进，核对光标、标签、分栏，以及弹窗开启时的处理。 | `TestMouseSideButtonsNavigateEditorHistory`、`TestNativeMouseSideButtonsNavigate`（Windows） |
+
+### Mac 实机验收
+
+1. 记录测试包标签、架构、macOS 版本和「减少透明度」当前状态。以 `VIVA_EDITOR_DATA_DIR` 指向独立目录启动测试包，保留应用日志和截图。Mac 构建及 Windows 原生入口分别见 [macOS 说明](macos.md)和 [Windows 原生检查](#windows-原生检查)。
+2. 固定 EditorX 的位置和尺寸，令同一块蓝橙色背景位于窗口下方。普通编辑器和 IDE 都测试「磨砂玻璃」，在 0%、50%、100% 各截图。改变窗口背后的颜色，确认侧栏中部、工具栏、标题栏和状态栏的实际变化，检查正文对比度。补查深浅主题、失焦以及退出全屏后的状态。若系统开启了减少透明度，记录其回退结果。
+3. 用相同样例在 0% 和 100% 分别打开 TXT、JSON、XML、YAML、CSV／TSV、Markdown、HTML／HTM、PNG／JPEG、PDF、XLSX 和 DOCX。按上表验证 HTML 实际画面，再连续在不同类型标签间往返 10 次，检查可见卡顿、闪烁和预览遮挡。记录 DOCX 的实际打开方式。系统渲染或视觉未检查的项目标为未测，另行记录证据路径。
 
 ## IDE 日常开发回归
 
@@ -50,7 +69,7 @@ $go = Initialize-VivaDevEnvironment $PWD.Path
 
 | 场景 | 验收结果 | 自动化入口 |
 | --- | --- | --- |
-| 启用、关闭与隔离 | 新配置默认关闭。确认框预选启用，浮球可独立关闭。恢复启用后悬停卡片能重现。旧共享数据只复制一次，独立版维护自己的任务。 | `TestTodoXSidebarEnablePrompt`、`TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference`、`TestTodoXWorkbenchCopiesPreviouslySharedDataOnce`、`TestTodoXWorkbenchDoesNotCopyStandaloneOnlyData` |
+| 启用、关闭与隔离 | 新配置默认开启。已有显式关闭偏好继续生效，关闭后可从入口重新启用，浮球可独立关闭。恢复启用后悬停卡片能重现。旧共享数据只复制一次，独立版维护自己的任务。 | `TestTodoXSidebarEnablePrompt`、`TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference`、`TestTodoXWorkbenchCopiesPreviouslySharedDataOnce`、`TestTodoXWorkbenchDoesNotCopyStandaloneOnlyData` |
 | 列表、看板与回退 | 分类、来源、完成记录显示正确。调整排序后加急仍优先。自定义阶段出现在看板，阶段回退保留已勾选步骤。已完成任务可恢复到原阶段，阶段缺失时回到未开始。 | `TestTodoXWorkflowAndTaskSorting`、`TestTodoXTaskRollbackWhenStageIsUnavailable`、`TestStagesKeepReferencesThroughRenameAndReorder` |
 | 编辑、排期与删除 | 编辑任务切换五个页签后统一保存。选择日期、点击增加小时和滚动分钟后按所选时间保存。删除须确认，取消保留任务。 | `TestTodoXDatePickerAndDeleteConfirmation` |
 | 提醒和备份数 | 加减按钮和滚轮可改变数值。免打扰可设置跨午夜时段，关闭后清空。备份数保存后可重新读取，点击及滚轮变化限制在 1–99。 | `TestTodoXWorkflowAndTaskSorting` |
@@ -170,7 +189,7 @@ $editorxGo = Initialize-VivaDevEnvironment $PWD
 
 模板与翻译的界面截图可设置 `VIVA_PREVIEW_DIR` 后运行 `TestTextAssetsPreviews`，覆盖深浅色、900×560 小窗口、保存模板、译文预览、词库下载卡片、离线组件下载、无文档侧栏和设置双列对齐。真实词库验证将 `EDITORX_DICTIONARY_SOURCE` 指向已下载的固定版本 `ecdict.csv`，或将 `EDITORX_DICTIONARY_GZIP` 指向原始 gzip 响应体，运行 `TestInstalledDictionaryFromRealSource`，检查实际传输字节、下载校验、安装大小和常用单词／词形命中；该用例不会自动访问外网。
 
-首次运行用独立数据目录，确认左侧主菜单和项目栏展开，翻译、模板库、密码本和 TodoX 入口默认显示。点 TodoX 入口确认会出现启用弹框，取消后保持关闭。用 Ctrl+B 收起后重启，确认恢复栏位状态。在没有打开文件时打开侧栏开关，确认设置页和空白页立即显示相应按钮，保存／查找／折行置灰，AI／Git／终端和模板入口可用。核对两列开关对齐和深浅主题的开关状态。切换左右位置，确认面板随之移动，重启验证。模板侧栏中选择、填写、预览并新建或插入，确认编辑区可继续操作。
+首次运行用独立数据目录，确认左侧主菜单和项目栏展开，翻译、模板库、密码本和 TodoX 入口默认显示。点 TodoX 入口确认直接进入待办。手动关闭内置 TodoX 后，从入口打开启用弹框，取消后保持关闭。用 Ctrl+B 收起后重启，确认恢复栏位状态。在没有打开文件时打开侧栏开关，确认设置页和空白页立即显示相应按钮，保存／查找／折行置灰，AI／Git／终端和模板入口可用。核对两列开关对齐和深浅主题的开关状态。切换左右位置，确认面板随之移动，重启验证。模板侧栏中选择、填写、预览并新建或插入，确认编辑区可继续操作。
 
 翻译面板直接显示「AI 翻译」和「本地翻译」。无任何下载时用已配置的服务翻译，核对请求中的原文、方向和匹配术语。单服务直接开始，多服务先选择。通过「词库管理」验证下载进度、取消、失败重试和移除。用 `hello`、`files` 和一段英文复测词义参考和整句译文，保存的项目译文优先命中。
 
@@ -301,7 +320,7 @@ for ($round = 1; $round -le 3; $round++) {
 
 使用新数据目录确认自动检查默认开启、启动约 10 秒后执行，没有自动弹窗。即使近期已有检查记录，每次重启仍重新检查；持续运行期间间隔 6 小时。断网或 HTTP 错误时自动检查保持静默，手动检查应显示失败原因。关闭「更新 → 自动检查更新」开关后停止自动请求，手动检查仍可用。
 
-本地测试服务提供更高版本时，确认无文件的首页也显示绿色图标，左右侧栏均对齐。打开弹窗，滚动查看完整 Markdown 更新说明；「稍后」保留图标，「跳过此版本」重启后仍生效，下一个版本重新提示，手动检查可查看已跳过版本。「更新下载源」可选择 GitHub 或 CNB。验证 GitHub API 返回 403／429 后的公开页与 CNB 回退，并确认摘要缺失时只提供发布页链接。
+本地测试服务提供更高版本时，确认无文件的首页也显示绿色图标，左右侧栏均对齐。打开弹窗，滚动查看完整 Markdown 更新说明；「稍后」保留图标，「跳过此版本」重启后仍生效，下一个版本重新提示，手动检查可查看已跳过版本。「更新下载源」可选择 GitHub 或 CNB。验证 GitHub API 返回 403／429 后的公开页与 CNB 回退，并确认摘要缺失时只提供发布页链接。模拟 Windows 的已知 GitHub 附件下载失败，验证提示、CNB 偏好持久化和下一次的请求顺序。
 
 多个窗口共用请求，下载时可后台继续编辑，关闭发起下载的窗口后其他窗口仍可查看进度。取消下载和退出应用均清理暂存 EXE。下载长度、SHA-256 或 PE 不符时不能安装；正常完成才显示「安装并重启」。用独立 EXE 和数据目录验收升级前保存所有草稿，保存失败时不退出不替换。设置 `VIVA_PREVIEW_DIR` 后运行 `TestUpdate` 可生成首页、更新说明、滚动到底与下载完成的实际 UI 截图，示例版本为测试夹具，并非已发布版本。
 
