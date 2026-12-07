@@ -46,8 +46,8 @@ func (m *editorApp) releaseRemovedIDEProject(root string) {
 		m.clearIDECoverage()
 	}
 	state := &ide.java
-	if state.recentIndex != nil && belongs(state.recentIndex.root) {
-		state.recentIndex = nil
+	if state.recent.index != nil && belongs(state.recent.index.root) {
+		state.recent = recentJavaProject{}
 	}
 	if state.cacheNext != nil && belongs(state.cacheNext.index.root) {
 		state.cacheNext = nil
@@ -56,9 +56,9 @@ func (m *editorApp) releaseRemovedIDEProject(root string) {
 		state.cacheJob, state.cacheRoot = nil, ""
 	}
 	if belongs(state.root) {
-		recent, until := state.recentIndex, state.recentIndexUntil
+		recent := state.recent
 		state.stop()
-		state.recentIndex, state.recentIndexUntil = recent, until
+		state.recent = recent
 		state.locations, state.routes, state.routeMatches = nil, nil, nil
 		state.routeFilterReady = false
 		state.status, state.panel = "", ""

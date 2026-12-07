@@ -11,6 +11,13 @@ import (
 )
 
 const javaIndexIdleTimeout = time.Minute
+const javaRecentIndexLimit = 16 << 20
+
+type recentJavaProject struct {
+	index      *javaSourceIndex
+	inspection ideJavaInspection
+	until      time.Time
+}
 
 type ideJavaWarmResult struct {
 	index *javaSourceIndex
@@ -47,14 +54,18 @@ func (m *editorApp) updateJavaIndexWarm(c ui.C) {
 	if (s.warmRoot == "" || reopen) && s.request == nil && hasJava {
 		s.warmRoot = root
 		s.indexIdleAt = time.Time{}
-		if s.index == nil || !editorPathsEqual(s.index.root, root) {
+		previous := s.index
+		catalog := m.watchedProjectCatalog(root)
+		if s.recent.index != nil && s.recent.index.sourceBytes > javaRecentIndexLimit {
+			s.recent = recentJavaProject{}
+		}
+		if previous == nil || catalog == nil || previous.catalogSnapshot == nil || previous.catalogSnapshot.watchVersion != catalog.version.Load() {
 			directory, invalidator := ideIndexCacheDirectory(m.dataDirectory), &m.invalidator
-			catalog := m.watchedProjectCatalog(root)
 			progress := &javaIndexProgress{}
 			s.warmProgress = progress
 			s.warm = ui.NewEffect[ideJavaWarmResult, int](func(ctx context.Context) (ideJavaWarmResult, error) {
 				var last time.Time
-				index, cache, err := prepareIDEJavaProjectIndex(ctx, directory, root, nil, nil, func(done, total int) {
+				index, cache, err := prepareIDEJavaProjectIndex(ctx, directory, root, previous, nil, func(done, total int) {
 					progress.total.Store(int32(total))
 					progress.done.Store(int32(done))
 					if done == 0 || done == total || time.Since(last) > 80*time.Millisecond {
@@ -122,23 +133,11 @@ func (m *editorApp) updateJavaIndexCache(c ui.C) {
 	}
 }
 
-func (s *ideJavaState) rememberJavaIndex(index *javaSourceIndex) {
-	const retainedSourceLimit = 16 << 20
-	var size int64
-	for _, file := range index.files {
-		size += file.size
-		if size > retainedSourceLimit {
-			return
-		}
-	}
-	s.recentIndex, s.recentIndexUntil = index, time.Now().Add(javaIndexIdleTimeout)
-}
-
 func (m *editorApp) releaseIdleJavaIndex(c ui.C) {
 	s := &m.ide.java
-	if s.recentIndex != nil {
-		if left := time.Until(s.recentIndexUntil); left <= 0 || m.projectRoot(s.recentIndex.root) == "" {
-			s.recentIndex = nil
+	if s.recent.index != nil {
+		if left := time.Until(s.recent.until); left <= 0 || m.projectRoot(s.recent.index.root) == "" {
+			s.recent = recentJavaProject{}
 		} else if canvas := c.Canvas(); canvas != nil {
 			canvas.RequestFrameIn(left)
 		}
