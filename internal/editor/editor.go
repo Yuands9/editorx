@@ -380,9 +380,10 @@ type editorApp struct {
 }
 
 func newEditorApp() *editorApp {
+	preferences := defaultApplicationPreferences()
 	return &editorApp{
-		theme: editorTheme(), status: uiText("就绪"), showFiles: true, showOutline: true, editorPrefs: defaultEditorPreferences(),
-		sidebarPrefs: defaultSidebarPreferences(), translationEnabled: true,
+		theme: editorTheme(), status: uiText("就绪"), showFiles: true, showOutline: true, editorPrefs: preferences.Editor,
+		sidebarPrefs: preferences.Sidebar, translationEnabled: preferences.TranslationEnabled, todoXEnabled: preferences.TodoXEnabled,
 		filesSplit:    ui.SplitterState{Pos: 252},
 		outlineSplit:  ui.SplitterState{Ratio: 0.20},
 		aiEditorSplit: ui.SplitterState{Ratio: 0.66},

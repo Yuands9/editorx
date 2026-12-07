@@ -56,7 +56,7 @@ type applicationPreferences struct {
 
 func defaultApplicationPreferences() applicationPreferences {
 	return applicationPreferences{
-		TodoXBackground: true, TodoXFloatingBall: true, ShowTrayIcon: true, ExitOnClose: true,
+		TodoXEnabled: true, TodoXBackground: true, TodoXFloatingBall: true, ShowTrayIcon: true, ExitOnClose: true,
 		Theme: themeSystem, MenuLanguage: menuChinese, Editor: defaultEditorPreferences(),
 		Sidebar: defaultSidebarPreferences(), TranslationEnabled: true, WindowFrameTransparency: 60,
 	}

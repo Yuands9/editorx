@@ -16,6 +16,7 @@ import (
 func TestTodoXFloatingBallSettings(t *testing.T) {
 	m := newIDEEditorApp()
 	m.dataDirectory = t.TempDir()
+	disableTodoXForTest(t, m)
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	m.localTodoWorkbench.problem = errors.New("无法复制旧待办数据")
 	m.showSettings(settingsOther)
@@ -84,6 +85,7 @@ func TestTodoXFloatingBallNativeWithoutWorkbench(t *testing.T) {
 	}
 	visible := true
 	desktop := &editorDesktop{store: &sessionStore{directory: t.TempDir()}, preferences: defaultApplicationPreferences()}
+	desktop.preferences.TodoXEnabled = false
 	desktop.preferences.FloatingBall.Visible = &visible
 	if err := runNativeTestApplication(func(application *app.Application) error {
 		desktop.application = application

@@ -9,10 +9,10 @@ import (
 	"github.com/vivaui/viva/gfx"
 )
 
-func TestTodoXDesktopPreferencesDefaultOffAndPreserveOptions(t *testing.T) {
+func TestTodoXDesktopPreferencesDefaultOnAndPreserveOptions(t *testing.T) {
 	directory := t.TempDir()
 	preferences, err := readApplicationPreferences(directory)
-	if err != nil || preferences.TodoXEnabled || !preferences.TodoXBackground || !preferences.TodoXFloatingBall {
+	if err != nil || !preferences.TodoXEnabled || !preferences.TodoXBackground || !preferences.TodoXFloatingBall {
 		t.Fatalf("fresh preferences: %+v, %v", preferences, err)
 	}
 	for _, ide := range []bool{false, true} {
@@ -22,9 +22,9 @@ func TestTodoXDesktopPreferencesDefaultOffAndPreserveOptions(t *testing.T) {
 		}
 	}
 	preferences, err = decodeApplicationPreferences([]byte(`{"todoxBackground":false,"ide":{"sidebar":{"showTodoX":true}}}`))
-	if err != nil || preferences.TodoXEnabled || preferences.TodoXBackground || !preferences.TodoXFloatingBall ||
+	if err != nil || !preferences.TodoXEnabled || preferences.TodoXBackground || !preferences.TodoXFloatingBall ||
 		!preferences.Sidebar.ShowTodoX || !preferences.IDE.Sidebar.ShowTodoX {
-		t.Fatalf("visible buttons must not enable TodoX: %+v, %v", preferences, err)
+		t.Fatalf("legacy preferences without a TodoX flag: %+v, %v", preferences, err)
 	}
 	preferences.TodoXEnabled = false
 	preferences.TodoXFloatingBall = false

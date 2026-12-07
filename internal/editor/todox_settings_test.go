@@ -4,14 +4,47 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
-	"path/filepath"
-	"testing"
 )
+
+func disableTodoXForTest(t *testing.T, m *editorApp) {
+	t.Helper()
+	preferences := defaultApplicationPreferences()
+	preferences.TodoXEnabled = false
+	if err := preferences.save(m.dataDirectory); err != nil {
+		t.Fatal(err)
+	}
+	m.applyModePreferences(preferences.forMode(m.ide != nil))
+}
+
+func TestTodoXOpensFromSidebarByDefault(t *testing.T) {
+	for _, mode := range []string{"EditorX", "IDE"} {
+		t.Run(mode, func(t *testing.T) {
+			m := newEditorApp()
+			if mode == "IDE" {
+				m = newIDEEditorApp()
+			}
+			m.dataDirectory = t.TempDir()
+			t.Setenv("LOCALAPPDATA", t.TempDir())
+			t.Cleanup(m.localTodoWorkbench.close)
+			session := openTestSession(t, m)
+			if err := session.ClickLabel("button:TodoX"); err != nil {
+				t.Fatal(err)
+			}
+			if err := session.WaitFor(func(app.Snapshot) bool {
+				return m.todoXEnabled && m.todoXEnablePrompt == nil && m.todoPanel != nil && m.todoWorkbench().current != nil
+			}, 3*time.Second); err != nil {
+				t.Fatal("first click should open the built-in workbench", err)
+			}
+		})
+	}
+}
 
 func TestTodoXSidebarEnablePrompt(t *testing.T) {
 	for _, mode := range []string{"EditorX", "EditorX IDE"} {
@@ -21,6 +54,7 @@ func TestTodoXSidebarEnablePrompt(t *testing.T) {
 				m = newIDEEditorApp()
 			}
 			m.dataDirectory = t.TempDir()
+			disableTodoXForTest(t, m)
 			t.Setenv("LOCALAPPDATA", t.TempDir())
 			t.Cleanup(m.localTodoWorkbench.close)
 			session := openTestSession(t, m)
@@ -37,7 +71,7 @@ func TestTodoXSidebarEnablePrompt(t *testing.T) {
 			check(session.Resize(1120, 760))
 			click("button:TodoX")
 			if m.todoXEnablePrompt == nil || !m.todoXEnablePrompt.openPanel || m.todoXEnabled || m.todoWorkbench().pending != nil {
-				t.Fatal("the default TodoX entry should offer to enable it")
+				t.Fatal("the disabled TodoX entry should offer to enable it")
 			}
 			click("button:取消")
 			m.showSettings(settingsSidebar)
@@ -84,6 +118,7 @@ func TestTodoXSidebarEnablePrompt(t *testing.T) {
 func TestTodoXMasterSwitchControlsPanelAndPreservesFloatingPreference(t *testing.T) {
 	m := newEditorApp()
 	m.dataDirectory = t.TempDir()
+	disableTodoXForTest(t, m)
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	t.Cleanup(m.localTodoWorkbench.close)
 	session := openTestSession(t, m)
@@ -303,8 +338,8 @@ func TestTodoXDownloadEntry(t *testing.T) {
 			if m.appSettings.section != settingsOther || !session.HasText("TodoX（独立版）") || session.HasText("同系列应用") {
 				t.Fatal("TodoX is not visible from Other or settings search")
 			}
-			if _, err := session.Locate("button:TodoX"); err != nil || m.todoXEnabled {
-				t.Fatalf("TodoX should show its sidebar entry while staying disabled: %v", err)
+			if _, err := session.Locate("button:TodoX"); err != nil || !m.todoXEnabled {
+				t.Fatalf("the default built-in workbench should be available alongside the standalone download: %v", err)
 			}
 			if _, err := session.Locate("button:打开独立版"); err != nil {
 				t.Fatal("TodoX is missing its Open button", err)

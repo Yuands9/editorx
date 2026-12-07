@@ -107,10 +107,9 @@ func TestNativeTodoXBallPreview(t *testing.T) {
 	mainWindow := newIDEEditorApp()
 	d.store.attach(mainWindow)
 	d.preferences, err = readApplicationPreferences(d.store.directory)
-	if err != nil || d.preferences.TodoXEnabled || !d.preferences.TodoXFloatingBall {
+	if err != nil || !d.preferences.TodoXEnabled || !d.preferences.TodoXFloatingBall {
 		t.Fatalf("TodoX startup defaults: %+v, %v", d.preferences, err)
 	}
-	d.preferences.TodoXEnabled = true
 	d.preferences.OpenMode = ideOpenMode
 	d.configureWindow(mainWindow)
 	d.lastActive = mainWindow
