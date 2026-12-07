@@ -3968,7 +3968,7 @@ static void viva_encode_scene(
                      callbackHandle:(uintptr_t)callbackHandle
                         clearColor:(MTLClearColor)clearColor;
 - (void)enableFileDrops;
-- (BOOL)setBackdropRequested:(BOOL)requested dark:(BOOL)dark;
+- (BOOL)setBackdropMaterial:(int)material dark:(BOOL)dark;
 - (void)setModifierTapsEnabled:(BOOL)enabled;
 - (void)render;
 - (void)renderWaitingForSchedule:(BOOL)wait;
@@ -4190,7 +4190,7 @@ static int viva_navigation_command(SEL selector) {
             // Both the effect and the Metal surface are behind its interactive subviews.
             _backdrop = [[[NSVisualEffectView alloc] initWithFrame:self.bounds] autorelease];
             self.layer.opaque = NO;
-            _backdrop.material = NSVisualEffectMaterialSidebar;
+            _backdrop.material = NSVisualEffectMaterialUnderWindowBackground;
             _backdrop.blendingMode = NSVisualEffectBlendingModeBehindWindow;
             _backdrop.state = NSVisualEffectStateFollowsWindowActiveState;
             _backdrop.hidden = YES;
@@ -4369,12 +4369,19 @@ static int viva_navigation_command(SEL selector) {
     return hit;
 }
 
-- (BOOL)setBackdropRequested:(BOOL)requested dark:(BOOL)dark {
+- (BOOL)setBackdropMaterial:(int)material dark:(BOOL)dark {
     if (_backdrop == nil) {
         return NO;
     }
-    BOOL active = requested && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+    BOOL active = material != VIVA_BACKDROP_NONE && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
     if (active) {
+        NSVisualEffectMaterial effectMaterial = NSVisualEffectMaterialUnderWindowBackground;
+        if (material == VIVA_BACKDROP_TRANSLUCENT) {
+            effectMaterial = dark ? NSVisualEffectMaterialPopover : NSVisualEffectMaterialHUDWindow;
+        }
+        if (_backdrop.material != effectMaterial) {
+            _backdrop.material = effectMaterial;
+        }
         _backdrop.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     }
     _backdrop.hidden = !active;
@@ -7970,8 +7977,8 @@ int viva_view_update_rectangles(
     }
 }
 
-int viva_view_set_backdrop(void *view, int requested, int dark) {
-    return [(VivaMetalView *)view setBackdropRequested:requested != 0 dark:dark != 0];
+int viva_view_set_backdrop(void *view, int material, int dark) {
+    return [(VivaMetalView *)view setBackdropMaterial:material dark:dark != 0];
 }
 
 int viva_view_recover(void *view) {

@@ -490,7 +490,7 @@ func (m *editorApp) filePanel(c ui.C, blocked bool) {
 		if tree.expansion != nil {
 			label = fmt.Sprintf(uiText("已展开 %d 个目录"), tree.expansion.visited-tree.expansion.failed)
 		}
-		ui.Text(c, label).FontSize(12).Muted().Grow(1).MinWidth(0).Ellipsis()
+		ui.Text(c, label).FontSize(12).Color(m.glassChromeSecondaryColor()).Grow(1).MinWidth(0).Ellipsis()
 		if ui.Button(c, m.menuText("定位当前文件")).Icon(revealFileIcon).IconOnly().Ghost().Size(24, 24).Tooltip(m.shortcutHint(uiText("定位当前文件"), shortcutRevealProjectFile)).Disabled(blocked || m.active == nil || m.active.doc.path == "" || m.projectRoot(m.active.doc.path) == "").Clicked() {
 			path := m.active.doc.path
 			c.After(func() { m.revealProjectFile(path) })
@@ -739,7 +739,7 @@ func (m *editorApp) projectRow(c ui.C, rowID gfx.ID, root *fileNode, blocked boo
 			if repo := m.workspaceToolbar.git.repository(root.path); repo.head != "" {
 				m.projectTreeBranch(c.Part("branch"), rowID, root.name, repo)
 			}
-			ui.Text(c.Part("root-path"), root.path).LabelFor(rowID).Label(root.name).Muted().FontSize(11).
+			ui.Text(c.Part("root-path"), root.path).LabelFor(rowID).Label(root.name).Color(m.glassChromeSecondaryColor()).FontSize(11).
 				Basis(0).Grow(1).MinWidth(28).Ellipsis()
 		}
 		if root.loadError != "" {

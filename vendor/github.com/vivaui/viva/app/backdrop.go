@@ -17,6 +17,8 @@ const (
 	// BackdropMicaAlt is the alternate Mica material for tabbed windows.
 	// It requires Windows 11 22H2 or later.
 	BackdropMicaAlt
+	// BackdropMacTranslucent uses clearer AppKit materials on macOS.
+	BackdropMacTranslucent
 )
 
 // BackdropStyle selects a material and its light or dark appearance.

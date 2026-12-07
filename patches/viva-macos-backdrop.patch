@@ -24,10 +24,10 @@ index e7bc29d..ebef093 100644
  	// Paint, when set, repaints the whole canvas whenever the window size
  	// changes. It runs on the window thread and must not block.
 diff --git a/vendor/github.com/vivaui/viva/app/backdrop.go b/vendor/github.com/vivaui/viva/app/backdrop.go
-index e1daa71..25846a6 100644
+index e1daa71..e94b296 100644
 --- a/vendor/github.com/vivaui/viva/app/backdrop.go
 +++ b/vendor/github.com/vivaui/viva/app/backdrop.go
-@@ -10,7 +10,8 @@ const (
+@@ -10,12 +10,15 @@ const (
  	BackdropNone BackdropKind = iota
  	// BackdropMica requires Windows 11 22H2 or later.
  	BackdropMica
@@ -37,11 +37,30 @@ index e1daa71..25846a6 100644
  	// Windows 10 1809 through Windows 11 21H2 use an undocumented accent policy.
  	BackdropAcrylic
  	// BackdropMicaAlt is the alternate Mica material for tabbed windows.
+ 	// It requires Windows 11 22H2 or later.
+ 	BackdropMicaAlt
++	// BackdropMacTranslucent uses clearer AppKit materials on macOS.
++	BackdropMacTranslucent
+ )
+ 
+ // BackdropStyle selects a material and its light or dark appearance.
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/backdrop.go b/vendor/github.com/vivaui/viva/internal/platform/backdrop.go
+index 89e25e0..5738fd0 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/backdrop.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/backdrop.go
+@@ -8,6 +8,7 @@ const (
+ 	BackdropMica
+ 	BackdropAcrylic
+ 	BackdropMicaAlt
++	BackdropMacTranslucent
+ )
+ 
+ // BackdropStyle is read on the window thread after a frame is painted.
 diff --git a/vendor/github.com/vivaui/viva/internal/platform/darwin/callback.go b/vendor/github.com/vivaui/viva/internal/platform/darwin/callback.go
-index de78887..3df0239 100644
+index de78887..e18f81f 100644
 --- a/vendor/github.com/vivaui/viva/internal/platform/darwin/callback.go
 +++ b/vendor/github.com/vivaui/viva/internal/platform/darwin/callback.go
-@@ -204,6 +204,37 @@ func vivaWindowOccluded(handle C.uintptr_t, view unsafe.Pointer, visible C.int)
+@@ -204,6 +204,44 @@ func vivaWindowOccluded(handle C.uintptr_t, view unsafe.Pointer, visible C.int)
  	state.visibilityHandler(visible != 0)
  }
  
@@ -62,7 +81,14 @@ index de78887..3df0239 100644
 +	if !refresh && state.backdropKnown && style == state.backdropStyle {
 +		return
 +	}
-+	active := C.viva_view_set_backdrop(view, C.int(boolInt(style.Kind == platform.BackdropAcrylic)), C.int(boolInt(style.Dark))) != 0
++	material := C.int(C.VIVA_BACKDROP_NONE)
++	switch style.Kind {
++	case platform.BackdropAcrylic:
++		material = C.VIVA_BACKDROP_SIDEBAR
++	case platform.BackdropMacTranslucent:
++		material = C.VIVA_BACKDROP_TRANSLUCENT
++	}
++	active := C.viva_view_set_backdrop(view, material, C.int(boolInt(style.Dark))) != 0
 +	changed := !state.backdropKnown || active != state.backdropActive
 +	state.backdropKnown, state.backdropStyle, state.backdropActive = true, style, active
 +	if changed {
@@ -79,7 +105,7 @@ index de78887..3df0239 100644
  //export vivaRedrawRequested
  func vivaRedrawRequested(handle C.uintptr_t, view unsafe.Pointer) {
  	state := cgo.Handle(handle).Value().(*runState)
-@@ -635,6 +666,9 @@ func (state *runState) recoverResources(view unsafe.Pointer, cause error) error
+@@ -635,6 +673,9 @@ func (state *runState) recoverResources(view unsafe.Pointer, cause error) error
  }
  
  func presentFrameOnce(state *runState, view unsafe.Pointer, frame Frame, syncRender bool) error {
@@ -89,7 +115,7 @@ index de78887..3df0239 100644
  	if state != nil && state.rebuildNextFrame {
  		// The window made its Metal resources again since the last frame, so
  		// the instance buffers hold nothing: a partial update would be
-@@ -665,7 +699,10 @@ func presentFrameOnce(state *runState, view unsafe.Pointer, frame Frame, syncRen
+@@ -665,7 +706,10 @@ func presentFrameOnce(state *runState, view unsafe.Pointer, frame Frame, syncRen
  		state.web.frame(frame)
  	}
  	if !frame.Update.Empty() || frame.TextLabels != nil || frame.Accessibility != nil ||
@@ -102,7 +128,7 @@ index de78887..3df0239 100644
  			C.viva_view_render_sync(view)
  		} else {
 diff --git a/vendor/github.com/vivaui/viva/internal/platform/darwin/native.h b/vendor/github.com/vivaui/viva/internal/platform/darwin/native.h
-index bdc325a..c22ae69 100644
+index bdc325a..cda286a 100644
 --- a/vendor/github.com/vivaui/viva/internal/platform/darwin/native.h
 +++ b/vendor/github.com/vivaui/viva/internal/platform/darwin/native.h
 @@ -337,6 +337,7 @@ typedef struct {
@@ -113,16 +139,21 @@ index bdc325a..c22ae69 100644
      int window_mode;
      float titlebar_height;
      float traffic_light_scale;
-@@ -424,6 +425,7 @@ int viva_view_update_rectangles(
+@@ -424,6 +425,12 @@ int viva_view_update_rectangles(
   * renderer lost its resources; the scene must be sent again as a rebuild.
   * Returns 0 on success. */
  int viva_view_recover(void *view);
-+int viva_view_set_backdrop(void *view, int requested, int dark);
++enum {
++    VIVA_BACKDROP_NONE,
++    VIVA_BACKDROP_SIDEBAR,
++    VIVA_BACKDROP_TRANSLUCENT,
++};
++int viva_view_set_backdrop(void *view, int material, int dark);
  int viva_view_update_labels(
      void *view,
      const viva_text_label *labels,
 diff --git a/vendor/github.com/vivaui/viva/internal/platform/darwin/native.m b/vendor/github.com/vivaui/viva/internal/platform/darwin/native.m
-index a46f4d7..cb1b0fc 100644
+index a46f4d7..dbe6fac 100644
 --- a/vendor/github.com/vivaui/viva/internal/platform/darwin/native.m
 +++ b/vendor/github.com/vivaui/viva/internal/platform/darwin/native.m
 @@ -491,6 +491,7 @@ extern void vivaViewResized(
@@ -133,7 +164,7 @@ index a46f4d7..cb1b0fc 100644
  extern void vivaRedrawRequested(
      uintptr_t callbackHandle,
      void *view
-@@ -2355,7 +2356,6 @@ static id<MTLTexture> viva_text_input_texture(
+@@ -2355,7 +2356,6 @@ int viva_text_line_rasterize(
                                       width:pixelWidth
                                      height:pixelHeight
                                   mipmapped:NO];
@@ -141,7 +172,7 @@ index a46f4d7..cb1b0fc 100644
      descriptor.usage = MTLTextureUsageShaderRead;
      id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
      if (texture != nil) {
-@@ -3038,7 +3038,6 @@ static void viva_label_window(size_t full, size_t limit, BOOL visible, size_t le
+@@ -3038,7 +3038,6 @@ - (BOOL)rebuildWithDevice:(id<MTLDevice>)device scale:(CGFloat)scale viewport:(N
                                           width:uploadWidth
                                          height:uploadHeight
                                       mipmapped:NO];
@@ -149,7 +180,7 @@ index a46f4d7..cb1b0fc 100644
          descriptor.usage = MTLTextureUsageShaderRead;
          id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
          if (texture != nil) {
-@@ -3124,7 +3123,6 @@ static void viva_label_window(size_t full, size_t limit, BOOL visible, size_t le
+@@ -3124,7 +3123,6 @@ - (BOOL)rebuildWithDevice:(id<MTLDevice>)device scale:(CGFloat)scale viewport:(N
                                           width:pixelWidth
                                          height:pixelHeight
                                       mipmapped:NO];
@@ -157,7 +188,7 @@ index a46f4d7..cb1b0fc 100644
          descriptor.usage = MTLTextureUsageShaderRead;
          id<MTLTexture> nextTexture = [device newTextureWithDescriptor:descriptor];
          if (nextTexture != nil) {
-@@ -3860,6 +3858,8 @@ static void viva_encode_scene(
+@@ -3860,6 +3858,8 @@ - (void)setAccessibilitySelectedTextRange:(NSRange)range {
  
  @interface VivaMetalView : NSView <NSTextInputClient> {
      CAMetalLayer *_metalLayer;
@@ -166,7 +197,7 @@ index a46f4d7..cb1b0fc 100644
      id<MTLCommandQueue> _commandQueue;
      id<MTLRenderPipelineState> _rectanglePipeline;
      id<MTLBuffer> _rectangleBuffer;
-@@ -3964,9 +3964,11 @@ static void viva_encode_scene(
+@@ -3964,9 +3964,11 @@ - (instancetype)initWithFrame:(NSRect)frame
                    keyEventsEnabled:(BOOL)keyEventsEnabled
                  scrollEventsEnabled:(BOOL)scrollEventsEnabled
                        windowMode:(int)windowMode
@@ -174,11 +205,11 @@ index a46f4d7..cb1b0fc 100644
                       callbackHandle:(uintptr_t)callbackHandle
                          clearColor:(MTLClearColor)clearColor;
  - (void)enableFileDrops;
-+- (BOOL)setBackdropRequested:(BOOL)requested dark:(BOOL)dark;
++- (BOOL)setBackdropMaterial:(int)material dark:(BOOL)dark;
  - (void)setModifierTapsEnabled:(BOOL)enabled;
  - (void)render;
  - (void)renderWaitingForSchedule:(BOOL)wait;
-@@ -4094,7 +4096,8 @@ static int viva_navigation_command(SEL selector) {
+@@ -4094,7 +4096,8 @@ - (instancetype)initWithFrame:(NSRect)frame
                   keyEventsEnabled:(BOOL)keyEventsEnabled
                  scrollEventsEnabled:(BOOL)scrollEventsEnabled
                       windowMode:(int)windowMode
@@ -188,7 +219,7 @@ index a46f4d7..cb1b0fc 100644
                         clearColor:(MTLClearColor)clearColor {
      self = [super initWithFrame:frame];
      if (self != nil) {
-@@ -4182,7 +4185,30 @@ static int viva_navigation_command(SEL selector) {
+@@ -4182,7 +4185,30 @@ - (instancetype)initWithFrame:(NSRect)frame
          _metalLayer.allowsNextDrawableTimeout = YES;
  
          self.wantsLayer = YES;
@@ -198,7 +229,7 @@ index a46f4d7..cb1b0fc 100644
 +            // Both the effect and the Metal surface are behind its interactive subviews.
 +            _backdrop = [[[NSVisualEffectView alloc] initWithFrame:self.bounds] autorelease];
 +            self.layer.opaque = NO;
-+            _backdrop.material = NSVisualEffectMaterialSidebar;
++            _backdrop.material = NSVisualEffectMaterialUnderWindowBackground;
 +            _backdrop.blendingMode = NSVisualEffectBlendingModeBehindWindow;
 +            _backdrop.state = NSVisualEffectStateFollowsWindowActiveState;
 +            _backdrop.hidden = YES;
@@ -220,7 +251,7 @@ index a46f4d7..cb1b0fc 100644
          if (windowMode == VIVA_WINDOW_PANEL) {
              _metalLayer.cornerRadius = VIVA_PANEL_CORNER_RADIUS;
              _metalLayer.masksToBounds = YES;
-@@ -4266,6 +4292,9 @@ static int viva_navigation_command(SEL selector) {
+@@ -4266,6 +4292,9 @@ - (instancetype)initWithFrame:(NSRect)frame
  - (void)dealloc {
      [[NSNotificationCenter defaultCenter] removeObserver:self];
      _textInputEnabled = NO;
@@ -230,7 +261,7 @@ index a46f4d7..cb1b0fc 100644
      [self syncSecureEventInput];
      [self stopCaretBlink];
      free(_compositeCommands);
-@@ -4329,7 +4358,35 @@ static int viva_navigation_command(SEL selector) {
+@@ -4329,7 +4358,42 @@ - (BOOL)replaceCompositePlanForRectangles:(const viva_rectangle *)rectangles
  }
  
  - (BOOL)isOpaque {
@@ -246,12 +277,19 @@ index a46f4d7..cb1b0fc 100644
 +    return hit;
 +}
 +
-+- (BOOL)setBackdropRequested:(BOOL)requested dark:(BOOL)dark {
++- (BOOL)setBackdropMaterial:(int)material dark:(BOOL)dark {
 +    if (_backdrop == nil) {
 +        return NO;
 +    }
-+    BOOL active = requested && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
++    BOOL active = material != VIVA_BACKDROP_NONE && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
 +    if (active) {
++        NSVisualEffectMaterial effectMaterial = NSVisualEffectMaterialUnderWindowBackground;
++        if (material == VIVA_BACKDROP_TRANSLUCENT) {
++            effectMaterial = dark ? NSVisualEffectMaterialPopover : NSVisualEffectMaterialHUDWindow;
++        }
++        if (_backdrop.material != effectMaterial) {
++            _backdrop.material = effectMaterial;
++        }
 +        _backdrop.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
 +    }
 +    _backdrop.hidden = !active;
@@ -267,7 +305,7 @@ index a46f4d7..cb1b0fc 100644
  }
  
  - (BOOL)acceptsFirstResponder {
-@@ -5239,7 +5296,7 @@ static void viva_set_secure_event_input(BOOL on) {
+@@ -5239,7 +5303,7 @@ - (void)renderWaitingForSchedule:(BOOL)wait {
          pass.colorAttachments[0].texture = drawable.texture;
          pass.colorAttachments[0].loadAction = MTLLoadActionClear;
          pass.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -276,7 +314,7 @@ index a46f4d7..cb1b0fc 100644
  
          id<MTLCommandBuffer> commandBuffer = [_commandQueue commandBuffer];
          id<MTLRenderCommandEncoder> encoder =
-@@ -6377,6 +6434,7 @@ static void viva_set_secure_event_input(BOOL on) {
+@@ -6377,6 +6441,7 @@ @interface VivaAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
      CGFloat _titlebarHeight;
      CGFloat _trafficLightScale;
      BOOL _placingTrafficLights;
@@ -284,7 +322,7 @@ index a46f4d7..cb1b0fc 100644
      NSMutableArray<NSView *> *_titlebarWatched; /* views whose frame changes re-center the traffic lights */
      BOOL _fullscreenTarget;
      BOOL _fullscreenTransition;
-@@ -6491,6 +6549,7 @@ static void viva_set_secure_event_input(BOOL on) {
+@@ -6491,6 +6556,7 @@ - (instancetype)initWithConfig:(viva_window_config)config
          _windowMode = windowMode;
          _titlebarHeight = config.titlebar_height > 0 ? config.titlebar_height : VIVA_DEFAULT_TITLEBAR_HEIGHT;
          _trafficLightScale = config.traffic_light_scale;
@@ -292,7 +330,7 @@ index a46f4d7..cb1b0fc 100644
          _closeInterceptEnabled = closeInterceptEnabled;
          _callbackHandle = callbackHandle;
          _hasAnchor = config.has_anchor != 0;
-@@ -6598,7 +6657,7 @@ static void viva_set_secure_event_input(BOOL on) {
+@@ -6598,7 +6664,7 @@ - (void)applicationDidFinishLaunching:(NSNotification *)notification {
          _window.hasShadow = YES;
      } else if (_windowMode == VIVA_WINDOW_CUSTOM_TITLEBAR) {
          _window.minSize = NSMakeSize(320, 200);
@@ -301,7 +339,7 @@ index a46f4d7..cb1b0fc 100644
              _window.backgroundColor = [NSColor clearColor];
              _window.opaque = NO;
          }
-@@ -6607,7 +6666,7 @@ static void viva_set_secure_event_input(BOOL on) {
+@@ -6607,7 +6673,7 @@ - (void)applicationDidFinishLaunching:(NSNotification *)notification {
          _window.movableByWindowBackground = NO;
      } else {
          _window.minSize = NSMakeSize(320, 200);
@@ -310,7 +348,7 @@ index a46f4d7..cb1b0fc 100644
              _window.backgroundColor = [NSColor clearColor];
              _window.opaque = NO;
          }
-@@ -6632,6 +6691,7 @@ static void viva_set_secure_event_input(BOOL on) {
+@@ -6632,6 +6698,7 @@ - (void)applicationDidFinishLaunching:(NSNotification *)notification {
                                    keyEventsEnabled:_keyEventsEnabled
                                      scrollEventsEnabled:_scrollEventsEnabled
                                        windowMode:_windowMode
@@ -318,7 +356,7 @@ index a46f4d7..cb1b0fc 100644
                                       callbackHandle:_callbackHandle
                                          clearColor:_clearColor];
      if (view == nil) {
-@@ -6640,6 +6700,9 @@ static void viva_set_secure_event_input(BOOL on) {
+@@ -6640,6 +6707,9 @@ - (void)applicationDidFinishLaunching:(NSNotification *)notification {
          return;
      }
      _window.contentView = view;
@@ -328,18 +366,18 @@ index a46f4d7..cb1b0fc 100644
      if (_fileDropEnabled) {
          [view enableFileDrops];
      }
-@@ -7907,6 +7970,10 @@ int viva_view_update_rectangles(
+@@ -7907,6 +7977,10 @@ int viva_view_update_rectangles(
      }
  }
  
-+int viva_view_set_backdrop(void *view, int requested, int dark) {
-+    return [(VivaMetalView *)view setBackdropRequested:requested != 0 dark:dark != 0];
++int viva_view_set_backdrop(void *view, int material, int dark) {
++    return [(VivaMetalView *)view setBackdropMaterial:material dark:dark != 0];
 +}
 +
  int viva_view_recover(void *view) {
      if (view == NULL) {
          return 1;
-@@ -8428,7 +8495,6 @@ int viva_unregister_font_file(const char *path) {
+@@ -8428,7 +8502,6 @@ - (BOOL)renderInto:(unsigned char *)pixels capacity:(size_t)capacity
                                       width:pixelWidth
                                      height:pixelHeight
                                   mipmapped:NO];
@@ -347,7 +385,7 @@ index a46f4d7..cb1b0fc 100644
      descriptor.usage = MTLTextureUsageRenderTarget;
      id<MTLTexture> target = [_device newTextureWithDescriptor:descriptor];
      if (target == nil) {
-@@ -8449,6 +8515,12 @@ int viva_unregister_font_file(const char *path) {
+@@ -8449,6 +8522,12 @@ - (BOOL)renderInto:(unsigned char *)pixels capacity:(size_t)capacity
                       _commands, _commandCount, _labels, _inputTexture, _inputFrame, _inputLayer, viewport,
                       pixelWidth, pixelHeight);
      [encoder endEncoding];

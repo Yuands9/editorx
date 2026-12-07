@@ -1125,13 +1125,14 @@ func (m *editorApp) largeEditStatusBar(c ui.C, t *editorTab, blocked bool) {
 	if t.modified() {
 		status = uiText("未保存")
 	}
-	status, color := m.fileStatus(t, status, m.theme.MutedForeground)
+	secondary := m.glassChromeSecondaryColor()
+	status, color := m.fileStatus(t, status, secondary)
 	m.statusBarRow(c, m.theme.Card).Children(func() {
 		ui.Text(c, status).Color(color).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
 		if err == nil {
-			ui.Text(c, fmt.Sprintf(uiText("行 %d · 共 %d 行"), line+1, edit.revision.breaks+1)).Muted().FontSize(12)
+			ui.Text(c, fmt.Sprintf(uiText("行 %d · 共 %d 行"), line+1, edit.revision.breaks+1)).Color(secondary).FontSize(12)
 		}
-		ui.Text(c, t.doc.eol).Muted().FontSize(12)
+		ui.Text(c, t.doc.eol).Color(secondary).FontSize(12)
 		m.encodingPicker(c, t, blocked)
 	})
 }

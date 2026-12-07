@@ -284,12 +284,14 @@ func TestWorkbenchStyleColorsAndNativeMaterial(t *testing.T) {
 	m.translucentWindowFrame = true
 	m.windowFrameTransparency = 60
 	opacity := 1 - float32(m.windowFrameTransparency)/100
+	backdrop := app.BackdropAcrylic
 	if usesMacGlass {
-		opacity *= opacity
+		opacity = .4 + .6*(opacity*opacity)
+		backdrop = app.BackdropMacTranslucent
 	}
-	if m.workbenchBackdrop() != (app.BackdropStyle{Kind: app.BackdropAcrylic, Dark: true}) ||
+	if m.workbenchBackdrop() != (app.BackdropStyle{Kind: backdrop, Dark: true}) ||
 		m.nativeGlassActive() || m.workbenchShell() != m.theme.Card.WithAlpha(opacity) || m.workbenchWindowBorder().Alpha != 0 {
-		t.Fatal("the frame transparency should expose Acrylic through the default workspace")
+		t.Fatal("the frame transparency should expose the platform material through the default workspace")
 	}
 	m.backdropActive = false
 	if m.workbenchWindowBorder().Alpha != 1 || m.workbenchShell() != m.theme.Card {

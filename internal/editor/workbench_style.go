@@ -189,6 +189,9 @@ func workbenchContrast(a, b gfx.Color) float64 {
 }
 
 func (m *editorApp) workbenchBackdrop() app.BackdropStyle {
+	if usesMacGlass && m.translucentWindowFrame {
+		return app.BackdropStyle{Kind: app.BackdropMacTranslucent, Dark: !m.light}
+	}
 	if m.workbenchStyle == frostedWorkbench || m.translucentWindowFrame {
 		return app.BackdropStyle{Kind: app.BackdropAcrylic, Dark: !m.light}
 	}
@@ -209,14 +212,10 @@ func (m *editorApp) workbenchWindowBorder() app.Color {
 
 func (m *editorApp) workbenchShell() gfx.Color {
 	if m.backdropActive && m.translucentWindowFrame {
-		transparency := m.windowFrameTransparency
-		if m.appSettings.open {
-			transparency = m.appSettings.draft.WindowFrameTransparency
-		}
-		opacity := 1 - float32(transparency)/100
-		if usesMacGlass {
-			// Reveal more of the AppKit sidebar material as the slider rises.
-			opacity *= opacity
+		opacity := m.workbenchFrameOpacity()
+		if usesMacGlass && !m.light {
+			// Keep light labels readable over bright windows in dark mode.
+			opacity = .4 + .6*opacity
 		}
 		return m.theme.Card.WithAlpha(opacity)
 	}
@@ -229,11 +228,42 @@ func (m *editorApp) workbenchShell() gfx.Color {
 	return m.theme.Card
 }
 
+func (m *editorApp) workbenchFrameOpacity() float32 {
+	transparency := m.windowFrameTransparency
+	if m.appSettings.open {
+		transparency = m.appSettings.draft.WindowFrameTransparency
+	}
+	opacity := 1 - float32(transparency)/100
+	if usesMacGlass {
+		opacity *= opacity
+	}
+	return opacity
+}
+
 func (m *editorApp) macGlassStrength() float32 {
 	if !usesMacGlass {
 		return 0
 	}
+	if m.backdropActive && m.translucentWindowFrame {
+		return 1 - m.workbenchFrameOpacity()
+	}
 	return 1 - m.workbenchShell().Alpha
+}
+
+func (m *editorApp) macGlassTintScale(strength float32) float32 {
+	if !m.translucentWindowFrame {
+		return 1
+	}
+	// A 50% slider value gives .75 strength after the shell opacity is squared.
+	aboveMidpoint := max(0, (strength-.75)/.25)
+	return 1 - .8*aboveMidpoint
+}
+
+func (m *editorApp) glassChromeSecondaryColor() gfx.Color {
+	if !m.translucentWindowFrame {
+		return m.theme.MutedForeground
+	}
+	return m.theme.MutedForeground.Mix(m.theme.Foreground, m.macGlassStrength())
 }
 
 func (m *editorApp) workbenchEdge() gfx.Color {
