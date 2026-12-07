@@ -234,6 +234,7 @@ func (t *editorTab) modified() bool {
 }
 
 type editorApp struct {
+	mcp                  mcpWindowState
 	markdownCell         *markdownCellEdit
 	backlinks            *markdownBacklinkPanel
 	backlinksPinned      bool
@@ -1107,7 +1108,7 @@ func (m *editorApp) openFolder() {
 func openEditorWindow(application *app.Application, m *editorApp) error {
 	page := m.newWindowPage()
 	page.SetApplication(application)
-	config := m.withSearchResultPointer(m.withTodoXPaste(ui.Configure(page, m.editorWindowConfig(application))))
+	config := m.withLocationNavigation(m.withSearchResultPointer(m.withTodoXPaste(ui.Configure(page, m.editorWindowConfig(application)))))
 	window, err := application.OpenWindow(config, new(gfx.Canvas))
 	if err != nil {
 		page.Close()
@@ -1412,7 +1413,7 @@ func (d *editorDesktop) forwardActivation(paths []string, post func(func()), sto
 }
 
 func (m *editorApp) interactionBlocked() bool {
-	return m.fileFormatPromptPending() || m.otherInteractionsBlocked()
+	return m.fileFormatPromptPending() || m.mcp.confirming || m.otherInteractionsBlocked()
 }
 
 func (m *editorApp) otherInteractionsBlocked() bool {

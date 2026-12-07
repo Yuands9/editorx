@@ -24,7 +24,7 @@ window_sample sample_editor_window(void) {
     if (effect && surface) {
         s.layers = [root.subviews indexOfObject:effect] < [root.subviews indexOfObject:surface] &&
             NSEqualRects(effect.frame, root.bounds) && NSEqualRects(surface.frame, root.bounds) &&
-            effect.blendingMode == NSVisualEffectBlendingModeBehindWindow && !surface.layer.opaque && !root.layer.opaque && !window.opaque;
+            effect.material == NSVisualEffectMaterialSidebar && effect.blendingMode == NSVisualEffectBlendingModeBehindWindow && !surface.layer.opaque && !root.layer.opaque && !window.opaque;
         s.active = !effect.hidden;
         s.dark = [effect.appearance.name isEqualToString:NSAppearanceNameDarkAqua];
     }

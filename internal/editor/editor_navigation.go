@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 )
 
@@ -122,6 +124,29 @@ func (m *editorApp) goToLastEdit() bool {
 		}
 	})
 	return true
+}
+
+func (m *editorApp) withLocationNavigation(config app.Config) app.Config {
+	pointer := config.OnPointer
+	config.OnPointer = func(event gfx.PointerEvent) gfx.EventResult {
+		var action editorShortcut
+		switch event.Button {
+		case gfx.PointerButtonBack:
+			action = shortcutNavigateBack
+		case gfx.PointerButtonForward:
+			action = shortcutNavigateForward
+		default:
+			return pointer(event)
+		}
+		switch event.Kind {
+		case gfx.PointerDown:
+			return gfx.EventResult{Handled: true, Repaint: m.runEditorShortcut(action)}
+		case gfx.PointerUp:
+			return gfx.EventResult{Handled: true}
+		}
+		return pointer(event)
+	}
+	return config
 }
 
 func (m *editorApp) navigateLocation(delta int) {

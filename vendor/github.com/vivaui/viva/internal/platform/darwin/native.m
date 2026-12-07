@@ -4190,7 +4190,7 @@ static int viva_navigation_command(SEL selector) {
             // Both the effect and the Metal surface are behind its interactive subviews.
             _backdrop = [[[NSVisualEffectView alloc] initWithFrame:self.bounds] autorelease];
             self.layer.opaque = NO;
-            _backdrop.material = NSVisualEffectMaterialUnderWindowBackground;
+            _backdrop.material = NSVisualEffectMaterialSidebar;
             _backdrop.blendingMode = NSVisualEffectBlendingModeBehindWindow;
             _backdrop.state = NSVisualEffectStateFollowsWindowActiveState;
             _backdrop.hidden = YES;

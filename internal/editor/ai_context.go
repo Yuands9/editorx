@@ -15,6 +15,7 @@ type aiAttachment struct {
 }
 
 type aiRequestContext struct {
+	mcp                 aiMCPRequestContext
 	approval            aiApprovalMode
 	project, activeFile string
 	projectCatalog      *projectFileCatalog

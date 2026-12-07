@@ -186,6 +186,7 @@ func (m *editorApp) startAI() {
 		a.message = err.Error()
 		return
 	}
+	mcpConfigErr := m.attachMCPRequest(&snapshot)
 	messages := a.conversationMessages(snapshot.project)
 	effort := settings.effectiveReasoning(a.effort)
 	turn := &aiTurn{prompt: prompt, provider: settings.Provider, model: settings.modelLabel(settings.Model), approval: a.approval, workspace: snapshot.project}
@@ -201,7 +202,7 @@ func (m *editorApp) startAI() {
 		}
 	}
 	turn.request = ui.NewEffect[aiResult, int](func(ctx context.Context) (aiResult, error) {
-		return runAITask(ctx, settings, mode, prompt, snapshot, messages, effort, stream, picture, func(label string) {
+		result, err := runAITask(ctx, settings, mode, prompt, snapshot, messages, effort, stream, picture, func(label string) {
 			current := turn.activity.Load()
 			var entries []string
 			if current != nil {
@@ -214,6 +215,10 @@ func (m *editorApp) startAI() {
 			turn.activity.Store(&entries)
 			m.invalidator.Invalidate()
 		})
+		if mcpConfigErr != nil {
+			result.notice = strings.TrimSpace(result.notice + "\n" + uiText("无法读取 MCP 配置，请在 AI 设置中检查。"))
+		}
+		return result, err
 	})
 	m.recordDiagnostic("ai.request.start", nil)
 	a.turns = append(a.turns, turn)

@@ -90,9 +90,10 @@ func TestNativeMacWindowBackdrop(t *testing.T) {
 						}
 						wantAlpha := 1.0
 						if active && step.frame {
-							wantAlpha -= float64(step.percent) / 100
+							opacity := 1 - float64(step.percent)/100
+							wantAlpha = opacity * opacity
 						} else if active {
-							wantAlpha = .38
+							wantAlpha = .12
 						}
 						if math.Abs(float64(m.workbenchShell().Alpha)-wantAlpha) > .001 {
 							finish(fmt.Errorf("step %+v, expected shell alpha %.2f", step, wantAlpha))

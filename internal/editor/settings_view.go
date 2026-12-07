@@ -11,19 +11,20 @@ import (
 )
 
 const (
-	settingsAppearance = "外观"
-	settingsGeneral    = "通用"
-	settingsEditor     = "编辑器"
-	settingsSidebar    = "侧栏"
-	settingsStorage    = "存储管理"
-	settingsShortcuts  = "快捷键"
-	settingsAI         = "AI"
-	settingsUpdate     = "更新"
-	settingsOther      = "其他"
-	settingsTodoX      = "TodoX 设置"
-	settingsTodoXBall  = "浮球设置"
-	settingsAbout      = "关于"
-	settingsProject    = "项目与构建"
+	settingsAppearance      = "外观"
+	settingsGeneral         = "通用"
+	settingsEditor          = "编辑器"
+	settingsSidebar         = "侧栏"
+	settingsStorage         = "存储管理"
+	settingsShortcuts       = "快捷键"
+	settingsAI              = "AI"
+	settingsAIExternalTools = "外部工具"
+	settingsUpdate          = "更新"
+	settingsOther           = "其他"
+	settingsTodoX           = "TodoX 设置"
+	settingsTodoXBall       = "浮球设置"
+	settingsAbout           = "关于"
+	settingsProject         = "项目与构建"
 )
 
 type settingSection struct {
@@ -39,7 +40,7 @@ var settingSections = []settingSection{
 	{settingsTodoXBall, "桌面浮球、找回浮球、浮球外观、浮球透明度、贴边自动隐藏、浮球动画", todoXBallIcon},
 	{settingsStorage, "应用数据、数据目录、存储位置、文件夹、迁移、本地历史、历史版本、保存天数、版本数、占用空间、项目索引、Java 索引、缓存、清理", folderIcon},
 	{settingsShortcuts, "文件、切换标签、查找替换、Ctrl、F3、自动折行、IntelliJ IDEA、VS Code、补全", keyboardIcon},
-	{settingsAI, "服务商、模型配置、对话字号、AI 助手", aiIcon},
+	{settingsAI, "服务商、模型配置、对话字号、AI 助手、外部工具、MCP、stdio、Streamable HTTP", aiIcon},
 	{settingsUpdate, "检查更新、自动检查更新、更新日志、版本历史、下载源、GitHub、CNB", updateAvailableIcon},
 	{settingsAbout, "EditorX、版本、构建、运行平台、运行时、导入配置、导出配置、恢复默认配置、JSON、调试日志、Windows 打开方式、GitHub", infoIcon},
 	{settingsOther, "TodoX、待办、提醒、专注、全局待办快捷键、下载", externalLinkIcon},
@@ -116,6 +117,7 @@ type settingsPageState struct {
 	history                         localHistoryPage
 	todoX                           *todoXPreferencesForm
 	floatingBall                    todoXBallSettingsState
+	mcp                             mcpConfigurationState
 }
 
 func (m *editorApp) openApplicationSettings() {
@@ -162,6 +164,9 @@ func (m *editorApp) showSettings(section string) {
 	if settings.section == settingsAI {
 		m.pauseAISettings()
 	}
+	if settings.section == settingsAIExternalTools {
+		settings.mcp = mcpConfigurationState{}
+	}
 	if settings.section == settingsTodoX {
 		settings.todoX = nil
 	}
@@ -169,6 +174,9 @@ func (m *editorApp) showSettings(section string) {
 	settings.shortcutEdit = shortcutEditState{}
 	settings.aboutCopied = false
 	settings.section = section
+	if section == settingsAIExternalTools {
+		m.loadMCPSettings()
+	}
 	if section == settingsAI && !m.ai.settingsEditing {
 		m.reloadAISettingsPage()
 	}
@@ -238,12 +246,16 @@ func (m *editorApp) settingsPage(c ui.C) {
 	if todoXDetail {
 		category = settingsOther
 	}
+	externalTools := settings.section == settingsAIExternalTools
+	if externalTools {
+		category = settingsAI
+	}
 	aiDetail := settings.section == settingsAI && (ai.settingsEditing || editor.removePending)
 	history := &settings.history
 	indexes := &history.overview
 	historyDetail := settings.section == settingsStorage && history.manage
 	indexDetail := settings.section == settingsStorage && !historyDetail && indexes.manageIndexes
-	showSearch := !aiDetail && !historyDetail && !indexDetail
+	showSearch := !aiDetail && !externalTools && !historyDetail && !indexDetail
 	query := strings.ToLower(strings.TrimSpace(settings.query.Text()))
 	searchSettings := query != "" && showSearch && settings.section != settingsShortcuts
 	var backToParent func()
@@ -259,6 +271,8 @@ func (m *editorApp) settingsPage(c ui.C) {
 			title = "删除模型配置？"
 		}
 		backToParent = m.backToAIProfiles
+	case externalTools:
+		backToParent = func() { m.showSettings(settingsAI) }
 	case historyDetail:
 		title = "历史版本"
 		backDisabled = history.action != nil
@@ -401,6 +415,8 @@ func (m *editorApp) settingsPage(c ui.C) {
 							m.shortcutSettings(c, query)
 						case settingsAI:
 							m.aiSettingsContent(c, &submitted)
+						case settingsAIExternalTools:
+							m.mcpSettings(c.Part("external-tools"))
 						case settingsUpdate:
 							m.updateSettings(c)
 						case settingsOther:
@@ -543,8 +559,12 @@ func (m *editorApp) workbenchAppearanceSettings(c ui.C) {
 	})
 	if supportsWindowBackdrop {
 		title := uiText("半透明窗口边框")
+		description := uiText("调节标题栏、窗口边缘、面板间隙和状态栏的透明度。0% 为实色，100% 显示完整磨砂效果。")
+		if usesMacGlass {
+			description = uiText("调节标题栏、侧栏和窗口边缘等区域的磨砂透明度。0% 为实色，100% 为完整磨砂效果。")
+		}
 		m.applicationSetting(c.Part("translucent-frame"), title,
-			uiText("调节标题栏、窗口边缘、面板间隙和状态栏的透明度。0% 为实色，100% 显示完整磨砂效果。"), func() {
+			description, func() {
 				label := uiText("窗口边框透明度")
 				slider := &settings.windowFrameTransparency
 				if slider.ID.IsZero() {

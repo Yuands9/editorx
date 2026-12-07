@@ -45,16 +45,26 @@ func (m *editorApp) workspaceReadingPanel(c ui.C) ui.Box {
 }
 
 func (m *editorApp) workspacePanel(c ui.C) ui.Box {
+	return m.workspaceGlassPanel(c, m.macGlassStrength())
+}
+
+func (m *editorApp) workspaceGlassPanel(c ui.C, macGlass float32) ui.Box {
 	panel := m.workspaceReadingPanel(c)
-	if !m.nativeGlassActive() {
+	if macGlass == 0 && !m.nativeGlassActive() {
 		return panel
 	}
 	tint := m.theme.Card.Mix(m.theme.Background, .25)
 	highlight := tint.Mix(gfx.RGB(255, 255, 255), .12)
+	top, middle, bottom := float32(.51), float32(.50), float32(.40)
+	if macGlass > 0 {
+		tint = m.theme.Background
+		highlight = tint.Mix(m.theme.Foreground, .08)
+		top, middle, bottom = 1-.80*macGlass, 1-.83*macGlass, 1-.88*macGlass
+	}
 	return panel.Background(gfx.Color{}).GradientStops(ui.ToBottom,
-		gfx.Stop(0, m.wallpaperSurface(highlight.WithAlpha(.51))),
-		gfx.Stop(.18, m.wallpaperSurface(tint.WithAlpha(.50))),
-		gfx.Stop(1, m.wallpaperSurface(tint.WithAlpha(.40))),
+		gfx.Stop(0, m.wallpaperSurface(highlight.WithAlpha(top))),
+		gfx.Stop(.18, m.wallpaperSurface(tint.WithAlpha(middle))),
+		gfx.Stop(1, m.wallpaperSurface(tint.WithAlpha(bottom))),
 	).Draw(func(d *ui.DrawContext) {
 		d.Canvas.RoundedOutline(d.Rect, m.theme.Metrics.RadiusSurface, .5, d.Fade(m.theme.Foreground.WithAlpha(.07)))
 	})
@@ -203,6 +213,7 @@ func (m *editorApp) page(c ui.C) {
 		m.aiReferenceDialog(c.Part("ai-reference"))
 	}
 	m.aiDiscardDraftDialog(c.Part("ai-discard-draft"))
+	m.mcpApprovalDialog(c.Part("mcp-approval"))
 	m.updateDialog(c.Part("update-dialog"))
 	m.linkedFileDialog(c.Part("link-dialog"))
 	m.imageOCRView(c.Part("image-ocr-dialog"))
@@ -429,7 +440,8 @@ func (m *editorApp) editorWorkbench(c ui.C, t *editorTab, blocked bool) {
 
 func (m *editorApp) workbenchDocuments(c ui.C, workbench ui.Box, t *editorTab, blocked bool) {
 	workbench.Children(func() {
-		m.workspacePanel(c.Part("documents")).Grow(1).PadX(4).PadBottom(6).Children(func() {
+		// Use the regular workbench surface behind the document tabs and controls.
+		m.workspaceGlassPanel(c.Part("documents"), 0).Grow(1).PadX(4).PadBottom(6).Children(func() {
 			if m.workbenchStyle == classicWorkbench {
 				m.classicWorkbenchToolbar(c.Part("classic-toolbar"), t, blocked)
 			}
@@ -664,7 +676,9 @@ func (m *editorApp) paintToolRail(c ui.C, edge string, blocked, floating bool) {
 		}
 	}
 	background := m.theme.Background
-	if m.nativeGlassActive() {
+	if macGlass := m.macGlassStrength(); macGlass > 0 {
+		background = m.theme.Background.WithAlpha(1 - .94*macGlass)
+	} else if m.nativeGlassActive() {
 		background = m.theme.Background.WithAlpha(.54)
 	}
 	if floating && !preferences.Transparent {

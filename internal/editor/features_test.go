@@ -27,10 +27,10 @@ func newTestEditorWithDocument() *editorApp {
 func openTestSession(t *testing.T, m *editorApp) *headless.Session {
 	t.Helper()
 	page := ui.NewPage(ui.PageConfig{View: m.page, Theme: &m.theme, Styles: &editorControlStyles})
-	session, err := headless.Open(m.withSearchResultPointer(m.withTodoXPaste(ui.Configure(page, app.Config{
+	session, err := headless.Open(m.withLocationNavigation(m.withSearchResultPointer(m.withTodoXPaste(ui.Configure(page, app.Config{
 		Width: 1440, Height: 900, Invalidator: &m.invalidator, OnShortcut: m.windowShortcut, OnKey: m.functionShortcut, OnModifierTap: m.ideModifierTap,
 		OnFileDrop: m.dropFiles, OnWake: m.openDroppedFiles,
-	}))), nil, headless.Options{Scale: 1})
+	})))), nil, headless.Options{Scale: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

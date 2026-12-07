@@ -23,6 +23,11 @@ func (m *editorApp) aiSettingsContent(c ui.C, submitted *bool) {
 		return
 	}
 	m.aiChatPreferences(c.Part("chat-preferences"))
+	m.applicationSetting(c.Part("external-tools"), uiText(settingsAIExternalTools), uiText("配置 AI 可调用的 MCP 服务及工具权限。"), func() {
+		if settingsAction(c, uiText("管理外部工具")).Clicked() {
+			c.After(func() { m.showSettings(settingsAIExternalTools) })
+		}
+	})
 	m.aiSettingsOverview(c.Part("profile-overview"))
 }
 

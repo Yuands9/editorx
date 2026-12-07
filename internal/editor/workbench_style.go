@@ -2,6 +2,7 @@ package editor
 
 import (
 	"math"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -16,6 +17,7 @@ const (
 	floatingWorkbench = "floating"
 	flushWorkbench    = "borderless"
 	classicWorkbench  = "classic"
+	usesMacGlass      = runtime.GOOS == "darwin"
 )
 
 var workbenchStyles = []string{"", frostedWorkbench, gridWorkbench, floatingWorkbench, flushWorkbench, classicWorkbench}
@@ -211,12 +213,27 @@ func (m *editorApp) workbenchShell() gfx.Color {
 		if m.appSettings.open {
 			transparency = m.appSettings.draft.WindowFrameTransparency
 		}
-		return m.theme.Card.WithAlpha(1 - float32(transparency)/100)
+		opacity := 1 - float32(transparency)/100
+		if usesMacGlass {
+			// Reveal more of the AppKit sidebar material as the slider rises.
+			opacity *= opacity
+		}
+		return m.theme.Card.WithAlpha(opacity)
 	}
 	if m.nativeGlassActive() {
+		if usesMacGlass {
+			return m.theme.Card.WithAlpha(.12)
+		}
 		return m.theme.Card.WithAlpha(.38)
 	}
 	return m.theme.Card
+}
+
+func (m *editorApp) macGlassStrength() float32 {
+	if !usesMacGlass {
+		return 0
+	}
+	return 1 - m.workbenchShell().Alpha
 }
 
 func (m *editorApp) workbenchEdge() gfx.Color {

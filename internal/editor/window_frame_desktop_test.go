@@ -72,6 +72,40 @@ func TestFrostedPanelsKeepReadingSurfacesSolid(t *testing.T) {
 			check(label, int(editor.X+editor.Width/2), int(editor.Y+editor.Height*.8), false)
 		}
 	}
+	if !usesMacGlass {
+		return
+	}
+
+	m.showFiles = true
+	for _, light := range []bool{false, true} {
+		for _, step := range []struct {
+			style         string
+			active, frame bool
+			percent       int
+			minDifference int
+		}{
+			{active: false, frame: true, percent: 100},
+			{active: true, frame: true, percent: 0},
+			{active: true, frame: true, percent: 60, minDifference: 50},
+			{active: true, frame: true, percent: 100, minDifference: 90},
+			{style: frostedWorkbench, active: true, minDifference: 50},
+		} {
+			m.backdropActive, m.translucentWindowFrame = step.active, step.frame
+			m.windowFrameTransparency, m.workbenchStyle = step.percent, step.style
+			m.setLightMode(light)
+			cool := render(gfx.RGB(30, 46, 95))
+			warm := render(gfx.RGB(210, 86, 35))
+			for _, target := range []struct {
+				name string
+				x    int
+			}{{"project sidebar", 24}, {"tool rail", width - 5}} {
+				difference := int(warm.RGBAAt(target.x, height/2).R) - int(cool.RGBAAt(target.x, height/2).R)
+				if difference < step.minDifference || step.minDifference == 0 && difference != 0 {
+					t.Errorf("%s, light=%t, step %+v: backdrop contribution %d", target.name, light, step, difference)
+				}
+			}
+		}
+	}
 }
 
 func TestWindowFrameTransparencySetting(t *testing.T) {
@@ -124,7 +158,7 @@ func TestWindowFrameTransparencySetting(t *testing.T) {
 	if err != nil || !preferences.TranslucentWindowFrame || preferences.WindowFrameTransparency >= 40 || preferences.WindowFrameTransparency <= 10 {
 		t.Fatalf("the slider did not save the chosen percentage: %d, %v", preferences.WindowFrameTransparency, err)
 	}
-	tint := m.theme.Card.WithAlpha(1 - float32(preferences.WindowFrameTransparency)/100)
+	tint := m.workbenchShell()
 	bands := 0
 	workspace := gfx.Rect{X: editorWindowEdge, Y: editorTitlebarHeight, Width: width - 2*editorWindowEdge, Height: height - editorTitlebarHeight - editorWindowEdge}
 	var tintedWorkspace bool
