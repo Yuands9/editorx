@@ -24,7 +24,7 @@ func TestNativeHTMLPreview(t *testing.T) {
 	}
 	directory := t.TempDir()
 	dataDirectory := filepath.Join(directory, "data")
-	t.Setenv("WEBVIEW2_USER_DATA_FOLDER", filepath.Join(dataDirectory, "WebView2"))
+	setNativeWebViewProfile(t, dataDirectory)
 	fixtures := map[string][]byte{
 		"页面.html": []byte(`<!doctype html><html><head><link rel="stylesheet" href="样式.css"><script src="逻辑.js"></script></head><body><h1 id="title">中文页面</h1><img id="picture" src="图标.png"><div style="height:3000px">滚动区域</div></body></html>`),
 		"样式.css":  []byte(`h1{color:rgb(18, 52, 86)} body{margin:0;background:#ed169b}`),

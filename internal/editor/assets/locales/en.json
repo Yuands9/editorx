@@ -3677,5 +3677,5 @@
   "仅允许此次": "Allow once",
   "没有可用的 MCP 工具": "No MCP tools are available.",
   "请求 MCP 工具 %s": "Requesting MCP tool %s",
-  "部分 MCP 服务连接失败": "Some MCP servers could not be reached.",
+  "部分 MCP 服务连接失败": "Some MCP servers could not be reached."
 }
