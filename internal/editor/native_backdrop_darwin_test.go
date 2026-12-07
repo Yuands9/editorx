@@ -25,9 +25,16 @@ func TestNativeMacWindowBackdrop(t *testing.T) {
 		style        string
 		frame, light bool
 		percent      int
+		shellAlpha   float64
 	}{
-		{"", false, false, 0}, {"", true, false, 0}, {"", true, false, 50},
-		{"", true, true, 100}, {frostedWorkbench, false, false, 100}, {"", false, true, 100},
+		{"", false, false, 0, 1},
+		{"", true, false, 0, 1},
+		{"", true, false, 50, .55},
+		{"", true, false, 100, .4},
+		{"", true, true, 50, .25},
+		{"", true, true, 100, 0},
+		{frostedWorkbench, false, false, 100, .12},
+		{"", false, true, 100, 1},
 	}
 	var failure error
 	index := 0
@@ -89,13 +96,11 @@ func TestNativeMacWindowBackdrop(t *testing.T) {
 							return
 						}
 						wantAlpha := 1.0
-						if active && step.frame {
-							wantAlpha -= float64(step.percent) / 100
-						} else if active {
-							wantAlpha = .38
+						if active {
+							wantAlpha = step.shellAlpha
 						}
 						if math.Abs(float64(m.workbenchShell().Alpha)-wantAlpha) > .001 {
-							finish(fmt.Errorf("step %+v, expected shell alpha %.2f", step, wantAlpha))
+							finish(fmt.Errorf("step %+v: shell alpha %.2f, expected %.2f", step, m.workbenchShell().Alpha, wantAlpha))
 							return
 						}
 						preview := m.active.preview
