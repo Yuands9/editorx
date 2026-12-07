@@ -425,7 +425,12 @@ int viva_view_update_rectangles(
  * renderer lost its resources; the scene must be sent again as a rebuild.
  * Returns 0 on success. */
 int viva_view_recover(void *view);
-int viva_view_set_backdrop(void *view, int requested, int dark);
+enum {
+    VIVA_BACKDROP_NONE,
+    VIVA_BACKDROP_SIDEBAR,
+    VIVA_BACKDROP_TRANSLUCENT,
+};
+int viva_view_set_backdrop(void *view, int material, int dark);
 int viva_view_update_labels(
     void *view,
     const viva_text_label *labels,

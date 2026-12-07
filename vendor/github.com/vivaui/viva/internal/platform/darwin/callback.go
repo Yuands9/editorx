@@ -221,7 +221,14 @@ func (state *runState) syncBackdrop(view unsafe.Pointer, refresh bool) {
 	if !refresh && state.backdropKnown && style == state.backdropStyle {
 		return
 	}
-	active := C.viva_view_set_backdrop(view, C.int(boolInt(style.Kind == platform.BackdropAcrylic)), C.int(boolInt(style.Dark))) != 0
+	material := C.int(C.VIVA_BACKDROP_NONE)
+	switch style.Kind {
+	case platform.BackdropAcrylic:
+		material = C.VIVA_BACKDROP_SIDEBAR
+	case platform.BackdropMacTranslucent:
+		material = C.VIVA_BACKDROP_TRANSLUCENT
+	}
+	active := C.viva_view_set_backdrop(view, material, C.int(boolInt(style.Dark))) != 0
 	changed := !state.backdropKnown || active != state.backdropActive
 	state.backdropKnown, state.backdropStyle, state.backdropActive = true, style, active
 	if changed {

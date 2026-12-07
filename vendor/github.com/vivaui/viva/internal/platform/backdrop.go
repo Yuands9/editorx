@@ -8,6 +8,7 @@ const (
 	BackdropMica
 	BackdropAcrylic
 	BackdropMicaAlt
+	BackdropMacTranslucent
 )
 
 // BackdropStyle is read on the window thread after a frame is painted.

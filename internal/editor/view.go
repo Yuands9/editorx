@@ -45,16 +45,28 @@ func (m *editorApp) workspaceReadingPanel(c ui.C) ui.Box {
 }
 
 func (m *editorApp) workspacePanel(c ui.C) ui.Box {
+	return m.workspaceGlassPanel(c, m.macGlassStrength())
+}
+
+func (m *editorApp) workspaceGlassPanel(c ui.C, macGlass float32) ui.Box {
 	panel := m.workspaceReadingPanel(c)
 	if !m.nativeGlassActive() {
 		return panel
 	}
 	tint := m.theme.Card.Mix(m.theme.Background, .25)
 	highlight := tint.Mix(gfx.RGB(255, 255, 255), .12)
+	top, middle, bottom := float32(.51), float32(.50), float32(.40)
+	if macGlass > 0 {
+		tint = m.theme.Background
+		highlight = tint.Mix(m.theme.Foreground, .08)
+		top, middle, bottom = 1-.80*macGlass, 1-.83*macGlass, 1-.88*macGlass
+		tintScale := m.macGlassTintScale(macGlass)
+		top, middle, bottom = top*tintScale, middle*tintScale, bottom*tintScale
+	}
 	return panel.Background(gfx.Color{}).GradientStops(ui.ToBottom,
-		gfx.Stop(0, m.wallpaperSurface(highlight.WithAlpha(.51))),
-		gfx.Stop(.18, m.wallpaperSurface(tint.WithAlpha(.50))),
-		gfx.Stop(1, m.wallpaperSurface(tint.WithAlpha(.40))),
+		gfx.Stop(0, m.wallpaperSurface(highlight.WithAlpha(top))),
+		gfx.Stop(.18, m.wallpaperSurface(tint.WithAlpha(middle))),
+		gfx.Stop(1, m.wallpaperSurface(tint.WithAlpha(bottom))),
 	).Draw(func(d *ui.DrawContext) {
 		d.Canvas.RoundedOutline(d.Rect, m.theme.Metrics.RadiusSurface, .5, d.Fade(m.theme.Foreground.WithAlpha(.07)))
 	})
@@ -429,7 +441,8 @@ func (m *editorApp) editorWorkbench(c ui.C, t *editorTab, blocked bool) {
 
 func (m *editorApp) workbenchDocuments(c ui.C, workbench ui.Box, t *editorTab, blocked bool) {
 	workbench.Children(func() {
-		m.workspacePanel(c.Part("documents")).Grow(1).PadX(4).PadBottom(6).Children(func() {
+		// Use the regular workbench surface behind the document tabs and controls.
+		m.workspaceGlassPanel(c.Part("documents"), 0).Grow(1).PadX(4).PadBottom(6).Children(func() {
 			if m.workbenchStyle == classicWorkbench {
 				m.classicWorkbenchToolbar(c.Part("classic-toolbar"), t, blocked)
 			}
@@ -666,6 +679,9 @@ func (m *editorApp) paintToolRail(c ui.C, edge string, blocked, floating bool) {
 	background := m.theme.Background
 	if m.nativeGlassActive() {
 		background = m.theme.Background.WithAlpha(.54)
+		if macGlass := m.macGlassStrength(); macGlass > 0 {
+			background = m.theme.Background.WithAlpha((1 - .94*macGlass) * m.macGlassTintScale(macGlass))
+		}
 	}
 	if floating && !preferences.Transparent {
 		background = m.theme.Popover
@@ -1220,9 +1236,10 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 		m.largeEditStatusBar(c, t, blocked)
 		return
 	}
+	secondary := m.glassChromeSecondaryColor()
 	if t.largeText != nil {
 		m.statusBarRow(c, m.wallpaperSurface(m.theme.Card)).Children(func() {
-			label, color := m.fileStatus(t, m.status, m.theme.MutedForeground)
+			label, color := m.fileStatus(t, m.status, secondary)
 			ui.Text(c, label).Color(color).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
 			state := t.largeText
 			if int(state.index) < len(state.lines.breaks) && sameTextFile(state.lines.file, state.file) {
@@ -1230,9 +1247,9 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 				offset := t.source.text.ByteOffset(t.source.text.Caret())
 				line := state.lines.breaks[state.index] + strings.Count(value[:offset], "\n") + 1
 				total := state.lines.total + 1
-				ui.Text(c, fmt.Sprintf(uiText("行 %d · 共 %d 行"), line, total)).Muted().FontSize(12)
+				ui.Text(c, fmt.Sprintf(uiText("行 %d · 共 %d 行"), line, total)).Color(secondary).FontSize(12)
 			}
-			ui.Text(c, fmt.Sprintf(uiText("只读 · %.1f MiB"), float64(state.size)/(1<<20))).Muted().FontSize(12)
+			ui.Text(c, fmt.Sprintf(uiText("只读 · %.1f MiB"), float64(state.size)/(1<<20))).Color(secondary).FontSize(12)
 			m.fileRefreshControls(c.Part("file-refresh"), t, blocked)
 			m.encodingPicker(c, t, blocked)
 		})
@@ -1247,18 +1264,18 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 			status = t.office.errorText
 		}
 		m.statusBarRow(c, m.wallpaperSurface(m.theme.Card)).Children(func() {
-			ui.Text(c, status).Muted().FontSize(12).Grow(1).MinWidth(0).Ellipsis()
+			ui.Text(c, status).Color(secondary).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
 			if t.office.grid != nil && t.table != nil && t.office.grid.book != nil {
-				ui.Text(c, tableCellName(t.table.active)).Muted().FontSize(12)
+				ui.Text(c, tableCellName(t.table.active)).Color(secondary).FontSize(12)
 			}
-			ui.Text(c, uiText("本地编辑 · ")+t.format()).Muted().FontSize(12)
+			ui.Text(c, uiText("本地编辑 · ")+t.format()).Color(secondary).FontSize(12)
 		})
 		return
 	}
 	if t.preview != nil {
 		m.statusBarRow(c, m.wallpaperSurface(m.theme.Card)).Children(func() {
-			ui.Text(c, m.status).Muted().FontSize(12).Grow(1).MinWidth(0).Ellipsis()
-			ui.Text(c, t.preview.kind+uiText(" · 只读预览")).Muted().FontSize(12)
+			ui.Text(c, m.status).Color(secondary).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
+			ui.Text(c, t.preview.kind+uiText(" · 只读预览")).Color(secondary).FontSize(12)
 		})
 		return
 	}
@@ -1277,7 +1294,7 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 		position = fmt.Sprintf(uiText("行 %d，列 %d"), line, column)
 	}
 
-	status, color := m.status, m.theme.MutedForeground
+	status, color := m.status, secondary
 	if t.modified() && !m.quietTextAutoSave(t) {
 		status, color = uiText("未保存"), m.theme.Ring
 	}
@@ -1297,7 +1314,7 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 		}
 		m.fileRefreshControls(c.Part("file-refresh"), t, blocked)
 		for _, value := range []string{files, position} {
-			field := ui.Text(c, value).Muted().FontSize(12)
+			field := ui.Text(c, value).Color(secondary).FontSize(12)
 			if m.workbenchStyle == classicWorkbench {
 				field.PadX(6).PadY(2).Border(1, m.theme.Border)
 			}

@@ -72,6 +72,51 @@ func TestFrostedPanelsKeepReadingSurfacesSolid(t *testing.T) {
 			check(label, int(editor.X+editor.Width/2), int(editor.Y+editor.Height*.8), false)
 		}
 	}
+
+	m.showFiles = true
+	m.ai.open = false
+	for _, light := range []bool{false, true} {
+		for _, style := range workbenchStyles {
+			m.workbenchStyle = style
+			m.setLightMode(light)
+			for _, step := range []struct {
+				available, frame, transparentRail bool
+				percent                           int
+			}{
+				{frame: true, percent: 100},
+				{available: true},
+				{available: true, frame: true},
+				{available: true, frame: true, percent: 50},
+				{available: true, frame: true, percent: 100},
+				{available: true, frame: true, transparentRail: true, percent: 100},
+			} {
+				m.translucentWindowFrame = step.frame
+				m.windowFrameTransparency = step.percent
+				m.backdropActive = step.available && (style == frostedWorkbench || step.frame)
+				m.sidebarPrefs.Transparent = step.transparentRail
+				m.sidebarPrefs.Transparency = 100
+				shellGlass := m.backdropActive && (!step.frame || step.percent > 0)
+				panelGlass := shellGlass && style == frostedWorkbench
+				cool := render(gfx.RGB(30, 46, 95))
+				warm := render(gfx.RGB(210, 86, 35))
+				for _, target := range []struct {
+					name  string
+					x, y  int
+					glass bool
+				}{
+					{"project sidebar", 24, height / 2, panelGlass},
+					{"tool rail", width - 5, height / 2, panelGlass || shellGlass && step.transparentRail},
+					{"status bar", 180, height - 12, shellGlass},
+				} {
+					difference := int(warm.RGBAAt(target.x, target.y).R) - int(cool.RGBAAt(target.x, target.y).R)
+					if (difference > 0) != target.glass {
+						t.Errorf("%s with layout %q, light=%t, step %+v: backdrop contribution %d, want glass=%t",
+							target.name, style, light, step, difference, target.glass)
+					}
+				}
+			}
+		}
+	}
 }
 
 func TestWindowFrameTransparencySetting(t *testing.T) {
@@ -124,7 +169,7 @@ func TestWindowFrameTransparencySetting(t *testing.T) {
 	if err != nil || !preferences.TranslucentWindowFrame || preferences.WindowFrameTransparency >= 40 || preferences.WindowFrameTransparency <= 10 {
 		t.Fatalf("the slider did not save the chosen percentage: %d, %v", preferences.WindowFrameTransparency, err)
 	}
-	tint := m.theme.Card.WithAlpha(1 - float32(preferences.WindowFrameTransparency)/100)
+	tint := m.workbenchShell()
 	bands := 0
 	workspace := gfx.Rect{X: editorWindowEdge, Y: editorTitlebarHeight, Width: width - 2*editorWindowEdge, Height: height - editorTitlebarHeight - editorWindowEdge}
 	var tintedWorkspace bool

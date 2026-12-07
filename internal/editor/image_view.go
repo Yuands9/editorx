@@ -274,14 +274,15 @@ func (m *editorApp) imageViewport(c ui.C, picture *imageDocument) {
 
 func (m *editorApp) imageStatus(c ui.C, t *editorTab) {
 	picture := t.picture
+	secondary := m.glassChromeSecondaryColor()
 	ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 	m.statusBarRow(c, m.theme.Card).Children(func() {
-		ui.Text(c, uiText("图片 · 只读查看")).FontSize(12).Muted().Grow(1)
+		ui.Text(c, uiText("图片 · 只读查看")).FontSize(12).Color(secondary).Grow(1)
 		if picture.kind == "GIF" {
-			ui.Text(c, uiText("GIF 首帧")).FontSize(12).Muted()
+			ui.Text(c, uiText("GIF 首帧")).FontSize(12).Color(secondary)
 		}
-		ui.Text(c, fmt.Sprintf("%d × %d px", picture.bitmap.Width, picture.bitmap.Height)).FontSize(12).Muted()
-		ui.Text(c, fmt.Sprintf("%.1f KB", float64(picture.bytes)/1024)).FontSize(12).Muted()
-		ui.Text(c, picture.kind).FontSize(12).Muted()
+		ui.Text(c, fmt.Sprintf("%d × %d px", picture.bitmap.Width, picture.bitmap.Height)).FontSize(12).Color(secondary)
+		ui.Text(c, fmt.Sprintf("%.1f KB", float64(picture.bytes)/1024)).FontSize(12).Color(secondary)
+		ui.Text(c, picture.kind).FontSize(12).Color(secondary)
 	})
 }
