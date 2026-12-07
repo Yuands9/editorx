@@ -25,7 +25,7 @@ Windows 构建使用 `.\dev.ps1 -Action build -PublicRelease`，全量测试使�
 
 ## 已验证和待复测
 
-- 当前开发合并已在 Windows 重新构建。打包的 EXE 打开了中文路径的 JSON。原生 WebView2 验证了 HTML 在窗口可见、相对资源、未保存刷新、滚动位置和回收恢复。MCP、鼠标侧键、TodoX、Java 切换及 CNB 源的专项回归通过。
+- 当前开发合并已在 Windows 重新构建。打包的 EXE 打开了中文路径的 JSON。原生 WebView2 验证了 HTML 在窗口可见、相对资源、未保存刷新、滚动位置和回收恢复。MCP、鼠标侧键、TodoX、Java 切换及 CNB 源的专项回归通过。Windows 全量公开版用例及 Viva 的组件和 Windows 平台用例通过。
 - 上游首轮 Mac 测试使用旧透明度曲线断言。更新后 Intel 原生 AppKit 与 HTML 用例通过，Apple Silicon 任务被取消。当前合并提交仍需在两种 Mac 架构上复测，侧栏实际透色以实机截图为准。 [首轮 AppKit 日志](https://github.com/Yuands9/editorx/actions/runs/47786713034/job/146518614729) · [更新后构建](https://github.com/Yuands9/editorx/actions/runs/47787925621)
 
 ## 后续开发
