@@ -54,6 +54,7 @@ jobs:
         shell: pwsh
         run: |
           $env:VIVA_NATIVE_SMOKE = '1'
+          $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-html-webview'
           go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeHTMLPreview$' -v ./internal/editor
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-pdf-webview'
