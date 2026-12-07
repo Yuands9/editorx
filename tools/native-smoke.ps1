@@ -14,7 +14,7 @@ $previousNativeDrag = $env:VIVA_NATIVE_DRAG
 $previousScale = $env:VIVA_SCALE
 $previousOpenProfile = $env:VIVA_NATIVE_OPEN_PROFILE
 $openProfile = $null
-if ($TestName -in @('TestNativeOpenTiming', 'TestNativeOfficeEditing', 'TestNativeDocumentOutline','TestNativeDocumentComposition', 'TestNativeTerminalInput', 'TestNativeIDETerminalInput')) {
+if ($TestName -in @('TestNativeHTMLPreview', 'TestNativeOpenTiming', 'TestNativeOfficeEditing', 'TestNativeDocumentOutline','TestNativeDocumentComposition', 'TestNativeTerminalInput', 'TestNativeIDETerminalInput')) {
     # WebView2 can finish writing metrics just after the test process closes.
     $openProfile = Join-Path $env:GOTMPDIR ('viva-open-profile-' + [Guid]::NewGuid().ToString('N'))
     $env:VIVA_NATIVE_OPEN_PROFILE = $openProfile
