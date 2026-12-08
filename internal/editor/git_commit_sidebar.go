@@ -10,10 +10,21 @@ import (
 )
 
 const gitShelfPrefix = "[EditorX Shelf] "
+const gitSidebarCompactHeight = 670
+
+func (m *editorApp) gitSidebarCompact(c ui.C) bool {
+	height := c.Bounds().Height
+	if m.ide != nil && m.ide.dock.expanded && m.ide.dock.open[0] != ideToolCount && m.maximizedPanel != panelGit {
+		height = min(height, m.ide.dock.split(0).Pos)
+	} else if m.tools.gitLogDockOpen && m.maximizedPanel != panelGit {
+		height = min(height, m.tools.split.Pos)
+	}
+	return height < gitSidebarCompactHeight
+}
 
 func (m *editorApp) gitSidebar(c ui.C, blocked bool) {
 	m.workspacePanel(c).Fill().MinWidth(0).MinHeight(0).Children(func() {
-		ui.Row(c.Part("header")).FillWidth().Height(44).PadX(8).Gap(4).Items(ui.Center).Children(func() {
+		ui.Row(c.Part("header")).FillWidth().Height(38).PadX(8).Gap(4).Items(ui.Center).Children(func() {
 			m.gitCommitTabs(c.Part("pages"), blocked || m.tools.git.request != nil || m.tools.git.snapshot.root == "" || !m.gitPanelInCurrentProject(m.tools.git.directory))
 			ui.Slot(c).Grow(1)
 			m.panelMaximizeButton(c.Part("maximize"), panelGit, blocked)
@@ -35,13 +46,14 @@ func (m *editorApp) gitCommitTabs(c ui.C, busy bool) {
 	for _, option := range []struct {
 		id, label string
 	}{{"", "提交变更"}, {"shelf", "搁置"}, {"stash", "贮藏"}} {
-		button := ui.Button(c.Key(option.id), uiText(option.label)).Ghost().Height(30).PadX(5).FontSize(13).MinWidth(0).Shrink(1).Disabled(busy)
+		button := ui.Button(c.Key(option.id), uiText(option.label)).Ghost().Height(27).PadX(7).FontSize(12).MinWidth(0).Shrink(1).Disabled(busy)
 		if git.stashPage == option.id {
 			button.Secondary()
 		}
 		if button.Clicked() {
 			c.After(func() {
 				git.stashPage = option.id
+				git.stashList = ui.ListState{}
 				if git.stashPage != "" {
 					m.startGit(gitListStashes, "", nil)
 				}
@@ -52,18 +64,29 @@ func (m *editorApp) gitCommitTabs(c ui.C, busy bool) {
 
 func (m *editorApp) gitCommitTools(c ui.C, busy bool) {
 	git := &m.tools.git
-	if git.stashPage != "" {
-		return
-	}
-	ui.Row(c.Part("change-tools")).FillWidth().Gap(2).Items(ui.Center).Children(func() {
-		selected, selectable := 0, 0
-		for _, change := range git.snapshot.changes {
-			if !change.conflicted() && change.status != "!!" {
-				selectable++
-				if git.commitSelected(change) {
-					selected++
-				}
+	m.loadGitTasks()
+	selected, selectable := 0, 0
+	for _, change := range git.visibleTaskChanges() {
+		if !change.conflicted() && change.status != "!!" && git.matchesChange(change) {
+			selectable++
+			if git.commitSelected(change) {
+				selected++
 			}
+		}
+	}
+	compact := m.gitSidebarCompact(c)
+	count := fmt.Sprintf(uiText("已选 %d/%d"), selected, selectable)
+	if !compact {
+		ui.Row(c.Part("changes-heading")).FillWidth().Height(20).Items(ui.Center).Gap(7).Children(func() {
+			ui.Text(c, uiText("变更")).Bold().FontSize(13).Grow(1)
+			ui.Text(c.Part("selected-count"), count).FontSize(11).Muted().Ellipsis()
+		})
+	}
+	ui.Row(c.Part("change-tools")).FillWidth().Height(27).Gap(5).Items(ui.Center).Children(func() {
+		if git.snapshot.root != "" {
+			m.gitTaskFilter(c.Part("task"), busy)
+		} else {
+			ui.Slot(c).Grow(1)
 		}
 		allSelected := selected == selectable
 		caption := uiText("全选变更")
@@ -74,41 +97,57 @@ func (m *editorApp) gitCommitTools(c ui.C, busy bool) {
 		if m.tools.gitOverview.project != "" {
 			hint += " · " + m.gitRepositoryLabel(git.snapshot.root)
 		}
-		if ui.Button(c, caption).Icon(gitCommitIcon).Ghost().Height(29).FontSize(12).
+		if ui.Button(c.Part("select-all"), caption).Ghost().Height(26).PadX(5).FontSize(11).
 			Tooltip(hint).Disabled(busy || selectable == 0).Clicked() {
 			c.After(func() {
 				if git.commitSelection == nil {
 					git.commitSelection = make(map[string]bool)
 				}
-				for _, change := range git.snapshot.changes {
-					if !change.conflicted() && change.status != "!!" {
+				for _, change := range git.visibleTaskChanges() {
+					if !change.conflicted() && change.status != "!!" && git.matchesChange(change) {
 						git.commitSelection[change.path] = !allSelected
 					}
 				}
 			})
 		}
-		count := fmt.Sprintf(uiText("已选 %d/%d"), selected, selectable)
-		ui.Text(c.Part("selected-count"), count).FontSize(11).Muted().Grow(1).MinWidth(0).Ellipsis()
-		for _, option := range []struct {
-			label    string
-			icon     gfx.Icon
-			collapse bool
-		}{{"展开全部变更", expandAllIcon, false}, {"折叠全部变更", collapseAllIcon, true}} {
-			label := uiText(option.label)
-			if ui.Button(c.Key(option.label), label).Icon(option.icon).IconOnly().Ghost().Size(26, 27).
-				Tooltip(label).Disabled(busy || len(m.gitCommitRows()) == 0).Clicked() {
-				c.After(func() {
-					git.collapseAll, git.collapsed, git.rows = option.collapse, nil, nil
-					git.tree = ui.TreeState{}
-				})
-			}
+		if compact {
+			ui.Text(c.Part("selected-count"), count).FontSize(10).Muted().Ellipsis()
 		}
-		grouping := ui.Button(c, uiText("分组与显示")).Icon(settingsIcon).IconOnly().Ghost().Size(27, 27).
-			Tooltip(uiText("分组与显示")).Disabled(busy)
-		if grouping.Clicked() {
+		search := uiText("筛选变更文件")
+		if ui.Button(c.Part("filter-files"), search).Icon(searchIcon).IconOnly().Ghost().Size(25, 26).
+			Tooltip(search).Disabled(busy).Clicked() {
+			c.After(func() {
+				git.changeSearchOpen = !git.changeSearchOpen
+				if !git.changeSearchOpen {
+					git.changeSearch.SetText("")
+					git.changeQuery, git.rows = "", nil
+				}
+			})
+		}
+		label := uiText("变更选项")
+		options := ui.Button(c.Part("options"), label).Icon(projectActionsIcon).IconOnly().Ghost().Size(25, 26).
+			Tooltip(label).Disabled(busy)
+		if options.Clicked() {
 			git.groupMenu = !git.groupMenu
 		}
-		ui.Menu(c, grouping, &git.groupMenu, func(items *ui.MenuItems) {
+		ui.Menu(c, options, &git.groupMenu, func(items *ui.MenuItems) {
+			if git.snapshot.root != "" {
+				m.gitTaskMenu(c.Part("task-actions"), items)
+				items.Separator()
+			}
+			for _, option := range []struct {
+				label    string
+				icon     gfx.Icon
+				collapse bool
+			}{{"展开全部变更", expandAllIcon, false}, {"折叠全部变更", collapseAllIcon, true}} {
+				if items.Item(uiText(option.label)).Icon(option.icon).Disabled(len(m.gitCommitRows()) == 0).Clicked() {
+					c.After(func() {
+						git.collapseAll, git.collapsed, git.rows = option.collapse, nil, nil
+						git.tree = ui.TreeState{}
+					})
+				}
+			}
+			items.Separator()
 			for _, option := range []struct {
 				label   string
 				value   *bool
@@ -132,6 +171,14 @@ func (m *editorApp) gitCommitTools(c ui.C, busy bool) {
 			}
 		})
 	})
+	if git.changeSearchOpen {
+		if ui.TextField(c.Part("file-search"), &git.changeSearch, uiText("筛选变更文件"), uiText("文件名或路径")).
+			FillWidth().MinWidth(0).Height(29).MinHeight(29).AutoFocus().Disabled(busy).Changed() {
+			git.changeQuery = strings.ToLower(strings.TrimSpace(git.changeSearch.GetEditor().CommittedString()))
+			git.rows = nil
+			git.tree.ScrollIntoView(0)
+		}
+	}
 }
 
 func (status gitStatus) hasConflicts() bool {
@@ -148,17 +195,20 @@ func (m *editorApp) gitCommitComposer(c ui.C, busy bool) {
 	}
 	generating := git.commitAI.request != nil
 	loadingMessages := git.request != nil && git.requestAction == gitListMessages
-	ui.Column(c).FillWidth().Gap(7).PadTop(6).PadBottom(4).Children(func() {
-		ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
+	ui.Column(c).FillWidth().Gap(4).Pad(6).Radius(8).Background(m.theme.Card).Border(1, m.workbenchEdge()).Children(func() {
 		ui.Row(c.Part("compose-tools")).FillWidth().Items(ui.Center).Gap(3).Children(func() {
-			if ui.Checkbox(c, &git.amend, uiText("修改上次提交")).Disabled(busy || generating || !git.snapshot.hasCommit).Changed() && git.amend {
-				if strings.TrimSpace(git.commit.Text()) == "" {
-					c.After(func() { m.startGit(gitListMessages, "", nil) })
-				}
+			title := "提交说明"
+			if git.amend {
+				title = "修改上次提交"
 			}
-			ui.Slot(c).Grow(1)
+			caption := uiText(title)
+			if selected > 0 && !git.amend {
+				caption = fmt.Sprintf(uiText("将提交 %d 个文件 · %s"), selected, m.gitRepositoryLabel(git.snapshot.root))
+			}
+			ui.Text(c.Part("composer-title"), caption).Bold().FontSize(12).MinWidth(0).Ellipsis().Grow(1).
+				Hit(ui.ID(c.Part("commit-scope-hint")), caption).Tooltip(caption)
 			m.gitCommitAIAction(c.Part("ai"), busy, selected)
-			recent := ui.Button(c, uiText("复用提交说明")).Icon(chevronDownIcon).Ghost().Height(28).PadX(5).FontSize(11).
+			recent := ui.Button(c, uiText("复用提交说明")).Icon(historyCompareIcon).IconOnly().Ghost().Size(25, 26).
 				Tooltip(uiText("选择以前的提交说明，填入输入框")).Disabled(busy || generating || !git.snapshot.hasCommit)
 			if recent.Clicked() {
 				git.messageMenu = !git.messageMenu
@@ -199,7 +249,11 @@ func (m *editorApp) gitCommitComposer(c ui.C, busy bool) {
 		} else if loadingMessages {
 			placeholder = uiText("正在读取提交说明…")
 		}
-		field := ui.TextArea(c, &git.commit, uiText("提交说明"), placeholder).FillWidth().Height(108).Disabled(busy || generating)
+		height := float32(80)
+		if m.gitSidebarCompact(c) {
+			height = 48
+		}
+		field := ui.TextArea(c, &git.commit, uiText("提交说明"), placeholder).FillWidth().Height(height).MinHeight(height).Disabled(busy || generating)
 		if git.focusCommit && !busy {
 			field.DrawOver(func(d *ui.DrawContext) {
 				d.Canvas.RequestFocus(git.commit.ID)
@@ -211,16 +265,30 @@ func (m *editorApp) gitCommitComposer(c ui.C, busy bool) {
 		ready := !busy && !generating && !composing && message != "" && !git.snapshot.hasConflicts() && (selected > 0 || git.amend && git.snapshot.hasCommit)
 		canPush := git.remote != "" && git.snapshot.branch != "" && !strings.HasPrefix(git.snapshot.branch, "HEAD ")
 		ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
-			commit := ui.Button(c.Part("commit-button"), uiText("提交")).Icon(gitCommitIcon).Height(34).PadX(14).Disabled(!ready)
-			push := ui.Button(c.Part("push-button"), uiText("提交并推送")).Outline().Height(34).PadX(14).Disabled(!ready || !canPush)
+			commit := ui.Button(c.Part("commit-button"), uiText("提交")).Icon(gitCommitIcon).Height(30).PadX(9).Disabled(!ready)
+			push := ui.Button(c.Part("push-button"), uiText("提交并推送")).Outline().Height(30).PadX(8).Disabled(!ready || !canPush)
 			commitClicked, pushClicked := commit.Clicked(), push.Clicked()
-			more := ui.Button(c.Part("more-commit"), uiText("更多提交操作")).Icon(chevronDownIcon).IconOnly().Ghost().Size(28, 34).Tooltip(uiText("更多提交操作")).Disabled(busy)
+			ui.Slot(c).Grow(1)
+			more := ui.Button(c.Part("more-commit"), uiText("更多提交操作")).Icon(projectActionsIcon).IconOnly().Ghost().Size(25, 30).Shrink(0).
+				Tooltip(uiText("更多提交操作")).Disabled(busy)
 			if more.Clicked() {
 				git.moreCommitMenu = !git.moreCommitMenu
 			}
 			ui.Menu(c, more, &git.moreCommitMenu, func(items *ui.MenuItems) {
+				amend := items.Item(uiText("修改上次提交")).Icon(blankMenuIcon).Disabled(busy || generating || !git.snapshot.hasCommit)
+				if git.amend {
+					amend.Icon(passwordCopiedIcon)
+				}
+				if amend.Clicked() {
+					c.After(func() {
+						git.amend = !git.amend
+						if git.amend && strings.TrimSpace(git.commit.Text()) == "" {
+							m.startGit(gitListMessages, "", nil)
+						}
+					})
+				}
 				stagedReady := !busy && !generating && !composing && message != "" && git.snapshot.hasStaged() && !git.snapshot.hasConflicts()
-				if items.Item(uiText("仅提交暂存区")).Icon(gitCommitIcon).Disabled(!stagedReady).Clicked() {
+				if items.Item(uiText("仅提交暂存区")).Icon(gitCommitIcon).Disabled(!stagedReady || git.tasks.selected != "").Clicked() {
 					c.After(func() {
 						action := gitCommit
 						if git.amend {
@@ -292,14 +360,60 @@ func (m *editorApp) gitStashesView(c ui.C, busy bool) {
 				ui.Text(row.C, entry.message).Bold().FontSize(12).Ellipsis()
 				ui.Text(row.C, entry.ref).Muted().FontSize(11)
 			})
+			preview := uiText("预览贮藏差异")
+			if ui.Button(row.C.Part("preview"), preview).Label(preview+" · "+entry.ref).Icon(historyCompareIcon).
+				IconOnly().Ghost().Size(25, 26).Tooltip(preview).Disabled(busy).Clicked() {
+				row.C.After(func() { m.openGitStashReview(entry.ref, entry.oid, entry.message) })
+			}
 			if ui.Button(row.C, uiText("应用")).Ghost().Height(26).Disabled(busy).Clicked() {
 				row.C.After(func() { m.startGit(gitStashApply, entry.ref+"\x00"+entry.oid, nil) })
 			}
 			if ui.Button(row.C, uiText("弹出")).Ghost().Height(26).Disabled(busy).Clicked() {
 				row.C.After(func() { m.startGit(gitStashPop, entry.ref+"\x00"+entry.oid, nil) })
 			}
+			remove := uiText("删除贮藏…")
+			if ui.Button(row.C.Part("delete"), remove).Label(remove+" · "+entry.ref).Icon(aiDeleteIcon).IconOnly().Ghost().Size(25, 26).
+				Tooltip(remove).Disabled(busy || entry.oid == git.snapshot.pullBackup.oid).Clicked() {
+				row.C.After(func() {
+					git.stashDiscard = &gitStashDiscard{open: true, ref: entry.ref, oid: entry.oid, message: entry.message}
+				})
+			}
 		})
-	}).FillWidth().Grow(1).MinHeight(0).Label(label)
+	}).FillWidth().Grow(1).MinHeight(0).Scrollbars().Label(label)
+}
+
+type gitStashDiscard struct {
+	open, working              bool
+	ref, oid, message, problem string
+}
+
+func (m *editorApp) gitStashDiscardDialog(c ui.C) {
+	git := &m.tools.git
+	d := git.stashDiscard
+	if d == nil {
+		return
+	}
+	busy := d.working || git.request != nil
+	title := uiText(string(gitStashDrop))
+	if ui.ModalWith(c, &d.open, title, ui.ModalSpec{Width: 440, NoClose: busy}, func() {
+		ui.Wrap(c, d.ref+" · "+d.message).FillWidth().Bold()
+		ui.Wrap(c, uiText("删除后，这条记录会从贮藏列表移除。")).FillWidth()
+		if d.problem != "" {
+			ui.Wrap(c, d.problem).FillWidth().Color(m.theme.Danger)
+		}
+	}, func() {
+		if ui.Button(c.Part("cancel"), uiText("取消")).Ghost().Disabled(busy).Clicked() {
+			c.After(func() { git.stashDiscard = nil })
+		}
+		if ui.Button(c.Part("confirm"), title).Destructive().Disabled(busy || d.problem != "").Clicked() {
+			c.After(func() {
+				m.startGit(gitStashDrop, d.ref+"\x00"+d.oid, nil)
+				d.working = git.request != nil
+			})
+		}
+	}) || !d.open {
+		git.stashDiscard = nil
+	}
 }
 
 func (m *editorApp) gitStashDialog(c ui.C) {

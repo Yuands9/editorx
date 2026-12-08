@@ -10,6 +10,7 @@ import (
 )
 
 const gitLogPageSize = 100
+const gitLogRecordFormat = "%H%x00%an%x00%aI%x00%s%x00%D%x00%B%x00%P%x00"
 
 type gitLogQuery struct {
 	reference, text, author, since string
@@ -21,6 +22,7 @@ type gitLogPage struct {
 	root       string
 	commits    []gitCommitRecord
 	references []string
+	upstream   gitUpstreamSummary
 	hasMore    bool
 }
 
@@ -57,6 +59,7 @@ func readGitLogPage(ctx context.Context, root string, query gitLogQuery) (gitLog
 				page.references = append(page.references, ref)
 			}
 		}
+		page.upstream = readGitUpstreamSummary(ctx, git, root)
 		if len(page.references) == 0 {
 			if _, err := runGitCommand(ctx, git, root, "rev-parse", "--verify", "HEAD"); err != nil {
 				return page, nil
@@ -64,7 +67,7 @@ func readGitLogPage(ctx context.Context, root string, query gitLogQuery) (gitLog
 		}
 	}
 	args := []string{"log", "--date-order", "--no-color", "--fixed-strings", "--regexp-ignore-case", "--max-count=101", "--skip=" + strconv.Itoa(max(0, query.offset)),
-		"--format=%H%x00%an%x00%aI%x00%s%x00%D%x00%B%x00%P%x00"}
+		"--format=" + gitLogRecordFormat}
 	if query.author != "" {
 		args = append(args, "--author="+query.author)
 	}
@@ -74,7 +77,7 @@ func readGitLogPage(ctx context.Context, root string, query gitLogQuery) (gitLog
 	search := strings.TrimSpace(query.text)
 	revision := query.reference
 	if search != "" {
-		isHash := len(search) >= 4 && len(search) <= 40 && strings.Trim(search, "0123456789abcdefABCDEF") == ""
+		isHash := len(search) >= 4 && len(search) <= 64 && strings.Trim(search, "0123456789abcdefABCDEF") == ""
 		if isHash {
 			resolved, err := runGitCommand(ctx, git, root, "rev-parse", "--verify", "--end-of-options", search+"^{commit}")
 			if err == nil {
@@ -101,14 +104,20 @@ func readGitLogPage(ctx context.Context, root string, query gitLogQuery) (gitLog
 	if err != nil {
 		return page, err
 	}
-	fields := strings.Split(output, "\x00")
-	for i := 0; i+6 < len(fields); i += 7 {
-		page.commits = append(page.commits, gitCommitRecord{hash: strings.TrimSpace(fields[i]), author: fields[i+1], at: fields[i+2],
-			subject: fields[i+3], refs: fields[i+4], body: strings.TrimSpace(fields[i+5]), parents: fields[i+6]})
-	}
+	page.commits = parseGitLogRecords(output)
 	page.hasMore = len(page.commits) > gitLogPageSize
 	if page.hasMore {
 		page.commits = page.commits[:gitLogPageSize]
 	}
 	return page, nil
+}
+
+func parseGitLogRecords(output string) []gitCommitRecord {
+	fields := strings.Split(output, "\x00")
+	var commits []gitCommitRecord
+	for i := 0; i+6 < len(fields); i += 7 {
+		commits = append(commits, gitCommitRecord{hash: strings.TrimSpace(fields[i]), author: fields[i+1], at: fields[i+2],
+			subject: fields[i+3], refs: fields[i+4], body: strings.TrimSpace(fields[i+5]), parents: fields[i+6]})
+	}
+	return commits
 }

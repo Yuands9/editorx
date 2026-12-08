@@ -113,6 +113,7 @@ func (m *editorApp) selectLocalShell(shell *localShell) {
 	} else {
 		m.showIDETool(ideTerminal)
 	}
+	m.tools.gitLogDockOpen = false
 	m.tools.terminal, m.tools.terminalOpen = shell, true
 	shell.wantFocus = true
 	m.invalidator.Invalidate()

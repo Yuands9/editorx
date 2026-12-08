@@ -20,20 +20,26 @@ func (m *editorApp) gitWorkspaceButton(c ui.C, project string, blocked bool) {
 	if current.root != "" {
 		hint = m.gitRepositoryLabel(current.root) + " · " + label
 	}
+	if current.tracking != "" && !current.upstreamGone {
+		hint += " · " + fmt.Sprintf(uiText("当前分支待推送 %d · 待拉取 %d"), current.ahead, current.behind)
+	}
 	if current.detached {
 		label = "HEAD · " + label
 	}
 	if chord := m.keyBindings.chord(shortcutGitOperations); chord.Valid() {
 		hint += " · " + chord.Label()
 	}
-	button := ui.Row(c.Part("button")).MinWidth(60).MaxWidth(170).Height(28).PadX(8).Gap(6).Items(ui.Center).Radius(7).
+	button := ui.Row(c.Part("button")).MinWidth(60).MaxWidth(228).Height(28).PadX(8).Gap(6).Items(ui.Center).Radius(7).
 		HitWith(ui.ID(c.Part("git-button")), uiText("Git 分支"), gfx.HitOptions{Role: gfx.RoleButton, Value: label, Disabled: blocked}).
 		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover)).Tooltip(hint)
 	button.Children(func() {
 		ui.Icon(c, gitBranchIcon).Size(14, 14).Shrink(0).Color(m.theme.Ring)
 		ui.Text(c, label).FontSize(13).Bold().MinWidth(0).Ellipsis()
-		if current.aheadBehind == "<>" {
-			ui.Text(c, "↕").FontSize(12).Color(m.theme.Danger).Shrink(0)
+		if current.ahead > 0 {
+			ui.Text(c, fmt.Sprintf("↑%d", current.ahead)).FontSize(11).Color(m.theme.Success).Shrink(0)
+		}
+		if current.behind > 0 {
+			ui.Text(c, fmt.Sprintf("↓%d", current.behind)).FontSize(11).Color(m.theme.Ring).Shrink(0)
 		}
 		ui.Icon(c, chevronDownIcon).Size(10, 10).Shrink(0).Color(m.theme.MutedForeground)
 	})
@@ -56,6 +62,7 @@ func (m *editorApp) toggleGitWorkspaceOperations() {
 		state.focus = true
 		state.query.SetText("")
 		state.queryText, state.branchMenu = "", ""
+		state.branchMenuOpen, state.moreActionsOpen = false, false
 		state.highlight = 0
 		state.branches = ui.ListState{}
 	}
@@ -64,6 +71,9 @@ func (m *editorApp) toggleGitWorkspaceOperations() {
 func gitWorkspaceTrackingLabel(repo gitWorkspaceRepository) string {
 	if repo.detached {
 		return uiText("分离 HEAD")
+	}
+	if repo.upstreamGone {
+		return uiText("上游分支已删除")
 	}
 	if repo.tracking == "" {
 		return uiText("尚未关联远程分支")
@@ -102,7 +112,7 @@ func (m *editorApp) gitWorkspacePopover(c ui.C, project string) {
 				}
 				ui.Text(c, hint).FontSize(12).Muted().Ellipsis()
 			})
-			if ui.Button(c.Part("open-tools"), uiText("Git 面板")).Icon(gitBranchIcon).Secondary().Height(30).Disabled(busy).Clicked() {
+			if ui.Button(c.Part("open-tools"), uiText("Git 面板")).Icon(gitBranchIcon).Outline().Height(29).Disabled(busy).Clicked() {
 				c.After(func() {
 					state.open = false
 					root := repo.root
@@ -146,55 +156,113 @@ func (m *editorApp) gitWorkspacePopover(c ui.C, project string) {
 
 func (m *editorApp) gitWorkspaceActions(c ui.C, repo gitWorkspaceRepository, busy bool) {
 	state := &m.workspaceToolbar.git
-	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Flow(c.Part("operation")).FillWidth().Gap(6).LineGap(5).Children(func() {
-			for _, entry := range []struct {
-				label    string
-				icon     gfx.Icon
-				action   gitAction
-				shortcut editorShortcut
-				hint     string
-			}{
-				{"获取", gitFetchIcon, gitFetch, shortcutGitFetch, "获取远端提交和分支信息，保留工作区内容"},
-				{"更新项目", gitPullIcon, gitPull, shortcutGitUpdate, "拉取当前分支的上游，更新可快进时才应用"},
-			} {
-				if !state.matches(entry.label) {
-					continue
-				}
-				if ui.Button(c.Key(entry.label), uiText(entry.label)).Icon(entry.icon).Secondary().Height(29).
-					Tooltip(m.shortcutHint(entry.hint, entry.shortcut)).Disabled(busy || !repo.canSync(entry.action)).Clicked() {
-					c.After(func() {
-						if m.bindToolbarGit(repo) {
-							m.startGit(entry.action, "", nil)
-						}
-					})
-				}
+	ui.Flow(c.Part("operation")).FillWidth().Gap(6).LineGap(5).Children(func() {
+		for _, entry := range []struct {
+			label    string
+			icon     gfx.Icon
+			action   gitAction
+			shortcut editorShortcut
+			hint     string
+		}{
+			{"获取", gitFetchIcon, gitFetch, shortcutGitFetch, "获取远端提交和分支信息，保留工作区内容"},
+			{"更新项目", gitPullIcon, gitPull, shortcutGitUpdate, "拉取并合并当前分支的上游"},
+		} {
+			if !state.matches(entry.label) {
+				continue
 			}
-			if state.matches("推送") && ui.Button(c.Part("push"), uiText("推送")).Icon(exportIcon).Secondary().Height(29).
-				Tooltip(m.shortcutHint("推送 Git 分支", shortcutGitPush)).Disabled(busy || repo.detached || repo.head == "" || len(repo.remotes) == 0).Clicked() {
-				c.After(func() { m.openToolbarGitPush(repo) })
+			button := ui.Button(c.Key(entry.label), uiText(entry.label)).Icon(entry.icon).Ghost().Height(29).
+				Tooltip(m.shortcutHint(entry.hint, entry.shortcut)).Disabled(busy || !repo.canSync(entry.action))
+			if entry.action == gitPull {
+				button.Secondary()
 			}
-			if state.matches("提交变更") && ui.Button(c.Part("commit"), uiText("提交变更")).Icon(gitCommitIcon).Secondary().Height(29).
-				Tooltip(m.shortcutHint("打开 Git 提交面板", shortcutGitCommit)).Disabled(busy).Clicked() {
+			if button.Clicked() {
 				c.After(func() {
-					state.open = false
-					m.openProjectGit(repo.root)
-					m.tools.git.focusCommit = true
+					if m.bindToolbarGit(repo) {
+						m.startGit(entry.action, "", nil)
+					}
 				})
 			}
-		})
-		ui.Flow(c.Part("branching")).FillWidth().Gap(6).LineGap(5).Children(func() {
-			if state.matches("新建分支") && ui.Button(c.Part("new"), uiText("新建分支")).Icon(gitNewBranchIcon).Secondary().Height(29).
-				Disabled(busy || repo.head == "" || repo.operation != "").Clicked() {
-				c.After(func() { m.openCreateToolbarBranch(repo, "") })
+		}
+		if state.matches("推送") && ui.Button(c.Part("push"), uiText("推送")).Icon(exportIcon).Ghost().Height(29).
+			Tooltip(m.shortcutHint("推送 Git 分支", shortcutGitPush)).Disabled(busy || repo.detached || repo.head == "" || len(repo.remotes) == 0).Clicked() {
+			c.After(func() { m.openToolbarGitPush(repo) })
+		}
+		if state.matches("提交记录") && ui.Button(c.Part("log"), uiText("提交记录")).Icon(historyCompareIcon).Ghost().Height(29).
+			Disabled(busy || repo.root == "").Clicked() {
+			c.After(func() { state.open = false; m.openGitDockedLog(repo.root, "") })
+		}
+		if state.matches("提交变更") && ui.Button(c.Part("commit"), uiText("提交变更")).Icon(gitCommitIcon).Secondary().Height(29).
+			Tooltip(m.shortcutHint("打开 Git 提交面板", shortcutGitCommit)).Disabled(busy).Clicked() {
+			c.After(func() {
+				state.open = false
+				m.openProjectGit(repo.root)
+				m.tools.git.focusCommit = true
+			})
+		}
+		m.gitWorkspaceMoreActions(c.Part("extra-actions"), repo, busy)
+	})
+}
+
+func (m *editorApp) gitWorkspaceMoreActions(c ui.C, repo gitWorkspaceRepository, busy bool) {
+	state := &m.workspaceToolbar.git
+	type extraAction struct {
+		label, hint string
+		icon        gfx.Icon
+		disabled    bool
+		run         func()
+	}
+	actions := []extraAction{
+		{"新建分支", "", gitNewBranchIcon, repo.head == "" || repo.operation != "", func() { m.openCreateToolbarBranch(repo, "") }},
+		{string(gitPullRebase), "在上游分支上重放本地提交", gitPullIcon, !repo.canSync(gitPullRebase), func() {
+			if m.bindToolbarGit(repo) {
+				state.open = false
+				m.startGit(gitPullRebase, repo.head+"\x00"+repo.tracking, nil)
 			}
-			if state.matches("新建工作树") && ui.Button(c.Part("worktree"), uiText("新建工作树")).Icon(folderIcon).Secondary().Height(29).Disabled(busy || repo.head == "").Clicked() {
-				c.After(func() { m.openGitReferenceDialog(repo, true) })
+		}},
+		{"新建工作树", "", folderIcon, repo.head == "", func() { m.openGitReferenceDialog(repo, true) }},
+		{"签出标签或提交", "", historyCompareIcon, repo.head == "" || repo.operation != "", func() { m.openGitReferenceDialog(repo, false) }},
+		{"管理 Git 远程仓库", "", gitFetchIcon, repo.root == "", func() { m.openGitRemotes(repo.root) }},
+		{"管理 Git 标签", "", historyCompareIcon, repo.head == "", func() { m.openGitTags(repo.root, "HEAD") }},
+		{"Git 操作记录", "", historyCompareIcon, false, func() {
+			state.open = false
+			m.gitOperations.open = true
+		}},
+	}
+	if len(state.roots) > 1 {
+		actions = append(actions, extraAction{"批量更新仓库", "", gitPullIcon, false, m.openGitBatchUpdate})
+	}
+	if state.queryText != "" {
+		for _, action := range actions {
+			if !state.matches(action.label) {
+				continue
 			}
-			if state.matches("签出标签或提交") && ui.Button(c.Part("revision"), uiText("签出标签或提交")).Icon(historyCompareIcon).Secondary().Height(29).Disabled(busy || repo.head == "" || repo.operation != "").Clicked() {
-				c.After(func() { m.openGitReferenceDialog(repo, false) })
+			result := ui.Button(c.Key(action.label), uiText(action.label)).Icon(action.icon).Ghost().Height(29).
+				Disabled(busy || action.disabled)
+			if action.hint != "" {
+				result.Tooltip(uiText(action.hint))
 			}
-		})
+			if result.Clicked() {
+				c.After(action.run)
+			}
+		}
+		return
+	}
+
+	button := ui.Button(c.Part("more"), uiText("更多")).Icon(projectActionsIcon).Ghost().Height(29).
+		Tooltip(uiText("更多 Git 操作")).Disabled(busy)
+	if button.Clicked() {
+		state.moreActionsOpen = !state.moreActionsOpen
+		state.branchMenu, state.branchMenuOpen = "", false
+	}
+	ui.Menu(c.Part("more-menu"), button, &state.moreActionsOpen, func(menu *ui.MenuItems) {
+		for _, action := range actions {
+			if action.label == "管理 Git 远程仓库" {
+				menu.Separator()
+			}
+			if menu.Item(uiText(action.label)).Icon(action.icon).Disabled(busy || action.disabled).Clicked() {
+				c.After(action.run)
+			}
+		}
 	})
 }
 
@@ -274,24 +342,33 @@ func (m *editorApp) gitWorkspaceSearch(c ui.C, repo gitWorkspaceRepository, busy
 	query := strings.ToLower(strings.TrimSpace(state.query.Text()))
 	if query != state.queryText {
 		state.queryText, state.branchMenu = query, ""
+		state.branchMenuOpen, state.moreActionsOpen = false, false
 		state.repositories.ScrollTo(0, ui.ListStart)
 		state.highlight = 0
 		state.branches.ScrollTo(0, ui.ListStart)
 	}
-	visible := state.visibleBranches(repo)
+	visible := state.branchRows(repo)
 	field := ui.TextField(c, &state.query, uiText("搜索 Git 分支"), uiText("搜索分支、操作或仓库…")).FillWidth()
 	field.OnKey(func(event gfx.KeyEvent) gfx.EventResult {
 		if event.Release || len(visible) == 0 || state.query.GetEditor().CompositionActive() {
 			return gfx.EventResult{}
 		}
 		switch event.Key {
-		case gfx.KeyUp:
-			state.highlight = max(0, state.highlight-1)
-		case gfx.KeyDown:
-			state.highlight = min(len(visible)-1, state.highlight+1)
+		case gfx.KeyUp, gfx.KeyDown:
+			step := 1
+			if event.Key == gfx.KeyUp {
+				step = -1
+			}
+			for next := state.highlight + step; next >= 0 && next < len(visible); next += step {
+				if visible[next].branch.ref != "" {
+					state.highlight = next
+					break
+				}
+			}
 		case gfx.KeyEnter:
-			if !busy {
-				m.checkoutToolbarBranch(repo, visible[min(state.highlight, len(visible)-1)])
+			row := visible[min(state.highlight, len(visible)-1)]
+			if !busy && row.branch.ref != "" {
+				m.checkoutToolbarBranch(repo, row.branch)
 			}
 		default:
 			return gfx.EventResult{}
@@ -307,14 +384,14 @@ func (m *editorApp) gitWorkspaceSearch(c ui.C, repo gitWorkspaceRepository, busy
 
 func (m *editorApp) gitWorkspaceBranches(c ui.C, repo gitWorkspaceRepository, busy bool) {
 	state := &m.workspaceToolbar.git
-	visible := state.visibleBranches(repo)
+	visible := state.branchRows(repo)
 	scope := uiText("分支")
 	if state.common {
 		scope = fmt.Sprintf(uiText("在 %d 个仓库中切换共同分支"), len(state.roots))
 	}
 	ui.Row(c.Part("filters")).FillWidth().Items(ui.Center).Gap(6).Children(func() {
 		ui.Text(c, scope).FontSize(12).Bold().Grow(1).MinWidth(0).Ellipsis()
-		for _, tab := range []struct{ id, label string }{{"", "全部"}, {"recent", "最近"}, {"local", "本地"}, {"remote", "远程"}} {
+		for _, tab := range []struct{ id, label string }{{"", "全部"}, {"recent", "最近"}, {"favorite", "收藏"}, {"local", "本地"}, {"remote", "远程"}} {
 			button := ui.Button(c.Key("kind-"+tab.id), uiText(tab.label)).Ghost().Height(29)
 			if state.kind == tab.id {
 				button.Secondary()
@@ -331,7 +408,28 @@ func (m *editorApp) gitWorkspaceBranches(c ui.C, repo gitWorkspaceRepository, bu
 		return
 	}
 	ui.List(c.Part("branch-list"), &state.branches, len(visible), func(row ui.ListRow) {
-		branch := visible[row.Index]
+		branchRow := visible[row.Index]
+		if branchRow.prefix != "" {
+			key := repo.root + "\x00" + branchRow.prefix
+			icon := chevronDownIcon
+			if state.closedPrefixes[key] {
+				icon = chevronRightIcon
+			}
+			row.Element.Height(33).Children(func() {
+				if ui.Button(row.C, fmt.Sprintf("%s/ · %d", branchRow.prefix, branchRow.count)).Icon(icon).
+					Secondary().Height(30).FillWidth().Justify(ui.Start).Ellipsis().Clicked() {
+					c.After(func() {
+						if state.closedPrefixes == nil {
+							state.closedPrefixes = make(map[string]bool)
+						}
+						state.closedPrefixes[key] = !state.closedPrefixes[key]
+						state.highlight = 0
+					})
+				}
+			})
+			return
+		}
+		branch := branchRow.branch
 		current := !branch.remote() && branch.name == repo.head
 		row.Element.Height(33).Items(ui.Center).Gap(6).Children(func() {
 			ctx := row.C.Part("name")
@@ -350,13 +448,20 @@ func (m *editorApp) gitWorkspaceBranches(c ui.C, repo gitWorkspaceRepository, bu
 					kind = uiText("当前分支")
 				}
 				ui.Icon(row.C, icon).Size(13, 13).Shrink(0).Color(m.theme.Ring)
-				ui.Text(row.C, branch.name).FontSize(13).Grow(1).MinWidth(0).Ellipsis()
+				name := branch.name
+				if branchRow.grouped {
+					name = strings.TrimPrefix(name, gitBranchPrefix(branch)+"/")
+				}
+				ui.Text(row.C, name).FontSize(13).Grow(1).MinWidth(0).Ellipsis()
+				if state.favorite(repo.root, branch.ref) {
+					ui.Icon(row.C, passwordFavoriteIcon).Size(12, 12).Shrink(0).Color(m.theme.Ring)
+				}
 				ui.Text(row.C, kind).FontSize(11).Muted().Shrink(0)
 			})
 			if item.Clicked() && !busy {
 				c.After(func() { m.checkoutToolbarBranch(repo, branch) })
 			}
-			if ui.Button(row.C.Part("diff"), uiText("比对")).Icon(historyCompareIcon).Ghost().Height(27).
+			if state.common && ui.Button(row.C.Part("diff"), uiText("比对")).Icon(historyCompareIcon).Ghost().Height(27).
 				Disabled(busy || current || repo.head == "").Tooltip(uiText("比对当前提交与此分支")).Clicked() {
 				c.After(func() {
 					if m.bindToolbarGit(repo) {
@@ -368,7 +473,7 @@ func (m *editorApp) gitWorkspaceBranches(c ui.C, repo gitWorkspaceRepository, bu
 			if branch.remote() {
 				label = uiText("签出并跟踪")
 			}
-			if ui.Button(row.C.Part("checkout"), label).Secondary().Width(103).Height(27).Disabled(busy || repo.operation != "" || current && !state.common).Clicked() {
+			if ui.Button(row.C.Part("checkout"), label).Ghost().PadX(8).FontSize(12).Height(27).Disabled(busy || repo.operation != "" || current && !state.common).Clicked() {
 				c.After(func() { m.checkoutToolbarBranch(repo, branch) })
 			}
 			if !state.common && !busy {

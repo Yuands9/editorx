@@ -2,8 +2,11 @@ package editor
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
+	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -35,7 +38,42 @@ func gitOperationAt(root string, paths []string) string {
 			return "merge"
 		}
 	}
+	meta := filepath.Dir(gitMetadataPath(root, strings.TrimSpace(paths[2])))
+	for _, operation := range []struct{ marker, name string }{{"CHERRY_PICK_HEAD", "cherry-pick"}, {"REVERT_HEAD", "revert"}} {
+		if _, err := os.Stat(filepath.Join(meta, operation.marker)); err == nil {
+			return operation.name
+		}
+	}
 	return ""
+}
+
+func gitStoppedCommit(root string, operationPaths []string, operation string) string {
+	if len(operationPaths) != 3 {
+		return ""
+	}
+	var marker string
+	switch operation {
+	case "rebase":
+		marker = "REBASE_HEAD"
+	case "cherry-pick":
+		marker = "CHERRY_PICK_HEAD"
+	case "revert":
+		marker = "REVERT_HEAD"
+	default:
+		return ""
+	}
+	meta := filepath.Dir(gitMetadataPath(root, strings.TrimSpace(operationPaths[2])))
+	file, err := os.Open(filepath.Join(meta, marker))
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	value, err := io.ReadAll(io.LimitReader(file, 128))
+	oid := strings.TrimSpace(string(value))
+	if _, hexErr := hex.DecodeString(oid); err != nil || hexErr != nil || len(oid) != 40 && len(oid) != 64 {
+		return ""
+	}
+	return oid
 }
 
 func gitSelectedBranchCommands(ctx context.Context, git, root string, action gitAction, ref string, values []string) (args, follow []string, err error) {
@@ -43,9 +81,9 @@ func gitSelectedBranchCommands(ctx context.Context, git, root string, action git
 	if err != nil {
 		return nil, nil, err
 	}
-	if action == gitContinueBranch || action == gitAbortBranch {
+	if action == gitContinueBranch || action == gitAbortBranch || action == gitSkipBranch {
 		if status.operation == "" {
-			return nil, nil, errors.New(uiText("没有正在执行的合并或变基"))
+			return nil, nil, errors.New(uiText("没有待继续或中止的 Git 操作"))
 		}
 		switch action {
 		case gitContinueBranch:
@@ -54,7 +92,15 @@ func gitSelectedBranchCommands(ctx context.Context, git, root string, action git
 			}
 			return []string{status.operation, "--continue"}, nil, nil
 		case gitAbortBranch:
+			if ref != "" && status.operation != ref {
+				return nil, nil, errors.New(uiText("Git 冲突状态已变更，请刷新后重试"))
+			}
 			return []string{status.operation, "--abort"}, nil, nil
+		case gitSkipBranch:
+			if !status.hasConflicts() || status.operationHead == "" || ref != status.operationHead {
+				return nil, nil, errors.New(uiText("Git 冲突状态已变更，请刷新后重试"))
+			}
+			return []string{status.operation, "--skip"}, nil, nil
 		}
 	}
 	if status.operation != "" && action.updatesOpenFiles() {
@@ -79,7 +125,7 @@ func gitSelectedBranchCommands(ctx context.Context, git, root string, action git
 				return nil, nil, errors.New(uiText("所选分支没有上游"))
 			}
 			args, err = gitBranchSwitchArgs(ctx, git, root, branch)
-			return args, []string{"pull", "--ff-only"}, err
+			return args, gitPullArgs(), err
 		}
 		if action == gitSwitchRebase {
 			current, err := gitBranchCommit(ctx, git, root, "HEAD")
@@ -102,7 +148,7 @@ func gitSelectedBranchCommands(ctx context.Context, git, root string, action git
 			return nil, nil, errors.New(uiText("所选分支没有上游"))
 		}
 		if branch.name == status.branch {
-			return []string{"pull", "--ff-only"}, nil, nil
+			return gitPullArgs(), nil, nil
 		}
 		remote, err := runGitCommand(ctx, git, root, "config", "--get", "branch."+branch.name+".remote")
 		if err != nil {

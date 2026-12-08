@@ -12,6 +12,12 @@ import (
 
 const gitPushPageSize = 100
 
+var errGitPushBehind = errors.New("本地分支尚未包含远程提交，请先拉取并处理差异。")
+
+type gitPushDestination struct {
+	ref, remote, target string
+}
+
 type gitPushPlan struct {
 	root, ref, head, remote, target, remoteHead string
 	endpoints                                   []string
@@ -84,7 +90,7 @@ func readGitPushPlan(ctx context.Context, root, ref, remote, branch string) (git
 	}
 	if plan.remoteHead != "" && plan.remoteHead != plan.head {
 		if _, err := runGitCommand(ctx, git, root, "merge-base", "--is-ancestor", plan.remoteHead, plan.head); err != nil {
-			return plan, errors.New(uiText("本地分支尚未包含远程提交，请先拉取并处理差异。"))
+			return plan, errGitPushBehind
 		}
 	}
 	plan.commits, plan.more, err = readGitPushCommits(ctx, git, root, plan, 0)
@@ -111,7 +117,8 @@ func readGitPushCommits(ctx context.Context, git, root string, plan gitPushPlan,
 }
 
 func runReviewedGitPush(ctx context.Context, plan gitPushPlan) gitResult {
-	result := gitResult{action: gitPushBranch}
+	result := gitResult{action: gitPushBranch, status: gitStatus{root: plan.root},
+		pushTarget: gitPushDestination{ref: plan.ref, remote: plan.remote, target: plan.target}}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	git, err := exec.LookPath(toolName("git.exe"))
@@ -157,4 +164,36 @@ func runReviewedGitPush(ctx context.Context, plan gitPushPlan) gitResult {
 		result.fail = uiText("已推送，但未能设置本地分支的上游")
 	}
 	return result
+}
+
+func compareGitPushTarget(ctx context.Context, git, root, source string, values []string) (gitBranchComparison, error) {
+	if len(values) != 2 || !strings.HasPrefix(source, "refs/heads/") || !strings.HasPrefix(values[1], "refs/heads/") {
+		return gitBranchComparison{}, errors.New(uiText("请选择要比对的远程分支"))
+	}
+	remote, target := values[0], values[1]
+	if _, err := runGitCommand(ctx, git, root, "check-ref-format", target); err != nil {
+		return gitBranchComparison{}, errors.New(uiText("请选择要比对的远程分支"))
+	}
+	endpoints, err := gitPushEndpoints(ctx, git, root, remote)
+	if err != nil {
+		return gitBranchComparison{}, err
+	}
+	tip, err := gitPushRemoteHead(ctx, git, root, target, endpoints)
+	if err != nil {
+		return gitBranchComparison{}, err
+	}
+	if tip == "" {
+		return gitBranchComparison{}, errors.New(uiText("远程分支已不存在"))
+	}
+	if _, err := gitBranchCommit(ctx, git, root, tip); err != nil {
+		if _, err := runGitCommand(ctx, git, root, "fetch", "--no-tags", "--", endpoints[0], target); err != nil {
+			detail := err.Error()
+			for _, endpoint := range endpoints {
+				detail = strings.ReplaceAll(detail, endpoint, remote)
+			}
+			return gitBranchComparison{}, errors.New(detail)
+		}
+	}
+	branch := gitBranchRef{ref: tip, name: remote + "/" + strings.TrimPrefix(target, "refs/heads/")}
+	return compareGitBranchFrom(ctx, git, root, source, branch)
 }

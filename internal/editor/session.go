@@ -95,6 +95,7 @@ type windowSession struct {
 	IDEProjectRightRatio          float32                   `json:",omitempty"`
 	IDEActiveProject              string                    `json:",omitempty"`
 	IDEProjectFilesOnly           bool                      `json:",omitempty"`
+	GitFavoriteBranches           map[string][]string       `json:",omitempty"`
 	BrowserBreakpoints            map[string][]int          `json:",omitempty"`
 	PythonBreakpoints             map[string][]int          `json:",omitempty"`
 	JavaBreakpoints               map[string][]int          `json:",omitempty"`
@@ -319,6 +320,7 @@ func (m *editorApp) snapshotSession() windowSession {
 		state.AIEditorRatio = 1 - state.AIEditorRatio
 	}
 	state.AI = m.snapshotAI(tabs)
+	state.GitFavoriteBranches = maps.Clone(m.workspaceToolbar.git.favorites)
 	if m.ide != nil {
 		state.JavaDebugWatches = slices.Clone(m.ide.java.debug.watches)
 		state.PythonBreakpoints = cloneIDEBreakpoints(m.ide.python.debug.state.breakpoints)
@@ -748,6 +750,7 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		return err
 	}
 	issues += m.restoreProjects(state)
+	m.workspaceToolbar.git.favorites = maps.Clone(state.GitFavoriteBranches)
 	if m.ide != nil && m.workspace != nil {
 		project := state.IDEActiveProject
 		if m.workspace.project(project) == nil && m.active != nil {

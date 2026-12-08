@@ -46,6 +46,7 @@ func (m *editorApp) startGitCommit(attempt *gitCommitAttempt, localOnly bool) {
 			}
 			if tab.modified() || tab.hasResultDraft() || tab.savingText != nil || tab.source.text != nil && tab.source.text.CompositionActive() {
 				git.commitProblem = fmt.Sprintf(uiText("「%s」有未保存的内容，请保存后再提交。"), tab.tabTitle())
+				m.notifyGitResult(string(action), git.commitProblem)
 				return
 			}
 			file := gitCommitFile{path: tab.doc.path, hash: tab.doc.diskHash}

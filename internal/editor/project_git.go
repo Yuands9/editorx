@@ -34,11 +34,13 @@ func (change gitChange) paths() []string {
 }
 
 type gitStatus struct {
-	root, branch, tracking string
-	operation              string
-	remotes                []string
-	changes                []gitChange
-	hasCommit              bool
+	root, branch, tracking   string
+	operation, operationHead string
+	remotes                  []string
+	changes                  []gitChange
+	hasCommit                bool
+	pullBackupFile           string
+	pullBackup               gitPullBackup
 }
 
 func (status gitStatus) hasStaged() bool {
@@ -53,50 +55,91 @@ func (status gitStatus) hasStaged() bool {
 type gitAction string
 
 const (
-	gitRefresh         gitAction = "刷新"
-	gitInit            gitAction = "初始化"
-	gitStage           gitAction = "暂存"
-	gitStageAll        gitAction = "全部暂存"
-	gitUnstage         gitAction = "取消暂存"
-	gitCommit          gitAction = "提交"
-	gitAmend           gitAction = "修改上次提交"
-	gitCommitSelected  gitAction = "提交所选文件"
-	gitAmendSelected   gitAction = "用所选文件修改上次提交"
-	gitListMessages    gitAction = "读取提交说明"
-	gitListIgnored     gitAction = "读取忽略文件"
-	gitListStashes     gitAction = "读取贮藏"
-	gitStashSave       gitAction = "贮藏变更"
-	gitStashApply      gitAction = "应用贮藏"
-	gitStashPop        gitAction = "弹出贮藏"
-	gitFetch           gitAction = "获取"
-	gitPull            gitAction = "拉取"
-	gitPush            gitAction = "推送"
-	gitAddRemote       gitAction = "添加远程"
-	gitListBranches    gitAction = "读取分支"
-	gitCreateBranch    gitAction = "新建分支"
-	gitSwitchBranch    gitAction = "切换分支"
-	gitSwitchBranchRef gitAction = "签出分支"
-	gitSwitchRevision  gitAction = "签出版本"
-	gitSwitchBranches  gitAction = "批量切换分支"
-	gitCompareBranch   gitAction = "比对分支"
-	gitCompareWorking  gitAction = "比对工作区"
-	gitSwitchUpdate    gitAction = "签出并更新"
-	gitUpdateBranch    gitAction = "更新分支"
-	gitSwitchRebase    gitAction = "签出并变基"
-	gitMergeBranch     gitAction = "合并分支"
-	gitRebaseBranch    gitAction = "变基分支"
-	gitRenameBranch    gitAction = "重命名分支"
-	gitDeleteBranch    gitAction = "删除分支"
-	gitPushBranch      gitAction = "推送分支"
-	gitContinueBranch  gitAction = "继续 Git 操作"
-	gitAbortBranch     gitAction = "中止 Git 操作"
+	gitRefresh             gitAction = "刷新"
+	gitInit                gitAction = "初始化"
+	gitStage               gitAction = "暂存"
+	gitResolveConflict     gitAction = "标记冲突已解决"
+	gitRestoreWorktree     gitAction = "还原未暂存改动"
+	gitRestoreRevision     gitAction = "还原到历史版本"
+	gitRestoreHunk         gitAction = "还原此块"
+	gitApplyPatch          gitAction = "应用补丁"
+	gitStageAll            gitAction = "全部暂存"
+	gitUnstage             gitAction = "取消暂存"
+	gitCommit              gitAction = "提交"
+	gitAmend               gitAction = "修改上次提交"
+	gitCommitSelected      gitAction = "提交所选文件"
+	gitCherryPickCommit    gitAction = "拣选提交"
+	gitRevertCommit        gitAction = "撤销提交"
+	gitAmendSelected       gitAction = "用所选文件修改上次提交"
+	gitListMessages        gitAction = "读取提交说明"
+	gitListIgnored         gitAction = "读取忽略文件"
+	gitListStashes         gitAction = "读取贮藏"
+	gitStashSave           gitAction = "贮藏变更"
+	gitTaskStash           gitAction = "贮藏任务列表"
+	gitStashApply          gitAction = "应用贮藏"
+	gitStashPop            gitAction = "弹出贮藏"
+	gitStashDrop           gitAction = "删除贮藏"
+	gitFetch               gitAction = "获取"
+	gitPull                gitAction = "拉取"
+	gitPullRebase          gitAction = "拉取并变基"
+	gitPullBatch           gitAction = "批量更新仓库"
+	gitPullWithStash       gitAction = "贮藏并拉取"
+	gitPullRebaseWithStash gitAction = "贮藏后拉取并变基"
+	gitRestorePullStash    gitAction = "恢复拉取前的改动"
+	gitPush                gitAction = "推送"
+	gitCreateTag           gitAction = "创建标签"
+	gitDeleteTag           gitAction = "删除本地标签"
+	gitPushTag             gitAction = "推送标签"
+	gitAddRemote           gitAction = "添加远程"
+	gitEditRemote          gitAction = "修改远程地址"
+	gitRenameRemote        gitAction = "重命名远端"
+	gitRemoveRemote        gitAction = "移除远端"
+	gitListBranches        gitAction = "读取分支"
+	gitCreateBranch        gitAction = "新建分支"
+	gitSwitchBranch        gitAction = "切换分支"
+	gitSwitchBranchRef     gitAction = "签出分支"
+	gitSwitchRevision      gitAction = "签出版本"
+	gitSwitchBranches      gitAction = "批量切换分支"
+	gitCompareBranch       gitAction = "比对分支"
+	gitCompareWorking      gitAction = "比对工作区"
+	gitComparePushTarget   gitAction = "比对远端"
+	gitSwitchUpdate        gitAction = "签出并更新"
+	gitUpdateBranch        gitAction = "更新分支"
+	gitSwitchRebase        gitAction = "签出并变基"
+	gitMergeBranch         gitAction = "合并分支"
+	gitRebaseBranch        gitAction = "变基分支"
+	gitInteractiveRebase   gitAction = "交互式变基"
+	gitRenameBranch        gitAction = "重命名分支"
+	gitDeleteBranch        gitAction = "删除分支"
+	gitPushBranch          gitAction = "推送分支"
+	gitContinueBranch      gitAction = "继续 Git 操作"
+	gitAbortBranch         gitAction = "中止 Git 操作"
+	gitSkipBranch          gitAction = "跳过当前提交"
 )
 
+func (action gitAction) reportsResult() bool {
+	switch action {
+	case gitRefresh, gitListMessages, gitListIgnored, gitListStashes, gitListBranches:
+		return false
+	}
+	return action != ""
+}
+
 func (action gitAction) updatesOpenFiles() bool {
-	return action == gitPull || action == gitCreateBranch || action == gitSwitchBranch || action == gitSwitchBranchRef ||
+	return action == gitPull || action == gitPullRebase || action == gitPullWithStash || action == gitPullRebaseWithStash || action == gitRestorePullStash || action == gitCreateBranch || action == gitSwitchBranch || action == gitSwitchBranchRef ||
 		action == gitSwitchRevision || action == gitSwitchUpdate || action == gitUpdateBranch || action == gitSwitchRebase ||
-		action == gitMergeBranch || action == gitRebaseBranch || action == gitContinueBranch || action == gitAbortBranch ||
-		action == gitStashSave || action == gitStashApply || action == gitStashPop
+		action == gitMergeBranch || action == gitRebaseBranch || action == gitInteractiveRebase || action == gitContinueBranch || action == gitAbortBranch || action == gitSkipBranch ||
+		action == gitCherryPickCommit || action == gitRevertCommit || action == gitApplyPatch ||
+		action == gitStashSave || action == gitTaskStash || action == gitStashApply || action == gitStashPop || action == gitResolveConflict || action == gitRestoreWorktree || action == gitRestoreHunk || action == gitRestoreRevision
+}
+
+// Keep the normal fast-forward when available and use a merge when histories diverge.
+func gitPullArgs() []string {
+	return []string{"pull", "--no-rebase", "--ff", "--no-edit", "--no-autostash"}
+}
+
+func gitRebasePullArgs() []string {
+	return []string{"pull", "--rebase", "--ff", "--no-autostash"}
 }
 
 type gitResult struct {
@@ -106,11 +149,16 @@ type gitResult struct {
 	missing                      []string
 	branches                     []gitBranchRef
 	branchComparison             gitBranchComparison
+	pushTarget                   gitPushDestination
 	switched                     []string
 	affectedRepositories         []string
 	items                        []string
+	batch                        []gitBatchOutcome
 	fail                         string
 	committed                    bool
+	pullBlocked                  []string
+	note                         string
+	restoringPullBackup          bool
 	statusValid                  bool
 	statusReadAt                 time.Time
 	commitProblem, commitWarning string
@@ -125,7 +173,12 @@ func runGitCommandInput(ctx context.Context, git, directory, input string, limit
 }
 
 func runGitCommandEnvironment(ctx context.Context, git, directory, input string, limit int, environment []string, args ...string) (string, error) {
-	options := []string{"--no-pager", "--literal-pathspecs", "-c", "core.quotepath=false", "-C", directory}
+	options := []string{"--no-pager", "-c", "core.quotepath=false", "-C", directory}
+	// Stash push takes no pathspec here. Git's own cleanup uses :/ to remove
+	// the untracked paths it saved, and that pathspec must not be literal.
+	if len(args) < 2 || args[0] != "stash" || args[1] != "push" {
+		options = append(options, "--literal-pathspecs")
+	}
 	cmd := exec.CommandContext(ctx, git, append(options, args...)...)
 	cmd.Dir = directory
 	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never", "LC_ALL=C")
@@ -248,6 +301,11 @@ func readGitStatusAt(ctx context.Context, git, directory string, location gitCom
 	}
 	status.remotes = strings.Fields(remote.text)
 	status.operation = gitOperationAt(status.root, operationPaths)
+	status.operationHead = gitStoppedCommit(status.root, operationPaths, status.operation)
+	if len(operationPaths) == 3 {
+		status.pullBackupFile = filepath.Join(filepath.Dir(gitMetadataPath(status.root, strings.TrimSpace(operationPaths[2]))), "editorx-pull-backup")
+		status.pullBackup = readGitPullBackup(status.pullBackupFile)
+	}
 	return status, nil
 }
 
@@ -529,7 +587,7 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		return result
 	}
 	repo := result.status.root
-	if action == gitPull || action == gitPush {
+	if action == gitPull || action == gitPullRebase || action == gitPush {
 		output, err := runGitCommand(ctx, git, repo, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--branch", "--untracked-files=no", "--no-ahead-behind")
 		if err != nil {
 			result.fail = err.Error()
@@ -561,6 +619,13 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		}
 		return result
 	}
+	if action == gitComparePushTarget {
+		result.branchComparison, err = compareGitPushTarget(ctx, git, repo, input, paths)
+		if err != nil {
+			result.fail = err.Error()
+		}
+		return result
+	}
 	if action == gitListBranches || action == gitCompareBranch || action == gitCompareWorking {
 		if action == gitListBranches {
 			result.branches, err = readGitBranches(ctx, git, repo)
@@ -582,6 +647,8 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		repo = directory
 	}
 	var args, follow []string
+	var commandInput string
+	var backup gitPullBackup
 	switch action {
 	case gitInit:
 		if result.status.root == "" {
@@ -613,7 +680,12 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 			result.fail = err.Error()
 			return result
 		}
-	case gitSwitchUpdate, gitUpdateBranch, gitSwitchRebase, gitMergeBranch, gitRebaseBranch, gitRenameBranch, gitDeleteBranch, gitPushBranch, gitContinueBranch, gitAbortBranch:
+	case gitInteractiveRebase:
+		err = runGitInteractiveRebase(ctx, git, repo, input, paths)
+		if err != nil {
+			result.fail = err.Error()
+		}
+	case gitSwitchUpdate, gitUpdateBranch, gitSwitchRebase, gitMergeBranch, gitRebaseBranch, gitRenameBranch, gitDeleteBranch, gitPushBranch, gitContinueBranch, gitAbortBranch, gitSkipBranch:
 		args, follow, err = gitSelectedBranchCommands(ctx, git, repo, action, input, paths)
 		if err != nil {
 			result.fail = err.Error()
@@ -626,6 +698,81 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 			return result
 		}
 		args = []string{"switch", "--detach", "--", revision}
+	case gitCherryPickCommit, gitRevertCommit:
+		args, err = gitReplayCommitArgs(ctx, git, repo, action, input, paths)
+		if err != nil {
+			result.fail = err.Error()
+		}
+	case gitResolveConflict:
+		args, follow, err = gitConflictCommands(ctx, git, repo, input, paths)
+		if err != nil {
+			result.fail = err.Error()
+		}
+	case gitApplyPatch:
+		status, readErr := readGitStatus(ctx, git, repo)
+		if readErr != nil {
+			result.fail = readErr.Error()
+			return result
+		}
+		if status.operation != "" || status.hasConflicts() {
+			result.fail = uiText("请先完成或中止当前 Git 操作")
+			return result
+		}
+		if input == "" || len(input) > gitPatchSizeLimit {
+			result.fail = uiText("请选择有效的 Git 补丁")
+			return result
+		}
+		mapping := gitPatchMapping{strip: 1}
+		if len(paths) != 0 {
+			if len(paths) < 2 {
+				result.fail = uiText("请重新检查补丁的目标路径")
+				return result
+			}
+			var mappingErr error
+			mapping, mappingErr = parseGitPatchMapping(paths[0], paths[1])
+			if mappingErr != nil {
+				result.fail = mappingErr.Error()
+				return result
+			}
+		}
+		var filters []string
+		if len(paths) > 2 {
+			files, readErr := readGitPatchFiles(ctx, git, repo, input, mapping, nil)
+			if readErr == nil {
+				filters, readErr = gitPatchFileFilters(ctx, git, repo, input, mapping, files, paths[2:])
+			}
+			if readErr != nil {
+				result.fail = readErr.Error()
+				return result
+			}
+		}
+		args, commandInput = mapping.args(append(filters, "--whitespace=nowarn")...), input
+	case gitRestoreRevision:
+		args, err = gitRestoreRevisionArgs(ctx, git, repo, input, paths)
+		if err != nil {
+			result.fail = err.Error()
+			return result
+		}
+	case gitRestoreHunk:
+		err = restoreGitWorktreeHunk(ctx, git, repo, input, paths)
+		if err != nil {
+			result.fail = err.Error()
+		}
+	case gitRestoreWorktree:
+		if len(paths) != 1 {
+			result.fail = uiText("请选择一个已跟踪的文件")
+			return result
+		}
+		fingerprint, err := gitRestoreFingerprint(ctx, git, repo, paths[0])
+		if err != nil {
+			result.fail = err.Error()
+			return result
+		}
+		if fingerprint != input {
+			result.fail = uiText("确认后文件或暂存版本已变更，请重新查看差异")
+			return result
+		}
+		args = []string{"restore", "--worktree", "--", paths[0]}
 	case gitStage, gitUnstage:
 		for _, name := range paths {
 			if filepath.IsAbs(name) || !gitPathWithin(repo, filepath.Join(repo, name)) {
@@ -649,12 +796,17 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 			}
 			args = append(args, "-m", message)
 		}
+	case gitTaskStash:
+		err = stashGitTask(ctx, git, repo, input, paths)
+		if err != nil {
+			result.fail = err.Error()
+		}
 	case gitStashSave:
 		args = []string{"stash", "push", "-u"}
 		if input := strings.TrimSpace(input); input != "" {
 			args = append(args, "-m", input)
 		}
-	case gitStashApply, gitStashPop:
+	case gitStashApply, gitStashPop, gitStashDrop:
 		ref, oid, _ := strings.Cut(input, "\x00")
 		number := strings.TrimSuffix(strings.TrimPrefix(ref, "stash@{"), "}")
 		index, refErr := strconv.Atoi(number)
@@ -662,6 +814,17 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		if refErr != nil || index < 0 || ref != fmt.Sprintf("stash@{%d}", index) || hashErr != nil || len(oid) != 40 && len(oid) != 64 {
 			result.fail = uiText("请选择有效的贮藏记录")
 			return result
+		}
+		if action == gitStashDrop {
+			status, err := readGitStatus(ctx, git, repo)
+			if err != nil {
+				result.fail = err.Error()
+				return result
+			}
+			if status.pullBackup.oid == oid {
+				result.fail = uiText("这条贮藏仍用于恢复拉取前的改动")
+				return result
+			}
 		}
 		current, err := runGitCommand(ctx, git, repo, "rev-parse", "--verify", ref)
 		if err != nil || strings.TrimSpace(current) != oid {
@@ -671,15 +834,46 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		args = []string{"stash", "apply", "--", oid}
 		if action == gitStashPop {
 			args = []string{"stash", "pop", "--", ref}
+		} else if action == gitStashDrop {
+			args = []string{"stash", "drop", "--", ref}
 		}
 	case gitFetch:
 		args = []string{"fetch", "--all", "--prune"}
-	case gitPull:
+	case gitPull, gitPullRebase:
+		branch, upstream, batchUpdate := strings.Cut(input, "\x00")
+		if batchUpdate && (branch != result.status.branch || upstream != result.status.tracking) {
+			result.fail = uiText("分支或上游已变化，请重新发起拉取。")
+			return result
+		}
 		if result.status.tracking == "" {
 			result.fail = "当前分支没有上游，请先推送此分支或在终端设置上游"
 			return result
 		}
-		args = []string{"pull", "--ff-only"}
+		args = gitPullArgs()
+		if action == gitPullRebase {
+			args = gitRebasePullArgs()
+		} else if batchUpdate {
+			args = append(args, "--no-recurse-submodules")
+		}
+	case gitPullWithStash, gitPullRebaseWithStash:
+		backup, err = stashGitPullChanges(ctx, git, repo, input)
+		if err != nil {
+			result.fail = err.Error()
+		}
+		args = gitPullArgs()
+		if action == gitPullRebaseWithStash {
+			args = gitRebasePullArgs()
+		}
+	case gitRestorePullStash:
+		var status gitStatus
+		status, err = readGitStatus(ctx, git, repo)
+		if err == nil {
+			result.restoringPullBackup = true
+			result.note, err = restoreGitPullBackup(ctx, git, status, status.pullBackup, true)
+		}
+		if err != nil {
+			result.fail = err.Error()
+		}
 	case gitPush:
 		if branch == "" || strings.HasPrefix(branch, "HEAD ") {
 			result.fail = "请先在终端切换到要推送的分支"
@@ -699,24 +893,50 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 			}
 			args = []string{"push", "--set-upstream", "--", remote, "HEAD:refs/heads/" + target}
 		}
+	case gitCreateTag, gitDeleteTag, gitPushTag:
+		args, err = gitTagArgs(ctx, git, repo, action, input, paths)
+		if err != nil {
+			result.fail = err.Error()
+			return result
+		}
+	case gitRenameRemote, gitRemoveRemote:
+		args, err = gitRemoteManageArgs(ctx, git, repo, action, input, paths)
+		if err != nil {
+			result.fail = err.Error()
+			return result
+		}
+	case gitEditRemote:
+		args, err = gitRemoteEditArgs(ctx, git, repo, input, paths)
+		if err != nil {
+			result.fail = err.Error()
+			return result
+		}
 	case gitAddRemote:
 		address := strings.TrimSpace(input)
-		if address != "" && !strings.HasPrefix(address, "-") && !strings.ContainsAny(address, "\x00\r\n") {
-			args = []string{"remote", "add", "origin", address}
+		name := "origin"
+		if len(paths) == 1 {
+			name = paths[0]
+		}
+		if name != "" && !strings.HasPrefix(name, "-") && validGitRemoteAddress(address) {
+			args = []string{"remote", "add", "--", name, address}
 		}
 	}
-	if len(args) == 0 {
+	direct := action == gitRestorePullStash || action == gitTaskStash || action == gitRestoreHunk || action == gitInteractiveRebase
+	if len(args) == 0 && result.fail == "" && !direct {
 		result.fail = fmt.Sprintf(uiText("缺少%s所需的参数"), action)
 		return result
 	}
-	_, err = runGitCommandEnvironment(ctx, git, repo, "", 4<<20, []string{"GIT_EDITOR=true"}, args...)
-	executed := err == nil
+	executed := direct && result.fail == ""
+	if result.fail == "" && !direct {
+		_, err = runGitCommandEnvironment(ctx, git, repo, commandInput, 4<<20, []string{"GIT_EDITOR=true"}, args...)
+		executed = err == nil
+	}
 	if executed && len(follow) > 0 {
 		_, err = runGitCommandEnvironment(ctx, git, repo, "", 4<<20, []string{"GIT_EDITOR=true"}, follow...)
 	}
 	if err != nil {
 		result.fail = err.Error()
-	} else if action == gitCommit || action == gitAmend {
+	} else if action == gitCommit || action == gitAmend || action == gitCherryPickCommit || action == gitRevertCommit {
 		result.committed = true
 	}
 	refresh, refreshErr := readGitStatus(ctx, git, directory)
@@ -726,7 +946,44 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 	} else if result.fail == "" {
 		result.fail = "操作完成，刷新状态失败：" + refreshErr.Error()
 	}
-	if action.updatesOpenFiles() && (executed || result.status.operation != "") {
+	if action == gitPull || action == gitPullRebase || action == gitUpdateBranch || action == gitSwitchUpdate {
+		result.pullBlocked = gitPullOverwritePaths(result.fail)
+		if action == gitPullRebase && result.pullBlocked == nil && result.statusValid {
+			result.pullBlocked = gitRebaseBlockedPaths(result.fail, refresh.changes)
+		}
+	}
+	if backup.oid != "" {
+		if !result.statusValid || refresh.operation != "" || refresh.hasConflicts() {
+			if saveErr := saveGitPullBackup(backup); saveErr != nil {
+				result.fail = strings.TrimSpace(result.fail + "\n" + saveErr.Error())
+			} else {
+				result.status.pullBackup = backup
+			}
+		} else {
+			result.restoringPullBackup = true
+			note, restoreErr := restoreGitPullBackup(ctx, git, refresh, backup, false)
+			result.note = note
+			if restoreErr != nil {
+				result.fail = strings.TrimSpace(result.fail + "\n" + restoreErr.Error())
+			}
+		}
+	} else if result.fail == "" && result.statusValid && refresh.operation == "" && refresh.branch == refresh.pullBackup.branch &&
+		(action == gitContinueBranch || action == gitAbortBranch || action == gitSkipBranch) && refresh.pullBackup.oid != "" {
+		result.restoringPullBackup = true
+		result.note, err = restoreGitPullBackup(ctx, git, refresh, refresh.pullBackup, true)
+		if err != nil {
+			result.fail = err.Error()
+		}
+	}
+	if result.restoringPullBackup {
+		if status, refreshErr := readGitStatus(ctx, git, directory); refreshErr == nil {
+			result.status, result.statusValid = status, true
+		} else {
+			result.statusValid = false
+			result.fail = strings.TrimSpace(result.fail + "\n" + refreshErr.Error())
+		}
+	}
+	if action.updatesOpenFiles() && (executed || action == gitTaskStash || backup.oid != "" || result.restoringPullBackup || result.status.operation != "" || result.status.hasConflicts()) {
 		result.updated = make(map[string]document)
 		for _, file := range openFiles {
 			if !gitPathWithin(repo, file) {

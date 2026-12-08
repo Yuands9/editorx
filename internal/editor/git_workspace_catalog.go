@@ -4,6 +4,7 @@ import (
 	"context"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,8 @@ import (
 type gitWorkspaceRepository struct {
 	root, head, tracking, aheadBehind string
 	operation                         string
+	ahead, behind                     int
+	upstreamGone                      bool
 	recent                            []string
 	remotes                           []string
 	branches                          []gitBranchRef
@@ -29,7 +32,7 @@ func (repo gitWorkspaceRepository) canSync(action gitAction) bool {
 	if action == gitFetch {
 		return len(repo.remotes) > 0
 	}
-	return repo.head != "" && !repo.detached && repo.tracking != "" && repo.aheadBehind != "<>" && repo.operation == ""
+	return repo.head != "" && !repo.detached && repo.tracking != "" && !repo.upstreamGone && repo.operation == ""
 }
 
 type gitWorkspaceState struct {
@@ -50,6 +53,9 @@ type gitWorkspaceState struct {
 	confirm                *gitBranchActionDialog
 	branchMenu             string
 	branchMenuOpen         bool
+	moreActionsOpen        bool
+	favorites              map[string][]string
+	closedPrefixes         map[string]bool
 }
 
 func readGitWorkspaceRepository(ctx context.Context, git, root string, status *gitStatus) gitWorkspaceRepository {
@@ -72,7 +78,7 @@ func readGitWorkspaceRepository(ctx context.Context, git, root string, status *g
 		log, _ = runGitCommand(ctx, git, root, "reflog", "-n", "35", "--format=%gs", "HEAD")
 	})
 	output, err := runGitCommand(ctx, git, root, "for-each-ref",
-		"--format=%(HEAD)%00%(refname)%00%(symref)%00%(upstream)%00%(upstream:trackshort)",
+		"--format=%(HEAD)%00%(refname)%00%(symref)%00%(upstream)%00%(upstream:track)",
 		"refs/heads", "refs/remotes")
 	if err != nil {
 		cancel()
@@ -91,7 +97,21 @@ func readGitWorkspaceRepository(ctx context.Context, git, root string, status *g
 		if fields[0] == "*" {
 			result.head = name
 			result.tracking = strings.TrimPrefix(upstream, "refs/remotes/")
-			result.aheadBehind = fields[4]
+			result.upstreamGone = fields[4] == "[gone]"
+			for _, count := range strings.Split(strings.Trim(fields[4], "[]"), ", ") {
+				switch kind, value, _ := strings.Cut(count, " "); kind {
+				case "ahead":
+					result.ahead, _ = strconv.Atoi(value)
+				case "behind":
+					result.behind, _ = strconv.Atoi(value)
+				}
+			}
+			if result.behind > 0 {
+				result.aheadBehind = "<"
+			}
+			if result.ahead > 0 {
+				result.aheadBehind += ">"
+			}
 		}
 	}
 	if result.head == "" {
@@ -289,6 +309,7 @@ func (s *gitWorkspaceState) selectRepository(root string) {
 	s.root = root
 	s.highlight = 0
 	s.branchMenu = ""
+	s.branchMenuOpen, s.moreActionsOpen = false, false
 	s.branches = ui.ListState{}
 }
 
@@ -321,6 +342,7 @@ func (s *gitWorkspaceState) visibleBranches(repo gitWorkspaceRepository) []gitBr
 	for _, branch := range repo.branches {
 		if s.kind == "local" && branch.remote() || s.kind == "remote" && !branch.remote() ||
 			s.kind == "recent" && (branch.remote() || !slices.Contains(repo.recent, branch.name)) ||
+			s.kind == "favorite" && !s.favorite(repo.root, branch.ref) ||
 			!strings.Contains(strings.ToLower(branch.name), s.queryText) {
 			continue
 		}
@@ -338,6 +360,12 @@ func (s *gitWorkspaceState) visibleBranches(repo gitWorkspaceRepository) []gitBr
 			return -1
 		}
 		if current(b) {
+			return 1
+		}
+		if s.favorite(repo.root, a.ref) != s.favorite(repo.root, b.ref) {
+			if s.favorite(repo.root, a.ref) {
+				return -1
+			}
 			return 1
 		}
 		if s.kind == "recent" {

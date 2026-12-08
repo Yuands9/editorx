@@ -27,6 +27,7 @@ type passwordVaultView struct {
 	useMaster, windowsProtected                      bool
 	store                                            *unlockedPasswordVault
 	password, confirmation, search                   ui.Field
+	groupSearch                                      ui.Field
 	resultList                                       ui.ListState
 	groupTree                                        ui.TreeState
 	closedGroups                                     map[int]bool
@@ -193,7 +194,7 @@ func (v *passwordVaultView) lock() {
 	}
 	v.store = nil
 	v.password, v.confirmation = ui.Field{Secure: true}, ui.Field{Secure: true}
-	v.search = ui.Field{}
+	v.search, v.groupSearch = ui.Field{}, ui.Field{}
 	v.resultList = ui.ListState{}
 	v.searchCache = passwordEntrySearch{}
 	v.copiedField, v.copiedEntry, v.copyFeedbackUntil = "", 0, time.Time{}
@@ -674,7 +675,7 @@ func (v *passwordVaultView) selectSaved(entry passwordEntry) {
 	}
 	v.search = ui.Field{}
 	v.resultList.ScrollIntoView(0)
-	v.detailOpen = true
+	v.detailOpen, v.groupsOpen = true, false
 }
 
 type passwordBatchAction uint8

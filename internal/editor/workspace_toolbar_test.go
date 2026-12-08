@@ -371,6 +371,77 @@ func TestGitWorkspaceToolbarCommonBranchesKeyboard(t *testing.T) {
 	}
 }
 
+func TestGitWorkspaceToolbarKeepsExtraActionsInMoreMenu(t *testing.T) {
+	root, git := gitReviewFixture(t)
+	git("commit", "--allow-empty", "-m", "initial")
+	git("remote", "add", "origin", root)
+	git("update-ref", "refs/remotes/origin/main", "HEAD")
+	git("branch", "--set-upstream-to=origin/main", "main")
+
+	m := newIDEEditorApp()
+	m.addProjects(root)
+	session := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := &m.workspaceToolbar.git
+	check(session.WaitFor(func(app.Snapshot) bool {
+		return state.request == nil && state.repository(state.root).tracking == "origin/main"
+	}, 15*time.Second))
+	check(session.Resize(900, 620))
+	check(session.ClickLabel("button:Git 分支"))
+	var y float32
+	for i, label := range []string{"获取", "更新项目", "推送", "提交记录", "提交变更", "更多"} {
+		hit, err := session.Locate("button:" + label)
+		check(err)
+		if i == 0 {
+			y = hit.Bounds.Y
+		} else if hit.Bounds.Y != y {
+			t.Fatalf("the main action %q wrapped onto another row", label)
+		}
+	}
+	extra := []string{"拉取并变基", "新建分支", "新建工作树", "签出标签或提交", "管理 Git 远程仓库", "管理 Git 标签", "Git 操作记录"}
+	for _, label := range extra {
+		if _, err := session.Locate("button:" + label); err == nil {
+			t.Fatalf("%q was visible before opening More", label)
+		}
+	}
+	if directory := os.Getenv("VIVA_PREVIEW_DIR"); directory != "" {
+		check(session.Screenshot(filepath.Join(directory, "git-toolbar-compact.png")))
+	}
+
+	check(session.ClickLabel("button:更多"))
+	for _, label := range extra {
+		_, err := session.Locate("menuitem:" + label)
+		check(err)
+	}
+	if directory := os.Getenv("VIVA_PREVIEW_DIR"); directory != "" {
+		check(session.Screenshot(filepath.Join(directory, "git-toolbar-more.png")))
+	}
+	check(session.ClickLabel("menuitem:管理 Git 远程仓库"))
+	if m.tools.git.remotesDialog == nil || state.open || m.tools.git.remotesDialog.root != root {
+		t.Fatal("More did not open remotes for the selected repository")
+	}
+	check(session.ClickLabel("button:关闭"))
+	check(session.ClickLabel("button:Git 分支"))
+	check(session.ClickLabel("搜索 Git 分支"))
+	check(session.Type("工作树"))
+	check(session.Frame())
+	if _, err := session.Locate("button:新建工作树"); err != nil {
+		t.Fatal("search did not reveal the hidden action", err)
+	}
+	if _, err := session.Locate("button:管理 Git 标签"); err == nil {
+		t.Fatal("search showed an unrelated action from More")
+	}
+	check(session.ClickLabel("button:新建工作树"))
+	if state.task == nil || state.open {
+		t.Fatal("the matching search result did not open the worktree dialog")
+	}
+}
+
 func TestGitWorkspaceToolbarRenamesAndDeletesBranch(t *testing.T) {
 	root, git := gitReviewFixture(t)
 	git("commit", "--allow-empty", "-m", "initial")
@@ -507,6 +578,9 @@ func TestIDEGitSyncShortcuts(t *testing.T) {
 	check(s.Driver().Chord(cmd.Modifiers, string(cmd.Char)))
 	if !state.open || !s.HasText("更新项目") {
 		t.Fatal("Git operations shortcut did not open the menu")
+	}
+	if directory := os.Getenv("VIVA_PREVIEW_DIR"); directory != "" {
+		check(s.Screenshot(filepath.Join(directory, "git-toolbar-menu.png")))
 	}
 	check(s.Keys("Escape"))
 	check(s.Keys(testPrimaryKeys("Ctrl+Alt+Shift+F")))

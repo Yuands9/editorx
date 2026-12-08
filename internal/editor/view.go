@@ -249,9 +249,22 @@ func (m *editorApp) page(c ui.C) {
 	m.projectRemovalDialog(c.Part("project-removal-dialog"))
 	m.gitBranchDialog(c.Part("git-branch-dialog"))
 	m.gitStashDialog(c.Part("git-stash-dialog"))
+	m.gitStashDiscardDialog(c.Part("git-stash-discard"))
+	m.gitOperationsDialog(c.Part("git-operations-history"))
+	m.gitReplayDialog(c.Part("git-replay-dialog"))
+	m.showGitPatches(c.Part("git-patches"))
+	m.gitTaskDialog(c.Part("git-task-dialog"))
+	m.gitBatchDialog(c.Part("git-batch-dialog"))
 	m.gitCommitCheckDialog(c.Part("git-commit-check"))
 	m.showGitCommitReview(c.Part("git-commit-review"))
+	m.gitPullBlockDialog(c.Part("git-pull-block"))
 	m.gitReviewDialog(c.Part("git-review-dialog"))
+	m.gitConflictsDialog(c.Part("git-conflicts-dialog"))
+	m.showGitRestoreDialog(c.Part("git-restore-dialog"))
+	m.showGitRevisionRestore(c.Part("git-revision-restore"))
+	m.showGitTags(c.Part("git-tags-dialog"))
+	m.showGitRemotes(c.Part("git-remotes-dialog"))
+	m.showGitInteractiveRebase(c.Part("git-interactive-dialog"))
 	m.passwordVaultModal(c.Part("password-vault-dialog"))
 	m.protectedFileModal(c.Part("protected-file-dialog"))
 	m.todoXLaunchDialog(c.Part("todox-launch-dialog"))
@@ -270,6 +283,16 @@ func (m *editorApp) page(c ui.C) {
 	m.markdownImageAuditDialog(c.Part("markdown-images-audit"))
 	m.markdownPDFDialog(c.Part("markdown-pdf"))
 	m.documentComponentDialog(c.Part("document-component"))
+	ui.Toasts(c.Part("git-toasts"), &m.gitToasts)
+	if id, acted := m.gitToasts.Acted(); acted {
+		for i := len(m.gitOperations.items) - 1; i >= 0; i-- {
+			notice := m.gitOperations.items[i]
+			if notice.toast == id {
+				c.After(func() { m.followGitNotice(notice) })
+				break
+			}
+		}
+	}
 }
 
 func (m *editorApp) editorPage(c ui.C, blocked bool) {
@@ -288,7 +311,8 @@ func (m *editorApp) editorPage(c ui.C, blocked bool) {
 				c.After(m.hideIDETools)
 			}
 		}
-		if ui.Shortcut(c, 0, "escape") {
+		previewVisible := m.inlineGitReview() != nil && m.maximizedPanel == panelNone
+		if !previewVisible && ui.Shortcut(c, 0, "escape") {
 			if t != nil && t.search.open {
 				c.After(t.search.close)
 			}
@@ -317,16 +341,20 @@ func (m *editorApp) editorPage(c ui.C, blocked bool) {
 				return
 			}
 			upper := ui.Row(c).FillWidth().MinHeight(0)
-			if m.ide == nil && m.tools.terminalOpen {
+			if m.tools.terminalOpen || m.tools.gitLogDockOpen {
 				upper.Height(m.tools.split.Pos).Shrink(0)
 			} else {
 				upper.Grow(1).Basis(0)
 			}
 			m.declareEditorWorkArea(c, upper, t, blocked)
-			if m.tools.terminalOpen {
-				ui.Splitter(c.Part("tools-split"), &m.tools.split).Mins(150, 150).
+			if m.tools.terminalOpen || m.tools.gitLogDockOpen {
+				ui.Splitter(c.Part("tools-split"), &m.tools.split).Mins(150, 175).
 					SplitterThickness(7).Label(uiText("调整底部面板高度"))
-				m.terminalPanel(c.Part("terminal"), blocked)
+				if m.tools.gitLogDockOpen {
+					m.gitClassicLogDock(c.Part("git-dock"), blocked)
+				} else {
+					m.terminalPanel(c.Part("terminal"), blocked)
+				}
 			} else {
 				m.directoryResultsPanel(c.Part("directory-results"), blocked)
 			}
@@ -449,6 +477,10 @@ func (m *editorApp) workbenchDocuments(c ui.C, workbench ui.Box, t *editorTab, b
 			}
 			m.tabBar(c, blocked)
 			m.workbenchRule(c.Part("tab-rule"))
+			if s := m.inlineGitReview(); s != nil {
+				m.gitInlineDiff(c.Part("git-diff"), s, blocked)
+				return
+			}
 			if t == nil {
 				ui.Stack(c.Part("opening")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 					m.openingPage(c, blocked)
@@ -512,6 +544,10 @@ func (m *editorApp) documentPanes(c ui.C, t *editorTab, blocked bool) {
 	if m.nativeGlassActive() && (t.format() != "JSON" || m.editorSplit != nil ||
 		t.protection != nil || t.largeText != nil || t.showingDocumentTranslation()) {
 		area.Background(m.wallpaperSurface(m.theme.Background)).Radius(m.theme.Metrics.RadiusControl).Clip()
+	}
+	if m.tools.git.conflict == t && m.tools.git.mergeEditor != nil {
+		area.Children(func() { m.gitMergeEditorView(c.Part("git-merge-editor"), t, blocked) })
+		return
 	}
 	if t.protection != nil {
 		area.Children(func() { m.protectedFileView(c.Part("protected"), t, blocked) })

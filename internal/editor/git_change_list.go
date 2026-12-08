@@ -65,7 +65,7 @@ func gitChangeLabel(change gitChange) string {
 }
 
 func (git *gitPanelState) commitSelected(change gitChange) bool {
-	if change.conflicted() || change.status == "!!" {
+	if change.conflicted() || change.status == "!!" || git.tasks.selected != "" && git.tasks.book.taskFor(change) != git.tasks.selected {
 		return false
 	}
 	if selected, exists := git.commitSelection[change.path]; exists {
@@ -113,7 +113,17 @@ func (m *editorApp) gitCommitRows() []gitChangeRow {
 			statuses = append(statuses, git.snapshot)
 		}
 	}
+	if git.tasks.selected != "" {
+		status := git.snapshot
+		status.changes = git.visibleTaskChanges()
+		statuses = []gitStatus{status}
+	}
 	return git.changeRows(overview.project, statuses)
+}
+
+func (git *gitPanelState) matchesChange(change gitChange) bool {
+	return strings.Contains(strings.ToLower(change.path), git.changeQuery) ||
+		change.original != "" && strings.Contains(strings.ToLower(change.original), git.changeQuery)
 }
 
 func (git *gitPanelState) changeRows(project string, statuses []gitStatus) []gitChangeRow {
@@ -133,7 +143,7 @@ func (git *gitPanelState) changeRows(project string, statuses []gitStatus) []git
 			node.key, node.children, node.test = child.key, child.children, child.test
 		}
 		closed, chosen := git.collapsed[node.key]
-		open := len(node.children) > 0 && (chosen && !closed || !chosen && !git.collapseAll)
+		open := len(node.children) > 0 && (git.changeQuery != "" || chosen && !closed || !chosen && !git.collapseAll)
 		rows = append(rows, gitChangeRow{node, depth, open})
 		if open {
 			for _, child := range node.children {
@@ -144,10 +154,17 @@ func (git *gitPanelState) changeRows(project string, statuses []gitStatus) []git
 	groupNodes := make(map[string]*gitChangeNode)
 	for _, status := range statuses {
 		var ignored []string
-		if git.showIgnored && status.root == git.snapshot.root {
+		if git.showIgnored && git.tasks.selected == "" && status.root == git.snapshot.root {
 			ignored = git.ignored
 		}
-		for _, group := range gitChangeGroups(status.changes, ignored) {
+		changes := status.changes
+		if git.changeQuery != "" {
+			changes = slices.DeleteFunc(slices.Clone(changes), func(change gitChange) bool { return !git.matchesChange(change) })
+			ignored = slices.DeleteFunc(slices.Clone(ignored), func(name string) bool {
+				return !strings.Contains(strings.ToLower(name), git.changeQuery)
+			})
+		}
+		for _, group := range gitChangeGroups(changes, ignored) {
 			category := groupNodes[group.id]
 			if category == nil {
 				category = &gitChangeNode{key: group.id, label: uiText(group.label), root: status.root, action: group.action}
@@ -241,24 +258,34 @@ func (m *editorApp) gitChangesView(c ui.C, busy bool) {
 		}
 	}
 	if len(rows) == 0 {
-		ui.Text(c, uiText("工作区无变更")).Muted().FontSize(12).PadY(8)
+		label := "工作区无变更"
+		if git.changeQuery != "" {
+			label = "没有匹配的变更文件"
+		}
+		ui.Text(c, uiText(label)).Muted().FontSize(12).PadY(8)
 		ui.Slot(c).Grow(1)
 		return
 	}
 	tree := &git.tree
 	const maxFolderIndent = 5
-	tree.RowHeight, tree.Indent = 32, 14
+	tree.RowHeight, tree.Indent = 27, 13
+	if m.gitSidebarCompact(c) {
+		tree.RowHeight = 24
+	}
 	tree.DisplayDepth = func(depth int) int { return min(depth, maxFolderIndent) }
 	tree.Node = func(index int) ui.TreeNode {
 		row := rows[index]
 		return ui.TreeNode{Depth: row.depth, Branch: len(row.node.children) > 0, Expanded: row.open,
-			Selected: row.node.change.path != "" && row.node.change.path == git.selectedFile && row.node.root == git.snapshot.root, Disabled: busy}
+			Selected: row.node.change.path != "" && row.node.change.path == git.selectedFile && row.node.root == git.snapshot.root && (row.node.action == gitUnstage) == git.selectedStaged, Disabled: busy}
 	}
 	ui.Tree(c, tree, len(rows), func(index int) string { return rows[index].node.label }, func(i int) {
 		row := rows[i]
 		node := row.node
 		place := c.Part("change").Key(node.key)
-		content := ui.Row(place).Fill().Items(ui.Center).Gap(6).PadRight(6)
+		content := ui.Row(place).Fill().Items(ui.Center).Gap(5).PadRight(4)
+		if row.depth == 0 {
+			content.Radius(4).Background(m.theme.Card)
+		}
 		if node.change.path != "" {
 			// Viva reserves a 24 px disclosure slot on folder rows only.
 			padding := float32(24)
@@ -289,7 +316,7 @@ func (m *editorApp) gitChangesView(c ui.C, busy bool) {
 				if node.change.path != "" {
 					label = uiText("选择提交 · ") + node.change.path
 				}
-				if ui.Checkbox(place.Part("select"), &checked, "").Label(label).Mixed(selected > 0 && !checked).Disabled(busy || node.root != git.snapshot.root && !git.canChangeRepository()).Changed() {
+				if ui.Checkbox(place.Part("select"), &checked, "").Label(label).Tooltip(label).Mixed(selected > 0 && !checked).Disabled(busy || node.root != git.snapshot.root && !git.canChangeRepository()).Changed() {
 					place.After(func() {
 						if !m.activateGitChangeRepository(node.root) {
 							return
@@ -321,8 +348,8 @@ func (m *editorApp) gitChangesView(c ui.C, busy bool) {
 				} else if node.repository && strings.EqualFold(node.root, git.snapshot.root) {
 					label.Color(m.theme.Ring)
 				}
-				ui.Text(place, fmt.Sprintf(uiText("%d 个文件"), len(node.files))).Muted().FontSize(11).Shrink(0)
 				ui.Slot(place).Grow(1)
+				ui.Text(place, fmt.Sprint(len(node.files))).Muted().FontSize(11).Shrink(0)
 				m.gitStageButton(place.Part("index"), node, busy || git.request != nil)
 				return
 			}
@@ -342,7 +369,7 @@ func (m *editorApp) gitChangesView(c ui.C, busy bool) {
 			}
 			name := ui.Row(place).Grow(1).MinWidth(0).Items(ui.Center).LabelFor(tree.RowID(i)).Tooltip(hint)
 			name.Children(func() {
-				ui.Text(place, node.label).FontSize(13).Color(statusColor).FillWidth().Ellipsis()
+				ui.Text(place, node.label).FontSize(12).FillWidth().Ellipsis()
 			})
 			status := node.change
 			if node.action == gitUnstage {
@@ -353,7 +380,7 @@ func (m *editorApp) gitChangesView(c ui.C, busy bool) {
 			if node.test {
 				ui.Text(place.Part("test-type"), uiText("测试")).Color(m.theme.Success).FontSize(11).Shrink(0)
 			}
-			ui.Text(place, gitChangeLabel(status)).Color(statusColor).FontSize(11).Shrink(0)
+			ui.Text(place, gitChangeLabel(status)).Color(statusColor).FontSize(10).Shrink(0)
 			m.gitStageButton(place.Part("index"), node, busy || git.request != nil)
 			if !busy {
 				ui.ContextMenu(place, name, func(menu *ui.MenuItems) {
@@ -374,8 +401,19 @@ func (m *editorApp) gitChangesView(c ui.C, busy bool) {
 							}
 						})
 					}
+					if node.action == gitStage && node.change.canRestoreWorktree() &&
+						menu.Item(uiText(string(gitRestoreWorktree))+"…").Destructive().Clicked() {
+						place.After(func() { m.openGitRestoreDialog(node.root, node.change) })
+					}
 					if !strings.Contains(node.change.status, "D") && menu.Item(uiText("打开文件")).Icon(fileIcon).Clicked() {
 						place.After(func() { m.load(filepath.Join(node.root, node.change.path)) })
+					}
+					if !node.change.conflicted() && node.change.status != "!!" && menu.Item(uiText("移动到任务列表")).Clicked() {
+						place.After(func() {
+							if m.activateGitChangeRepository(node.root) {
+								m.openGitTaskManager([]gitChange{node.change})
+							}
+						})
 					}
 					if menu.Item(uiText("在项目中定位")).Icon(revealFileIcon).Clicked() {
 						place.After(func() { m.revealProjectFile(filepath.Join(node.root, node.change.path)) })
@@ -405,23 +443,27 @@ func (m *editorApp) gitChangesView(c ui.C, busy bool) {
 }
 
 func (m *editorApp) openGitChange(node *gitChangeNode) {
+	if review := m.tools.git.review; review != nil && review.apply != nil {
+		return
+	}
 	if !m.activateGitChangeRepository(node.root) {
 		return
 	}
-	m.tools.git.selectedFile = node.change.path
+	m.tools.git.selectedFile, m.tools.git.selectedStaged = node.change.path, node.action == gitUnstage
+	if review := m.tools.git.review; review != nil && review.inline && review.revision == "" && review.problem == "" &&
+		strings.EqualFold(review.root, m.tools.git.snapshot.root) && review.change == node.change && review.staged == m.tools.git.selectedStaged {
+		return
+	}
 	if node.change.conflicted() {
 		m.openGitConflict(node.change)
 		return
 	}
-	if node.action == gitUnstage {
-		m.openGitReview(node.change, true)
-		return
+	if node.change.status == "??" {
+		m.openGitWorkingReview(node.change)
+	} else {
+		m.openGitReview(node.change, node.action == gitUnstage)
 	}
-	if node.change.staged() && node.change.unstaged() {
-		m.openGitReview(node.change, false)
-		return
-	}
-	m.openGitWorkingReview(node.change)
+	m.tools.git.review.inline = true
 }
 
 func (m *editorApp) gitStageButton(c ui.C, node *gitChangeNode, busy bool) {
@@ -437,7 +479,7 @@ func (m *editorApp) gitStageButton(c ui.C, node *gitChangeNode, busy bool) {
 		name = node.change.path
 	}
 	caption := label + " · " + name
-	if ui.Button(c, caption).Icon(icon).IconOnly().Ghost().Size(24, 26).Shrink(0).Tooltip(caption).Disabled(busy).Clicked() {
+	if ui.Button(c, caption).Icon(icon).IconOnly().Ghost().Size(24, 24).Shrink(0).Tooltip(caption).Disabled(busy).Clicked() {
 		paths := make([]string, 0, len(node.files))
 		for _, change := range node.files {
 			paths = append(paths, change.path)

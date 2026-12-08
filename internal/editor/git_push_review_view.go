@@ -2,6 +2,7 @@ package editor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -16,6 +17,7 @@ type gitPushReview struct {
 	read    *ui.EffectState[gitPushPlan, int]
 	page    *ui.EffectState[gitPushPlan, int]
 	problem string
+	notice  gitOperationNotice
 	list    ui.ListState
 	diff    gitReviewState
 }
@@ -45,6 +47,7 @@ func (dialog *gitBranchActionDialog) resetPushTarget() {
 func (dialog *gitBranchActionDialog) previewPush() {
 	review := dialog.push
 	review.plan, review.read, review.page, review.problem = nil, nil, nil, ""
+	review.notice = gitOperationNotice{}
 	review.list = ui.ListState{}
 	review.diff = gitReviewState{root: dialog.repo.root, auditOnly: true}
 	root, ref, remote, target := dialog.repo.root, dialog.branch.ref, dialog.remote, review.target.Text()
@@ -64,7 +67,14 @@ func (m *editorApp) showGitPushReview(c ui.C, dialog *gitBranchActionDialog) {
 		if plan, err, done := review.read.Take(); done {
 			review.read = nil
 			if err != nil {
-				review.problem = err.Error()
+				review.problem = uiText(err.Error())
+				notice := gitOperationNotice{action: "预览推送", root: plan.root, problem: review.problem,
+					push: gitPushDestination{ref: plan.ref, remote: plan.remote, target: plan.target}, next: gitNoticePreviewPush}
+				if errors.Is(err, errGitPushBehind) {
+					notice.next = gitNoticeComparePush
+				}
+				review.notice = notice
+				m.addGitNotice(notice)
 			} else {
 				review.plan = &plan
 				if len(plan.commits) > 0 {
@@ -79,6 +89,7 @@ func (m *editorApp) showGitPushReview(c ui.C, dialog *gitBranchActionDialog) {
 			review.page = nil
 			if err != nil {
 				review.problem = err.Error()
+				m.notifyGitResult("读取待推送提交", review.problem)
 			} else {
 				review.plan.commits = append(review.plan.commits, page.commits...)
 				review.plan.more = page.more
@@ -115,6 +126,11 @@ func (m *editorApp) showGitPushReview(c ui.C, dialog *gitBranchActionDialog) {
 			}
 			if review.problem != "" {
 				ui.Wrap(c.Part("problem"), review.problem).FillWidth().Color(m.theme.Danger)
+				notice := review.notice
+				if notice.next == gitNoticeComparePush &&
+					ui.Button(c.Part("compare-remote"), notice.next.label()).Secondary().Height(28).Disabled(busy).Clicked() {
+					c.After(func() { m.followGitNotice(notice) })
+				}
 			}
 			switch {
 			case review.read != nil:

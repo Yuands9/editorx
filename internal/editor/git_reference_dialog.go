@@ -65,10 +65,12 @@ func (m *editorApp) showGitReferenceDialog(c ui.C) {
 		if path, err, done := s.request.Take(); done {
 			s.request = nil
 			if err == nil {
+				m.notifyGitResult("新建工作树", "")
 				c.After(func() { toolbar.task = nil; m.addProjects(path) })
 				return
 			}
 			s.problem = err.Error()
+			m.notifyGitResult("新建工作树", s.problem)
 		}
 	}
 	git := &m.tools.git

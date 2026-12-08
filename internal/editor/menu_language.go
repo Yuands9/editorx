@@ -77,7 +77,7 @@ var englishMenuLabels = map[string]string{
 	"Git 操作":        "Git Operations",
 	"跳转到 Java 实现":   "Go to Java Implementation",
 	"获取远端提交和分支信息，保留工作区内容": "Fetch remote commits and refs while keeping working tree files",
-	"拉取当前分支的上游，更新可快进时才应用": "Pull the current branch's upstream with a fast-forward-only update",
+	"拉取并合并当前分支的上游":        "Pull and merge the current branch’s upstream",
 
 	"打开快捷面板": "Open Quick Panel",
 	"收起快捷面板": "Close Quick Panel",
@@ -95,7 +95,7 @@ var englishMenuLabels = map[string]string{
 	"待跟进":     "Follow-up",
 	"更多任务操作":  "More Task Actions",
 	"查看步骤":    "View Steps",
-	"搁置":      "Pause",
+	"搁置":      "Shelf",
 	"加急":      "Mark Urgent",
 	"取消加急":    "Clear Urgency",
 	"选择截止日期":  "Choose Due Date",

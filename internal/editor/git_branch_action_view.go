@@ -123,6 +123,17 @@ func (m *editorApp) showGitBranchAction(c ui.C) {
 
 func (m *editorApp) gitSelectedBranchMenu(c ui.C, menu *ui.MenuItems, repo gitWorkspaceRepository, branch gitBranchRef, busy bool) {
 	state := &m.workspaceToolbar.git
+	favorite := "收藏分支"
+	if state.favorite(repo.root, branch.ref) {
+		favorite = "取消收藏分支"
+	}
+	if menu.Item(uiText(favorite)).Icon(passwordFavoriteIcon).Disabled(busy).Clicked() {
+		c.After(func() { state.toggleFavorite(repo.root, branch.ref); state.highlight = 0 })
+	}
+	if menu.Item(uiText("查看此分支的提交")).Icon(historyCompareIcon).Disabled(busy).Clicked() {
+		c.After(func() { state.open = false; m.openGitDockedLog(repo.root, branch.ref) })
+	}
+	menu.Separator()
 	current := !branch.remote() && branch.name == repo.head
 	ongoing := repo.operation != ""
 	if menu.Item(uiText("签出分支")).Disabled(busy || current || ongoing).Clicked() {
@@ -206,15 +217,24 @@ func (m *editorApp) gitBranchOperationControls(c ui.C, root, operation string, b
 		return
 	}
 	label := "合并进行中"
-	if operation == "rebase" {
+	switch operation {
+	case "rebase":
 		label = "变基进行中"
+	case "cherry-pick":
+		label = "拣选进行中"
+	case "revert":
+		label = "撤销进行中"
 	}
 	ui.Flow(c).FillWidth().Gap(6).LineGap(4).Children(func() {
 		ui.Text(c, uiText(label)).FontSize(12).Muted().PadY(5)
-		if ui.Button(c.Part("continue"), uiText("继续 Git 操作")).Secondary().Height(27).Disabled(busy).Clicked() {
+		current := strings.EqualFold(root, m.tools.git.snapshot.root)
+		if current && m.tools.git.snapshot.hasConflicts() {
+			m.gitConflictsButton(c.Part("conflict-list"), busy)
+		}
+		if ui.Button(c.Part("continue"), uiText("继续 Git 操作")).Secondary().Height(27).Disabled(busy || current && m.tools.git.snapshot.hasConflicts()).Clicked() {
 			c.After(func() {
 				repo := m.workspaceToolbar.git.repository(root)
-				if m.bindToolbarGit(repo) {
+				if current || m.bindToolbarGit(repo) {
 					m.startGit(gitContinueBranch, "", nil)
 				}
 			})

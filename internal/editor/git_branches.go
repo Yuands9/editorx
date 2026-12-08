@@ -36,13 +36,23 @@ func (m *editorApp) gitBranchControls(c ui.C, busy bool) {
 	if git.snapshot.tracking != "" {
 		hint += " → " + git.snapshot.tracking
 	}
+	tracking := git.snapshot.tracking
+	repo := m.workspaceToolbar.git.repository(git.snapshot.root)
+	if tracking != "" && repo.head == git.snapshot.branch && repo.tracking == tracking {
+		hint += " · " + gitWorkspaceTrackingLabel(repo)
+	}
 	context := c.Part("switch")
-	control := ui.Row(context).Grow(1).MinWidth(0).Height(28).PadX(7).Gap(5).Radius(7).Items(ui.Center)
+	control := ui.Row(context).Grow(1).MinWidth(0).Height(25).Gap(6).PadRight(4).Radius(5).Items(ui.Center)
 	control.HitWith(ui.ID(context), uiText("切换分支"), gfx.HitOptions{Role: gfx.RoleButton, Value: label, Disabled: busy}).
 		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover)).Tooltip(hint)
 	control.Children(func() {
 		ui.Icon(c, gitBranchIcon).Size(14, 14).Shrink(0).Color(m.theme.Ring)
-		ui.Text(c, label).FontSize(13).Grow(1).MinWidth(0).Ellipsis()
+		ui.Text(c, label).FontSize(13).Bold().Grow(1).MinWidth(0).Ellipsis()
+		if tracking != "" {
+			ui.Text(c, tracking).FontSize(11).Muted().MaxWidthPercent(48).MinWidth(0).Ellipsis()
+		} else if git.snapshot.branch != "" && git.snapshot.hasCommit && !strings.HasPrefix(git.snapshot.branch, "HEAD ") {
+			ui.Text(c, uiText("没有上游")).FontSize(10).Muted().Ellipsis()
+		}
 		ui.Icon(c, chevronDownIcon).Size(10, 10).Shrink(0).Color(m.theme.MutedForeground)
 	})
 	if control.Clicked() {

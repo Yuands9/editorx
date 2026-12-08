@@ -361,6 +361,9 @@ func (m *editorApp) functionShortcut(event gfx.KeyEvent) gfx.EventResult {
 	if event.Release || event.Key < gfx.KeyF1 || event.Key > gfx.KeyF12 {
 		return gfx.EventResult{}
 	}
+	if !m.appSettings.open && !m.interactionBlocked() && m.gitInlineKey(event) {
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
 	chord, _ := keymap.FromEvent(event)
 	action := m.keyBindings.actionFor(chord)
 	if m.ide != nil && !m.appSettings.open && !m.interactionBlocked() {

@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/csv"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/vivaui/viva/gfx"
 )
 
 func TestPasswordVaultWideReviewAndBatchGrouping(t *testing.T) {
@@ -113,6 +116,111 @@ func TestPasswordVaultWideReviewAndBatchGrouping(t *testing.T) {
 	click("button:还原面板大小")
 	if _, err := s.Locate("button:新建分组"); err == nil {
 		t.Fatal("restoring the panel did not return to the compact layout")
+	}
+}
+
+func TestPasswordVaultManyGroupsInSidebar(t *testing.T) {
+	m := newEditorApp()
+	m.dataDirectory = t.TempDir()
+	m.openPasswordVault()
+	v := m.passwordVault
+	v.password.SetText(testVaultMaster)
+	v.confirmation.SetText(testVaultMaster)
+	m.submitPasswordVault()
+	if v.store == nil {
+		t.Fatal(v.problem)
+	}
+	data := v.store.data.clone()
+	for index := 2; index <= 36; index++ {
+		data.Groups = append(data.Groups, passwordGroup{ID: index, Name: fmt.Sprintf("演示分组 %02d", index)})
+	}
+	data.Groups = append(data.Groups, passwordGroup{ID: 37, Parent: 35, Name: "只读账号"}, passwordGroup{ID: 38, Parent: 36, Name: "只读账号"})
+	data.Next = 48
+	for index := 39; index <= data.Next; index++ {
+		data.Entries = append(data.Entries, passwordEntry{
+			ID: index, Group: 38, Name: fmt.Sprintf("示例凭据 %02d", index-38),
+			Kind: vaultLogin, Account: "demo-user", Secret: "fake-test-password",
+		})
+	}
+	if !m.savePasswordData(data) {
+		t.Fatal(v.problem)
+	}
+	v.closedGroups[35], v.closedGroups[36] = true, true
+
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	click := func(label string) {
+		t.Helper()
+		check(s.ClickLabel(label))
+		check(s.Frame())
+	}
+	check(s.Resize(900, 540))
+	check(s.Frame())
+	before := v.resultList.GetList().Scroll.Viewport
+	first, last := v.resultList.Visible()
+	if last-first < 4 {
+		t.Fatalf("only %d credential rows fit before opening the group picker", last-first+1)
+	}
+	click("button:所有分组")
+	if after := v.resultList.GetList().Scroll.Viewport; !v.groupsOpen || after != before {
+		t.Fatalf("opening the group picker changed the entry viewport from %.1f to %.1f", before, after)
+	}
+	if v.groupTree.Scroll == nil || v.groupTree.Scroll.Max() <= 0 {
+		t.Fatal("the many-group popover was not independently scrollable")
+	}
+	if output := os.Getenv("VIVA_PREVIEW_DIR"); output != "" {
+		check(s.Screenshot(filepath.Join(output, "password-vault-many-groups.png")))
+	}
+	topGroup, err := s.Locate("全部条目")
+	check(err)
+	check(s.Scroll(gfx.ScrollEvent{X: topGroup.Bounds.X + 12, Y: topGroup.Bounds.Y + 8, DeltaY: 800, Precise: true}))
+	check(s.Frame())
+	if v.groupTree.Scroll.Offset <= 0 || v.resultList.GetList().Scroll.Offset != 0 {
+		t.Fatalf("scrolling the group picker moved groups %.1f and entries %.1f", v.groupTree.Scroll.Offset, v.resultList.GetList().Scroll.Offset)
+	}
+	check(s.Keys("escape"))
+	check(s.Frame())
+	if v.groupsOpen || v.group != passwordVaultAllGroups {
+		t.Fatal("dismissing the group picker changed the active group")
+	}
+
+	click("button:所有分组")
+	check(s.Type("无匹配的演示名称"))
+	check(s.Frame())
+	if !s.HasText("没有匹配的分组。") {
+		t.Fatal("an unmatched group search did not show the empty state")
+	}
+	check(s.Keys("escape"))
+	click("button:所有分组")
+	check(s.Type("36 / 只读"))
+	check(s.Frame())
+	path := "演示分组 36 / 只读账号"
+	if s.HasText("演示分组 35 / 只读账号") {
+		t.Fatal("group search returned the identical name from another parent")
+	}
+	if output := os.Getenv("VIVA_PREVIEW_DIR"); output != "" {
+		check(s.Screenshot(filepath.Join(output, "password-vault-group-search.png")))
+	}
+	click(path)
+	if v.groupsOpen || v.group != 38 || v.groupSearch.Text() != "" {
+		t.Fatal("selecting the search result did not switch groups and dismiss the picker")
+	}
+	click("button:示例凭据 01 · demo-user")
+	if !v.detailOpen || s.HasText("fake-test-password") {
+		t.Fatal("the credential did not open with its password masked")
+	}
+	click("button:显示密码")
+	if !s.HasText("fake-test-password") {
+		t.Fatal("the credential password could not be revealed")
+	}
+	click("button:返回条目列表")
+	if _, err := s.Locate("button:只读账号"); err != nil || v.groupsOpen {
+		t.Fatal("returning from the credential did not preserve the active group", err)
 	}
 }
 

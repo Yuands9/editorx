@@ -189,6 +189,7 @@ func (m *editorApp) passwordVaultContent(c ui.C, v *passwordVaultView, blocked b
 		content.Pad(12).Gap(10)
 	}
 	content.Children(func() {
+		var groupPicker ui.Box
 		ui.Row(c.Part("actions")).FillWidth().Gap(4).Items(ui.Center).Children(func() {
 			if wide {
 				ui.Slot(c).Grow(1)
@@ -202,16 +203,18 @@ func (m *editorApp) passwordVaultContent(c ui.C, v *passwordVaultView, blocked b
 				ui.Slot(c).Grow(1)
 			} else {
 				title := uiText("所有分组")
+				path := title
 				if v.group != passwordVaultAllGroups {
-					title = v.store.data.groupPath(v.group)
+					title = v.store.data.group(v.group).displayName()
+					path = v.store.data.groupPath(v.group)
 				}
-				groups := ui.Button(c.Part("group-picker"), title).Icon(folderIcon).Ghost().Grow(1).MinWidth(0).
-					Height(30).PadX(6).Justify(ui.Start).FontSize(12).Ellipsis().Tooltip(title).Disabled(blocked)
-				if v.groupsOpen {
-					groups.Secondary()
-				}
-				if groups.Clicked() {
-					c.After(func() { v.groupsOpen = !v.groupsOpen; m.vaultTouch() })
+				groupPicker = ui.Button(c.Part("group-picker"), title).Icon(chevronDownIcon).Secondary().Grow(1).MinWidth(0).
+					Height(30).PadX(6).Justify(ui.Start).FontSize(12).Ellipsis().Tooltip(path).Disabled(blocked)
+				if groupPicker.Clicked() {
+					v.groupsOpen = true
+					v.groupSearch.SetText("")
+					v.groupTree.ScrollIntoView(0)
+					m.vaultTouch()
 				}
 			}
 			recognize := ui.Button(c, uiText("从文本识别")).Icon(passwordRecognizeIcon).Ghost().Height(30).
@@ -267,9 +270,6 @@ func (m *editorApp) passwordVaultContent(c ui.C, v *passwordVaultView, blocked b
 		} else if v.detailOpen {
 			m.passwordDetail(c.Part("detail"), v, blocked)
 		} else {
-			if v.groupsOpen {
-				m.passwordGroupList(c.Part("groups"), v, blocked, false)
-			}
 			m.passwordEntryList(c.Part("entries"), v, blocked)
 		}
 		if v.problem != "" {
@@ -279,50 +279,23 @@ func (m *editorApp) passwordVaultContent(c ui.C, v *passwordVaultView, blocked b
 		} else if !v.detailOpen {
 			ui.Text(c, uiText("本机加密库")).Muted().FontSize(11).PadX(3)
 		}
+		if !wide && !v.detailOpen && !blocked {
+			// Give the overlay's tree first use of the wheel where it covers the entry list.
+			ui.PopoverWith(c.Part("group-popup"), groupPicker, ui.PopoverSpec{
+				Align: ui.Start, Width: min(284, c.Bounds().Width-16), Padding: 6, Instant: true,
+			}, &v.groupsOpen, func() {
+				m.passwordGroupList(c.Part("groups"), v, false, false)
+			})
+		}
 	})
 }
 
 func (m *editorApp) passwordGroupList(c ui.C, v *passwordVaultView, blocked, fullHeight bool) {
-	data := v.store.data
-	counts := map[int]int{passwordVaultAllGroups: len(data.Entries)}
-	for _, entry := range data.Entries {
-		counts[entry.Group]++
-	}
-	children := data.groupsByParent()
-	type groupRow struct {
-		group passwordGroup
-		depth int
-	}
-	rows := []groupRow{{group: passwordGroup{ID: passwordVaultAllGroups, Name: uiText("全部条目")}}}
-	var appendChildren func(int, int)
-	appendChildren = func(parent, depth int) {
-		for _, group := range children[parent] {
-			rows = append(rows, groupRow{group, depth})
-			if !v.closedGroups[group.ID] {
-				appendChildren(group.ID, depth+1)
-			}
-		}
-	}
-	appendChildren(0, 0)
-	if data.DefaultGroup == 0 || counts[passwordVaultNoGroup] > 0 {
-		group := data.group(passwordVaultNoGroup)
-		group.Name = uiText(group.Name)
-		rows = append(rows, groupRow{group: group})
-	}
-	tree := &v.groupTree
-	tree.RowHeight, tree.Indent = 32, 13
-	tree.DisplayDepth = func(depth int) int { return min(depth, 4) }
-	tree.Key = func(i int) int { return rows[i].group.ID + 1 }
-	tree.Node = func(i int) ui.TreeNode {
-		row := rows[i]
-		return ui.TreeNode{Depth: row.depth, Branch: row.group.ID > 0 && len(children[row.group.ID]) > 0,
-			Expanded: !v.closedGroups[row.group.ID], Selected: row.group.ID == v.group, Disabled: blocked}
-	}
-	panel := ui.Column(c).FillWidth().MinHeight(0).Pad(7).Gap(4).Radius(10).Background(m.theme.Card)
+	panel := ui.Column(c).FillWidth().MinHeight(0).Gap(4)
 	if fullHeight {
-		panel.Grow(1)
+		panel.Grow(1).Pad(7).Radius(10).Background(m.theme.Card)
 	} else {
-		panel.Height(min(202, 45+32*float32(len(rows)))).Shrink(0)
+		panel.Radius(6).Background(m.theme.Popover.WithAlpha(1))
 	}
 	panel.Children(func() {
 		ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
@@ -334,68 +307,147 @@ func (m *editorApp) passwordGroupList(c ui.C, v *passwordVaultView, blocked, ful
 				c.After(func() { m.openPasswordGroup(0, 0) })
 			}
 		})
-		ui.Tree(c.Part("group-tree"), tree, len(rows), func(i int) string { return rows[i].group.displayName() }, func(i int) {
-			group := rows[i].group
-			place := c.Part("group").KeyInt(group.ID + 1)
-			row := ui.Row(place).Fill().Justify(ui.Start).Items(ui.Center).Gap(6).PadRight(5)
-			if group.ID <= 0 || len(children[group.ID]) == 0 {
-				row.PadLeft(24)
-			}
-			row.Children(func() {
-				ui.Icon(place, folderIcon).Size(14, 14).Color(m.theme.MutedForeground)
-				name := ui.Text(place, group.displayName()).Grow(1).MinWidth(0).Ellipsis().FontSize(12).LabelFor(tree.RowID(i))
-				if group.ID > 0 {
-					caption := data.groupPath(group.ID)
-					if group.Production {
-						caption += " · " + uiText("正式环境")
-					}
-					name.Tooltip(caption).TooltipOn(ui.TooltipRight)
-					if !blocked {
-						ui.ContextMenu(place, name, func(menu *ui.MenuItems) {
-							if menu.Item(m.menuText("新建子分组…")).Icon(folderIcon).Clicked() {
-								place.After(func() { m.openPasswordGroup(0, group.ID) })
-							}
-							if menu.Item(m.menuText("新建条目…")).Icon(plusIcon).Clicked() {
-								place.After(func() { m.openPasswordEntry(passwordEntry{Group: group.ID, Kind: vaultLogin}) })
-							}
-							menu.Separator()
-							if menu.Item(m.menuText("重命名")).Icon(modelEditIcon).Clicked() {
-								place.After(func() { m.openPasswordGroup(group.ID, 0) })
-							}
-							if menu.Item(m.menuText("删除分组…")).Destructive().Clicked() {
-								place.After(func() { m.confirmPasswordDelete(passwordDeleteGroupMode, group.ID) })
-							}
-						})
-					}
-				}
-				ui.Text(place, fmt.Sprint(counts[group.ID])).FontSize(11).Muted().Shrink(0)
-			})
-		}).FillWidth().Grow(1).MinHeight(0)
-		if blocked {
-			return
+		label := uiText("搜索分组")
+		search := ui.TextField(c.Part("group-search"), &v.groupSearch, label, label).Icon(searchIcon).FillWidth().
+			MinWidth(0).Height(30).MinHeight(30).Disabled(blocked)
+		if !fullHeight {
+			search.AutoFocus()
 		}
-		if index, ok := tree.Toggled(); ok {
-			id := rows[index].group.ID
-			c.After(func() {
-				if v.closedGroups[id] {
-					delete(v.closedGroups, id)
-				} else {
-					v.closedGroups[id] = true
-					for parent := data.group(v.group).Parent; parent != 0; parent = data.group(parent).Parent {
-						if parent == id {
-							v.selectGroup(id)
-							break
-						}
-					}
-				}
-				m.vaultTouch()
-			})
+		if search.Changed() {
+			v.groupTree.ScrollIntoView(0)
+			m.vaultTouch()
 		}
-		if index, ok := tree.Chosen(); ok {
-			id := rows[index].group.ID
-			c.After(func() { v.selectGroup(id); m.vaultTouch() })
-		}
+		m.passwordGroupTree(c.Part("tree"), v, blocked, fullHeight)
 	})
+}
+
+func (m *editorApp) passwordGroupTree(c ui.C, v *passwordVaultView, blocked, fullHeight bool) {
+	data := v.store.data
+	counts := map[int]int{passwordVaultAllGroups: len(data.Entries)}
+	for _, entry := range data.Entries {
+		counts[entry.Group]++
+	}
+	children := data.groupsByParent()
+	type groupRow struct {
+		group passwordGroup
+		label string
+		depth int
+	}
+	var rows []groupRow
+	query := strings.ToLower(strings.TrimSpace(v.groupSearch.GetEditor().CommittedString()))
+	addGroup := func(group passwordGroup, depth int) {
+		label := group.displayName()
+		if query != "" {
+			if group.ID > 0 {
+				label = data.groupPath(group.ID)
+			}
+			if !strings.Contains(strings.ToLower(label), query) {
+				return
+			}
+			depth = 0
+		}
+		rows = append(rows, groupRow{group, label, depth})
+	}
+	addGroup(passwordGroup{ID: passwordVaultAllGroups, Name: uiText("全部条目")}, 0)
+	var appendChildren func(int, int)
+	appendChildren = func(parent, depth int) {
+		for _, group := range children[parent] {
+			addGroup(group, depth)
+			if query != "" || !v.closedGroups[group.ID] {
+				appendChildren(group.ID, depth+1)
+			}
+		}
+	}
+	appendChildren(0, 0)
+	if data.DefaultGroup == 0 || counts[passwordVaultNoGroup] > 0 {
+		addGroup(data.group(passwordVaultNoGroup), 0)
+	}
+	if len(rows) == 0 {
+		ui.Wrap(c, uiText("没有匹配的分组。")).FillWidth().Pad(6).Muted().FontSize(12)
+		return
+	}
+	tree := &v.groupTree
+	tree.RowHeight, tree.Indent = 28, 13
+	tree.DisplayDepth = func(depth int) int { return min(depth, 4) }
+	tree.Key = func(i int) int { return rows[i].group.ID + 1 }
+	tree.Node = func(i int) ui.TreeNode {
+		row := rows[i]
+		return ui.TreeNode{Depth: row.depth, Branch: query == "" && row.group.ID > 0 && len(children[row.group.ID]) > 0,
+			Expanded: !v.closedGroups[row.group.ID], Selected: row.group.ID == v.group, Disabled: blocked}
+	}
+	area := ui.Tree(c.Part("group-tree"), tree, len(rows), func(i int) string { return rows[i].label }, func(i int) {
+		group := rows[i].group
+		place := c.Part("group").KeyInt(group.ID + 1)
+		row := ui.Row(place).Fill().Justify(ui.Start).Items(ui.Center).Gap(6).PadRight(5)
+		if !tree.Node(i).Branch {
+			row.PadLeft(24)
+		}
+		row.Children(func() {
+			ui.Icon(place, folderIcon).Size(14, 14).Color(m.theme.MutedForeground)
+			name := ui.Text(place, rows[i].label).Grow(1).MinWidth(0).Ellipsis().FontSize(12).LabelFor(tree.RowID(i))
+			if group.ID > 0 {
+				caption := data.groupPath(group.ID)
+				if group.Production {
+					caption += " · " + uiText("正式环境")
+				}
+				name.Tooltip(caption).TooltipOn(ui.TooltipRight)
+				if !blocked {
+					ui.ContextMenu(place, name, func(menu *ui.MenuItems) {
+						if menu.Item(m.menuText("新建子分组…")).Icon(folderIcon).Clicked() {
+							place.After(func() { m.openPasswordGroup(0, group.ID) })
+						}
+						if menu.Item(m.menuText("新建条目…")).Icon(plusIcon).Clicked() {
+							place.After(func() { m.openPasswordEntry(passwordEntry{Group: group.ID, Kind: vaultLogin}) })
+						}
+						menu.Separator()
+						if menu.Item(m.menuText("重命名")).Icon(modelEditIcon).Clicked() {
+							place.After(func() { m.openPasswordGroup(group.ID, 0) })
+						}
+						if menu.Item(m.menuText("删除分组…")).Destructive().Clicked() {
+							place.After(func() { m.confirmPasswordDelete(passwordDeleteGroupMode, group.ID) })
+						}
+					})
+				}
+			}
+			ui.Text(place, fmt.Sprint(counts[group.ID])).FontSize(11).Muted().Shrink(0)
+		})
+	}).FillWidth().MinHeight(0)
+	if fullHeight {
+		area.Grow(1)
+	} else {
+		area.Height(min(tree.RowHeight*float32(len(rows)), 280, max(56, c.Bounds().Height*.55-78))).Shrink(0)
+	}
+	if blocked {
+		return
+	}
+	if index, ok := tree.Toggled(); ok {
+		id := rows[index].group.ID
+		c.After(func() {
+			if v.closedGroups[id] {
+				delete(v.closedGroups, id)
+			} else {
+				v.closedGroups[id] = true
+				for parent := data.group(v.group).Parent; parent != 0; parent = data.group(parent).Parent {
+					if parent == id {
+						v.selectGroup(id)
+						break
+					}
+				}
+			}
+			m.vaultTouch()
+		})
+	}
+	if index, ok := tree.Chosen(); ok {
+		id := rows[index].group.ID
+		c.After(func() {
+			v.selectGroup(id)
+			if !fullHeight {
+				v.groupsOpen = false
+				v.groupSearch.SetText("")
+			}
+			m.vaultTouch()
+		})
+	}
 }
 
 type passwordSiteBucket struct {

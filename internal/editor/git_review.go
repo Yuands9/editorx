@@ -50,7 +50,7 @@ func gitReviewBlob(ctx context.Context, git, root, revision, path string) (docum
 }
 
 func gitReviewPatch(ctx context.Context, git string, data gitReviewData) (string, error) {
-	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=4"}
+	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", "--unified=4"}
 	if data.staged {
 		args = append(args, "--cached")
 	}
@@ -70,7 +70,7 @@ func readGitReview(ctx context.Context, root string, change gitChange, staged bo
 		return data, errors.New(uiText("此文件存在冲突，请打开冲突处理"))
 	}
 	leftPath := change.path
-	if change.original != "" && staged {
+	if change.original != "" && (staged || revision != "") {
 		leftPath = change.original
 	}
 	left, right := "HEAD", ":0"
@@ -251,17 +251,26 @@ func readGitLog(ctx context.Context, root string) ([]gitCommitRecord, error) {
 }
 
 func readGitCommitFiles(ctx context.Context, root, revision string) (gitCommitFiles, error) {
+	return readGitCommitFilesForParent(ctx, root, revision, 1)
+}
+
+func readGitCommitFilesForParent(ctx context.Context, root, revision string, mainline int) (gitCommitFiles, error) {
 	var result gitCommitFiles
 	git, err := exec.LookPath(toolName("git.exe"))
 	if err != nil {
 		return result, err
 	}
-	parents, err := runGitCommand(ctx, git, root, "rev-list", "--parents", "-n", "1", revision)
+	return readGitCommitFilesFrom(ctx, git, root, revision, mainline)
+}
+
+func readGitCommitFilesFrom(ctx context.Context, git, root, revision string, mainline int) (gitCommitFiles, error) {
+	var result gitCommitFiles
+	parents, err := runGitCommand(ctx, git, root, "rev-list", "--parents", "-n", "1", revision, "--")
 	if err != nil {
 		return result, err
 	}
-	if fields := strings.Fields(parents); len(fields) > 1 {
-		result.parent = fields[1]
+	if fields := strings.Fields(parents); len(fields) > mainline && mainline > 0 {
+		result.parent = fields[mainline]
 	}
 	args := []string{"diff-tree", "--root", "--no-commit-id", "--name-status", "-z", "-r", "--no-renames"}
 	if result.parent != "" {

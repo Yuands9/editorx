@@ -335,7 +335,18 @@ func TestPasswordVaultThroughUI(t *testing.T) {
 		t.Fatal("new entry from all items did not select the default group")
 	}
 	click("button:取消")
-	click("button:所有分组")
+	openGroups := func() {
+		t.Helper()
+		if v.groupsOpen {
+			return
+		}
+		title := "所有分组"
+		if v.group != passwordVaultAllGroups {
+			title = v.store.data.group(v.group).displayName()
+		}
+		click("button:" + title)
+	}
+	openGroups()
 	newChild := func(parent, name string) int {
 		t.Helper()
 		check(s.RightClickLabel(parent))
@@ -352,19 +363,25 @@ func TestPasswordVaultThroughUI(t *testing.T) {
 	if v.store.data.group(testGroup).Parent != defaultGroup || v.store.data.group(productionGroup).Parent != defaultGroup {
 		t.Fatal("context menu did not use the group that was right-clicked")
 	}
-	click(defaultName)
-	check(s.Keys("left"))
+	click("全部条目")
+	openGroups()
+	disclosure := "id:" + s.Snapshot().Tree.Text(v.groupTree.DisclosureID(1))
+	click(disclosure)
 	if _, err := s.Locate("测试服务器"); err == nil {
 		t.Fatal("collapsed group still showed its children")
 	}
-	check(s.Keys("right"))
-	click("测试服务器")
+	click(disclosure)
+	if output := os.Getenv("VIVA_PREVIEW_DIR"); output != "" {
+		check(s.Screenshot(filepath.Join(output, "password-vault-picker-tree.png")))
+	}
 	if textBounds("全部条目").X != textBounds(defaultName).X || textBounds("测试服务器").X != textBounds("正式服务器").X ||
 		textBounds("测试服务器").X <= textBounds(defaultName).X {
-		t.Fatal("group names did not align by depth")
+		t.Fatalf("group names did not align by depth: all %v, default %v, test %v, production %v",
+			textBounds("全部条目"), textBounds(defaultName), textBounds("测试服务器"), textBounds("正式服务器"))
 	}
-	if v.group != testGroup {
-		t.Fatal("expanded child was not selected")
+	click("测试服务器")
+	if v.group != testGroup || v.groupsOpen {
+		t.Fatal("expanded child was not selected or the group picker stayed open")
 	}
 	click("button:从文本识别")
 	d := v.dialog
@@ -434,6 +451,7 @@ func TestPasswordVaultThroughUI(t *testing.T) {
 	}
 	click("button:取消")
 	click("button:返回条目列表")
+	openGroups()
 	check(s.RightClickLabel("正式服务器"))
 	click("menuitem:新建条目…")
 	if v.dialog.group != productionGroup {
@@ -516,6 +534,7 @@ func TestPasswordVaultThroughUI(t *testing.T) {
 		t.Fatal("new group was not selected automatically or the draft changed")
 	}
 	click("button:取消")
+	openGroups()
 	click("button:新建分组")
 	v.dialog.name.SetText("自定义演示分组")
 	click("button:保存分组")
@@ -910,7 +929,9 @@ func TestPasswordVaultDeleteFromContextMenu(t *testing.T) {
 	click("button:取消")
 	click("button:返回条目列表")
 
+	click("button:默认分组")
 	click("子组")
+	click("button:子组")
 	check(s.RightClickLabel("测试组"))
 	click("menuitem:重命名")
 	if v.dialog == nil || v.dialog.id != 3 || v.dialog.name.Text() != "测试组" {
@@ -924,6 +945,7 @@ func TestPasswordVaultDeleteFromContextMenu(t *testing.T) {
 		t.Fatal("renaming changed the group hierarchy or entry assignment")
 	}
 	click("子组")
+	click("button:子组")
 	openDelete("测试环境", "删除分组")
 	if !s.HasText("同时删除 1 个子分组。2 个条目将移到「项目」。") {
 		t.Fatal("the confirmation did not describe the child groups and entry destination")

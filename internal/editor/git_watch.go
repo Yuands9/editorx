@@ -36,7 +36,7 @@ func gitWorkspaceMetadataChanged(name string) bool {
 		return false
 	}
 	switch path {
-	case "head", "config", "config.worktree", "packed-refs", "merge_head", "rebase-merge", "rebase-apply":
+	case "head", "config", "config.worktree", "packed-refs", "merge_head", "cherry_pick_head", "revert_head", "rebase-merge", "rebase-apply":
 		return true
 	}
 	return path == "refs" || strings.HasPrefix(path, "refs/heads/") || strings.HasPrefix(path, "refs/remotes/") ||

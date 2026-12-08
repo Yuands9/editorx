@@ -80,6 +80,7 @@ func (m *editorApp) showCloneProjectDialog(c ui.C) {
 		if path, err, done := state.request.Take(); done {
 			state.request = nil
 			if err == nil {
+				m.notifyGitResult("克隆仓库", "")
 				c.After(func() {
 					m.workspaceToolbar.clone = nil
 					m.chooseProjectWindow(path)
@@ -87,6 +88,7 @@ func (m *editorApp) showCloneProjectDialog(c ui.C) {
 				return
 			}
 			state.problem = err.Error()
+			m.notifyGitResult("克隆仓库", state.problem)
 		}
 	}
 	busy := state.request != nil

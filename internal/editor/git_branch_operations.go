@@ -42,16 +42,20 @@ func readGitBranches(ctx context.Context, git, root string) ([]gitBranchRef, err
 }
 
 type gitBranchComparison struct {
-	name, base, target string
-	ahead, behind      int
-	working            bool
-	changes            []gitChange
+	name, source, base, target string
+	ahead, behind              int
+	working                    bool
+	changes                    []gitChange
 }
 
 func compareGitBranch(ctx context.Context, git, root string, branch gitBranchRef) (gitBranchComparison, error) {
-	comparison := gitBranchComparison{name: branch.name}
+	return compareGitBranchFrom(ctx, git, root, "HEAD", branch)
+}
+
+func compareGitBranchFrom(ctx context.Context, git, root, source string, branch gitBranchRef) (gitBranchComparison, error) {
+	comparison := gitBranchComparison{name: branch.name, source: strings.TrimPrefix(source, "refs/heads/")}
 	var err error
-	comparison.base, err = gitBranchCommit(ctx, git, root, "HEAD")
+	comparison.base, err = gitBranchCommit(ctx, git, root, source)
 	if err != nil {
 		return comparison, err
 	}

@@ -90,9 +90,14 @@ func TestGitCommitSidebarGroupingAndTerminal(t *testing.T) {
 		setUILanguage(language)
 		m.menuLanguage = language
 		check(s.Frame())
-		for _, label := range []string{"提交变更", "搁置", "贮藏", "全屏显示面板", "关闭 Git 侧栏", "切换分支", "新建分支", "获取", "拉取", "推送", "全选变更", "分组与显示"} {
+		for _, label := range []string{"提交变更", "搁置", "贮藏", "全屏显示面板", "关闭 Git 侧栏", "切换分支", "新建分支", "获取", "拉取", "推送", "全选变更", "变更选项", "更多 Git 操作"} {
 			_, err := s.Locate("button:" + uiText(label))
 			check(err)
+		}
+		input, err := s.Locate("textfield:" + uiText("提交说明"))
+		check(err)
+		if input.Bounds.Height > 52 || !s.HasText("new.txt") {
+			t.Fatalf("compact sidebar should show the change list above the composer: %#v", input.Bounds)
 		}
 		if output := os.Getenv("VIVA_PREVIEW_DIR"); output != "" {
 			check(s.Screenshot(filepath.Join(output, "git-small-"+string(language)+".png")))
@@ -121,16 +126,18 @@ func TestGitCommitSidebarGroupingAndTerminal(t *testing.T) {
 	if m.tools.git.request != nil || len(m.tools.git.selectedCommitPaths()) != 0 {
 		t.Fatal("deselection launched Git or retained the path")
 	}
-	check(s.ClickLabel("button:分组与显示"))
+	check(s.ClickLabel("button:变更选项"))
 	check(s.ClickLabel("menuitem:按模块分组"))
-	check(s.ClickLabel("button:分组与显示"))
+	check(s.ClickLabel("button:变更选项"))
 	check(s.ClickLabel("menuitem:显示忽略文件"))
 	check(s.WaitFor(func(app.Snapshot) bool { return m.tools.git.request == nil && s.HasText("已忽略") }, 10*time.Second))
-	check(s.ClickLabel("button:折叠全部变更"))
+	check(s.ClickLabel("button:变更选项"))
+	check(s.ClickLabel("menuitem:折叠全部变更"))
 	if s.HasText("edited.txt") {
 		t.Fatal("collapsed tree still showed files")
 	}
-	check(s.ClickLabel("button:展开全部变更"))
+	check(s.ClickLabel("button:变更选项"))
+	check(s.ClickLabel("menuitem:展开全部变更"))
 	check(s.ClickLabel("button:全选变更"))
 	if m.tools.git.request != nil || len(m.tools.git.selectedCommitPaths()) != 3 || git("diff", "--cached", "--name-only") != "" {
 		t.Fatal("select all changed the index or selected ignored files")
@@ -138,13 +145,24 @@ func TestGitCommitSidebarGroupingAndTerminal(t *testing.T) {
 	if s.HasText("勾选文件以加入提交") || s.HasText("提交所选文件的全部已保存改动") || s.HasText("已选择 3 个文件") {
 		t.Fatal("commit composer still shows the removed helper rows")
 	}
-	check(s.ClickLabel("button:刷新 Git 状态"))
+	check(s.ClickLabel("button:更多 Git 操作"))
+	check(s.ClickLabel("menuitem:刷新 Git 状态"))
 	check(s.WaitFor(func(app.Snapshot) bool { return m.tools.git.request == nil }, 10*time.Second))
 	if len(m.tools.git.selectedCommitPaths()) != 3 {
 		t.Fatal("refresh discarded the selected files")
 	}
 	if output := os.Getenv("VIVA_PREVIEW_DIR"); output != "" {
 		check(s.Screenshot(filepath.Join(output, "git-commit-sidebar.png")))
+	}
+	check(s.ClickLabel("button:更多提交操作"))
+	check(s.ClickLabel("menuitem:修改上次提交"))
+	check(s.WaitFor(func(app.Snapshot) bool {
+		return m.tools.git.request == nil && m.tools.git.amend && m.tools.git.commit.Text() == "original"
+	}, 10*time.Second))
+	check(s.ClickLabel("button:更多提交操作"))
+	check(s.ClickLabel("menuitem:修改上次提交"))
+	if m.tools.git.amend {
+		t.Fatal("the commit menu did not restore ordinary commit mode")
 	}
 	m.tools.git.commit.SetText("updated")
 	check(s.Frame())

@@ -256,6 +256,14 @@ type editorApp struct {
 	localTodoWorkbench todoXWorkbench
 	protectedDialog    *protectedFileDialog
 	workspaceToolbar   workspaceToolbarState
+	gitToasts          ui.Toaster
+	gitPatchCheckToast ui.ToastID
+	gitOperations      gitOperationHistory
+	gitReplay          *gitReplayDialog
+	gitPatchImport     *gitPatchDialog
+	gitRevisionRestore *gitRevisionRestoreDialog
+	gitPatchExport     *ui.EffectState[string, int]
+	gitBatch           *gitBatchUpdate
 	debug              editorDebugLog
 	projectWatches     map[string]*projectWatchState
 	lastPreviewPath    string
@@ -471,6 +479,7 @@ func nextUntitledName(usedNames map[string]bool) string {
 
 func (m *editorApp) activate(t *editorTab) {
 	if t != nil {
+		m.closeGitInlineDiff()
 		m.loadRestoredTextTab(t)
 		m.maximizedPanel = panelNone
 	}
@@ -708,7 +717,7 @@ func (m *editorApp) reviewTabClosures(tabs []*editorTab, keepPinned bool, closeT
 
 func (m *editorApp) removeTab(t *editorTab) {
 	if m.tools.git.conflict == t {
-		m.tools.git.conflict = nil
+		m.tools.git.conflict, m.tools.git.mergeEditor = nil, nil
 	}
 	if s := m.editorSplit; s != nil && (s.left == t || s.right == t) {
 		m.editorSplit = nil
@@ -1425,7 +1434,7 @@ func (m *editorApp) otherInteractionsBlocked() bool {
 	}
 	return m.todoX.open || m.todoXEnablePrompt != nil || m.todoXDownload.open || m.protectedDialog != nil || m.ide != nil && (m.ide.restore != nil || m.ide.java.config != nil || m.ide.java.debugTools != nil || m.ide.java.debug.conditionDialog != nil || m.ide.mavenConfig != nil || m.ide.maven.batch != nil || m.ide.build.pythonConfig != nil || m.ide.runtime != nil || m.ide.java.assistance != nil || m.ide.java.refactor != nil || m.ide.maven.goalInput != nil || len(m.ide.openProjects) > 0 || m.ide.recentOpen) || m.comparePicker != nil || m.workflow != nil || m.directorySearch != nil && m.directorySearch.open || m.palette != nil || m.savingAll || m.windowClosed || m.windowClosePending || m.linkedFile.open || m.imageOCR != nil || m.imageAI != nil || m.confirm || m.showError || m.saveConflict != nil || m.showHistory || m.rename.open || m.gotoLine.open || m.update.open ||
 		m.templateDialog != nil || m.projectFolder != nil || m.docTool != nil || m.projectRename != nil || m.projectDelete != nil || m.projectRemoval != nil || m.workspaceToolbar.clone != nil || m.workspaceToolbar.git.task != nil || m.workspaceToolbar.git.confirm != nil || (m.passwordVault != nil && m.passwordVault.dialog != nil) ||
-		m.tools.git.review != nil || m.tools.git.commitReview != nil || m.tools.git.commitAttempt != nil && m.tools.git.commitAttempt.open || m.tools.git.branches.creating || m.tools.git.branches.switching || m.tools.git.stashConfirm ||
+		m.gitBatch != nil && m.gitBatch.open || m.tools.git.tasks.open || m.tools.git.tasks.confirmStash || m.gitReplay != nil || m.gitPatchImport != nil || m.gitRevisionRestore != nil || m.gitOperations.open || m.tools.git.conflicts.open || m.tools.git.pullBlock.open || m.tools.git.restore != nil || m.tools.git.tags != nil || m.tools.git.remotesDialog != nil || m.tools.git.interactive != nil || m.tools.git.review != nil && !m.tools.git.review.inline || m.tools.git.commitReview != nil || m.tools.git.commitAttempt != nil && m.tools.git.commitAttempt.open || m.tools.git.branches.creating || m.tools.git.branches.switching || m.tools.git.stashConfirm || m.tools.git.stashDiscard != nil ||
 		m.ai.reviewOpen || m.ai.referencePreview != nil || m.ai.conversationEdit.open || m.ai.settings.discardPending ||
 		(m.desktop != nil && m.desktop.exiting)
 }

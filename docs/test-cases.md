@@ -375,6 +375,13 @@ $env:VIVA_PREVIEW_DIR = Join-Path $PWD '.dev/workflow-qa'
 - `TestGitReviewPartialStageHistory`：两个远隔改动、逐块暂存与取消、拒绝旧补丁、工作区字节不变、根提交及普通提交历史、中文空格路径和重命名。
 - `TestGitReviewUIAndConflictUndo`：差异窗口按钮、历史按需读取、diff3 标记、保留双方与单次撤销。
 - `TestGitWatchAndConflictResolution`：真实临时仓库制造冲突、保存并暂存解决、外部提交与文件变化自动刷新、关闭面板释放监听。
+- `TestGitPullWithStashFromBlockedDialog`：查看阻止更新的文件和差异，确认贮藏并拉取，核对未跟踪文件、暂存区和操作记录。
+- `TestGitPullWithStashRestoresAfterMerge`：保留待恢复备份，合并完成后恢复并报告二次冲突，核对贮藏仍可读取。
+- `TestGitHistoryCherryPickAndRevert`：右键审阅并拣选提交，处理冲突后继续，再从历史撤销新提交。
+- `TestGitTaskListStashKeepsOtherStagedFiles`：验证列表归属持久化和提交范围，确认按列表贮藏时只影响所选文件，其他已暂存或未跟踪文件保留。
+- `TestGitBatchUpdateKeepsIndependentOutcomes`：从两个本地远程更新，确认一个仓库的冲突不妨碍另一个仓库快进，从结果打开发生冲突的仓库。
+- `TestGitCommitGraphFollowsParentsAcrossFilters`：检查合并的双亲连线、分页延续和筛选后的断点。
+- `TestGitPullConflictDialogResolvesFilesAndContinues`：分叉分支通过更新快捷键拉取，显示右下角失败提示和冲突列表。逐个解决文本、删除和二进制冲突后继续合并，核对暂存内容、合并提交的双亲和成功提示。
 - `TestEditingDepthFoldsAndCompletion`、`TestEditingDepthSplitAndNavigation`、`TestEditingDepthKeyboardColumn` 覆盖通用折叠、Alt+/ 手动补全与撤销、左右编辑焦点、同文件共享撤销、位置前后导航、Alt+Shift 列选择与一次撤销。
 - `TestEditingDepthReleasesClosedBuffers`：关闭分屏／冲突编辑文件后回收编辑器对象；恢复关闭标签只保留原有有界文本快照。
 - 原生用例：`./tools/native-smoke.ps1 -PublicRelease -TestName TestNativeEditingDepth`，隔离桌面直接发送 Windows Alt+Shift 方向键、文字和 Ctrl+Z，核对列选择及撤销。

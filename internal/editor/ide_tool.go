@@ -21,6 +21,7 @@ const (
 	ideDebug
 	ideMaven
 	ideTests
+	ideGitLog
 	ideToolCount
 )
 
@@ -151,9 +152,19 @@ func (m *editorApp) ideToolWindows(c ui.C, tool ideToolWindow, blocked bool) {
 		panel.Margin(workspaceInset).Radius(12).Items(ui.Center)
 		headingHeight = 42
 	}
+	if tool == ideTerminal {
+		panel.Radius(terminalPanelRadius)
+	}
 	panel.Children(func() {
-		ui.Row(c.Part("heading")).FillWidth().Height(headingHeight).Shrink(0).PadX(10).Gap(7).Items(ui.Center).
-			Background(m.theme.Card).Children(func() {
+		heading := ui.Row(c.Part("heading")).FillWidth().Height(headingHeight).Shrink(0).PadX(10).Gap(7).Items(ui.Center)
+		if tool != ideTerminal {
+			heading.Background(m.theme.Card)
+		}
+		heading.Children(func() {
+			if tool == ideGitLog {
+				ui.Icon(c, historyCompareIcon).Size(15, 15).Color(m.theme.MutedForeground)
+				ui.Text(c, m.gitDockedLogTitle()).Bold().FontSize(13).MinWidth(0).Ellipsis()
+			}
 			for _, entry := range ideToolEntries {
 				if entry.tool == tool.dockKey() {
 					ui.Icon(c, entry.icon).Size(15, 15).Color(m.theme.MutedForeground)
@@ -184,6 +195,8 @@ func (m *editorApp) ideToolWindows(c ui.C, tool ideToolWindow, blocked bool) {
 		})
 		content := func() {
 			switch tool {
+			case ideGitLog:
+				m.gitDockedLogBody(c.Part("git-log"))
 			case ideFind, ideUsages:
 				m.ideFindPanel(c.Part("find"), blocked)
 			case ideEndpoints:
