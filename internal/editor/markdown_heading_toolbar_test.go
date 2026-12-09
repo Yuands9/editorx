@@ -97,7 +97,8 @@ func TestMarkdownWrappedHeadingKeepsMouseSelection(t *testing.T) {
 			t.Fatal("bold is enabled on a heading")
 		}
 	}
-	check(session.Keys("Ctrl+b"))
+	_, err := session.Driver().ShortcutChord(testPrimary, 'b')
+	check(err)
 	if tab.source.text.CommittedString() != source {
 		t.Fatal("the bold shortcut changed a heading")
 	}
