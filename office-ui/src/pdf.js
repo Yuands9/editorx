@@ -132,13 +132,25 @@ try {
         () => text("这份 PDF 没有书签或已标记的标题。", "This PDF has no bookmarks or tagged headings."));
     });
     let lastPosition = "";
-    events.on("updateviewarea", ({location}) => {
-      if (location.pdfOpenParams !== lastPosition) {
-        lastPosition = location.pdfOpenParams;
-        send("position", lastPosition);
+    const rememberPosition = (position) => {
+      if (position !== lastPosition) {
+        lastPosition = position;
+        send("position", position);
       }
+    };
+    const positionForPage = (pageNumber) => {
+      const pageHash = `#page=${pageNumber}`;
+      const scale = viewer.currentScale;
+      return scale > 0 ? `${pageHash}&zoom=${Math.round(scale * 10000) / 100}` : pageHash;
+    };
+    events.on("updateviewarea", ({location}) => {
+      const pageNumber = viewer.currentPageNumber;
+      // Multiple pages can fit in the viewport, so the first visible page can
+      // differ from the one selected from the outline or toolbar.
+      rememberPosition(location.pageNumber === pageNumber ? location.pdfOpenParams : positionForPage(pageNumber));
     });
     events.on("pagechanging", ({pageNumber}) => {
+      rememberPosition(positionForPage(pageNumber));
       page.value = pageNumber;
       element("back").disabled = pageNumber <= 1;
       element("forward").disabled = pageNumber >= documentPDF.numPages;

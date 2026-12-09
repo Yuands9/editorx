@@ -104,6 +104,9 @@ func TestNativeDocumentOutline(t *testing.T) {
 							view, ready, problem = pdf.view, &pdf.ready, pdf.issue
 						}
 						if ready == nil || problem != "" || time.Since(started) > sampleTimeout {
+							if problem == "" && index == 0 && m.active.preview != nil {
+								problem = fmt.Sprintf("last saved PDF position: %q", m.active.preview.position.PDFHash)
+							}
 							finish(fmt.Errorf("outline check for %s, checking=%v: %s", sample.name, checking, problem))
 							return
 						}
