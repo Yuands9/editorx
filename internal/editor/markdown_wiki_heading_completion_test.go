@@ -42,7 +42,7 @@ func TestMarkdownWikiHeadingCompletionUsesCurrentDraft(t *testing.T) {
 	}
 	tab.markdownMode = "预览"
 	must(s.Frame())
-	must(s.ClickLabel("link:安装指南-1"))
+	must(clickMarkdownLinkWithControl(s, "安装指南-1"))
 	editor := tab.source.text
 	if got, want := editor.ByteOffset(editor.Caret()), strings.LastIndex(source, "## 安装指南"); got != want {
 		t.Fatalf("completed link jumped to byte %d, want %d", got, want)
@@ -125,7 +125,7 @@ func TestMarkdownWikiHeadingCompletionReadsTargetFiles(t *testing.T) {
 	}
 	tab.markdownMode = "预览"
 	must(s.Frame())
-	must(s.ClickLabel("link:notes/手册#草稿发布"))
+	must(clickMarkdownLinkWithControl(s, "notes/手册#草稿发布"))
 	must(s.WaitFor(func(app.Snapshot) bool { return m.active == manualTab }, 4*time.Second))
 	editor := manualTab.source.text
 	if got, want := editor.ByteOffset(editor.Caret()), strings.Index(draft, "## 草稿发布"); got != want {

@@ -312,7 +312,6 @@ func (m *editorApp) applyProjectRelocation(original, destination string, renameP
 			}
 			m.refreshProject(root, reveal)
 		}
-		m.syncActiveFileTabScope()
 	}
 	m.invalidator.Invalidate()
 }

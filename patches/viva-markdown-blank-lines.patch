@@ -1,0 +1,57 @@
+diff --git a/vendor/github.com/vivaui/viva/components/markdown.go b/vendor/github.com/vivaui/viva/components/markdown.go
+index 137e53a..c4be70d 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown.go
++++ b/vendor/github.com/vivaui/viva/components/markdown.go
+@@ -708,11 +708,52 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 		})
+ 		prev = b
+ 	}
++	if style.Live {
++		y = l.trailingEditableLines(prev, y)
++	}
+ 	v.height = y
+ 	v.lineCount = l.lines
+ 	return y
+ }
+ 
++// Keep an editable row for each trailing blank line, even when Markdown
++// parsing drops those lines from the rendered document.
++func (l *mdLayout) trailingEditableLines(last *markdown.Block, y float32) float32 {
++	v := l.v
++	source := v.liveSource
++	lineStart, first := 0, 0
++	if last != nil {
++		if last.End >= len(source) || source[last.End] != '\n' {
++			return y
++		}
++		lineStart, first = last.End+1, last.End+1
++		// Shares the first editable row with the paragraph separator.
++		if lineStart < len(source) && source[lineStart] == '\n' {
++			lineStart++
++			y += l.gap(last, &markdown.Block{Kind: markdown.Paragraph})
++		}
++	}
++	for l.lines < markdownMaxLines {
++		line, _, more := strings.Cut(source[lineStart:], "\n")
++		if strings.Trim(line, " \t\r") != "" {
++			break
++		}
++		end := lineStart + len(line)
++		bottom := y + l.style.LineHeight
++		v.anchors = append(v.anchors, MarkdownAnchor{
++			Start: first, End: end, Top: y, Bottom: bottom, editStart: lineStart,
++			plainStart: len(v.plain), plainEnd: len(v.plain),
++		})
++		y = bottom
++		l.lines++
++		if !more {
++			break
++		}
++		lineStart, first = end+1, end+1
++	}
++	return y
++}
++
+ func (l *mdLayout) heading(level int, t mdFont) mdFont {
+ 	scale := float32(1)
+ 	switch level {

@@ -108,6 +108,9 @@ type State struct {
 	LiveSelection Selection
 	Composition   Selection
 	LiveFocused   bool
+	// Search reads the rendered text and returns search highlights for the current layout.
+	Search         func(*components.MarkdownView, uint64) components.MarkdownSearchHighlights
+	layoutRevision uint64
 	// Offset is the caller-owned vertical scroll offset in pixels. The document
 	// is painted Offset pixels above the control's top and clipped to the
 	// control.
@@ -287,6 +290,10 @@ func (m *State) draw(d *ui.DrawContext) {
 	if look == (components.MarkdownLook{}) {
 		look = components.MarkdownLookFor(*d.Theme)
 	}
+	var search components.MarkdownSearchHighlights
+	if m.Search != nil {
+		search = m.Search(&m.View, m.layoutRevision)
+	}
 	m.View.Paint(d.Canvas, components.MarkdownPaint{
 		Look:      look,
 		X:         d.Rect.X,
@@ -294,6 +301,7 @@ func (m *State) draw(d *ui.DrawContext) {
 		Clip:      d.Rect,
 		Links:     m.handlers.Parts(),
 		Selection: m.Selection, Live: m.LiveFocused, SourceSelection: m.LiveSelection, Composition: m.Composition,
+		Search: search,
 	})
 }
 
@@ -313,6 +321,7 @@ func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
 		if m.plainEdit == 0 || key != m.layout || !m.View.ReflowPlain(canvas, m.Style, &m.doc, width, m.plainEdit-1) {
 			m.View.Layout(canvas, m.Style, &m.doc, width)
 		}
+		m.layoutRevision++
 		m.plainEdit = 0
 		m.layout = key
 		m.laidOut = true

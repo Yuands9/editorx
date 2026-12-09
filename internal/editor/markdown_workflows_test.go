@@ -25,6 +25,12 @@ import (
 )
 
 func TestMarkdownClipboardImageAndLocalPreview(t *testing.T) {
+	for _, mode := range []string{"预览", "分屏"} {
+		t.Run(mode, func(t *testing.T) { testMarkdownClipboardImage(t, mode) })
+	}
+}
+
+func testMarkdownClipboardImage(t *testing.T, mode string) {
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -38,16 +44,21 @@ func TestMarkdownClipboardImageAndLocalPreview(t *testing.T) {
 	check(err)
 	m := newEditorApp()
 	tab := m.addTab(doc, filepath.Base(path))
+	tab.markdownMode = mode
 	s := openTestSession(t, m)
-	check(s.ClickLabel("textfield:代码编辑区"))
-	tab.source.text.MoveTo(tab.source.text.RuneCount(), false)
+	if mode == "预览" {
+		markdownLiveClick(t, s, tab, len(doc.saved))
+	} else {
+		check(s.ClickLabel("textfield:代码编辑区"))
+		tab.source.text.MoveTo(tab.source.text.RuneCount(), false)
+	}
 	var raw bytes.Buffer
 	check(png.Encode(&raw, image.NewRGBA(image.Rect(0, 0, 18, 12))))
 	check(s.Driver().SetClipboardImage(raw.Bytes()))
 	handled, err := s.Driver().ShortcutChord(gfx.ModifierControl, 'v')
 	check(err)
 	if !handled {
-		t.Fatal("source editor did not receive the image clipboard")
+		t.Fatal("the editor did not receive the image clipboard")
 	}
 	value := tab.source.text.CommittedString()
 	link, ok := strings.CutPrefix(value, "# 截图\n\n![](")

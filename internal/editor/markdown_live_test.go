@@ -14,6 +14,8 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
+	"github.com/vivaui/viva/keymap"
+	"github.com/vivaui/viva/text"
 )
 
 func markdownLiveClick(t *testing.T, s *headless.Session, tab *editorTab, byteOffset int) {
@@ -30,6 +32,182 @@ func markdownLiveClick(t *testing.T, s *headless.Session, tab *editorTab, byteOf
 		t.Fatalf("clicked source byte %d, caret at %d, visible %t, overlay %t",
 			byteOffset, got, tab.markdownInput.live.caretVisible, tab.markdownTextEdit != nil)
 	}
+}
+
+func clickMarkdownLinkWithControl(session *headless.Session, label string) error {
+	if err := session.Driver().KeyDown(gfx.KeyControlLeft, ""); err != nil {
+		return err
+	}
+	if err := session.ClickLabel("link:" + label); err != nil {
+		_ = session.Driver().KeyUp(gfx.KeyControlLeft, "")
+		return err
+	}
+	return session.Driver().KeyUp(gfx.KeyControlLeft, "")
+}
+
+func TestMarkdownDefaultsToEditablePreviewAndCanBeLocked(t *testing.T) {
+	m := newEditorApp()
+	path := putBacklinkFixture(t, t.TempDir(), "写作.md", "")
+	m.load(path)
+	tab := m.active
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tab.markdownMode != "预览" || !tab.markdownInput.live.enabled {
+		t.Fatal("Markdown should open in editable preview")
+	}
+	if _, err := s.Locate("textfield:代码编辑区"); err == nil {
+		t.Fatal("the default preview exposed the source pane")
+	}
+	check(s.Type("排版写作"))
+	check(s.ClickLabel("button:格式"))
+	check(s.ClickLabel("menuitem:标题 2"))
+	if got := tab.source.text.CommittedString(); got != "## 排版写作" {
+		t.Fatalf("heading source = %q", got)
+	}
+	editor := tab.source.text
+	editor.SetSelection(text.Range{Start: 3, End: editor.RuneCount()})
+	if focused := s.Snapshot().Focused; focused != tab.markdownInput.id {
+		t.Fatalf("heading menu did not restore preview focus: %v, want %v", focused, tab.markdownInput.id)
+	}
+	if handled, err := s.Driver().ShortcutChord(keymap.Primary, 'b'); err != nil || !handled {
+		t.Fatalf("bold shortcut handled=%v, error=%v", handled, err)
+	}
+	if got := editor.CommittedString(); got != "## 排版写作" {
+		t.Fatalf("bold heading source = %q", got)
+	}
+	if handled, err := s.Driver().ShortcutChord(keymap.Primary, 'i'); err != nil || !handled {
+		t.Fatalf("italic shortcut handled=%v, error=%v", handled, err)
+	}
+	if got := editor.CommittedString(); got != "## *排版写作*" {
+		t.Fatalf("italic heading source = %q", got)
+	}
+	check(s.Keys("Ctrl+Z"))
+	if got := editor.CommittedString(); got != "## 排版写作" {
+		t.Fatalf("undo source = %q", got)
+	}
+	check(s.ClickLabel("button:格式"))
+	check(s.ClickLabel("menuitem:插入表格"))
+	if !strings.Contains(editor.CommittedString(), "| 名称 | 状态 |\n| --- | --- |") {
+		t.Fatalf("table source = %q", editor.CommittedString())
+	}
+	if handled, err := s.Driver().ShortcutChord(keymap.Primary, 'k'); err != nil || !handled {
+		t.Fatalf("link shortcut handled=%v, error=%v", handled, err)
+	}
+	check(s.Type("https://example.com"))
+	check(s.Driver().Key(gfx.KeyEnter, 0))
+	if !strings.Contains(editor.CommittedString(), "[名称](<https://example.com>)") {
+		t.Fatalf("link source = %q", editor.CommittedString())
+	}
+	if tab.markdown.Style.Reveal.End != 0 || tab.markdown.LinkCount() != 1 {
+		t.Fatal("the inserted link did not remain rendered")
+	}
+	selected := editor.Selection()
+	if text := editor.CommittedString()[editor.ByteOffset(selected.Start):editor.ByteOffset(selected.End)]; text != "名称" || !tab.markdown.LiveFocused {
+		t.Fatalf("link insertion did not retain the original text selection: %q", text)
+	}
+	source := editor.CommittedString()
+	if !m.saveTextTab(tab, false) {
+		t.Fatal("the document could not be saved from editable preview")
+	}
+	saved, err := readDocument(path)
+	check(err)
+	if saved.saved != source {
+		t.Fatalf("saved source = %q, want %q", saved.saved, source)
+	}
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		check(s.Screenshot(filepath.Join(preview, "markdown-editable.png")))
+	}
+
+	const beforeLock = "# 阅读\n\n- [ ] 待处理\n\n| 项 | 值 |\n| --- | --- |\n| 甲 | 乙 |"
+	tab.source.replace(beforeLock)
+	check(s.Frame())
+	check(s.ClickLabel("button:更多"))
+	check(s.ClickLabel("menuitem:关闭编辑"))
+	if !tab.markdownInput.editingClosed || tab.markdownInput.live.enabled || !tab.source.readOnly || tab.markdownMode != "预览" {
+		t.Fatal("closing editing did not enter read-only preview")
+	}
+	if tab.markdownInput.editCell != nil {
+		t.Fatal("the read-only preview enabled table editing")
+	}
+	if _, err := s.Locate("checkbox:任务 · 待处理"); err == nil {
+		t.Fatal("the read-only checklist still accepted clicks")
+	}
+	check(s.ClickLabel("Markdown 预览"))
+	if err := s.Type("禁止插入"); err != nil && !strings.Contains(err.Error(), "no focused text field") {
+		t.Fatal(err)
+	}
+	check(s.RightClickLabel("Markdown 预览"))
+	if _, err := s.Locate("menuitem:编辑段落"); err == nil {
+		t.Fatal("the read-only preview still offered paragraph editing")
+	}
+	check(s.Keys("Escape"))
+	if got := editor.CommittedString(); got != beforeLock {
+		t.Fatalf("the read-only preview changed source: %q", got)
+	}
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		check(s.Screenshot(filepath.Join(preview, "markdown-read-only.png")))
+	}
+	restored := newEditorApp()
+	restored.restoreSession(m.snapshotSession())
+	if restored.active == nil || !restored.active.markdownInput.editingClosed || !restored.active.source.readOnly {
+		t.Fatal("the read-only choice was lost when reopening the session")
+	}
+	check(s.ClickLabel("button:更多"))
+	if option, ok := s.AccessByRole(gfx.RoleMenuItem, "关闭编辑"); !ok || !option.Checked {
+		t.Fatal("the editing lock was not checked in the More menu")
+	}
+	check(s.ClickLabel("menuitem:关闭编辑"))
+	markdownLiveClick(t, s, tab, len("# 阅读\n\n- [ ] "))
+	check(s.Type("可编辑"))
+	if !strings.Contains(editor.CommittedString(), "- [ ] 可编辑待处理") {
+		t.Fatalf("unlocked preview source = %q", editor.CommittedString())
+	}
+}
+
+func TestMarkdownPreviewParagraphEnterAndBackspace(t *testing.T) {
+	m := newEditorApp()
+	tab := m.addTab(document{saved: "第一段", eol: "LF"}, "段落.md")
+	session := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(want string) {
+		t.Helper()
+		if got := tab.source.text.CommittedString(); got != want {
+			t.Fatalf("Markdown = %q, want %q", got, want)
+		}
+	}
+	markdownLiveClick(t, session, tab, len("第一段"))
+	check(session.Driver().Key(gfx.KeyEnter, 0))
+	expect("第一段\n\n")
+	firstBlank := tab.markdownInput.live.caret
+	check(session.Driver().Key(gfx.KeyEnter, 0))
+	expect("第一段\n\n\n")
+	if !tab.markdownInput.live.caretVisible || tab.markdownInput.live.caret.Y <= firstBlank.Y {
+		t.Fatal("a second Enter at the end must display the caret on a new line")
+	}
+	_, err := session.Driver().ShortcutChord(gfx.ModifierControl, 'z')
+	check(err)
+	expect("第一段\n\n")
+	check(session.Type("第二段"))
+	check(session.Driver().Key(gfx.KeyEnter, gfx.ModifierShift))
+	check(session.Type("续行"))
+	expect("第一段\n\n第二段\n续行")
+
+	markdownLiveClick(t, session, tab, len("第一段\n\n"))
+	check(session.Driver().Key(gfx.KeyBackspace, 0))
+	expect("第一段第二段\n续行")
+	_, err = session.Driver().ShortcutChord(gfx.ModifierControl, 'z')
+	check(err)
+	expect("第一段\n\n第二段\n续行")
 }
 
 func TestMarkdownLivePreviewSharesSourceAndUndo(t *testing.T) {
@@ -51,7 +229,6 @@ func TestMarkdownLivePreviewSharesSourceAndUndo(t *testing.T) {
 			t.Fatalf("Ctrl+%c was not handled: %v", key, err)
 		}
 	}
-	check(s.ClickLabel("button:排版编辑"))
 	markdownLiveClick(t, s, tab, strings.Index(source, "abc")+1)
 	check(s.Compose("ni"))
 	if tab.source.text.CommittedString() != source || !tab.markdownInput.live.ownsComposition() || tab.modified() {
@@ -138,9 +315,6 @@ func TestMarkdownLiveRevealsLoadedImageInPlace(t *testing.T) {
 	if err := s.WaitFor(func(app.Snapshot) bool { return tab.markdownImages.entries["assets/封 面.png"].Width == 64 }, 3*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ClickLabel("button:排版编辑"); err != nil {
-		t.Fatal(err)
-	}
 	anchor := tab.markdown.View.Anchors()[0]
 	if err := s.Click(tab.markdownInput.bounds.X+8, tab.markdownInput.bounds.Y+anchor.Top+8); err != nil {
 		t.Fatal(err)
@@ -184,7 +358,6 @@ func TestMarkdownLiveEditsRemoteImageAfterComment(t *testing.T) {
 			t.Fatalf("source = %q, preview source = %q, want %q", got, tab.markdown.Source, want)
 		}
 	}
-	check(s.ClickLabel("button:排版编辑"))
 	anchor := tab.markdown.View.Anchors()[0]
 	check(s.Click(tab.markdownInput.bounds.X+8, tab.markdownInput.bounds.Y+anchor.Bottom-12))
 	check(s.Type("订单截图"))
@@ -223,9 +396,6 @@ func TestMarkdownLiveReflowMatchesFullLayout(t *testing.T) {
 	tab := m.addTab(document{saved: source, eol: "LF"}, "排版重排.md")
 	tab.markdownMode = "分屏"
 	s := openTestSession(t, m)
-	if err := s.ClickLabel("button:排版编辑"); err != nil {
-		t.Fatal(err)
-	}
 	markdownLiveClick(t, s, tab, len("正文"))
 	if err := s.Type(strings.Repeat("中", 35)); err != nil {
 		t.Fatal(err)
@@ -277,7 +447,6 @@ func TestMarkdownLivePreviewContinuesAndExitsContainers(t *testing.T) {
 			t.Fatalf("source = %q, want %q", got, want)
 		}
 	}
-	check(s.ClickLabel("button:排版编辑"))
 
 	for _, row := range []struct {
 		prefix, body, outer string
@@ -317,7 +486,6 @@ func TestMarkdownLivePreviewTableNavigationAndContainers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	check(s.ClickLabel("button:排版编辑"))
 	markdownLiveClick(t, s, tab, strings.Index(source, "任务")+len("任务"))
 	check(s.Driver().Key(gfx.KeyEnter, 0))
 	check(s.Type("新任务"))
@@ -336,5 +504,84 @@ func TestMarkdownLivePreviewTableNavigationAndContainers(t *testing.T) {
 	check(s.Type("新增"))
 	if got := tab.source.text.CommittedString(); !strings.Contains(got, "| 左格 | 右侧 |\n|   新增|   |") {
 		t.Fatalf("last-cell Tab did not append a row: %q", got)
+	}
+}
+
+func TestMarkdownPreviewSelectionToolbarAndScrollbar(t *testing.T) {
+	m := newEditorApp()
+	tab := m.addTab(document{saved: "文字示例", eol: "LF"}, "排版.md")
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := &tab.markdownInput
+	hitFor := func(id gfx.ID) (gfx.Rect, bool) {
+		for _, hit := range s.Snapshot().Hits {
+			if hit.ID == id {
+				return hit.Bounds, true
+			}
+		}
+		return gfx.Rect{}, false
+	}
+	clickAction := func(action int) {
+		t.Helper()
+		rect, ok := hitFor(input.selectionActions[action])
+		if !ok || rect.Height == 0 {
+			t.Fatalf("selection action %d is missing", action)
+		}
+		check(s.Click(rect.X+rect.Width/2, rect.Y+rect.Height/2))
+	}
+	if _, ok := hitFor(input.scrollPart); ok {
+		t.Fatal("short preview displays a scrollbar")
+	}
+	markdownLiveClick(t, s, tab, 0)
+	check(s.Driver().Key(gfx.KeyRight, gfx.ModifierShift))
+	check(s.Driver().Key(gfx.KeyRight, gfx.ModifierShift))
+	clickAction(0)
+	if got := tab.source.text.CommittedString(); got != "**文字**示例" {
+		t.Fatalf("floating bold produced %q", got)
+	}
+	clickAction(1)
+	if got := tab.source.text.CommittedString(); got != "***文字***示例" {
+		t.Fatalf("floating italic produced %q", got)
+	}
+	markdownLiveClick(t, s, tab, len("***文字***"))
+	check(s.Driver().Key(gfx.KeyRight, gfx.ModifierShift))
+	check(s.Driver().Key(gfx.KeyRight, gfx.ModifierShift))
+	clickAction(3)
+	if got := tab.source.text.CommittedString(); got != "***文字***\x60示例\x60" {
+		t.Fatalf("floating inline code produced %q", got)
+	}
+	clickAction(3)
+	if got := tab.source.text.CommittedString(); got != "***文字***示例" {
+		t.Fatalf("removing floating inline code produced %q", got)
+	}
+	clickAction(2)
+	if m.markdownLinkEdit == nil || m.markdownLinkEdit.label.Text() != "示例" {
+		t.Fatal("floating link did not use the preview selection")
+	}
+	check(s.Driver().Key(gfx.KeyEscape, 0))
+	tab.source.text.ReplaceRange(text.Range{End: tab.source.text.RuneCount()}, strings.Repeat("正文\n\n", 130))
+	tab.updateOutline()
+	tab.setMarkdownEditingClosed(true)
+	m.invalidator.Invalidate()
+	check(s.Frame())
+	if input.selectionToolbar.Width != 0 {
+		t.Fatal("selection toolbar stayed open in read-only preview")
+	}
+	track, ok := hitFor(input.scrollPart)
+	if !ok {
+		t.Fatal("long read-only preview has no scrollbar")
+	}
+	thumb := input.scrollGeometry.VerticalThumb
+	x, y := track.X+track.Width/2, thumb.Y+thumb.Height/2
+	check(s.Driver().Press(x, y, gfx.PointerButtonPrimary))
+	check(s.Driver().Move(x, track.Bottom()-3))
+	check(s.Driver().Release(x, track.Bottom()-3, gfx.PointerButtonPrimary))
+	if tab.markdown.Offset < input.scrollGeometry.MaxOffsetY*0.8 {
+		t.Fatalf("scrollbar did not move the document: %v", tab.markdown.Offset)
 	}
 }

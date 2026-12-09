@@ -57,9 +57,6 @@ func TestMarkdownRenderedCodeClickEmptyFence(t *testing.T) {
 	tab := m.addTab(document{saved: source, eol: "LF"}, "空代码块.md")
 	tab.markdownMode = "预览"
 	s := openTestSession(t, m)
-	if err := s.ClickLabel("button:排版编辑"); err != nil {
-		t.Fatal(err)
-	}
 	anchor := tab.markdown.View.Anchors()[0]
 	if err := s.Click(tab.markdownInput.bounds.X+24, tab.markdownInput.bounds.Y+anchor.Bottom-5); err != nil {
 		t.Fatal(err)

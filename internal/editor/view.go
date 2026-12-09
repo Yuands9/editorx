@@ -75,7 +75,6 @@ func (m *editorApp) workspaceGlassPanel(c ui.C, macGlass float32) ui.Box {
 func (m *editorApp) page(c ui.C) {
 	defer m.useWindowLanguage()()
 	m.updateWorkbenchBackground(c.Part("workbench-background"))
-	m.syncActiveFileTabScope()
 	m.updateProtectedFiles(c.Part("protected-files"))
 	m.observeNavigation()
 	m.updateProjectWatches(c.Part("project-watches"))
@@ -280,6 +279,8 @@ func (m *editorApp) page(c ui.C) {
 	m.dialogs(c)
 	m.saveConflictDialog(c.Part("save-conflict"))
 	m.markdownCellDialog(c.Part("markdown-cell"))
+	m.markdownTableQuantityDialog(c.Part("markdown-table-quantity"))
+	m.markdownLinkDialog(c.Part("markdown-link"))
 	m.markdownImageAuditDialog(c.Part("markdown-images-audit"))
 	m.markdownPDFDialog(c.Part("markdown-pdf"))
 	m.documentComponentDialog(c.Part("document-component"))
@@ -314,7 +315,7 @@ func (m *editorApp) editorPage(c ui.C, blocked bool) {
 		previewVisible := m.inlineGitReview() != nil && m.maximizedPanel == panelNone
 		if !previewVisible && ui.Shortcut(c, 0, "escape") {
 			if t != nil && t.search.open {
-				c.After(t.search.close)
+				c.After(t.closeDocumentSearch)
 			}
 			if m.vaultActive() {
 				c.After(func() {
@@ -494,7 +495,9 @@ func (m *editorApp) workbenchDocuments(c ui.C, workbench ui.Box, t *editorTab, b
 			m.macroRecordingBar(c.Part("macro-recording"), t)
 			m.documentHeader(c, t, blocked)
 			m.searchView(c, t, blocked)
-			if m.ide != nil {
+			if t.search.open && t.usesMarkdownPreviewSearch() {
+				m.markdownPreviewSearchBar(c.Part("markdown-find-bar"), t, blocked)
+			} else if m.ide != nil {
 				m.ideSearchBar(c.Part("find-bar"), t, blocked)
 			}
 			m.documentPanes(c.Part("document-panes"), t, blocked)
@@ -1141,7 +1144,8 @@ func (m *editorApp) documentHeader(c ui.C, t *editorTab, blocked bool) {
 		if t.format() == "Markdown" {
 			ui.Row(c).Pad(3).Gap(2).Radius(14).Background(m.theme.Card).Children(func() {
 				for _, mode := range []string{"编辑", "分屏", "预览"} {
-					button := ui.Button(c, mode).Ghost().Height(26).FontSize(12)
+					button := ui.Button(c, mode).Ghost().Height(26).FontSize(12).
+						Disabled(blocked || t.markdownInput.editingClosed && mode != "预览")
 					if t.markdownMode == mode && !showTranslation {
 						button.Secondary()
 					}

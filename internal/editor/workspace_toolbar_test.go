@@ -60,8 +60,19 @@ func TestIDEProjectTreeAndFileTabScope(t *testing.T) {
 		_, visible := fileTabHit(tab)
 		return visible
 	}
-	if !slices.Equal(treeRootNames(), []string{"second-project"}) || !hasFileTab(firstTab) || !hasFileTab(secondTab) {
-		t.Fatal("top bar should show only the active project tree and display all file tabs by default", treeRootNames())
+	if !m.onlyProjectFileTabs() || !slices.Equal(treeRootNames(), []string{"second-project"}) ||
+		hasFileTab(firstTab) || !hasFileTab(secondTab) || len(m.tabs) != 2 {
+		t.Fatal("the tree and file tabs should follow the current project by default", treeRootNames())
+	}
+	check(session.ClickLabel("button:文件标签范围"))
+	check(session.ClickLabel("menuitem:全部项目"))
+	if m.onlyProjectFileTabs() || !hasFileTab(firstTab) || !hasFileTab(secondTab) {
+		t.Fatal("selecting all projects did not show both file tabs")
+	}
+	allProjectsSession := newIDEEditorApp()
+	allProjectsSession.restoreSession(m.snapshotSession())
+	if allProjectsSession.onlyProjectFileTabs() || len(allProjectsSession.tabs) != 2 {
+		t.Fatal("session restore lost the explicit all-projects choice")
 	}
 	check(session.ClickLabel("button:文件标签范围"))
 	check(session.ClickLabel("menuitem:first-project"))
@@ -88,6 +99,12 @@ func TestIDEProjectTreeAndFileTabScope(t *testing.T) {
 		!slices.Equal(treeRootNames(), []string{"second-project"}) {
 		t.Fatal("the filtered file tabs and tree did not follow the top project tab")
 	}
+	m.chooseToolbarProject(first)
+	check(session.Frame())
+	if m.currentToolbarProject() != first || m.active != secondTab || !hasFileTab(secondTab) {
+		t.Fatal("changing the tool project should preserve the open editor and the selected project")
+	}
+	clickProjectTab("second-project")
 	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
 		check(session.Screenshot(filepath.Join(preview, "ide-project-scope-top.png")))
 	}
@@ -146,9 +163,16 @@ func TestIDEProjectTreeAndFileTabScope(t *testing.T) {
 	}
 	m.newDocument()
 	check(session.Frame())
+	draft := m.active
 	if m.onlyProjectFileTabs() || !hasFileTab(secondTab) {
-		t.Fatal("opening an unassigned document did not reset the file scope")
+		t.Fatal("an unassigned document should temporarily show all file tabs")
 	}
+	m.focusToolbarProject(second)
+	check(session.Frame())
+	if !m.onlyProjectFileTabs() || m.active != secondTab || hasFileTab(draft) || len(m.tabs) != 2 {
+		t.Fatal("returning to a project should restore filtering and keep the unassigned draft")
+	}
+	m.focusToolbarProject(first)
 
 	m.showSettings(settingsProject)
 	check(session.Frame())

@@ -36,10 +36,14 @@ const (
 	Rule
 	// Table is a pipe table; its first row is the header.
 	Table
+	// Details is a disclosure with a summary and an inline-formatted body.
+	Details
+	// Columns holds two side-by-side editable Markdown documents.
+	Columns
 )
 
 // Style is the inline formatting of a Span.
-type Style uint8
+type Style uint64
 
 const (
 	Bold Style = 1 << iota
@@ -47,6 +51,11 @@ const (
 	Strike
 	// Mono marks inline code.
 	Mono
+	Underline
+	Highlight
+	coloredText
+	Superscript
+	Subscript
 )
 
 // Span is a run of inline text with one style and at most one link.
@@ -106,6 +115,14 @@ type Block struct {
 	Level int
 	// Quote is how many block quotes the block is inside.
 	Quote int
+	// Alert names a GitHub-style Markdown callout inside a quote.
+	Alert string
+	Align Align
+	// HeadingTextEnd is the end of the title text for a Setext heading.
+	HeadingTextEnd           int
+	SummaryStart, SummaryEnd int
+	BodyStart, BodyEnd       int
+	summaryHi                int32
 	// Number is the value of an ordered Item's marker, and 0 for a bullet.
 	Number int
 	// ItemTextStart is the source byte where an Item's inline text begins.
@@ -122,7 +139,8 @@ type Block struct {
 	// fence line, or -1 if the fence is unclosed.
 	FenceClose int
 	// Columns is the number of columns of a Table.
-	Columns int
+	Columns     int
+	ColumnGroup *ColumnGroup
 	// Start and End are the byte range of the block in the text given to
 	// Document.Parse: from the first byte of its first line to the end of its
 	// last line, not counting that line's break. Both lie on line boundaries,
@@ -147,6 +165,7 @@ type Document struct {
 	EditBlankQuotes bool
 
 	spans   []Span
+	formats *[]InlineFormat
 	objects []InlineObject
 	cells   []Cell
 	stack   []int // marker indents of the open list levels
@@ -251,6 +270,23 @@ func (d *Document) Parse(src string) {
 			continue
 		}
 
+		if percent, ok := ColumnPercent(line); ok {
+			if block, through, valid := d.readColumns(src, lineStart, pos, percent); valid {
+				d.Blocks = append(d.Blocks, block)
+				d.stack = d.stack[:0]
+				open, pos = -1, through
+				continue
+			}
+		}
+		if line == "<details>" || line == "<details open>" {
+			if block, through, ok := d.readDetails(src, lineStart, pos); ok {
+				d.Blocks = append(d.Blocks, block)
+				d.stack = d.stack[:0]
+				open, pos = -1, through
+				continue
+			}
+		}
+
 		quote, line := stripQuote(line)
 		trimmed, indent := trimIndent(line)
 		trimmedStart := lineEnd - len(strings.TrimLeft(line, " \t"))
@@ -262,6 +298,7 @@ func (d *Document) Parse(src string) {
 			open = -1
 			continue
 		}
+		align, textEnd, aligned := BlockAlignment(trimmed)
 		if indent <= 3 {
 			if ch, n, info, ok := opensFence(trimmed); ok {
 				code, fence, fenceLen, fenceQuote, fenceInd, codeLines = true, ch, n, quote, indent, 0
@@ -273,16 +310,37 @@ func (d *Document) Parse(src string) {
 				open = -1
 				continue
 			}
+			if open >= 0 {
+				title := &d.Blocks[open]
+				marker := strings.TrimSpace(trimmed[:textEnd])
+				if title.Kind == Paragraph && title.Quote == quote && title.Level == 0 && title.Alert == "" && marker != "" {
+					level := 0
+					if strings.Trim(marker, "=") == "" {
+						level = 1
+					} else if strings.Trim(marker, "-") == "" {
+						level = 2
+					}
+					if level > 0 {
+						title.Kind, title.Level, title.HeadingTextEnd, title.End = Heading, level, title.End, lineEnd
+						if aligned {
+							title.Align = align
+						}
+						open = -1
+						continue
+					}
+				}
+			}
 			if isRule(trimmed) {
 				d.Blocks = append(d.Blocks, Block{Kind: Rule, Quote: quote, Start: lineStart, End: lineEnd})
 				d.stack = d.stack[:0]
 				open = -1
 				continue
 			}
-			if level, text, ok := heading(trimmed); ok {
+			headingText := strings.TrimRight(trimmed[:textEnd], " \t")
+			if level, text, ok := heading(headingText); ok {
 				lo := int32(len(d.spans))
 				d.inline(text, trimmedStart+level+strings.Index(trimmed[level:], text), 0, "", 0, 0)
-				d.Blocks = append(d.Blocks, Block{Kind: Heading, Level: level, Quote: quote, Start: lineStart, End: lineEnd, lo: lo, hi: int32(len(d.spans))})
+				d.Blocks = append(d.Blocks, Block{Kind: Heading, Level: level, Quote: quote, Align: align, Start: lineStart, End: lineEnd, lo: lo, hi: int32(len(d.spans))})
 				d.stack = d.stack[:0]
 				open = -1
 				continue
@@ -346,8 +404,14 @@ func (d *Document) Parse(src string) {
 				continue
 			}
 		}
+		if aligned && (open < 0 || d.Blocks[open].Kind == Paragraph) {
+			trimmed = strings.TrimRight(trimmed[:textEnd], " \t")
+		}
 		if open >= 0 && d.Blocks[open].Quote == quote {
 			// Another line of the same paragraph or item.
+			if aligned && d.Blocks[open].Kind == Paragraph {
+				d.Blocks[open].Align = align
+			}
 			d.spans = append(d.spans, Span{Text: Newline})
 			d.inline(trimmed, trimmedStart, 0, "", 0, 0)
 			d.Blocks[open].hi = int32(len(d.spans))
@@ -365,8 +429,24 @@ func (d *Document) Parse(src string) {
 			d.stack = d.stack[:0]
 		}
 		lo := int32(len(d.spans))
-		d.inline(trimmed, trimmedStart, 0, "", 0, 0)
-		d.Blocks = append(d.Blocks, Block{Kind: Paragraph, Level: min(level, maxLevel), Quote: quote, Start: lineStart, End: lineEnd, lo: lo, hi: int32(len(d.spans))})
+		alert := ""
+		if quote > 0 && strings.HasPrefix(trimmed, "[!") {
+			if name, suffix, found := strings.Cut(trimmed[2:], "]"); found &&
+				(suffix == "" || strings.HasPrefix(suffix, " ")) {
+				switch strings.ToUpper(name) {
+				case "NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION":
+					alert = name
+					d.emit(name, Bold, "", 0, trimmedStart+2)
+					if suffix != "" {
+						d.inline(suffix, trimmedStart+len(name)+3, 0, "", 0, 0)
+					}
+				}
+			}
+		}
+		if alert == "" {
+			d.inline(trimmed, trimmedStart, 0, "", 0, 0)
+		}
+		d.Blocks = append(d.Blocks, Block{Kind: Paragraph, Level: min(level, maxLevel), Quote: quote, Alert: alert, Align: align, Start: lineStart, End: lineEnd, lo: lo, hi: int32(len(d.spans))})
 		open = len(d.Blocks) - 1
 	}
 	if code {

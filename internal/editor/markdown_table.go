@@ -23,39 +23,38 @@ type markdownCellEdit struct {
 }
 
 type markdownTableRow struct {
-	start, end int
-	columns    []text.Range
+	lineStart, start, end int
+	columns               []text.Range
 }
 
-type markdownTableAction uint8
-
-const (
-	markdownTableRowBelow markdownTableAction = iota
-	markdownTableColumnRight
-)
-
-func simpleMarkdownTable(source string, offset int) ([]markdownTableRow, int) {
+func markdownTableBlock(source string, offset int) (*markdown.Document, *markdown.Block) {
 	var doc markdown.Document
 	doc.Parse(source)
-	for _, block := range doc.Blocks {
-		if block.Start != offset || block.Kind != markdown.Table || block.Level != 0 {
-			continue
-		}
-		var rows []markdownTableRow
-		position := block.Start
-		for line := range strings.SplitSeq(source[block.Start:block.End], "\n") {
-			line = strings.TrimSuffix(line, "\r")
-			quote := markdown.QuotePrefixUpTo(line, block.Quote)
-			columns := markdownTableColumns(line[quote:])
-			if len(columns) != block.Columns {
-				return nil, 0
-			}
-			rows = append(rows, markdownTableRow{start: position + quote, end: position + len(line), columns: columns})
-			position += len(line) + 1
-		}
-		return rows, block.Columns
+	block := markdownBlockAtStart(markdownContentDocument(&doc, offset), offset)
+	if block == nil || block.Kind != markdown.Table || block.Level != 0 {
+		return &doc, nil
 	}
-	return nil, 0
+	return &doc, block
+}
+
+func simpleMarkdownTable(source string, offset int) ([]markdownTableRow, int) {
+	_, block := markdownTableBlock(source, offset)
+	if block == nil {
+		return nil, 0
+	}
+	var rows []markdownTableRow
+	position := block.Start
+	for line := range strings.SplitSeq(source[block.Start:block.End], "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		quote := markdown.QuotePrefixUpTo(line, block.Quote)
+		columns := markdownTableColumns(line[quote:])
+		if len(columns) > block.Columns || len(rows) < 2 && len(columns) != block.Columns {
+			return nil, 0
+		}
+		rows = append(rows, markdownTableRow{lineStart: position, start: position + quote, end: position + len(line), columns: columns})
+		position += len(line) + 1
+	}
+	return rows, block.Columns
 }
 
 func markdownTableCellRange(source string, cell components.MarkdownTableCell) (start, end, width int, ok bool) {
@@ -64,55 +63,11 @@ func markdownTableCellRange(source string, cell components.MarkdownTableCell) (s
 	if row > 0 {
 		row++
 	}
-	if row < 0 || row >= len(rows) || cell.Column < 0 || cell.Column >= width {
+	if row < 0 || row >= len(rows) || cell.Column < 0 || cell.Column >= len(rows[row].columns) {
 		return 0, 0, 0, false
 	}
 	selected := rows[row].columns[cell.Column]
 	return rows[row].start + selected.Start, rows[row].start + selected.End, width, true
-}
-
-func changeMarkdownTable(source string, cell components.MarkdownTableCell, action markdownTableAction) (string, components.MarkdownTableCell, bool) {
-	rows, width := simpleMarkdownTable(source, cell.SourceStart)
-	row := cell.Row + 1
-	if row < 1 || row >= len(rows) || cell.Column < 0 || cell.Column >= width {
-		return "", cell, false
-	}
-	var next string
-	if action == markdownTableRowBelow {
-		at := rows[row].end
-		lineStart := strings.LastIndexByte(source[:rows[row].start], '\n') + 1
-		next = source[:at] + "\n" + source[lineStart:rows[row].start] + "|" + strings.Repeat("   |", width) + source[at:]
-		cell.Row++
-		cell.Column = 0
-	} else {
-		var result strings.Builder
-		previous := 0
-		for index, line := range rows {
-			at := line.start + line.columns[cell.Column].End
-			for at < line.end && (source[at] == ' ' || source[at] == '\t') {
-				at++
-			}
-			separator := " |"
-			if at < line.end && source[at] == '|' {
-				at++
-				separator = ""
-			}
-			value := " "
-			if index == 1 {
-				value = "---"
-			}
-			result.WriteString(source[previous:at])
-			result.WriteString(separator + " " + value + " |")
-			previous = at
-		}
-		result.WriteString(source[previous:])
-		next = result.String()
-		cell.Column++
-	}
-	if _, _, _, ok := markdownTableCellRange(next, cell); !ok {
-		return "", cell, false
-	}
-	return next, cell, true
 }
 
 func markdownTableColumns(line string) []text.Range {
@@ -263,7 +218,7 @@ func (m *editorApp) submitMarkdownCell(edit *markdownCellEdit, step int) {
 			next.Row, next.Column = index/edit.columns, index%edit.columns
 			if step > 0 && next.Column == 0 {
 				if _, _, _, ok := markdownTableCellRange(source, next); !ok {
-					expanded, cell, ok := changeMarkdownTable(source, edit.cell, markdownTableRowBelow)
+					expanded, cell, ok := changeMarkdownTable(source, edit.cell, markdownTableRowBelow, 1)
 					if ok {
 						source, next = expanded, cell
 					}
@@ -289,29 +244,28 @@ func (m *editorApp) commitMarkdownTableCell(edit *markdownCellEdit, source strin
 	m.invalidator.Invalidate()
 }
 
-func (m *editorApp) editMarkdownTableStructure(tab *editorTab, cell components.MarkdownTableCell, action markdownTableAction) {
-	if tab != m.active || tab.source.readOnly || tab.source.text.CompositionActive() || m.interactionBlocked() {
+func (m *editorApp) editMarkdownTableStructure(tab *editorTab, cell components.MarkdownTableCell, action markdownTableAction, amount int) {
+	if tab != m.active || tab.source.readOnly || tab.protection != nil || tab.source.text.CompositionActive() || m.interactionBlocked() {
 		return
 	}
 	source := tab.source.text.CommittedString()
 	if source != tab.markdown.Source {
 		return
 	}
-	next, focus, ok := changeMarkdownTable(source, cell, action)
+	next, focus, ok := changeMarkdownTable(source, cell, action, amount)
 	if !ok {
-		m.fail(errors.New(uiText("这个表格结构需在 Markdown 源码中编辑")))
+		m.fail(errors.New(uiText("无法应用表格操作，请检查列数、行数或表格结构")))
+		tab.markdownInput.focus = true
 		return
 	}
-	replaceMarkdownTableSource(tab.source.text, source, next)
-	tab.markdown.Source = next
-	if tab.markdownInput.live.enabled {
-		if start, _, _, ok := markdownTableCellRange(next, focus); ok {
-			tab.source.text.MoveTo(tab.source.text.RuneIndex(start), false)
-			tab.markdownInput.focus = true
-			tab.markdownInput.live.changed()
-		}
-	} else {
-		m.openMarkdownCell(tab, focus)
+	start, end := focus.SourceStart, focus.SourceStart
+	if focus.Row >= 0 {
+		start, end, _, _ = markdownTableCellRange(next, focus)
 	}
+	if next != source {
+		from, through, replacement := trimHistoryReplacement(source, 0, len(source), next)
+		tab.markdownInput.live.replaceWithSelection(from, through, replacement, start, end)
+	}
+	tab.markdownInput.focus = true
 	m.invalidator.Invalidate()
 }

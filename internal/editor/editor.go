@@ -236,6 +236,9 @@ func (t *editorTab) modified() bool {
 type editorApp struct {
 	mcp                  mcpWindowState
 	markdownCell         *markdownCellEdit
+	markdownTablePrompt  *markdownTablePrompt
+	markdownLinkEdit     *markdownLinkForm
+	markdownRecentColors [6]string
 	backlinks            *markdownBacklinkPanel
 	backlinksPinned      bool
 	backlinksShowOutline bool
@@ -420,7 +423,7 @@ func (m *editorApp) initializeTab(t *editorTab, doc document, name string, id in
 		id: id, name: name, doc: doc, source: newEditorPane(doc.saved, false),
 		result: newEditorPane("", false), split: ui.SplitterState{Ratio: 0.5},
 		jsonAction: "格式化", comparison: newEditorPane("", false), diffSplit: ui.SplitterState{Ratio: 0.74},
-		markdownMode: "分屏", htmlMode: "分屏", outlineCollapsed: map[int]bool{}, previewJump: -1,
+		markdownMode: "预览", htmlMode: "分屏", outlineCollapsed: map[int]bool{}, previewJump: -1,
 	}
 	t.source.light, t.result.light, t.comparison.light = m.light, m.light, m.light
 	t.projectConfig, t.projectConfigPath = readEditorConfig(doc.path), doc.path
@@ -544,8 +547,6 @@ func (m *editorApp) activate(t *editorTab) {
 			if root := m.gitRepositoryAt(t.doc.path); root != "" {
 				m.workspaceToolbar.git.selectRepository(root)
 			}
-		} else if m.onlyProjectFileTabs() {
-			m.workspaceToolbar.fileTabsScoped = false
 		}
 	}
 	if m.templatePanel != nil && m.templatePanel.project != m.activeTextProject(t) {
@@ -568,6 +569,13 @@ func (m *editorApp) activate(t *editorTab) {
 		m.openDocumentPreview(t)
 	}
 	t.source.focus = t.largeText != nil || t.office == nil && !t.readOnlyPreview()
+	if t.largeText == nil && t.protection == nil && t.markdownMode == "预览" && t.format() == "Markdown" {
+		t.source.focus = false
+		t.markdownInput.focus = !t.source.readOnly
+		if previous != t {
+			t.markdownInput.live.revealAtCaret = false
+		}
+	}
 	m.queueHTMLPreview(t)
 }
 
@@ -580,8 +588,9 @@ func (m *editorApp) focusActiveSource() {
 			return
 		}
 		format := t.format()
-		t.source.focus = t.largeText != nil || !t.readOnlyPreview() && t.office == nil &&
-			(format != "Markdown" || t.markdownMode != "预览" || t.showingDocumentTranslation()) &&
+		markdownPreview := t.largeText == nil && format == "Markdown" && t.markdownMode == "预览" && !t.showingDocumentTranslation()
+		t.markdownInput.focus = markdownPreview && !t.source.readOnly
+		t.source.focus = t.largeText != nil || !t.readOnlyPreview() && t.office == nil && !markdownPreview &&
 			(format != "HTML" || t.htmlMode != "预览")
 	}
 }
@@ -1117,7 +1126,7 @@ func (m *editorApp) openFolder() {
 func openEditorWindow(application *app.Application, m *editorApp) error {
 	page := m.newWindowPage()
 	page.SetApplication(application)
-	config := m.withLocationNavigation(m.withSearchResultPointer(m.withTodoXPaste(ui.Configure(page, m.editorWindowConfig(application)))))
+	config := m.withMarkdownBlockPointer(m.withLocationNavigation(m.withSearchResultPointer(m.withTodoXPaste(ui.Configure(page, m.editorWindowConfig(application))))))
 	window, err := application.OpenWindow(config, new(gfx.Canvas))
 	if err != nil {
 		page.Close()
@@ -1426,7 +1435,7 @@ func (m *editorApp) interactionBlocked() bool {
 }
 
 func (m *editorApp) otherInteractionsBlocked() bool {
-	if m.markdownCell != nil || m.markdownPDF != nil || m.markdownImageAudit != nil || m.documentComponentDownload != nil {
+	if m.markdownCell != nil || m.markdownTablePrompt != nil || m.markdownLinkEdit != nil || m.markdownPDF != nil || m.markdownImageAudit != nil || m.documentComponentDownload != nil {
 		return true
 	}
 	if m.ide != nil && (m.ide.springRun != nil || m.ide.springGroup != nil || m.ide.testFailure != nil || m.ide.contentSearch != nil && m.ide.contentSearch.open) {

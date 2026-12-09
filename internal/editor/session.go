@@ -62,6 +62,7 @@ type tabSession struct {
 	JSONResultKind             string       `json:",omitempty"`
 	JSONDiffRatio              float32      `json:",omitempty"`
 	MarkdownMode, HTMLMode     string
+	MarkdownEditingClosed      bool `json:",omitempty"`
 	MarkdownOffset             float32
 	HTMLScroll                 gfx.Point
 	OutlineCollapsed           map[int]bool
@@ -94,7 +95,7 @@ type windowSession struct {
 	IDEStructureSplitRatio        float32                   `json:",omitempty"`
 	IDEProjectRightRatio          float32                   `json:",omitempty"`
 	IDEActiveProject              string                    `json:",omitempty"`
-	IDEProjectFilesOnly           bool                      `json:",omitempty"`
+	IDEAllProjectFiles            bool                      `json:",omitempty"`
 	GitFavoriteBranches           map[string][]string       `json:",omitempty"`
 	BrowserBreakpoints            map[string][]int          `json:",omitempty"`
 	PythonBreakpoints             map[string][]int          `json:",omitempty"`
@@ -329,7 +330,7 @@ func (m *editorApp) snapshotSession() windowSession {
 		state.IDEStructureSplitRatio = m.ide.structureSplit.Ratio
 		state.IDEProjectRightRatio = m.ide.projectRightSplit.Ratio
 		state.IDEActiveProject = m.currentToolbarProject()
-		state.IDEProjectFilesOnly = m.workspaceToolbar.fileTabsScoped
+		state.IDEAllProjectFiles = m.workspaceToolbar.showAllFileTabs
 	}
 	if m.ide != nil && len(m.ide.java.debug.breakpoints) > 0 {
 		m.syncOpenDebugBreakpoints(&m.ide.java.debug)
@@ -354,7 +355,7 @@ func (m *editorApp) snapshotSession() windowSession {
 		item := tabSession{RefreshSeconds: tab.refreshSeconds, FormatDirty: tab.doc.formatDirty, Name: tab.name, DisplayName: tab.displayName, LanguageOverride: tab.languageOverride, Path: tab.doc.path, Saved: tab.doc.saved, EOL: tab.doc.eol, BOM: tab.doc.bom, Encoding: tab.doc.encoding, DiskHash: tab.doc.diskHash,
 			Picture: tab.picture != nil, Pinned: tab.pinned, Source: snapshotPane(tab.source), Comparison: snapshotPane(tab.comparison), Result: snapshotPane(tab.result),
 			SplitPos: tab.split.Pos, SplitRatio: tab.split.Ratio, JSONAction: tab.jsonAction, JSONCompare: tab.jsonCompare, JSONPane: tab.jsonPane, JSONDiffRatio: tab.diffSplit.Ratio,
-			MarkdownMode: tab.markdownMode, HTMLMode: tab.htmlMode, MarkdownOffset: tab.markdown.Offset, HTMLScroll: tab.html.scroll, OutlineCollapsed: maps.Clone(tab.outlineCollapsed), SyncScroll: tab.scroll.enabled}
+			MarkdownMode: tab.markdownMode, HTMLMode: tab.htmlMode, MarkdownEditingClosed: tab.markdownInput.editingClosed, MarkdownOffset: tab.markdown.Offset, HTMLScroll: tab.html.scroll, OutlineCollapsed: maps.Clone(tab.outlineCollapsed), SyncScroll: tab.scroll.enabled}
 		if tab.indentOverride {
 			item.JSONIndentOverride = tab.jsonIndent
 		}
@@ -670,7 +671,10 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		}
 		tab.markdownMode, tab.htmlMode = item.MarkdownMode, item.HTMLMode
 		if tab.markdownMode == "" {
-			tab.markdownMode = "分屏"
+			tab.markdownMode = "预览"
+		}
+		if item.MarkdownEditingClosed && tab.format() == "Markdown" && !tab.source.readOnly {
+			tab.setMarkdownEditingClosed(true)
 		}
 		if tab.htmlMode == "" {
 			tab.htmlMode = "分屏"
@@ -728,7 +732,7 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		}
 		tab.search.options, tab.search.wrap, tab.search.bounds = options, item.SearchWrap, item.SearchBounds
 		tab.search.open = item.SearchOpen && !tab.readOnlyPreview() && item.Office == nil
-		if pending == nil {
+		if pending == nil && !tab.usesMarkdownPreviewSearch() {
 			tab.search.refresh()
 		}
 		if restoredTab != nil {
@@ -757,8 +761,7 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 			project = m.projectRoot(m.active.doc.path)
 		}
 		m.chooseToolbarProject(project)
-		m.workspaceToolbar.fileTabsScoped = state.IDEProjectFilesOnly
-		m.syncActiveFileTabScope()
+		m.workspaceToolbar.showAllFileTabs = state.IDEAllProjectFiles
 	}
 	if err := ctx.Err(); err != nil {
 		return err

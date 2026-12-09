@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/app"
-	"github.com/vivaui/viva/gfx"
 )
 
 func TestPasswordVaultProtectedSelectionAndDuplicateReview(t *testing.T) {
@@ -357,15 +356,9 @@ func TestMarkdownStandardAndRelativeAnchors(t *testing.T) {
 	s := openTestSession(t, m)
 	clickLink := func(label string) {
 		t.Helper()
-		for _, hit := range s.Snapshot().Hits {
-			if hit.Label == label && hit.Role == gfx.RoleLink {
-				if err := s.Click(hit.Bounds.X+hit.Bounds.Width/2, hit.Bounds.Y+hit.Bounds.Height/2); err != nil {
-					t.Fatal(err)
-				}
-				return
-			}
+		if err := clickMarkdownLinkWithControl(s, label); err != nil {
+			t.Fatal(err)
 		}
-		t.Fatal("missing link", label)
 	}
 	clickLink("本页")
 	if got := m.active.source.text.ByteOffset(m.active.source.text.Caret()); got != strings.Index(source, "## Release Notes") {

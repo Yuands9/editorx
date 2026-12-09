@@ -249,9 +249,8 @@ func (m *editorApp) updateIDE(c ui.C) {
 		m.activate(m.mergeRestoredWindow(restored, nil))
 		m.ai = restored.ai
 		if restored.ide != nil {
-			m.workspaceToolbar.fileTabsScoped = restored.workspaceToolbar.fileTabsScoped
+			m.workspaceToolbar.showAllFileTabs = restored.workspaceToolbar.showAllFileTabs
 			m.chooseToolbarProject(restored.currentToolbarProject())
-			m.syncActiveFileTabScope()
 			ide.projectRightSplit.Ratio = restored.ide.projectRightSplit.Ratio
 			ide.java.debug.breakpoints = restored.ide.java.debug.breakpoints
 			ide.java.debug.breakpointConditions = restored.ide.java.debug.breakpointConditions

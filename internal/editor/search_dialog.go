@@ -10,7 +10,7 @@ import (
 func (m *editorApp) searchDialog(c ui.C, t *editorTab) {
 	s := &t.search
 	large := t.hasLargeEdit()
-	if !s.open || !large && t.localSearchPane() == nil {
+	if !s.open || t.usesMarkdownPreviewSearch() || !large && t.localSearchPane() == nil {
 		return
 	}
 	if large {

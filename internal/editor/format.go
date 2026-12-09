@@ -24,6 +24,9 @@ func (m *editorApp) selectLanguage(t *editorTab, language string) {
 	}
 	t.languageOverride = language
 	current := t.format()
+	if previous == "Markdown" && current != "Markdown" && t.markdownInput.editingClosed {
+		t.setMarkdownEditingClosed(false)
+	}
 	if previous == "JSON" && current != "JSON" {
 		t.jsonMenu, t.diffMenus = false, [2]bool{}
 		t.result.text.CancelComposition()

@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/go-pdf/fpdf"
+	"github.com/vivaui/viva/markdown"
 	htmlnode "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
@@ -117,7 +118,7 @@ type inlineFlow struct {
 	x, limit, size float64
 	lines          [][]inlineGlyph
 	measureOnly    bool
-	center         bool
+	center, right  bool
 	onFirstLine    func()
 }
 
@@ -454,6 +455,12 @@ func (printer *pageRenderer) blocks(parent *htmlnode.Node, depth int) error {
 }
 
 func (printer *pageRenderer) paragraph(node *htmlnode.Node) error {
+	class := htmlClass(node)
+	center, right := class == "editorx-align-center", class == "editorx-align-right"
+	if center || right {
+		flow := inlineFlow{printer: printer, x: printer.contentX(), limit: printer.contentWidth(), size: printer.bodySize, center: center, right: right}
+		return flow.render(node, "", 3)
+	}
 	plain := true
 	for child := node.FirstChild; child != nil; child = child.NextSibling {
 		if child.Type != htmlnode.TextNode && child.DataAtom != atom.Br {
@@ -543,6 +550,14 @@ func (flow *inlineFlow) collect(node *htmlnode.Node, style inlineStyle) error {
 		style.vertical = 1
 	case atom.Del:
 		style.strike = true
+	case atom.Span:
+		for _, attr := range node.Attr {
+			if attr.Key == "style" {
+				if tint, width := markdown.ParseTextColor("<span style=\"" + attr.Val + "\">"); width > 0 {
+					style.color = [3]uint8{uint8(tint >> 16), uint8(tint >> 8), uint8(tint)}
+				}
+			}
+		}
 	case atom.A:
 		for _, attribute := range node.Attr {
 			if attribute.Key == "href" && safePDFLink(attribute.Val) {
@@ -635,12 +650,16 @@ func (flow *inlineFlow) draw(line []inlineGlyph) {
 	}
 	y := flow.printer.pdf.GetY()
 	x := flow.x
-	if flow.center {
+	if flow.center || flow.right {
 		width := float64(0)
 		for _, glyph := range line {
 			width += glyph.width
 		}
-		x += max(0, (flow.limit-width)/2)
+		gap := max(0, flow.limit-width)
+		if flow.center {
+			gap /= 2
+		}
+		x += gap
 	}
 	flow.drawAt(line, x, y, up)
 	flow.printer.pdf.SetXY(flow.x, y+up+down)

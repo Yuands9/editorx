@@ -104,6 +104,10 @@ func (m *editorApp) searchFieldShortcut(event gfx.KeyEvent) gfx.EventResult {
 		editor.Insert("\n")
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
+	if replacementFocused && m.active.usesMarkdownPreviewSearch() && event.Key == gfx.KeyEnter && event.Modifiers == 0 {
+		m.replaceMarkdownPreview(m.active, false)
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
 	if queryFocused && event.Key == gfx.KeyEnter && event.Modifiers&^gfx.ModifierShift == 0 {
 		direction := 1
 		if event.Modifiers == gfx.ModifierShift {
@@ -122,12 +126,16 @@ func (s *documentSearch) composing() bool {
 }
 
 func (s *documentSearch) replacementText() string {
+	return s.replacementTextFor(s.compiled)
+}
+
+func (s *documentSearch) replacementTextFor(query *find.Query) string {
 	value := strings.ReplaceAll(s.replacement.String(), "\r\n", "\n")
 	if s.options.mode != searchText {
 		value = searchEscapeCharacters.Replace(value)
 	}
 	// The literal multiline query uses an internal regexp for CRLF matching.
-	if s.options.mode != searchRegexp && s.compiled.Options().Regexp {
+	if s.options.mode != searchRegexp && query.Options().Regexp {
 		value = strings.ReplaceAll(value, "$", "$$")
 	}
 	return value

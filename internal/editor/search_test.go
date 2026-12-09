@@ -31,6 +31,9 @@ func TestSearchEveryFileAndUnsavedTab(t *testing.T) {
 			} else {
 				tab.source.replace(source)
 			}
+			if tab.format() == "Markdown" {
+				tab.markdownMode = "编辑"
+			}
 			s := openTestSession(t, m)
 			openSearchForTest(t, s, "中文配置")
 			search := &tab.search
@@ -217,31 +220,198 @@ func TestSearchFoldedJSONAndOtherPanes(t *testing.T) {
 }
 
 func TestSearchMarkdownPreviewAndSelectedQuery(t *testing.T) {
+	const source = "# 标题\n\n[测试中文](https://hidden.example)\n\n测试**中文**"
 	m := newEditorApp()
-	tab := m.addTab(document{saved: "# 标题\n\n测试中文\n\n测试中文", eol: "LF"}, "readme.md")
+	tab := m.addTab(document{saved: source, eol: "LF"}, "readme.md")
 	tab.markdownMode = "预览"
 	s := openTestSession(t, m)
+	editor := tab.source.text
+	initialSelection := editor.Selection()
 	openSearchForTest(t, s, "测试中文")
-	if tab.markdownMode != "分屏" || len(tab.search.matches) != 2 {
-		t.Fatal("preview search did not reveal source")
-	}
-	// The centered search dialog can cover the source editor's click point.
-	if err := s.Expect("state", "textfield:代码编辑区", "editable"); err != nil {
+	if err := s.Frame(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ClickLabel("关闭搜索"); err != nil {
+	preview := &tab.search.markdown
+	if tab.markdownMode != "预览" || len(preview.matches) != 2 || preview.current != 0 || !s.HasText("1/2") {
+		t.Fatalf("expected two rendered matches in preview, got mode %s, matches %v, current %d", tab.markdownMode, preview.matches, preview.current)
+	}
+	if _, err := s.Locate("textfield:代码编辑区"); err == nil {
+		t.Fatal("preview find opened the source pane")
+	}
+	if err := s.Driver().Key(gfx.KeyEnter, 0); err != nil {
 		t.Fatal(err)
 	}
-	tab.source.text.SetSelection(text.Range{Start: 2, End: 4})
-	tab.source.focus = true
+	if preview.current != 1 || editor.Selection() != initialSelection {
+		t.Fatalf("expected next preview match and original editor selection, got %d and %+v", preview.current, editor.Selection())
+	}
+	if _, err := s.Driver().ShortcutChord(testPrimary, 'a'); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Type("hidden.example"); err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.matches) != 0 || preview.current != -1 {
+		t.Fatalf("found hidden link destination: %v", preview.matches)
+	}
+	if err := s.Driver().Key(gfx.KeyEscape, 0); err != nil {
+		t.Fatal(err)
+	}
+	if tab.search.open {
+		t.Fatal("Escape did not close preview search")
+	}
+	markdownLiveClick(t, s, tab, len("# "))
+	editor.SetSelection(text.Range{Start: 2, End: 4})
 	if err := s.Frame(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Driver().ShortcutChord(testPrimary, 'f'); err != nil {
 		t.Fatal(err)
 	}
-	if tab.search.query.String() != "标题" || len(tab.search.matches) != 1 {
-		t.Fatal("selected query not reused")
+	if tab.search.query.String() != "标题" || len(preview.matches) != 1 || editor.CommittedString() != source {
+		t.Fatalf("selected query not reused, got %q with matches %v", tab.search.query.String(), preview.matches)
+	}
+}
+
+func TestSearchMarkdownLockedPreviewScrollsToMatch(t *testing.T) {
+	m := newEditorApp()
+	source := "定位词\n\n" + strings.Repeat("一段正文内容\n\n", 60) + "最后一个定位词"
+	tab := m.addTab(document{saved: source, eol: "LF"}, "readme.md")
+	tab.setMarkdownEditingClosed(true)
+	s := openTestSession(t, m)
+	if _, err := s.Locate("button:查找"); err != nil {
+		t.Fatal(err)
+	}
+	openSearchForTest(t, s, "定位词")
+	if _, err := s.Locate("button:查找与替换"); err == nil {
+		t.Fatal("locked preview exposed a replace control")
+	}
+	preview := &tab.search.markdown
+	if len(preview.matches) != 2 || preview.current != 0 {
+		t.Fatalf("expected two locked preview matches, got %v", preview.matches)
+	}
+	if err := s.Driver().Key(gfx.KeyF3, 0); err != nil {
+		t.Fatal(err)
+	}
+	if preview.current != 1 || tab.markdown.Offset <= 0 {
+		t.Fatalf("next match did not scroll, got current %d and offset %v", preview.current, tab.markdown.Offset)
+	}
+	if err := s.Driver().Key(gfx.KeyF3, gfx.ModifierShift); err != nil {
+		t.Fatal(err)
+	}
+	if preview.current != 0 || tab.markdown.Offset != 0 {
+		t.Fatalf("previous match did not scroll back, got current %d and offset %v", preview.current, tab.markdown.Offset)
+	}
+	if !tab.source.readOnly || tab.markdownMode != "预览" || tab.source.text.CommittedString() != source {
+		t.Fatal("search changed the locked preview")
+	}
+}
+
+func TestSearchMarkdownPreviewReplacePreservesFormatting(t *testing.T) {
+	const source = "**名称** 和 [名称](https://名称.example)\n\n| 项目 | 值 |\n| --- | --- |\n| 名称 | 名**称** |"
+	const afterOne = "**标识** 和 [名称](https://名称.example)\n\n| 项目 | 值 |\n| --- | --- |\n| 名称 | 名**称** |"
+	const afterAll = "**标识** 和 [标识](https://名称.example)\n\n| 项目 | 值 |\n| --- | --- |\n| 标识 | 标**识** |"
+	m := newEditorApp()
+	m.showFiles, m.showOutline = false, false
+	tab := m.addTab(document{saved: source, eol: "LF"}, "readme.md")
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	openSearchForTest(t, s, "名称")
+	check(s.ClickLabel("button:查找与替换"))
+	check(s.Resize(555, 560))
+	field, err := s.Locate("textfield:替换为")
+	check(err)
+	all, err := s.Locate("button:全部替换")
+	check(err)
+	if field.Bounds.Width < 80 || all.Bounds.Right() >= 555 {
+		t.Fatalf("replace controls clipped: %v, %v", field.Bounds, all.Bounds)
+	}
+	check(s.Type("标识"))
+	check(s.Driver().Key(gfx.KeyEnter, 0))
+	if got := tab.source.text.CommittedString(); got != afterOne {
+		t.Fatalf("single replacement got %q", got)
+	}
+	check(s.ClickLabel("button:全部替换"))
+	if got := tab.source.text.CommittedString(); got != afterAll || tab.markdownMode != "预览" {
+		t.Fatalf("replace all in %q got %q, status %s", tab.markdownMode, got, tab.search.markdown.message)
+	}
+	check(s.Frame())
+	if !s.HasText("已替换 3 处") {
+		t.Fatalf("missing replacement summary: %v", s.Texts())
+	}
+	check(s.Driver().Key(gfx.KeyEscape, 0))
+	check(s.Keys(testPrimaryKeys("Ctrl+Z")))
+	if got := tab.source.text.CommittedString(); got != afterOne {
+		t.Fatalf("one undo should revert the whole batch, got %q", got)
+	}
+}
+
+func TestSearchMarkdownPreviewReplaceAcrossInlineFormatting(t *testing.T) {
+	for _, test := range []struct {
+		name, source, query, replacement, want string
+	}{
+		{"linked and bold", "**App**[Secret](https://example.com/token)", "AppSecret", "ApiToken", "**Api**[Token](https://example.com/token)"},
+		{"partial span", "用**户名称**和[密码](https://example.com/help)", "名称和密", "编号和口", "用**户编号**和[口码](https://example.com/help)"},
+		{"shorter", "名**称**", "名称", "号", "**号**"},
+		{"word boundary", "**Hello** [world](https://example.com)", "Hello world", "Good morning", "**Good** [morning](https://example.com)"},
+		{"grapheme", "**甲**[乙](https://example.com)", "甲乙", "👩‍💻员", "**👩‍💻**[员](https://example.com)"},
+		{"punctuation", "**甲**[乙](https://example.com)", "甲乙", "*]", "**\\***[\\]](https://example.com)"},
+		{"delete", "前面 名**称** 后面", "名称", "", "前面  后面"},
+		{"delete enclosing format", "前面 **甲[乙](https://example.com)丙** 后面", "甲乙丙", "", "前面  后面"},
+		{"too short for both formats", "**甲**[乙](https://example.com)", "甲乙", "员", "**甲**[乙](https://example.com)"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := newEditorApp()
+			tab := m.addTab(document{saved: test.source, eol: "LF"}, "readme.md")
+			s := openTestSession(t, m)
+			openSearchForTest(t, s, test.query)
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			check(s.ClickLabel("button:查找与替换"))
+			if test.replacement != "" {
+				check(s.Type(test.replacement))
+			}
+			check(s.Driver().Key(gfx.KeyEnter, 0))
+			if got := tab.source.text.CommittedString(); got != test.want || tab.markdownMode != "预览" {
+				t.Fatalf("replacement got %q, want %q, mode %q, status %q", got, test.want, tab.markdownMode, tab.search.markdown.message)
+			}
+			if test.want == test.source && !strings.Contains(tab.search.markdown.message, "太短") {
+				t.Fatalf("short replacement did not explain what happened: %q", tab.search.markdown.message)
+			}
+		})
+	}
+}
+
+func TestSearchMarkdownPreviewReplaceShortcutAndDelete(t *testing.T) {
+	const source = "**词条** 和 [词条](https://example.com)"
+	m := newEditorApp()
+	tab := m.addTab(document{saved: source, eol: "LF"}, "readme.md")
+	s := openTestSession(t, m)
+	if err := s.Keys(testPrimaryKeys("Ctrl+R")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Type("词条"); err != nil {
+		t.Fatal(err)
+	}
+	if tab.markdownMode != "预览" || !tab.search.replacing || len(tab.search.markdown.matches) != 2 {
+		t.Fatal("replace shortcut did not open the preview search field")
+	}
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClickLabel("button:全部替换"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tab.source.text.CommittedString(); got != " 和 " {
+		t.Fatalf("deleting the complete match should remove its empty markup, got %q, status %q", got, tab.search.markdown.message)
 	}
 }
 

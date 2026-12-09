@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/vivaui/viva/markdown"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )
@@ -54,6 +55,12 @@ func (line *inlineWriter) node(node *html.Node, format runFormat) {
 			format.vertical = "subscript"
 			if node.DataAtom == atom.Sup {
 				format.vertical = "superscript"
+			}
+		}
+	case atom.Span:
+		if line.doc.markdown {
+			if tint, width := markdown.ParseTextColor("<span style=\"" + attribute(node, "style") + "\">"); width > 0 {
+				format.color = fmt.Sprintf("%06X", tint)
 			}
 		}
 	case atom.A:

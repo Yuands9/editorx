@@ -27,7 +27,7 @@ func (m *editorApp) withTodoXPaste(config app.Config) app.Config {
 		var pasteAttachment func() bool
 		imageOnly := false
 		if tab := m.active; tab != nil && tab.format() == "Markdown" && ctx.ID == tab.source.id {
-			pasteAttachment = func() bool { return m.pasteMarkdownImage(tab) }
+			pasteAttachment = func() bool { return m.pasteMarkdownImage(tab, false) }
 			imageOnly = true
 		} else if m.ai.open && ctx.ID == m.ai.prompt.ID {
 			pasteAttachment = m.pasteAIAttachment

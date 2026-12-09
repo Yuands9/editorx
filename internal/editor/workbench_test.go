@@ -293,6 +293,7 @@ func TestMarkdownScrollSyncUsesSourceAnchors(t *testing.T) {
 		fmt.Fprintf(&source, "## 标题 %d\n\n段落 **中文** 描述。\n\n- 条目 A\n- 条目 B\n\n", i)
 	}
 	tab := m.addTab(document{saved: source.String(), eol: "LF"}, "long.md")
+	tab.markdownMode = "分屏"
 	s := openTestSession(t, m)
 	left := &tab.source.view.Code
 	left.SetScrollY(left.MaxScrollY() * 0.4)
@@ -340,6 +341,7 @@ func TestMarkdownPreviewWikiHeadingLinks(t *testing.T) {
 			m := newEditorApp()
 			m.showOutline = false
 			tab := m.addTab(document{saved: source, eol: "LF"}, "anchors.md")
+			tab.setMarkdownEditingClosed(true)
 			tab.markdownMode = mode
 			s := openTestSession(t, m)
 			check := func(err error) {
@@ -472,6 +474,7 @@ func TestMarkdownPreviewSelectsAndCopiesRenderedText(t *testing.T) {
 			m := newEditorApp()
 			m.showOutline = false
 			tab := m.addTab(document{saved: source, eol: "LF"}, "select.md")
+			tab.setMarkdownEditingClosed(true)
 			tab.markdownMode = mode
 			s := openTestSession(t, m)
 			check := func(err error) {

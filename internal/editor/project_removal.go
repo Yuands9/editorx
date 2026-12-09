@@ -108,6 +108,10 @@ func (m *editorApp) closeProjectTabsAndRemove(root *fileNode) {
 		for _, tab := range tabs {
 			m.removeTab(tab)
 		}
+		removedCurrentProject := m.ide != nil && editorPathsEqual(m.currentToolbarProject(), root.path)
 		m.removeProject(root)
+		if project := m.currentToolbarProject(); removedCurrentProject && m.active == nil && project != "" {
+			m.focusToolbarProject(project)
+		}
 	})
 }

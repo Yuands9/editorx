@@ -44,10 +44,8 @@ func (printer *pageRenderer) headingHeight(level int) float64 {
 
 func (printer *pageRenderer) heading(node *htmlnode.Node) error {
 	level := headingLevel(node)
-	centered := false
-	for _, attribute := range node.Attr {
-		centered = centered || attribute.Key == "class" && attribute.Val == "markstack-centered-heading"
-	}
+	class := htmlClass(node)
+	centered, right := class == "markstack-centered-heading" || class == "editorx-align-center", class == "editorx-align-right"
 	title := printer.headingOutlineTitle(node)
 	if err := validatePDFText(title); err != nil {
 		return err
@@ -63,8 +61,8 @@ func (printer *pageRenderer) heading(node *htmlnode.Node) error {
 			}
 		}
 	}
-	if printer.hasVector(node) || hasExtendedStyle(node) {
-		flow := inlineFlow{printer: printer, x: printer.contentX(), limit: printer.contentWidth(), size: size, onFirstLine: mark, center: centered}
+	if right || printer.hasVector(node) || hasExtendedStyle(node) {
+		flow := inlineFlow{printer: printer, x: printer.contentX(), limit: printer.contentWidth(), size: size, onFirstLine: mark, center: centered, right: right}
 		return flow.render(node, "", 2)
 	}
 	if title != "" && printer.pdf.GetY()+lineHeight > printer.bottom() {

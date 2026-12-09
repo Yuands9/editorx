@@ -155,6 +155,14 @@ func markdownTextRange(source string, block markdown.Block) (start, end int, ok 
 		start, end := markdownCodeRange(source, block)
 		return start, end, true
 	}
+	if block.HeadingTextEnd > 0 {
+		line := source[block.Start:block.HeadingTextEnd]
+		quote := markdown.QuotePrefixUpTo(line, block.Quote)
+		title := line[quote:]
+		leading := len(title) - len(strings.TrimLeft(title, " \t"))
+		_, end, _ := markdown.BlockAlignment(title)
+		return block.Start + quote + leading, block.Start + quote + len(strings.TrimRight(title[:end], " \t")), true
+	}
 	body := source[block.Start:block.End]
 	if hasMarkdownTextPrefixes(block) {
 		return block.Start, block.End, true
@@ -172,13 +180,11 @@ func markdownTextRange(source string, block markdown.Block) (start, end int, ok 
 	bodyStart := block.Start + quoteEnd
 	indent := len(body) - len(strings.TrimLeft(body, " \t"))
 	prefix := indent + block.Level
-	textEnd := len(strings.TrimRight(body, " \t"))
+	_, alignmentEnd, _ := markdown.BlockAlignment(body)
+	textEnd := len(strings.TrimRight(body[:alignmentEnd], " \t"))
 	closing := len(strings.TrimRight(body[:textEnd], "#"))
 	if closing >= prefix && closing < textEnd && (closing == prefix || body[closing-1] == ' ') {
 		textEnd = closing
-	}
-	if marker, _, ok := markdownsyntax.CenterHeadingMarkerRange([]byte(body), 0, len(body)); ok {
-		textEnd = min(textEnd, marker)
 	}
 	content := body[prefix:max(prefix, textEnd)]
 	trimmed := strings.TrimSpace(content)

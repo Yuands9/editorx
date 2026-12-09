@@ -52,6 +52,7 @@ func (o searchOptions) compile(pattern string) (*find.Query, error) {
 
 type documentSearch struct {
 	open, focus           bool
+	replaceFocus          bool
 	centerOnOpen          bool
 	replacing             bool
 	query, replacement    *text.Editor
@@ -78,6 +79,7 @@ type documentSearch struct {
 	scope                 documentSearchScope
 	largeScope            *largeEditRevision
 	largeSpan             text.Span
+	markdown              markdownPreviewFind
 }
 
 type documentSearchScope struct {
@@ -124,7 +126,7 @@ func (s *documentSearch) searchRange(editor *text.Editor, length int) (text.Span
 }
 
 func (m *editorApp) toggleSearchSelection(tab *editorTab) bool {
-	if !tab.canFind() || tab.largeText != nil && !tab.hasLargeEdit() {
+	if !tab.canFind() || tab.usesMarkdownPreviewSearch() || tab.largeText != nil && !tab.hasLargeEdit() {
 		return false
 	}
 	s := &tab.search
@@ -303,6 +305,10 @@ func (t *editorTab) showSearch(replacing bool, pane *editorPane) {
 		return
 	}
 	large := t.hasLargeEdit()
+	preview := t.usesMarkdownPreviewSearch()
+	if preview && t.source.readOnly {
+		replacing = false
+	}
 	if replacing && t.format() == "JSON" && !t.jsonCompare && t.jsonPane == jsonResultOnly {
 		t.setJSONPaneView(jsonBothPanes)
 	}
@@ -338,6 +344,13 @@ func (t *editorTab) showSearch(replacing bool, pane *editorPane) {
 		} else {
 			s.scope.capture(target.text)
 			selected = target.text.String()[s.scope.span.Start:s.scope.span.End]
+			if preview {
+				if target.readOnly {
+					selected = t.markdown.SelectedText()
+				} else if selected != "" && t.markdown.View.TextLen() != 0 {
+					selected = t.markdown.View.TextForSourceSelection(s.scope.span.Start, s.scope.span.End)
+				}
+			}
 		}
 		if selected != "" {
 			if s.options.mode == searchEscapes {
@@ -348,7 +361,9 @@ func (t *editorTab) showSearch(replacing bool, pane *editorPane) {
 	}
 	s.query.SetSelection(text.Range{Start: 0, End: s.query.RuneCount()})
 	s.centerOnOpen = !s.open
-	s.target, s.open, s.focus, s.ready, s.replacing = target, true, true, false, replacing
+	s.replaceFocus = preview && replacing && s.query.String() != ""
+	s.target, s.open, s.focus, s.ready, s.replacing = target, true, !s.replaceFocus, false, replacing
+	s.message = ""
 	target.focus = false
 	if t.protection != nil {
 		t.protection.touch()
@@ -356,9 +371,6 @@ func (t *editorTab) showSearch(replacing bool, pane *editorPane) {
 	}
 	if !large && t.format() == "HTML" && t.htmlMode == "预览" {
 		t.htmlMode = "分屏"
-	}
-	if !large && t.format() == "Markdown" && t.markdownMode == "预览" {
-		t.markdownMode = "分屏"
 	}
 	for _, pane := range []*editorPane{t.source, t.result, t.comparison} {
 		pane.focus = false
@@ -392,7 +404,7 @@ func (m *editorApp) searchNavigation(t *editorTab, event gfx.KeyEvent, pane *edi
 		return gfx.EventResult{}
 	}
 	if event.Key == gfx.KeyEscape && event.Modifiers == 0 && s.open {
-		s.close()
+		t.closeDocumentSearch()
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
 	chord, ok := keymap.FromEvent(event)
@@ -427,6 +439,10 @@ func (m *editorApp) stepSearch(t *editorTab, direction int) {
 		}
 		t.protection.touch()
 	}
+	if t.usesMarkdownPreviewSearch() {
+		t.stepMarkdownPreviewSearch(direction)
+		return
+	}
 	t.search.step(direction)
 }
 
@@ -434,7 +450,9 @@ func (s *documentSearch) close() {
 	s.query.CancelComposition()
 	s.replacement.CancelComposition()
 	s.open, s.focus, s.dragging, s.scopeMenuOpen = false, false, false, false
+	s.replaceFocus = false
 	s.source, s.matches, s.ready = "", nil, false
+	s.markdown = markdownPreviewFind{}
 	s.target.view.Snapshot.Marks = nil
 	s.target.view.Snapshot.CurrentMark = text.Span{}
 	s.target.focus = true
@@ -540,6 +558,9 @@ func (m *editorApp) searchView(c ui.C, t *editorTab, blocked bool) {
 				}
 			}
 		}
+		return
+	}
+	if t.usesMarkdownPreviewSearch() {
 		return
 	}
 	if !t.searchPaneVisible(s.target) || s.replacing && s.target != t.source {

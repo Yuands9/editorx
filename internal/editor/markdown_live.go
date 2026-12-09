@@ -18,6 +18,7 @@ type markdownLiveInput struct {
 	tab              *editorTab
 	enabled          bool
 	dragging         bool
+	revealAtCaret    bool
 	follow           bool
 	caret            gfx.Rect
 	caretVisible     bool
@@ -79,6 +80,7 @@ func (live *markdownLiveInput) place(event gfx.PointerEvent) gfx.EventResult {
 			editor.MoveTo(index, event.Modifiers&gfx.ModifierShift != 0)
 		}
 		live.dragging = event.ClickCount <= 1
+		live.revealAtCaret = true
 		live.follow, live.hasGoal = true, false
 		return gfx.EventResult{Handled: true, Focus: tab.markdownInput.id, Repaint: true}
 	case event.Kind == gfx.PointerMove && live.dragging && event.Captured:
@@ -89,6 +91,9 @@ func (live *markdownLiveInput) place(event gfx.PointerEvent) gfx.EventResult {
 	case event.Kind == gfx.PointerUp || event.Kind == gfx.PointerExit:
 		dragging := live.dragging
 		live.dragging = false
+		if event.Kind == gfx.PointerUp && tab.markdownInput.formatBrush != 0 {
+			live.applyMarkdownFormat()
+		}
 		return gfx.EventResult{Handled: dragging, Repaint: dragging}
 	}
 	return gfx.EventResult{}
@@ -146,9 +151,11 @@ func (live *markdownLiveInput) update(focused bool) {
 	if !live.dragging {
 		preview.Style.Reveal = markdown.InlineObject{}
 		preview.Style.ActiveCode = 0
-		if preview.LiveFocused {
-			doc := preview.ParsedDocument()
-			preview.Style.Reveal = doc.InlineObjectAt(at)
+		if preview.LiveFocused && live.revealAtCaret {
+			doc := markdownContentDocument(preview.ParsedDocument(), at)
+			if object := doc.InlineObjectAt(at); at < object.End {
+				preview.Style.Reveal = object
+			}
 			if block := markdownLiveBlock(doc, at); block != nil && block.Kind == markdown.Code {
 				preview.Style.ActiveCode = block.Start + 1
 			}
@@ -200,9 +207,11 @@ func (live *markdownLiveInput) undo(undo bool) {
 		live.tab.source.text.Redo()
 	}
 	live.changed()
+	live.tab.markdownInput.focus = true
 }
 
 func (live *markdownLiveInput) changed() {
+	live.revealAtCaret = true
 	live.follow, live.hasGoal = true, false
 	tab := live.tab
 	tab.markdown.Source = tab.source.text.String()
@@ -217,6 +226,18 @@ func (live *markdownLiveInput) key(event gfx.KeyEvent) gfx.EventResult {
 	editor := live.tab.source.text
 	if editor.CompositionActive() {
 		return gfx.EventResult{}
+	}
+	if event.Key == gfx.KeyEscape && event.Modifiers == 0 && live.tab.markdownInput.formatBrush != 0 {
+		live.tab.markdownInput.formatBrush = 0
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
+	if event.Key == gfx.KeyEnter && event.Modifiers&^gfx.ModifierShift == 0 {
+		command := window.TextInsertNewline
+		if event.Modifiers&gfx.ModifierShift != 0 {
+			command = window.TextInsertLineBreak
+		}
+		_, _ = live.onText(window.TextEvent{Kind: window.TextCommandEvent, Command: command})
+		return gfx.EventResult{Handled: true, Repaint: true}
 	}
 	if event.Key == gfx.KeyTab && event.Modifiers&^gfx.ModifierShift == 0 {
 		if live.tabStep(event.Modifiers&gfx.ModifierShift != 0) {
@@ -269,6 +290,11 @@ func (live *markdownLiveInput) onText(event window.TextEvent) (window.TextState,
 		return app.TextStateOf(editor), nil
 	}
 	defer func() { live.compositionOwned = editor.CompositionActive() }()
+	if !editor.CompositionActive() && (event.Kind == window.TextPasteNoText || event.Kind == window.TextPaste && event.Text == "") &&
+		live.app.pasteMarkdownImage(live.tab, true) {
+		live.changed()
+		return app.TextStateOf(editor), nil
+	}
 	source := editor.CommittedString()
 	selection := editor.Selection()
 	if event.HasReplacement {

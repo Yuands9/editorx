@@ -80,11 +80,11 @@ func render(source []byte, loadImage func(string) ([]byte, error), markdown bool
 }
 
 type blockContext struct {
-	width    int
-	quote    bool
-	list     *listItem
-	alert    string
-	centered bool
+	width     int
+	quote     bool
+	list      *listItem
+	alert     string
+	alignment string
 }
 
 type listItem struct {
@@ -107,13 +107,13 @@ func (doc *document) startParagraph(ctx blockContext, style string, rule bool) *
 		style = "Quote"
 	}
 	indent := 0
-	if style != "" || ctx.list != nil || rule || ctx.alert != "" || ctx.centered {
+	if style != "" || ctx.list != nil || rule || ctx.alert != "" || ctx.alignment != "" {
 		doc.body.write(`<w:p><w:pPr>`)
 		if style != "" {
 			fmt.Fprintf(&doc.body, `<w:pStyle w:val="%s"/>`, style)
 		}
-		if ctx.centered {
-			doc.body.write(`<w:jc w:val="center"/>`)
+		if ctx.alignment != "" {
+			fmt.Fprintf(&doc.body, "<w:jc w:val=\"%s\"/>", ctx.alignment)
 		}
 		if ctx.list != nil {
 			if ctx.list.pending {
@@ -158,7 +158,7 @@ func (doc *document) blocks(parent *html.Node, ctx blockContext) {
 				continue
 			}
 			switch node.DataAtom {
-			case atom.P, atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6, atom.Pre, atom.Hr:
+			case atom.P, atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6, atom.Pre, atom.Hr, atom.Summary:
 				closeParagraph()
 				style := ""
 				if len(node.Data) == 2 && node.Data[0] == 'h' && node.DataAtom != atom.Hr {
@@ -167,12 +167,11 @@ func (doc *document) blocks(parent *html.Node, ctx blockContext) {
 					style = "CodeBlock"
 				}
 				paragraph := ctx
-				if style != "" {
-					for _, class := range strings.Fields(attribute(node, "class")) {
-						if class == "markstack-centered-heading" {
-							paragraph.centered = true
-						}
-					}
+				switch attribute(node, "class") {
+				case "markstack-centered-heading", "editorx-align-center":
+					paragraph.alignment = "center"
+				case "editorx-align-right":
+					paragraph.alignment = "right"
 				}
 				line := doc.startParagraph(paragraph, style, node.DataAtom == atom.Hr)
 				bookmark := doc.headingByNode[node]

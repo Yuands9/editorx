@@ -22,7 +22,7 @@ type workspaceToolbarState struct {
 	springRuns           map[string]string
 	recentTabs           map[string]int
 	projectTabView       projectTabViewport
-	fileTabsScoped       bool
+	showAllFileTabs      bool
 	fileTabsMenu         bool
 }
 

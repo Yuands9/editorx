@@ -474,8 +474,11 @@ func TestConfigHighlightThroughEditor(t *testing.T) {
 			if m.active == nil || m.active.format() != sample.format || m.active.doc.eol != "CRLF" && len(sample.lines) > 1 {
 				t.Fatal("file detection or line-ending preservation failed")
 			}
-			if sample.format == "HTML" {
+			switch sample.format {
+			case "HTML":
 				m.active.htmlMode = "编辑"
+			case "Markdown":
+				m.active.markdownMode = "编辑"
 			}
 			s := openTestSession(t, m)
 			if sample.format == "CSV" || sample.format == "TSV" {

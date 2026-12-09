@@ -24,6 +24,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/markdown"
 	"github.com/vivaui/viva/ui"
 )
 
@@ -264,16 +265,20 @@ func readMarkdownImageBytes(source io.Reader) ([]byte, error) {
 	return data, err
 }
 
-func (m *editorApp) pasteMarkdownImage(tab *editorTab) bool {
+func (m *editorApp) pasteMarkdownImage(tab *editorTab, preview bool) bool {
 	if tab == nil || tab != m.active || tab.format() != "Markdown" || tab.protection != nil ||
-		!editableTextSource(tab) || m.interactionBlocked() || !app.HasClipboardImage() {
+		m.interactionBlocked() || !app.HasClipboardImage() {
+		return false
+	}
+	live := &tab.markdownInput.live
+	if preview && !live.available() || !preview && !editableTextSource(tab) {
 		return false
 	}
 	if tab.doc.path == "" {
 		m.fail(errors.New(uiText("请先保存 Markdown 文件，再粘贴图片")))
 		return true
 	}
-	target, err := captureTextTarget(tab, false, maxMarkdownImageBytes)
+	target, err := capturePaneTextTarget(tab, false, maxMarkdownImageBytes)
 	if err != nil {
 		m.fail(err)
 		return true
@@ -283,7 +288,7 @@ func (m *editorApp) pasteMarkdownImage(tab *editorTab) bool {
 		m.fail(err)
 		return true
 	}
-	if err := insertMarkdownImage(tab, target, raw); err != nil {
+	if err := insertMarkdownImage(tab, target, raw, preview); err != nil {
 		m.fail(fmt.Errorf(uiText("无法粘贴 Markdown 图片：%w"), err))
 		return true
 	}
@@ -293,12 +298,23 @@ func (m *editorApp) pasteMarkdownImage(tab *editorTab) bool {
 	return true
 }
 
-func insertMarkdownImage(tab *editorTab, target textEditTarget, raw []byte) error {
+func insertMarkdownImage(tab *editorTab, target textEditTarget, raw []byte, preview bool) error {
 	if tab.doc.path == "" || len(raw) > maxMarkdownImageBytes {
 		return os.ErrInvalid
 	}
-	if _, _, _, err := target.current(tab); err != nil {
+	source, start, end, err := target.currentPane(tab)
+	if err != nil {
 		return err
+	}
+	digest := sha256.Sum256(raw)
+	relative := fmt.Sprintf("assets/image-%x.png", digest[:12])
+	link := "![](" + relative + ")"
+	if preview {
+		live := &tab.markdownInput.live
+		block := markdownLiveBlock(live.document(), start)
+		if block != nil && block.Kind == markdown.Code || !live.canReplace(source, start, end, link) {
+			return errors.New(uiText("请在正文中选择图片的插入位置"))
+		}
 	}
 	config, err := png.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 24_000_000 {
@@ -312,8 +328,6 @@ func insertMarkdownImage(tab *editorTab, target textEditTarget, raw []byte) erro
 	if err := root.Mkdir("assets", 0755); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	digest := sha256.Sum256(raw)
-	relative := fmt.Sprintf("assets/image-%x.png", digest[:12])
 	file, err := root.OpenFile(relative, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if errors.Is(err, os.ErrExist) {
 		existing, err := readMarkdownAsset(root, relative)
@@ -333,6 +347,8 @@ func insertMarkdownImage(tab *editorTab, target textEditTarget, raw []byte) erro
 			return errors.Join(err, root.Remove(relative))
 		}
 	}
-	tab.source.text.ReplaceRange(target.span, "![]("+relative+")")
+	tab.source.text.BreakUndoGroup()
+	tab.source.text.ReplaceRange(target.span, link)
+	tab.source.text.BreakUndoGroup()
 	return nil
 }

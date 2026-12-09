@@ -7,17 +7,19 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Yuands9/editorx/internal/markdownoutput/markdownsyntax"
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/renderer"
 	"github.com/yuin/goldmark/util"
-	"github.com/Yuands9/editorx/internal/markdownoutput/markdownsyntax"
 )
 
 type fragmentTOCRenderer struct{}
 
 func (fragmentTOCRenderer) RegisterFuncs(register renderer.NodeRendererFuncRegisterer) {
 	register.Register(kindPDFContents, renderPDFContents)
+	register.Register(ast.KindHTMLBlock, renderDisclosure)
 }
 
 var gfmFragment = goldmark.New(
@@ -54,6 +56,7 @@ func MarkdownFragment(source []byte) ([]byte, error) {
 	source = markdownsyntax.StripMetadata(source)
 	source, root := parseCenteredHeadings(source, gfmFragment.Parser())
 	markPDFContents(root, source)
+	markMarkdownColumns(root, source)
 	var fragment fragmentBuffer
 	if err := gfmFragment.Renderer().Render(&fragment, source, root); err != nil {
 		return nil, err

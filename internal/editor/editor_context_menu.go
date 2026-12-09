@@ -383,7 +383,7 @@ func (m *editorApp) pasteEditorClipboard(tab *editorTab, pane *editorPane) {
 	}
 	if value == "" {
 		if pane == tab.source {
-			m.pasteMarkdownImage(tab)
+			m.pasteMarkdownImage(tab, false)
 		}
 		return
 	}

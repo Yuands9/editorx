@@ -72,7 +72,7 @@ func TestMarkdownTableAddsRowsAndColumns(t *testing.T) {
 	if !tab.source.text.Undo() || tab.source.text.CommittedString() != source {
 		t.Fatal("editing and adding the row were not one undo step")
 	}
-	next, destination, ok := changeMarkdownTable(source, components.MarkdownTableCell{SourceStart: start}, markdownTableColumnRight)
+	next, destination, ok := changeMarkdownTable(source, components.MarkdownTableCell{SourceStart: start}, markdownTableColumnRight, 1)
 	if !ok || destination.Column != 1 || !strings.Contains(next, "| :--- | --- | ---: |") ||
 		!strings.Contains(next, "| A\\|B |   | 待办 |") || !strings.HasSuffix(next, "\n\n后文\n") {
 		t.Fatalf("column insertion lost source syntax: %q", next)

@@ -1,0 +1,499 @@
+diff --git a/vendor/github.com/vivaui/viva/components/markdown.go b/vendor/github.com/vivaui/viva/components/markdown.go
+index 139a608..e0159a6 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown.go
++++ b/vendor/github.com/vivaui/viva/components/markdown.go
+@@ -1,6 +1,7 @@
+ package components
+ 
+ import (
++	"sort"
+ 	"strconv"
+ 	"strings"
+ 	"unicode/utf8"
+@@ -8,6 +9,7 @@ import (
+ 
+ 	"github.com/vivaui/viva/gfx"
+ 	"github.com/vivaui/viva/markdown"
++	"github.com/vivaui/viva/text"
+ )
+ 
+ // MarkdownStyle sizes the text of a MarkdownView. The zero value is a 13-point
+@@ -192,6 +194,13 @@ type markdownCodePreview struct {
+ 	draw   func(*gfx.Canvas, gfx.Rect, MarkdownLook)
+ }
+ 
++// MarkdownSearchHighlights marks sorted spans in the rendered document's text.
++type MarkdownSearchHighlights struct {
++	Matches             []text.Span
++	Current             int
++	Color, CurrentColor gfx.Color
++}
++
+ // MarkdownPaint says where and how to paint a MarkdownView.
+ type MarkdownPaint struct {
+ 	Look MarkdownLook
+@@ -213,6 +222,7 @@ type MarkdownPaint struct {
+ 	Live            bool
+ 	SourceSelection MarkdownSelection
+ 	Composition     MarkdownSelection
++	Search          MarkdownSearchHighlights
+ }
+ 
+ var _ gfx.TextPlacement = (*MarkdownView)(nil)
+@@ -252,6 +262,7 @@ type MarkdownView struct {
+ 	tabBound      []int32 // where each byte of a spread code line came from
+ 	plain         []byte  // the rendered text, for selection and copying
+ 	liveSource    string
++	sourceText    []markdownSourceText
+ 	spanBase      []int32 // where each span of the current inline block starts in plain
+ 	measure       *gfx.Canvas
+ 	paintX        float32 // where the last Paint put the document
+@@ -281,6 +292,88 @@ func (v *MarkdownView) TableCellAt(point gfx.Point) (MarkdownTableCell, bool) {
+ 	return MarkdownTableCell{}, false
+ }
+ 
++// TextForSourceSelection returns the rendered portion of a source selection.
++func (v *MarkdownView) TextForSourceSelection(start, end int) string {
++	first, last := len(v.plain), 0
++	for i := range v.pieces {
++		piece := &v.pieces[i]
++		if piece.source == 0 || piece.plainLo < 0 {
++			continue
++		}
++		base := int(piece.source) - 1
++		from, through := max(start, base), min(end, base+int(piece.plainHi-piece.plainLo))
++		if from < through {
++			first = min(first, int(piece.plainLo)+from-base)
++			last = max(last, int(piece.plainLo)+through-base)
++		}
++	}
++	if first >= last {
++		return ""
++	}
++	return v.SelectedText(MarkdownSelection{Anchor: first, Focus: last})
++}
++
++type markdownSourceText struct {
++	start, end, shift int
++}
++
++func (v *MarkdownView) appendSourceText(start, end, source int) {
++	if start < end && source > 0 {
++		v.sourceText = append(v.sourceText, markdownSourceText{start: start, end: end, shift: source - 1 - start})
++	}
++}
++
++// SourceRunsForText maps rendered spans to the source runs that supply their
++// text. Hidden inline markup splits a span into runs. A nil entry means part
++// of that span has no matching source text.
++func (v *MarkdownView) SourceRunsForText(spans []text.Span) [][]text.Span {
++	var runs []markdownSourceText
++	for _, run := range v.sourceText {
++		start, end, shift := run.start, run.end, run.shift
++		if end+shift > len(v.liveSource) || v.liveSource[start+shift:end+shift] != string(v.plain[start:end]) {
++			continue
++		}
++		if len(runs) > 0 {
++			last := &runs[len(runs)-1]
++			if start < last.end {
++				continue
++			}
++			if last.shift == shift && v.liveSource[last.end+shift:start+shift] == string(v.plain[last.end:start]) {
++				last.end = end
++				continue
++			}
++		}
++		runs = append(runs, run)
++	}
++	result := make([][]text.Span, len(spans))
++	mapped := make([]text.Span, 0, len(spans))
++	for i, span := range spans {
++		first := len(mapped)
++		at := span.Start
++		index := sort.Search(len(runs), func(j int) bool {
++			return runs[j].end > at || span.Start == span.End && runs[j].end == at
++		})
++		for ; index < len(runs) && runs[index].start <= at; index++ {
++			run := runs[index]
++			through := min(span.End, run.end)
++			sourced := text.Span{Start: at + run.shift, End: through + run.shift}
++			if len(mapped) > first && sourced.Start < mapped[len(mapped)-1].End {
++				break
++			}
++			mapped = append(mapped, sourced)
++			at = through
++			if at == span.End {
++				result[i] = mapped[first:len(mapped):len(mapped)]
++				break
++			}
++		}
++		if result[i] == nil {
++			mapped = mapped[:first]
++		}
++	}
++	return result
++}
++
+ // TextLen is the length in bytes of the rendered text that can be selected.
+ func (v *MarkdownView) TextLen() int { return len(v.plain) }
+ 
+@@ -647,6 +740,7 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 	v.previews = v.previews[:0]
+ 	v.tableCells = v.tableCells[:0]
+ 	v.liveSource = style.Source
++	v.sourceText = v.sourceText[:0]
+ 	v.tasks = v.tasks[:0]
+ 	v.details = v.details[:0]
+ 	v.columnGroups, v.columnAnchors = v.columnGroups[:0], v.columnAnchors[:0]
+@@ -850,8 +944,12 @@ func (l *mdLayout) appendSpans(spans []markdown.Span) {
+ 	v := l.v
+ 	v.spanBase = v.spanBase[:0]
+ 	for _, sp := range spans {
+-		v.spanBase = append(v.spanBase, int32(len(v.plain)))
++		start := len(v.plain)
++		v.spanBase = append(v.spanBase, int32(start))
+ 		v.plain = append(v.plain, sp.Text...)
++		if l.style.Live {
++			v.appendSourceText(start, len(v.plain), int(sp.Source))
++		}
+ 	}
+ }
+ 
+@@ -986,6 +1084,9 @@ func (l *mdLayout) code(b *markdown.Block, x, width, y float32) float32 {
+ 				}
+ 				if lineStart > 0 {
+ 					piece.source = int32(lineStart + partStart)
++					if l.style.Live {
++						v.appendSourceText(int(plainLo), len(v.plain), int(piece.source))
++					}
+ 				}
+ 				piece.runLo = int32(len(v.runs))
+ 				v.appendCodeRuns(line, start, end, marked)
+@@ -1925,6 +2026,34 @@ func (m *mdLine) endLine() {
+ 	m.reset()
+ }
+ 
++func (v *MarkdownView) paintMarkdownRange(canvas *gfx.Canvas, p MarkdownPaint, piece *mdPiece, base, start, end int, color gfx.Color) {
++	lo, hi := max(base, start), min(base+int(piece.plainHi-piece.plainLo), end)
++	if lo >= hi {
++		return
++	}
++	if piece.mono {
++		from, to := lo-base, hi-base
++		if piece.spread {
++			from, to = v.codeDisplayRange(piece, from, to)
++		}
++		if to > from {
++			cell := piece.cell
++			if cell <= 0 {
++				cell = 1
++			}
++			x := p.X + piece.x + piece.padX + float32(monoCells(piece.text[:from]))*cell
++			width := float32(monoCells(piece.text[from:to])) * cell
++			canvas.Fill(gfx.Rect{X: x, Y: p.Y + piece.y, Width: width, Height: piece.h}, color)
++		}
++		return
++	}
++	v.selScratch = canvas.TextSelectionStyle(v.selScratch[:0], piece.text, gfx.TextStyle{Size: piece.size, Weight: piece.weight, Italic: piece.italic},
++		lo-base, hi-base)
++	for _, span := range v.selScratch {
++		canvas.Fill(gfx.Rect{X: p.X + piece.x + span.X, Y: p.Y + piece.y, Width: span.Width, Height: piece.h}, color)
++	}
++}
++
+ // Paint draws the laid-out document.
+ func (v *MarkdownView) Paint(canvas *gfx.Canvas, p MarkdownPaint) {
+ 	v.paintX, v.paintY, v.painted = p.X, p.Y, true
+@@ -1992,9 +2121,9 @@ func (v *MarkdownView) Paint(canvas *gfx.Canvas, p MarkdownPaint) {
+ 		start, end = min(p.SourceSelection.Anchor, p.SourceSelection.Focus), max(p.SourceSelection.Anchor, p.SourceSelection.Focus)
+ 	}
+ 	if start < end && look.Selection.Alpha > 0 {
+-		for index := range v.pieces {
+-			piece := &v.pieces[index]
+-			if piece.plainLo < 0 {
++		for i := range v.pieces {
++			piece := &v.pieces[i]
++			if piece.plainLo < 0 || !visible(p.Y+piece.y, piece.h) {
+ 				continue
+ 			}
+ 			base := int(piece.plainLo)
+@@ -2004,31 +2133,7 @@ func (v *MarkdownView) Paint(canvas *gfx.Canvas, p MarkdownPaint) {
+ 				}
+ 				base = int(piece.source) - 1
+ 			}
+-			lo, hi := max(base, start), min(base+int(piece.plainHi-piece.plainLo), end)
+-			if lo >= hi || !visible(p.Y+piece.y, piece.h) {
+-				continue
+-			}
+-			if piece.mono {
+-				from, to := lo-base, hi-base
+-				if piece.spread {
+-					from, to = v.codeDisplayRange(piece, from, to)
+-				}
+-				if to > from {
+-					cell := piece.cell
+-					if cell <= 0 {
+-						cell = 1
+-					}
+-					x := p.X + piece.x + piece.padX + float32(monoCells(piece.text[:from]))*cell
+-					width := float32(monoCells(piece.text[from:to])) * cell
+-					canvas.Fill(gfx.Rect{X: x, Y: p.Y + piece.y, Width: width, Height: piece.h}, look.Selection)
+-				}
+-				continue
+-			}
+-			v.selScratch = canvas.TextSelectionStyle(v.selScratch[:0], piece.text, gfx.TextStyle{Size: piece.size, Weight: piece.weight, Italic: piece.italic},
+-				lo-base, hi-base)
+-			for _, span := range v.selScratch {
+-				canvas.Fill(gfx.Rect{X: p.X + piece.x + span.X, Y: p.Y + piece.y, Width: span.Width, Height: piece.h}, look.Selection)
+-			}
++			v.paintMarkdownRange(canvas, p, piece, base, start, end, look.Selection)
+ 		}
+ 	}
+ 	if p.Live && p.Composition.Anchor < p.Composition.Focus {
+@@ -2056,6 +2161,18 @@ func (v *MarkdownView) Paint(canvas *gfx.Canvas, p MarkdownPaint) {
+ 		if piece.marked {
+ 			canvas.Rounded(rect, 2, look.Highlight)
+ 		}
++		if len(p.Search.Matches) > 0 && piece.plainLo >= 0 {
++			from, to := int(piece.plainLo), int(piece.plainHi)
++			first := sort.Search(len(p.Search.Matches), func(i int) bool { return p.Search.Matches[i].End > from })
++			for index := first; index < len(p.Search.Matches) && p.Search.Matches[index].Start < to; index++ {
++				match := p.Search.Matches[index]
++				color := p.Search.Color
++				if index == p.Search.Current {
++					color = p.Search.CurrentColor
++				}
++				v.paintMarkdownRange(canvas, p, piece, from, match.Start, match.End, color)
++			}
++		}
+ 		if piece.runHi > piece.runLo {
+ 			v.scratch = v.scratch[:0]
+ 			column := int32(0)
+diff --git a/vendor/github.com/vivaui/viva/components/markdown_edit.go b/vendor/github.com/vivaui/viva/components/markdown_edit.go
+index 7a69223..989fd25 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown_edit.go
++++ b/vendor/github.com/vivaui/viva/components/markdown_edit.go
+@@ -44,6 +44,21 @@ func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc
+ 		p.plainLo += int32(old.plainStart)
+ 		p.plainHi += int32(old.plainStart)
+ 	}
++	firstRun := sort.Search(len(v.sourceText), func(i int) bool { return v.sourceText[i].start >= old.plainStart })
++	lastRun := sort.Search(len(v.sourceText), func(i int) bool { return v.sourceText[i].start >= old.plainEnd })
++	for i := range changed.sourceText {
++		run := &changed.sourceText[i]
++		run.start += old.plainStart
++		run.end += old.plainStart
++		run.shift -= old.plainStart
++	}
++	v.sourceText = slices.Replace(v.sourceText, firstRun, lastRun, changed.sourceText...)
++	for i := firstRun + len(changed.sourceText); i < len(v.sourceText); i++ {
++		run := &v.sourceText[i]
++		run.start += plainDelta
++		run.end += plainDelta
++		run.shift += sourceDelta - plainDelta
++	}
+ 	v.plain = slices.Replace(v.plain, old.plainStart, old.plainEnd, changed.plain...)
+ 	v.pieces = slices.Replace(v.pieces, old.pieceStart, old.pieceEnd, changed.pieces...)
+ 	for i := old.pieceEnd + pieceDelta; i < len(v.pieces); i++ {
+diff --git a/vendor/github.com/vivaui/viva/markdown/inline.go b/vendor/github.com/vivaui/viva/markdown/inline.go
+index 7438a0b..6527b72 100644
+--- a/vendor/github.com/vivaui/viva/markdown/inline.go
++++ b/vendor/github.com/vivaui/viva/markdown/inline.go
+@@ -5,6 +5,32 @@ import (
+ 	"unicode"
+ )
+ 
++// InlineFormat records the original delimiters and text of an inline style.
++type InlineFormat struct {
++	Start, BodyStart, BodyEnd, End int
++	TextStart, TextEnd             int
++}
++
++// InlineFormats inspects the style boundaries in one line of Markdown.
++func InlineFormats(value string) []InlineFormat {
++	var formats []InlineFormat
++	doc := Document{formats: &formats}
++	doc.inline(value, 0, 0, "", 0, 0)
++	return formats
++}
++
++func (d *Document) recordInlineFormat(from, start, end, through, firstSpan int) {
++	if d.formats == nil || firstSpan == len(d.spans) {
++		return
++	}
++	first := d.spans[firstSpan]
++	last := d.spans[len(d.spans)-1]
++	*d.formats = append(*d.formats, InlineFormat{
++		Start: from, BodyStart: start, BodyEnd: end, End: through,
++		TextStart: int(first.Source) - 1, TextEnd: int(last.Source) - 1 + len(last.Text),
++	})
++}
++
+ // inline parses the inline formatting of s and appends its spans. style and
+ // link are what the surrounding text already has.
+ func (d *Document) inline(s string, start int, style Style, link string, linkSource int32, depth int) {
+@@ -34,7 +60,9 @@ func (d *Document) inline(s string, start int, style Style, link string, linkSou
+ 					codeStart++
+ 				}
+ 				if code != "" {
++					firstSpan := len(d.spans)
+ 					d.spans = append(d.spans, Span{Text: code, Style: style | Mono, Link: link, LinkSource: linkSource, Source: int32(start + codeStart + 1)})
++					d.recordInlineFormat(start+i, start+codeStart, start+codeStart+len(code), start+end+n, firstSpan)
+ 				}
+ 				i = end + n
+ 				text = i
+@@ -47,7 +75,9 @@ func (d *Document) inline(s string, start int, style Style, link string, linkSou
+ 			if n <= 3 && depth < maxNesting {
+ 				if end := d.findEmphasisEnd(s, i, n, c); end >= 0 {
+ 					d.emit(s[text:i], style, link, linkSource, start+text)
++					firstSpan := len(d.spans)
+ 					d.inline(s[i+n:end], start+i+n, style|emphasisStyle(n), link, linkSource, depth+1)
++					d.recordInlineFormat(start+i, start+i+n, start+end, start+end+n, firstSpan)
+ 					i = end + n
+ 					text = i
+ 					continue
+@@ -60,7 +90,9 @@ func (d *Document) inline(s string, start int, style Style, link string, linkSou
+ 			if n == 2 && depth < maxNesting {
+ 				if end := d.findEmphasisEnd(s, i, n, c); end >= 0 {
+ 					d.emit(s[text:i], style, link, linkSource, start+text)
++					firstSpan := len(d.spans)
+ 					d.inline(s[i+2:end], start+i+2, style|Strike, link, linkSource, depth+1)
++					d.recordInlineFormat(start+i, start+i+2, start+end, start+end+2, firstSpan)
+ 					i = end + 2
+ 					text = i
+ 					continue
+@@ -73,7 +105,9 @@ func (d *Document) inline(s string, start int, style Style, link string, linkSou
+ 			if n == 2 && depth < maxNesting {
+ 				if end := d.findEmphasisEnd(s, i, n, c); end >= 0 {
+ 					d.emit(s[text:i], style, link, linkSource, start+text)
++					firstSpan := len(d.spans)
+ 					d.inline(s[i+n:end], start+i+n, style|Highlight, link, linkSource, depth+1)
++					d.recordInlineFormat(start+i, start+i+2, start+end, start+end+2, firstSpan)
+ 					i = end + n
+ 					text = i
+ 					continue
+@@ -95,18 +129,17 @@ func (d *Document) inline(s string, start int, style Style, link string, linkSou
+ 				}
+ 				if width > 0 {
+ 					from := i + width
+-					for end := from; end < len(s) && d.spend(1); end++ {
+-						if end > from && strings.HasPrefix(s[end:], close) {
+-							d.emit(s[text:i], style, link, linkSource, start+text)
+-							next := style | mark
+-							if mark&coloredText != 0 {
+-								next = style&0xffff | mark
+-							}
+-							d.inline(s[from:end], start+from, next, link, linkSource, depth+1)
+-							i = end + len(close) - 1
+-							text = i + 1
+-							break
++					if end := d.inlineTagEnd(s, from, s[i:from], close); end > from {
++						d.emit(s[text:i], style, link, linkSource, start+text)
++						next := style | mark
++						if mark&coloredText != 0 {
++							next = style&0xffff | mark
+ 						}
++						firstSpan := len(d.spans)
++						d.inline(s[from:end], start+from, next, link, linkSource, depth+1)
++						d.recordInlineFormat(start+i, start+from, start+end, start+end+len(close), firstSpan)
++						i = end + len(close) - 1
++						text = i + 1
+ 					}
+ 				}
+ 			}
+@@ -189,6 +222,42 @@ func (d *Document) emit(text string, style Style, link string, linkSource int32,
+ 	}
+ }
+ 
++func (d *Document) inlineTagEnd(source string, from int, open, close string) int {
++	depth := 1
++	for i := from; i < len(source) && d.spend(1); i++ {
++		if source[i] == '\\' {
++			i++
++			continue
++		}
++		if source[i] == '\x60' {
++			n := run(source, i, '\x60')
++			if end := d.findCodeEnd(source, i+n, n); end >= 0 {
++				i = end + n - 1
++				continue
++			}
++		}
++		if strings.HasPrefix(source[i:], close) {
++			depth--
++			if depth == 0 {
++				return i
++			}
++			i += len(close) - 1
++			continue
++		}
++		width := 0
++		if close == TextColorClose {
++			_, width = ParseTextColor(source[i:])
++		} else if strings.HasPrefix(source[i:], open) {
++			width = len(open)
++		}
++		if width > 0 {
++			depth++
++			i += width - 1
++		}
++	}
++	return -1
++}
++
+ func emphasisStyle(n int) Style {
+ 	switch n {
+ 	case 1:
+diff --git a/vendor/github.com/vivaui/viva/markdown/markdown.go b/vendor/github.com/vivaui/viva/markdown/markdown.go
+index 334e271..98d7eab 100644
+--- a/vendor/github.com/vivaui/viva/markdown/markdown.go
++++ b/vendor/github.com/vivaui/viva/markdown/markdown.go
+@@ -165,6 +165,7 @@ type Document struct {
+ 	EditBlankQuotes bool
+ 
+ 	spans   []Span
++	formats *[]InlineFormat
+ 	objects []InlineObject
+ 	cells   []Cell
+ 	stack   []int // marker indents of the open list levels
+diff --git a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+index 45f2d20..55f46ce 100644
+--- a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
++++ b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+@@ -108,6 +108,9 @@ type State struct {
+ 	LiveSelection Selection
+ 	Composition   Selection
+ 	LiveFocused   bool
++	// Search reads the rendered text and returns search highlights for the current layout.
++	Search         func(*components.MarkdownView, uint64) components.MarkdownSearchHighlights
++	layoutRevision uint64
+ 	// Offset is the caller-owned vertical scroll offset in pixels. The document
+ 	// is painted Offset pixels above the control's top and clipped to the
+ 	// control.
+@@ -287,6 +290,10 @@ func (m *State) draw(d *ui.DrawContext) {
+ 	if look == (components.MarkdownLook{}) {
+ 		look = components.MarkdownLookFor(*d.Theme)
+ 	}
++	var search components.MarkdownSearchHighlights
++	if m.Search != nil {
++		search = m.Search(&m.View, m.layoutRevision)
++	}
+ 	m.View.Paint(d.Canvas, components.MarkdownPaint{
+ 		Look:      look,
+ 		X:         d.Rect.X,
+@@ -294,6 +301,7 @@ func (m *State) draw(d *ui.DrawContext) {
+ 		Clip:      d.Rect,
+ 		Links:     m.handlers.Parts(),
+ 		Selection: m.Selection, Live: m.LiveFocused, SourceSelection: m.LiveSelection, Composition: m.Composition,
++		Search: search,
+ 	})
+ }
+ 
+@@ -313,6 +321,7 @@ func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
+ 		if m.plainEdit == 0 || key != m.layout || !m.View.ReflowPlain(canvas, m.Style, &m.doc, width, m.plainEdit-1) {
+ 			m.View.Layout(canvas, m.Style, &m.doc, width)
+ 		}
++		m.layoutRevision++
+ 		m.plainEdit = 0
+ 		m.layout = key
+ 		m.laidOut = true

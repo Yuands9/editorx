@@ -109,6 +109,9 @@ func (v *MarkdownView) SelectionRuns(selection MarkdownSelection) []MarkdownSele
 // proportional to the length of the block holding offset.
 func (v *MarkdownView) YAtSource(source string, offset int) (float32, bool) {
 	anchors := v.anchors
+	if column := v.columnSource(offset); column != nil && column.firstAnchor < column.endAnchor {
+		anchors = v.columnAnchors[column.firstAnchor:column.endAnchor]
+	}
 	if len(anchors) == 0 {
 		return 0, false
 	}

@@ -77,19 +77,19 @@ func TestMarkdownPreviewOpensWikiFileAndBacklink(t *testing.T) {
 		check(s.WaitFor(func(app.Snapshot) bool { return condition() }, 4*time.Second))
 	}
 
-	check(s.ClickLabel("link:重名"))
+	check(clickMarkdownLinkWithControl(s, "重名"))
 	wait(func() bool { return m.wikiOpen == nil && strings.Contains(m.status, "有多个") })
-	check(s.ClickLabel("link:缺失"))
+	check(clickMarkdownLinkWithControl(s, "缺失"))
 	wait(func() bool { return m.wikiOpen == nil && strings.Contains(m.status, "缺失") })
 	if m.active != tab {
 		t.Fatal("the ambiguous or missing file link changed the active tab")
 	}
 
-	check(s.ClickLabel("link:使用说明"))
+	check(clickMarkdownLinkWithControl(s, "使用说明"))
 	wait(func() bool { return m.active != nil && m.active.doc.path == target })
 	m.load(entry)
 	check(s.Frame())
-	check(s.ClickLabel("link:章节入口"))
+	check(clickMarkdownLinkWithControl(s, "章节入口"))
 	wait(func() bool { return m.active != nil && m.active.doc.path == target })
 	editor := m.active.source.text
 	if got := editor.ByteOffset(editor.Caret()); got != strings.Index(targetText, "## 定位章节") {

@@ -44,6 +44,21 @@ func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc 
 		p.plainLo += int32(old.plainStart)
 		p.plainHi += int32(old.plainStart)
 	}
+	firstRun := sort.Search(len(v.sourceText), func(i int) bool { return v.sourceText[i].start >= old.plainStart })
+	lastRun := sort.Search(len(v.sourceText), func(i int) bool { return v.sourceText[i].start >= old.plainEnd })
+	for i := range changed.sourceText {
+		run := &changed.sourceText[i]
+		run.start += old.plainStart
+		run.end += old.plainStart
+		run.shift -= old.plainStart
+	}
+	v.sourceText = slices.Replace(v.sourceText, firstRun, lastRun, changed.sourceText...)
+	for i := firstRun + len(changed.sourceText); i < len(v.sourceText); i++ {
+		run := &v.sourceText[i]
+		run.start += plainDelta
+		run.end += plainDelta
+		run.shift += sourceDelta - plainDelta
+	}
 	v.plain = slices.Replace(v.plain, old.plainStart, old.plainEnd, changed.plain...)
 	v.pieces = slices.Replace(v.pieces, old.pieceStart, old.pieceEnd, changed.pieces...)
 	for i := old.pieceEnd + pieceDelta; i < len(v.pieces); i++ {
@@ -111,6 +126,13 @@ func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc 
 			task.Bounds.Y += dy
 		}
 	}
+	for i := range v.details {
+		detail := &v.details[i]
+		if detail.Start > old.End {
+			detail.Start += sourceDelta
+			detail.Bounds.Y += dy
+		}
+	}
 	v.height += dy
 	v.liveSource, v.measure = style.Source, canvas
 	return true
@@ -168,6 +190,9 @@ func (l *mdLayout) blockEditStart(block *markdown.Block) int {
 	case markdown.Heading:
 		prefix := markdown.QuotePrefixUpTo(line, block.Quote)
 		body := strings.TrimLeft(line[prefix:], " \t")
+		if block.HeadingTextEnd > 0 {
+			return at + len(line) - len(body)
+		}
 		return at + len(line) - len(strings.TrimLeft(body[block.Level:], " \t"))
 	case markdown.Paragraph:
 		prefix := markdown.QuotePrefixUpTo(line, block.Quote)
@@ -184,14 +209,18 @@ func (v *MarkdownView) SourceOffsetAt(point gfx.Point) (int, bool) {
 		return 0, false
 	}
 	x, y := point.X-v.paintX, point.Y-v.paintY
-	index := sort.Search(len(v.anchors), func(i int) bool { return v.anchors[i].Bottom > y })
-	if index == len(v.anchors) {
-		return len(v.liveSource), true
+	anchors, end := v.anchors, len(v.liveSource)
+	if column, ok := v.columnPoint(x, y); ok {
+		anchors, end = v.columnAnchors[column.firstAnchor:column.endAnchor], column.End
 	}
-	anchor := v.anchors[index]
+	index := sort.Search(len(anchors), func(i int) bool { return anchors[i].Bottom > y })
+	if index == len(anchors) {
+		return end, true
+	}
+	anchor := anchors[index]
 	if y < anchor.Top {
 		if index > 0 {
-			prev := v.anchors[index-1]
+			prev := anchors[index-1]
 			if between := v.liveSource[prev.End:anchor.Start]; len(between) > 1 {
 				_, rest, found := strings.Cut(between, "\n")
 				if found {
@@ -254,11 +283,15 @@ func (v *MarkdownView) CaretAtSource(offset int) (gfx.Rect, bool) {
 	if !v.painted || v.measure == nil {
 		return gfx.Rect{}, false
 	}
-	index := sort.Search(len(v.anchors), func(i int) bool { return v.anchors[i].End >= offset })
-	if index == len(v.anchors) {
+	anchors := v.anchors
+	if column := v.columnSource(offset); column != nil {
+		anchors = v.columnAnchors[column.firstAnchor:column.endAnchor]
+	}
+	index := sort.Search(len(anchors), func(i int) bool { return anchors[i].End >= offset })
+	if index == len(anchors) {
 		return gfx.Rect{X: v.paintX, Y: v.paintY + v.height, Width: 1, Height: 20}, true
 	}
-	anchor := v.anchors[index]
+	anchor := anchors[index]
 	if offset < anchor.Start {
 		return gfx.Rect{X: v.paintX, Y: v.paintY + max(0, anchor.Top-20), Width: 1, Height: 20}, true
 	}

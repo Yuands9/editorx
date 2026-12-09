@@ -120,7 +120,14 @@ func editableTextSource(tab *editorTab) bool {
 }
 
 func (target textEditTarget) current(tab *editorTab) (value string, start, end int, err error) {
-	if target.tab == nil || target.tab != tab || !editableTextSource(tab) {
+	if !editableTextSource(tab) {
+		return "", 0, 0, errors.New(uiText("请回到原来的文本标签并重新选择"))
+	}
+	return target.currentPane(tab)
+}
+
+func (target textEditTarget) currentPane(tab *editorTab) (value string, start, end int, err error) {
+	if target.tab == nil || target.tab != tab || tab.source.readOnly {
 		return "", 0, 0, errors.New(uiText("请回到原来的文本标签并重新选择"))
 	}
 	editor := tab.source.text

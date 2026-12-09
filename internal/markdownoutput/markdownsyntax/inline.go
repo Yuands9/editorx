@@ -2,8 +2,10 @@ package markdownsyntax
 
 import (
 	"bytes"
+	"fmt"
 	"unicode"
 
+	"github.com/vivaui/viva/markdown"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -20,6 +22,7 @@ const (
 	Underline
 	Subscript
 	Superscript
+	ColoredText
 )
 
 var styleTags = [...]string{"mark", "u", "sub", "sup"}
@@ -27,6 +30,7 @@ var styleTags = [...]string{"mark", "u", "sub", "sup"}
 type Inline struct {
 	ast.BaseInline
 	Style       Style
+	Tint        uint32
 	Open, Close text.Segment
 }
 
@@ -40,6 +44,7 @@ type token struct {
 	ast.BaseInline
 	segment            text.Segment
 	style              Style
+	tint               uint32
 	shorthand, closing bool
 }
 
@@ -69,6 +74,14 @@ func (inlineParser) Parse(parent ast.Node, reader text.Reader, context parser.Co
 	parsed := &token{}
 	width := 0
 	if line[0] == '<' {
+		colorWidth := len(markdown.TextColorOpen) + 8
+		if len(line) >= colorWidth && bytes.HasPrefix(line, []byte(markdown.TextColorOpen)) {
+			if tint, size := markdown.ParseTextColor(string(line[:colorWidth])); size > 0 {
+				parsed.style, parsed.tint, width = ColoredText, tint, size
+			}
+		} else if bytes.HasPrefix(line, []byte(markdown.TextColorClose)) {
+			parsed.style, parsed.closing, width = ColoredText, true, len(markdown.TextColorClose)
+		}
 		for style := Underline; style <= Superscript; style++ {
 			name := styleTags[style]
 			if bytes.HasPrefix(line, []byte("<"+name+">")) {
@@ -120,16 +133,16 @@ func (inlinePairs) Transform(root *ast.Document, reader text.Reader, _ parser.Co
 		if entering {
 			return ast.WalkContinue, nil
 		}
-		var pending [6]*token
+		var pending [7]*token
 		for child := parent.FirstChild(); child != nil; {
 			next := child.NextSibling()
 			if mark, ok := child.(*token); ok {
 				key := int(mark.style)
 				if mark.shorthand && mark.style != Highlight {
-					key += 2
+					key += 3
 				}
 				if open := pending[key]; open != nil && (mark.closing || mark.shorthand) && validPair(source, open, mark) {
-					span := &Inline{Style: mark.style, Open: open.segment, Close: mark.segment}
+					span := &Inline{Style: mark.style, Tint: open.tint, Open: open.segment, Close: mark.segment}
 					parent.InsertBefore(parent, open, span)
 					for inner := open.NextSibling(); inner != mark; {
 						following := inner.NextSibling()
@@ -190,7 +203,16 @@ func (syntaxRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 }
 
 func renderInline(writer util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
-	tag := styleTags[node.(*Inline).Style]
+	inline := node.(*Inline)
+	if inline.Style == ColoredText {
+		if entering {
+			_, _ = fmt.Fprintf(writer, "%s%06X\">", markdown.TextColorOpen, inline.Tint)
+		} else {
+			_, _ = writer.WriteString(markdown.TextColorClose)
+		}
+		return ast.WalkContinue, nil
+	}
+	tag := styleTags[inline.Style]
 	if entering {
 		_, _ = writer.WriteString("<" + tag + ">")
 	} else {

@@ -93,9 +93,16 @@ func (live *markdownLiveInput) canReplace(source string, start, end int, value s
 		if other == block {
 			continue
 		}
-		if other.Kind == markdown.Table || other.Kind == markdown.Code {
+		if other.Kind == markdown.Table || other.Kind == markdown.Code || other.Kind == markdown.Columns {
 			return live.reject()
 		}
+	}
+	if block != nil && block.Kind == markdown.Columns {
+		part, ok := block.ColumnGroup.ContentAt(start)
+		if !ok || !markdownColumnEditAllowed(source, part, start, end, value) {
+			return live.reject()
+		}
+		block = markdownLiveBlock(&part.Document, start)
 	}
 	if block == nil {
 		if strings.ContainsAny(value+source[start:end], "\n`~>|") && !markdownLiveNeighborsSafe(doc, source, start, end, value) {
@@ -142,6 +149,14 @@ func (live *markdownLiveInput) canReplace(source string, start, end int, value s
 			}
 		}
 		return true
+	case markdown.Details:
+		if start >= block.SummaryStart && end <= block.SummaryEnd {
+			return !strings.ContainsAny(value, "\n<>")
+		}
+		if start < block.BodyStart || end > block.BodyEnd {
+			return live.reject()
+		}
+		return !strings.Contains(value, "</details>") && !strings.Contains(value, "<details")
 	case markdown.Rule:
 		return live.reject()
 	case markdown.Heading:
@@ -155,7 +170,7 @@ func (live *markdownLiveInput) canReplace(source string, start, end int, value s
 		}
 		if block.Kind == markdown.Paragraph && block.Quote == 0 && block.Level == 0 {
 			if _, _, ok := markdownTextRange(source, *block); !ok &&
-				!markdownLiveImageEdit(source, *block, doc.InlineObjectAt(start), start, end, value) {
+				!markdownLiveImageEdit(source, *block, markdownContentDocument(doc, start).InlineObjectAt(start), start, end, value) {
 				return live.reject()
 			}
 		}
@@ -174,7 +189,7 @@ func markdownLiveNeighborsSafe(doc *markdown.Document, source string, start, end
 	unchanged := func(before, after markdown.Block, delta int) bool {
 		return before.Start+delta == after.Start && before.End+delta == after.End &&
 			before.Kind == after.Kind && before.Level == after.Level && before.Quote == after.Quote &&
-			before.Number == after.Number && before.Columns == after.Columns
+			before.Number == after.Number && before.Columns == after.Columns && before.Align == after.Align && before.Alert == after.Alert
 	}
 	size := len(parsed.Blocks)
 	if size < first+len(doc.Blocks)-last {
@@ -216,7 +231,7 @@ func markdownLiveTableText(value string) string {
 func (live *markdownLiveInput) insert(event window.TextEvent, source string, start, end int) {
 	editor := live.tab.source.text
 	value := strings.ReplaceAll(event.Text, "\r\n", "\n")
-	doc := live.document()
+	doc := markdownContentDocument(live.document(), start)
 	block := markdownLiveBlock(doc, start)
 	if block != nil {
 		switch {
@@ -273,12 +288,17 @@ func markdownLiveCodePrefix(source string, block *markdown.Block) string {
 func (live *markdownLiveInput) command(event window.TextEvent, source string, start, end int) {
 	editor := live.tab.source.text
 	doc := live.document()
+	if live.moveAcrossColumnBoundary(event.Command, doc, len(source), start, end) {
+		return
+	}
+	doc = markdownContentDocument(doc, start)
 	block := markdownLiveBlock(doc, start)
 	switch event.Command {
 	case window.TextInsertNewline, window.TextInsertLineBreak:
 		if block != nil && block.Kind == markdown.Table {
-			live.moveTable(0, 1)
-			return
+			if live.moveTable(0, 1) {
+				return
+			}
 		}
 		live.insertNewline(source, start, end, block, event.Command == window.TextInsertLineBreak)
 	case window.TextInsertTab:
@@ -298,6 +318,14 @@ func (live *markdownLiveInput) command(event window.TextEvent, source string, st
 			case block.Kind == markdown.Paragraph && block.Quote > 0 && start == markdownLiveBodyStart(source, block, start):
 				live.exitQuote(source, start, block)
 				return
+			case block.Kind == markdown.Paragraph && block.Quote == 0 && block.Level == 0 && start == block.Start:
+				previousEnd := len(strings.TrimRight(source[:start], "\n"))
+				if previous := markdownLiveBlock(doc, previousEnd); start-previousEnd >= 2 &&
+					previous != nil && previous.Kind == markdown.Paragraph && previous.Quote == 0 && previous.Level == 0 &&
+					live.canReplace(source, previousEnd, start, "") {
+					live.replace(previousEnd, start, "", previousEnd)
+					return
+				}
 			}
 		}
 		if from == to {
@@ -388,6 +416,8 @@ func (live *markdownLiveInput) insertNewline(source string, start, end int, bloc
 					return
 				}
 				value += source[line:body]
+			} else if !soft {
+				value = "\n\n"
 			}
 		case markdown.Heading:
 			if block.Quote > 0 {
@@ -455,6 +485,19 @@ func (live *markdownLiveInput) replace(start, end int, value string, caret int) 
 	live.changed()
 }
 
+func (live *markdownLiveInput) replaceWithSelection(start, end int, value string, from, through int) {
+	editor := live.tab.source.text
+	selection := editor.Selection()
+	backward := selection.Start != selection.End && editor.Caret() == selection.Start
+	live.replace(start, end, value, from)
+	next := text.Range{Start: editor.RuneIndex(from), End: editor.RuneIndex(through)}
+	if backward {
+		next.Start, next.End = next.End, next.Start
+	}
+	editor.SetSelection(next)
+	live.tab.markdownInput.focus = true
+}
+
 func (live *markdownLiveInput) tabStep(backward bool) bool {
 	step := 1
 	if backward {
@@ -464,7 +507,21 @@ func (live *markdownLiveInput) tabStep(backward bool) bool {
 		return true
 	}
 	editor := live.tab.source.text
-	offset := editor.ByteOffset(editor.Caret())
+	at := editor.ByteOffset(editor.Caret())
+	if block := markdownLiveBlock(live.document(), at); block != nil && block.Kind == markdown.Columns {
+		lanes := &block.ColumnGroup.Contents
+		if step > 0 && lanes[0].Start <= at && at <= lanes[0].End || step < 0 && lanes[1].Start <= at && at <= lanes[1].End {
+			to := lanes[1].Start
+			if step < 0 {
+				to = lanes[0].End
+			}
+			editor.BreakUndoGroup()
+			editor.MoveTo(editor.RuneIndex(to), false)
+			live.changed()
+			return true
+		}
+	}
+	offset := at
 	block := markdownLiveBlock(live.document(), offset)
 	if block != nil && block.Kind == markdown.Code && !backward {
 		live.onText(window.TextEvent{Kind: window.TextInsert, Text: "\t"})
@@ -493,7 +550,7 @@ func (live *markdownLiveInput) moveTable(step, down int) bool {
 	if next >= len(cells) {
 		source := editor.CommittedString()
 		cell := components.MarkdownTableCell{SourceStart: block.Start, Row: index / block.Columns, Column: index % block.Columns}
-		updated, focus, ok := changeMarkdownTable(source, cell, markdownTableRowBelow)
+		updated, focus, ok := changeMarkdownTable(source, cell, markdownTableRowBelow, 1)
 		if ok {
 			if start, _, _, found := markdownTableCellRange(updated, focus); found {
 				begin, end, value := trimHistoryReplacement(source, 0, len(source), updated)

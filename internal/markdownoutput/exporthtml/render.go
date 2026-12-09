@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Yuands9/editorx/internal/markdownoutput/markdownsyntax"
+	"github.com/vivaui/viva/markdown"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
 	mdtext "github.com/yuin/goldmark/text"
@@ -44,7 +45,11 @@ body{max-width:840px;margin:48px auto;padding:0 28px;overflow-wrap:anywhere}
 .markstack-toc-link.level-2{padding-left:16px}.markstack-toc-link.level-3{padding-left:28px}.markstack-toc-link.level-4{padding-left:40px}.markstack-toc-link.level-5{padding-left:52px}.markstack-toc-link.level-6{padding-left:64px}
 @media(min-width:1200px){body.has-outline{max-width:840px;padding-left:280px;padding-right:40px}.markstack-outline{position:fixed;top:40px;left:max(20px,calc(50% - 570px));width:230px;max-height:calc(100vh - 80px);overflow-y:auto;margin:0;padding:14px 12px}}
 h1,h2,h3,h4,h5,h6{line-height:1.3;margin:1.3em 0 .5em}
-.markstack-centered-heading{text-align:center}
+.markstack-centered-heading,.editorx-align-center{text-align:center}
+.editorx-align-right{text-align:right}
+.editorx-columns{display:grid;grid-template-columns:minmax(0,var(--editorx-left,50fr)) minmax(0,var(--editorx-right,50fr));gap:12px;margin-block:1em}
+.editorx-column{min-width:0;overflow-wrap:anywhere;padding:8px 12px;border:1px solid #d8dde1;border-radius:6px}
+.editorx-column>:last-child{margin-bottom:0}
 h1{font-size:2em;border-bottom:1px solid #dce2e6;padding-bottom:.25em}h2{font-size:1.5em;border-bottom:1px solid #e5e9ec;padding-bottom:.2em}
 p,ul,ol,blockquote,pre,table{margin:0 0 1em}blockquote{border-left:3px solid #76a2b6;margin-left:0;padding-left:16px;color:#58646a}
 pre{background:#f3f5f6;padding:16px;overflow-x:auto}code{font-family:ui-monospace,SFMono-Regular,monospace}p code,li code{background:#f3f5f6;padding:1px 3px}
@@ -69,6 +74,7 @@ var allowedTags = map[string]atom.Atom{
 	"a": atom.A, "table": atom.Table, "thead": atom.Thead, "tbody": atom.Tbody,
 	"tr": atom.Tr, "th": atom.Th, "td": atom.Td, "hr": atom.Hr, "br": atom.Br,
 	"u": atom.U, "mark": atom.Mark, "sub": atom.Sub, "sup": atom.Sup, "div": atom.Div, "span": atom.Span,
+	"details": atom.Details, "summary": atom.Summary,
 }
 
 type imageValue struct {
@@ -77,13 +83,13 @@ type imageValue struct {
 }
 
 type sanitizer struct {
-	load          func(string) ([]byte, error)
-	cache         map[string]imageValue
-	unsupported   []string
-	limit         int
-	used          int
-	vectors       []Vector
-	pdf, markdown bool
+	load                     func(string) ([]byte, error)
+	cache                    map[string]imageValue
+	unsupported              []string
+	limit                    int
+	used                     int
+	vectors                  []Vector
+	pdf, markdown, clipboard bool
 }
 
 func RenderMarkdown(source []byte, loadImage func(string) ([]byte, error)) ([]byte, error) {
@@ -120,6 +126,7 @@ func renderMarkdownDocument(source []byte, loadImage func(string) ([]byte, error
 	source = markdownsyntax.StripMetadata(source)
 	source, root := parseCenteredHeadings(source, markdownParser.Parser())
 	markPDFContents(root, source)
+	markMarkdownColumns(root, source)
 	raw := rawHTML(root, source)
 	vectors, err := collectVectors(root, source, limit)
 	if err != nil {
@@ -135,42 +142,58 @@ func renderMarkdownDocument(source []byte, loadImage func(string) ([]byte, error
 
 func parseCenteredHeadings(source []byte, markdownParser parser.Parser) ([]byte, ast.Node) {
 	root := markdownParser.Parse(mdtext.NewReader(source))
-	if bytes.Contains(source, []byte(markdownsyntax.CenterHeadingMarker)) {
-		var masked []byte
-		centered := make(map[int]bool)
-		_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-			if !entering {
-				return ast.WalkContinue, nil
-			}
-			heading, ok := node.(*ast.Heading)
-			if !ok || heading.Lines().Len() != 1 {
-				return ast.WalkContinue, nil
-			}
-			line := heading.Lines().At(0)
-			start, end, found := markdownsyntax.CenterHeadingMarkerRange(source, line.Start, line.Stop)
-			if found {
-				centered[line.Start] = true
-				if masked == nil {
-					masked = bytes.Clone(source)
-				}
-				for offset := start; offset < end; offset++ {
-					masked[offset] = ' '
-				}
-			}
-			return ast.WalkContinue, nil
-		})
-		if masked != nil {
-			source = masked
-			root = markdownParser.Parse(mdtext.NewReader(source))
-			_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-				if heading, ok := node.(*ast.Heading); entering && ok && heading.Lines().Len() == 1 && centered[heading.Lines().At(0).Start] {
-					heading.SetAttributeString("class", []byte("markstack-centered-heading"))
-				}
-				return ast.WalkContinue, nil
-			})
-		}
+	if !bytes.Contains(source, []byte("<!-- editorx:align=")) && !bytes.Contains(source, []byte(markdownsyntax.CenterHeadingMarker)) {
+		return source, root
 	}
-	return source, root
+	var masked []byte
+	aligned := make(map[int]string)
+	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering || node.Kind() != ast.KindHeading && node.Kind() != ast.KindParagraph || node.Lines().Len() == 0 {
+			return ast.WalkContinue, nil
+		}
+		lines := node.Lines()
+		line := lines.At(lines.Len() - 1)
+		var start, end int
+		class := ""
+		if align, at, ok := markdown.BlockAlignment(string(line.Value(source))); ok {
+			start, end = line.Start+at, line.Stop
+			if align == markdown.AlignCenter {
+				class = "editorx-align-center"
+			} else {
+				class = "editorx-align-right"
+			}
+		}
+		if node.Kind() == ast.KindHeading {
+			if lo, hi, ok := markdownsyntax.CenterHeadingMarkerRange(source, line.Start, line.Stop); ok {
+				start, end, class = lo, hi, "markstack-centered-heading"
+			}
+		}
+		if class != "" {
+			aligned[lines.At(0).Start] = class
+			if masked == nil {
+				masked = bytes.Clone(source)
+			}
+			for i := start; i < end; i++ {
+				if masked[i] != '\n' && masked[i] != '\r' {
+					masked[i] = ' '
+				}
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	if masked == nil {
+		return source, root
+	}
+	root = markdownParser.Parse(mdtext.NewReader(masked))
+	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if entering && (node.Kind() == ast.KindHeading || node.Kind() == ast.KindParagraph) && node.Lines().Len() > 0 {
+			if class := aligned[node.Lines().At(0).Start]; class != "" {
+				node.SetAttributeString("class", []byte(class))
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	return masked, root
 }
 
 func renderFragment(fragment []byte, raw []string, loadImage func(string) ([]byte, error), limit int, vectors []Vector, pdf, markdown, clipboard bool) ([]byte, error) {
@@ -180,7 +203,7 @@ func renderFragment(fragment []byte, raw []string, loadImage func(string) ([]byt
 		return nil, err
 	}
 	clean := &htmlnode.Node{Type: htmlnode.ElementNode, DataAtom: atom.Div, Data: "div"}
-	filter := &sanitizer{load: loadImage, cache: make(map[string]imageValue), limit: limit, vectors: vectors, pdf: pdf, markdown: markdown}
+	filter := &sanitizer{load: loadImage, cache: make(map[string]imageValue), limit: limit, vectors: vectors, pdf: pdf, markdown: markdown, clipboard: clipboard}
 	for _, node := range nodes {
 		if err := filter.append(clean, node); err != nil {
 			return nil, err
@@ -278,7 +301,7 @@ func (filter *sanitizer) append(parent, source *htmlnode.Node) error {
 	kind, ok := allowedTags[tag]
 	if !filter.markdown {
 		switch kind {
-		case atom.U, atom.Mark, atom.Sub, atom.Sup, atom.Div, atom.Span:
+		case atom.U, atom.Mark, atom.Sub, atom.Sup, atom.Div, atom.Span, atom.Details, atom.Summary:
 			ok = false
 		}
 	}
@@ -298,15 +321,49 @@ func (filter *sanitizer) append(parent, source *htmlnode.Node) error {
 			kind, tag = atom.Span, "span"
 		}
 	}
+	if filter.pdf || filter.clipboard {
+		if kind == atom.Details {
+			kind, tag = atom.Div, "div"
+		} else if kind == atom.Summary {
+			kind, tag = atom.P, "p"
+		}
+	}
 	clean := &htmlnode.Node{Type: htmlnode.ElementNode, DataAtom: kind, Data: tag}
+	if kind == atom.Details {
+		for _, attr := range source.Attr {
+			if attr.Key == "open" {
+				clean.Attr = append(clean.Attr, htmlnode.Attribute{Key: "open"})
+				break
+			}
+		}
+	}
 	class := attribute(source, "class")
+	if filter.markdown && !filter.pdf && !filter.clipboard && kind == atom.Div {
+		if class == "editorx-columns" {
+			if percent, err := strconv.Atoi(attribute(source, "data-columns-percent")); err == nil && percent >= markdown.ColumnsMinPercent && percent <= markdown.ColumnsMaxPercent {
+				clean.Attr = append(clean.Attr, htmlnode.Attribute{Key: "class", Val: class}, htmlnode.Attribute{Key: "style",
+					Val: fmt.Sprintf("--editorx-left:%dfr;--editorx-right:%dfr", percent, 100-percent)})
+			}
+		} else if class == "editorx-column" {
+			clean.Attr = append(clean.Attr, htmlnode.Attribute{Key: "class", Val: class})
+		}
+	}
 	_, alert := markdownsyntax.AlertClass(class)
 	_, inAlert := markdownsyntax.AlertClass(attribute(parent, "class"))
 	if filter.markdown && (tag == "div" && alert || tag == "p" && inAlert && class == "callout-title") {
 		clean.Attr = append(clean.Attr, htmlnode.Attribute{Key: "class", Val: class})
 	}
-	if filter.markdown && strings.HasPrefix(tag, "h") && len(tag) == 2 && tag[1] >= '1' && tag[1] <= '6' && class == "markstack-centered-heading" {
+	alignable := tag == "p" || len(tag) == 2 && tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6'
+	if filter.markdown && alignable && (class == "markstack-centered-heading" || class == "editorx-align-center" || class == "editorx-align-right") {
 		clean.Attr = append(clean.Attr, htmlnode.Attribute{Key: "class", Val: class})
+	}
+	if filter.markdown && tag == "span" {
+		style := attribute(source, "style")
+		if len(style) == len("color:#000000") {
+			if _, width := markdown.ParseTextColor("<span style=\"" + style + "\">"); width > 0 {
+				clean.Attr = append(clean.Attr, htmlnode.Attribute{Key: "style", Val: style})
+			}
+		}
 	}
 	if tag == "a" {
 		clean.Attr = append(clean.Attr, htmlnode.Attribute{Key: "href", Val: attribute(source, "href")})
@@ -426,6 +483,12 @@ func rawHTML(root ast.Node, source []byte) []string {
 		case *ast.RawHTML:
 			raw = append(raw, string(typed.Segments.Value(source)))
 		case *ast.HTMLBlock:
+			if _, supported := markdownColumnsMarkup(typed); supported {
+				break
+			}
+			if _, supported := disclosureMarkup(typed, source); supported {
+				break
+			}
 			var lines []string
 			for index := range typed.Lines().Len() {
 				segment := typed.Lines().At(index)

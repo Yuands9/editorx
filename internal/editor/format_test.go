@@ -96,8 +96,8 @@ func TestOpenTextFormatPrompt(t *testing.T) {
 	}
 	check(session.ClickLabel("button:以 Markdown 展示"))
 	assertChoice(m.active, markdownPath, markdownSource, "Markdown")
-	if m.active.markdownMode != "分屏" || !session.HasText("Markdown 标题") {
-		t.Fatal("Markdown format did not open in split view")
+	if m.active.markdownMode != "预览" || !session.HasText("Markdown 标题") {
+		t.Fatal("Markdown format did not open in preview")
 	}
 
 	m.activate(m.tabAtPath(jsonPath))

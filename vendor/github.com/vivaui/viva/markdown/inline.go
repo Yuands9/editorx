@@ -5,6 +5,32 @@ import (
 	"unicode"
 )
 
+// InlineFormat records the original delimiters and text of an inline style.
+type InlineFormat struct {
+	Start, BodyStart, BodyEnd, End int
+	TextStart, TextEnd             int
+}
+
+// InlineFormats inspects the style boundaries in one line of Markdown.
+func InlineFormats(value string) []InlineFormat {
+	var formats []InlineFormat
+	doc := Document{formats: &formats}
+	doc.inline(value, 0, 0, "", 0, 0)
+	return formats
+}
+
+func (d *Document) recordInlineFormat(from, start, end, through, firstSpan int) {
+	if d.formats == nil || firstSpan == len(d.spans) {
+		return
+	}
+	first := d.spans[firstSpan]
+	last := d.spans[len(d.spans)-1]
+	*d.formats = append(*d.formats, InlineFormat{
+		Start: from, BodyStart: start, BodyEnd: end, End: through,
+		TextStart: int(first.Source) - 1, TextEnd: int(last.Source) - 1 + len(last.Text),
+	})
+}
+
 // inline parses the inline formatting of s and appends its spans. style and
 // link are what the surrounding text already has.
 func (d *Document) inline(s string, start int, style Style, link string, linkSource int32, depth int) {
@@ -34,7 +60,9 @@ func (d *Document) inline(s string, start int, style Style, link string, linkSou
 					codeStart++
 				}
 				if code != "" {
+					firstSpan := len(d.spans)
 					d.spans = append(d.spans, Span{Text: code, Style: style | Mono, Link: link, LinkSource: linkSource, Source: int32(start + codeStart + 1)})
+					d.recordInlineFormat(start+i, start+codeStart, start+codeStart+len(code), start+end+n, firstSpan)
 				}
 				i = end + n
 				text = i
@@ -47,7 +75,9 @@ func (d *Document) inline(s string, start int, style Style, link string, linkSou
 			if n <= 3 && depth < maxNesting {
 				if end := d.findEmphasisEnd(s, i, n, c); end >= 0 {
 					d.emit(s[text:i], style, link, linkSource, start+text)
+					firstSpan := len(d.spans)
 					d.inline(s[i+n:end], start+i+n, style|emphasisStyle(n), link, linkSource, depth+1)
+					d.recordInlineFormat(start+i, start+i+n, start+end, start+end+n, firstSpan)
 					i = end + n
 					text = i
 					continue
@@ -60,7 +90,9 @@ func (d *Document) inline(s string, start int, style Style, link string, linkSou
 			if n == 2 && depth < maxNesting {
 				if end := d.findEmphasisEnd(s, i, n, c); end >= 0 {
 					d.emit(s[text:i], style, link, linkSource, start+text)
+					firstSpan := len(d.spans)
 					d.inline(s[i+2:end], start+i+2, style|Strike, link, linkSource, depth+1)
+					d.recordInlineFormat(start+i, start+i+2, start+end, start+end+2, firstSpan)
 					i = end + 2
 					text = i
 					continue
@@ -68,6 +100,49 @@ func (d *Document) inline(s string, start int, style Style, link string, linkSou
 			}
 			i += n
 			continue
+		case '=':
+			n := run(s, i, c)
+			if n == 2 && depth < maxNesting {
+				if end := d.findEmphasisEnd(s, i, n, c); end >= 0 {
+					d.emit(s[text:i], style, link, linkSource, start+text)
+					firstSpan := len(d.spans)
+					d.inline(s[i+n:end], start+i+n, style|Highlight, link, linkSource, depth+1)
+					d.recordInlineFormat(start+i, start+i+2, start+end, start+end+2, firstSpan)
+					i = end + n
+					text = i
+					continue
+				}
+			}
+			i += n
+			continue
+		case '<':
+			if depth < maxNesting {
+				color, width := ParseTextColor(s[i:])
+				mark, close := Style(color)<<16|coloredText, TextColorClose
+				switch {
+				case strings.HasPrefix(s[i:], "<u>"):
+					width, mark, close = len("<u>"), Underline, "</u>"
+				case strings.HasPrefix(s[i:], "<sup>"):
+					width, mark, close = len("<sup>"), Superscript, "</sup>"
+				case strings.HasPrefix(s[i:], "<sub>"):
+					width, mark, close = len("<sub>"), Subscript, "</sub>"
+				}
+				if width > 0 {
+					from := i + width
+					if end := d.inlineTagEnd(s, from, s[i:from], close); end > from {
+						d.emit(s[text:i], style, link, linkSource, start+text)
+						next := style | mark
+						if mark&coloredText != 0 {
+							next = style&0xffff | mark
+						}
+						firstSpan := len(d.spans)
+						d.inline(s[from:end], start+from, next, link, linkSource, depth+1)
+						d.recordInlineFormat(start+i, start+from, start+end, start+end+len(close), firstSpan)
+						i = end + len(close) - 1
+						text = i + 1
+					}
+				}
+			}
 		case '!':
 			if i+1 < len(s) && s[i+1] == '[' {
 				if image := d.findLink(s, i+1); image.End != 0 {
@@ -145,6 +220,42 @@ func (d *Document) emit(text string, style Style, link string, linkSource int32,
 	if text != "" {
 		d.spans = append(d.spans, Span{Text: text, Style: style, Link: link, LinkSource: linkSource, Source: int32(start + 1)})
 	}
+}
+
+func (d *Document) inlineTagEnd(source string, from int, open, close string) int {
+	depth := 1
+	for i := from; i < len(source) && d.spend(1); i++ {
+		if source[i] == '\\' {
+			i++
+			continue
+		}
+		if source[i] == '\x60' {
+			n := run(source, i, '\x60')
+			if end := d.findCodeEnd(source, i+n, n); end >= 0 {
+				i = end + n - 1
+				continue
+			}
+		}
+		if strings.HasPrefix(source[i:], close) {
+			depth--
+			if depth == 0 {
+				return i
+			}
+			i += len(close) - 1
+			continue
+		}
+		width := 0
+		if close == TextColorClose {
+			_, width = ParseTextColor(source[i:])
+		} else if strings.HasPrefix(source[i:], open) {
+			width = len(open)
+		}
+		if width > 0 {
+			depth++
+			i += width - 1
+		}
+	}
+	return -1
 }
 
 func emphasisStyle(n int) Style {

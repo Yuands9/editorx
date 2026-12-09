@@ -45,26 +45,12 @@ func (m *editorApp) syncProjectTreeScope() {
 }
 
 func (m *editorApp) onlyProjectFileTabs() bool {
-	return m.workspaceToolbar.fileTabsScoped && m.hasMultipleIDEProjects()
+	return !m.workspaceToolbar.showAllFileTabs && m.hasMultipleIDEProjects() &&
+		(m.active == nil || m.projectRoot(m.active.doc.path) != "")
 }
 
 func (m *editorApp) fileTabInScope(tab *editorTab) bool {
-	return !m.onlyProjectFileTabs() || strings.EqualFold(m.projectRoot(tab.doc.path), m.currentToolbarProject())
-}
-
-func (m *editorApp) syncActiveFileTabScope() {
-	if m.active == nil || !m.onlyProjectFileTabs() {
-		return
-	}
-	root := m.projectRoot(m.active.doc.path)
-	if root == "" {
-		m.workspaceToolbar.fileTabsScoped = false
-		return
-	}
-	if !strings.EqualFold(root, m.currentToolbarProject()) {
-		m.chooseToolbarProject(root)
-		m.tabReveal = true
-	}
+	return tab == m.active || !m.onlyProjectFileTabs() || strings.EqualFold(m.projectRoot(tab.doc.path), m.currentToolbarProject())
 }
 
 func (m *editorApp) scopedFileTabs(tabs []*editorTab) []*editorTab {
@@ -103,14 +89,14 @@ func (m *editorApp) fileTabScopePicker(c ui.C, blocked bool) {
 		menu.WidthRange(240, 420)
 		if menu.Item(uiText("全部项目")).Checked(current == "").Clicked() {
 			c.After(func() {
-				state.fileTabsScoped = false
+				state.showAllFileTabs = true
 				m.tabReveal = m.active != nil
 			})
 		}
 		for _, root := range m.workspace.roots {
 			if menu.Item(root.name).Description(root.path).Checked(strings.EqualFold(root.path, current)).Clicked() {
 				c.After(func() {
-					state.fileTabsScoped = true
+					state.showAllFileTabs = false
 					m.focusToolbarProject(root.path)
 					m.tabReveal = m.active != nil
 				})

@@ -99,6 +99,97 @@ var chevronDownIcon = gfx.Icon{
 	ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound,
 	Commands: []gfx.PathCommand{gfx.MoveTo(7, 10), gfx.LineTo(12, 15), gfx.LineTo(17, 10)},
 }
+var markdownCheckIcon = gfx.Icon{
+	ViewBox: 24, Stroke: 2, Cap: gfx.CapRound, Join: gfx.JoinRound,
+	Commands: []gfx.PathCommand{gfx.MoveTo(5, 12), gfx.LineTo(10, 17), gfx.LineTo(19, 7)},
+}
+
+var markdownTaskIcon = gfx.Icon{
+	ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.JoinRound,
+	Commands: []gfx.PathCommand{
+		gfx.MoveTo(5, 4), gfx.LineTo(19, 4), gfx.QuadTo(20, 4, 20, 5), gfx.LineTo(20, 19),
+		gfx.QuadTo(20, 20, 19, 20), gfx.LineTo(5, 20), gfx.QuadTo(4, 20, 4, 19),
+		gfx.LineTo(4, 5), gfx.QuadTo(4, 4, 5, 4), gfx.MoveTo(8, 12), gfx.LineTo(11, 15), gfx.LineTo(16, 9),
+	},
+}
+
+var markdownBulletsIcon = gfx.Icon{
+	ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound,
+	Commands: []gfx.PathCommand{
+		gfx.MoveTo(4, 6), gfx.LineTo(5, 6), gfx.MoveTo(9, 6), gfx.LineTo(20, 6),
+		gfx.MoveTo(4, 12), gfx.LineTo(5, 12), gfx.MoveTo(9, 12), gfx.LineTo(20, 12),
+		gfx.MoveTo(4, 18), gfx.LineTo(5, 18), gfx.MoveTo(9, 18), gfx.LineTo(20, 18),
+	},
+}
+
+var markdownNumberedIcon = gfx.Icon{
+	ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound,
+	Commands: []gfx.PathCommand{
+		gfx.MoveTo(3, 5), gfx.LineTo(5, 4), gfx.LineTo(5, 9), gfx.MoveTo(10, 6), gfx.LineTo(21, 6),
+		gfx.MoveTo(3, 13), gfx.QuadTo(6, 11, 7, 14), gfx.LineTo(3, 18), gfx.LineTo(7, 18),
+		gfx.MoveTo(10, 12), gfx.LineTo(21, 12), gfx.MoveTo(10, 18), gfx.LineTo(21, 18),
+	},
+}
+
+var markdownQuoteIcon = gfx.Icon{
+	ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.JoinRound,
+	Commands: []gfx.PathCommand{
+		gfx.MoveTo(9, 6), gfx.CubicTo(5, 7, 4, 10, 4, 16), gfx.LineTo(9, 16), gfx.LineTo(9, 12), gfx.LineTo(5, 12),
+		gfx.MoveTo(19, 6), gfx.CubicTo(15, 7, 14, 10, 14, 16), gfx.LineTo(19, 16), gfx.LineTo(19, 12), gfx.LineTo(15, 12),
+	},
+}
+
+var markdownSuperscriptIcon = gfx.Icon{
+	ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound,
+	Commands: []gfx.PathCommand{
+		gfx.MoveTo(4, 9), gfx.LineTo(12, 20), gfx.MoveTo(12, 9), gfx.LineTo(4, 20),
+		gfx.MoveTo(15, 6), gfx.QuadTo(19, 3, 20, 7), gfx.LineTo(15, 11), gfx.LineTo(20, 11),
+	},
+}
+
+var markdownSubscriptIcon = gfx.Icon{
+	ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound,
+	Commands: []gfx.PathCommand{
+		gfx.MoveTo(4, 5), gfx.LineTo(12, 16), gfx.MoveTo(12, 5), gfx.LineTo(4, 16),
+		gfx.MoveTo(15, 14), gfx.QuadTo(19, 11, 20, 15), gfx.LineTo(15, 19), gfx.LineTo(20, 19),
+	},
+}
+
+var markdownTextColorIcon = gfx.Icon{
+	ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.JoinRound,
+	Commands: []gfx.PathCommand{
+		gfx.MoveTo(6, 15), gfx.LineTo(12, 4), gfx.LineTo(18, 15), gfx.MoveTo(8, 12), gfx.LineTo(16, 12),
+		gfx.MoveTo(4, 20), gfx.LineTo(20, 20),
+	},
+}
+
+var markdownHighlighterIcon = gfx.Icon{
+	ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.JoinRound,
+	Commands: []gfx.PathCommand{
+		gfx.MoveTo(4, 17), gfx.LineTo(6, 12), gfx.LineTo(15, 4), gfx.LineTo(20, 9),
+		gfx.LineTo(12, 17), gfx.LineTo(4, 17), gfx.MoveTo(6, 12), gfx.LineTo(12, 17),
+		gfx.MoveTo(4, 21), gfx.LineTo(17, 21),
+	},
+}
+
+var markdownPaintRollerIcon = gfx.Icon{
+	ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.JoinRound,
+	Commands: []gfx.PathCommand{
+		gfx.MoveTo(4, 4), gfx.LineTo(16, 4), gfx.LineTo(16, 10), gfx.LineTo(4, 10), gfx.ClosePath(),
+		gfx.MoveTo(16, 7), gfx.LineTo(20, 7), gfx.LineTo(20, 13), gfx.LineTo(12, 13), gfx.LineTo(12, 16),
+		gfx.MoveTo(10, 16), gfx.LineTo(14, 16), gfx.LineTo(14, 21), gfx.LineTo(10, 21), gfx.ClosePath(),
+	},
+}
+
+var markdownEraserIcon = gfx.Icon{
+	ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.JoinRound,
+	Commands: []gfx.PathCommand{
+		gfx.MoveTo(3, 14), gfx.LineTo(13, 4), gfx.QuadTo(14, 3, 15, 4), gfx.LineTo(21, 10),
+		gfx.QuadTo(22, 11, 21, 12), gfx.LineTo(13, 20), gfx.LineTo(8, 20), gfx.LineTo(3, 15), gfx.ClosePath(),
+		gfx.MoveTo(7, 10), gfx.LineTo(15, 18), gfx.MoveTo(13, 20), gfx.LineTo(21, 20),
+	},
+}
+
 var settingsBackIcon = gfx.Icon{ViewBox: 24, Stroke: 1.8, Cap: gfx.CapRound, Join: gfx.JoinRound, Commands: []gfx.PathCommand{
 	gfx.MoveTo(19, 12), gfx.LineTo(5, 12), gfx.MoveTo(11, 6), gfx.LineTo(5, 12), gfx.LineTo(11, 18),
 }}
@@ -183,6 +274,17 @@ var fileIcon = gfx.Icon{ViewBox: 24, Stroke: 1.5, Cap: gfx.CapRound, Join: gfx.J
 var jsonIcon = gfx.Icon{ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.JoinRound,
 	Commands: []gfx.PathCommand{gfx.MoveTo(9, 4), gfx.LineTo(6, 4), gfx.LineTo(6, 10), gfx.LineTo(3, 12), gfx.LineTo(6, 14), gfx.LineTo(6, 20), gfx.LineTo(9, 20), gfx.MoveTo(15, 4), gfx.LineTo(18, 4), gfx.LineTo(18, 10), gfx.LineTo(21, 12), gfx.LineTo(18, 14), gfx.LineTo(18, 20), gfx.LineTo(15, 20)},
 }
+var markdownBlockGripIcon = gfx.Icon{ViewBox: 24, Stroke: 2.7, Cap: gfx.CapRound, Commands: []gfx.PathCommand{
+	gfx.MoveTo(9, 6), gfx.LineTo(9.1, 6), gfx.MoveTo(15, 6), gfx.LineTo(15.1, 6),
+	gfx.MoveTo(9, 12), gfx.LineTo(9.1, 12), gfx.MoveTo(15, 12), gfx.LineTo(15.1, 12),
+	gfx.MoveTo(9, 18), gfx.LineTo(9.1, 18), gfx.MoveTo(15, 18), gfx.LineTo(15.1, 18),
+}}
+
+var markdownColumnsGripIcon = gfx.Icon{ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.JoinRound, Commands: []gfx.PathCommand{
+	gfx.MoveTo(4, 5), gfx.LineTo(20, 5), gfx.LineTo(20, 19), gfx.LineTo(4, 19), gfx.ClosePath(),
+	gfx.MoveTo(12, 5), gfx.LineTo(12, 19),
+}}
+
 var markdownIcon = gfx.Icon{ViewBox: 24, Stroke: 1.7, Cap: gfx.CapRound, Join: gfx.JoinRound,
 	Commands: []gfx.PathCommand{gfx.MoveTo(3, 18), gfx.LineTo(3, 6), gfx.LineTo(8, 12), gfx.LineTo(13, 6), gfx.LineTo(13, 18), gfx.MoveTo(19, 6), gfx.LineTo(19, 18), gfx.MoveTo(16, 15), gfx.LineTo(19, 18), gfx.LineTo(22, 15)},
 }

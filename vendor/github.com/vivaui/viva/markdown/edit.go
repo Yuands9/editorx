@@ -16,6 +16,11 @@ func (d *Document) ReplacePlain(before, after string, start, end, inserted int) 
 	if block.Kind != Paragraph || block.Quote != 0 || block.Level != 0 || start < block.Start || block.hi-block.lo != 1 {
 		return 0, false
 	}
+	for i := index + 1; i < len(d.Blocks); i++ {
+		if d.Blocks[i].Kind == Columns {
+			return 0, false
+		}
+	}
 	span := &d.spans[block.lo]
 	if span.Source != int32(block.Start+1) || span.Style != 0 || span.LinkSource != 0 || span.ImageSource != 0 ||
 		span.Text != before[block.Start:block.End] || strings.ContainsAny(span.Text, "\r\n<>&[]!|*_~`#=:+-.\\") ||
@@ -38,6 +43,9 @@ func (d *Document) ReplacePlain(before, after string, start, end, inserted int) 
 	for i := index + 1; i < len(d.Blocks); i++ {
 		b := &d.Blocks[i]
 		b.Start, b.End = b.Start+delta, b.End+delta
+		if b.HeadingTextEnd > 0 {
+			b.HeadingTextEnd += delta
+		}
 		if b.Kind == Item {
 			b.ItemTextStart += delta
 		}
@@ -46,6 +54,10 @@ func (d *Document) ReplacePlain(before, after string, start, end, inserted int) 
 		}
 		if b.Kind == Code && b.FenceClose >= 0 {
 			b.FenceClose += delta
+		}
+		if b.Kind == Details {
+			b.SummaryStart, b.SummaryEnd = b.SummaryStart+delta, b.SummaryEnd+delta
+			b.BodyStart, b.BodyEnd = b.BodyStart+delta, b.BodyEnd+delta
 		}
 	}
 	for i := range d.spans {

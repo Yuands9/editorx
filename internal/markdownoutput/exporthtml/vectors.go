@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Yuands9/editorx/internal/markdownoutput/markdownsyntax"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/renderer"
 	"github.com/yuin/goldmark/util"
-	"github.com/Yuands9/editorx/internal/markdownoutput/markdownsyntax"
 
 	"github.com/Yuands9/editorx/internal/markdownoutput/diagramrender"
 	"github.com/Yuands9/editorx/internal/markdownoutput/mathrender"
@@ -38,6 +38,7 @@ type documentRenderer struct{}
 
 func (documentRenderer) RegisterFuncs(register renderer.NodeRendererFuncRegisterer) {
 	register.Register(kindPDFContents, renderPDFContents)
+	register.Register(ast.KindHTMLBlock, renderDisclosure)
 	register.Register(kindVector, func(writer util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
