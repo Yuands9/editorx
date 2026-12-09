@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,7 +118,8 @@ func TestNativeDocumentOutline(t *testing.T) {
 						}
 						if index == 0 && reopenStage == 0 {
 							tab := m.active
-							if tab.preview.position.PDFHash == "" {
+							hash := tab.preview.position.PDFHash
+							if hash != "#page=2" && !strings.HasPrefix(hash, "#page=2&") {
 								return
 							}
 							m.newDocument()

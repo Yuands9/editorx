@@ -26,7 +26,7 @@ jobs:
             todox: TodoX-arm64.exe
             todox-sha: e87b5bf92b1b36147ce506b3b5d1164034d7124546e6e7c722d8e203ce0ff0c3
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 24
+    timeout-minutes: ${{ matrix.arch == 'arm64' && 36 || 24 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -71,7 +71,8 @@ jobs:
           if ((go env GOHOSTARCH) -ne $env:TEST_ARCH) { throw 'Runner is not using native Go' }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./dev.ps1 -Action build -PublicRelease -Architecture $env:TEST_ARCH
-          ./dev.ps1 -Action test -PublicRelease -Architecture $env:TEST_ARCH
+          $testTimeout = if ($env:TEST_ARCH -eq 'arm64') { '20m' } else { '10m' }
+          ./dev.ps1 -Action test -PublicRelease -Architecture $env:TEST_ARCH -TestTimeout $testTimeout
       - name: Verify standalone TodoX discovery
         shell: pwsh
         env:

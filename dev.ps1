@@ -3,6 +3,7 @@ param(
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist'),
     [switch]$RebuildAssets,
     [ValidateSet('amd64', 'arm64')][string]$Architecture,
+    [string]$TestTimeout = '10m',
     [switch]$PublicRelease
 )
 
@@ -36,7 +37,7 @@ try {
             $env:TEMP = $systemTemp
             $env:TMP = $systemTemp
             $env:GOTMPDIR = $systemTemp
-            & $go test @goOptions ./... ./vendor/github.com/vivaui/viva/components ./vendor/github.com/vivaui/viva/internal/platform/windows
+            & $go test @goOptions -timeout $TestTimeout ./... ./vendor/github.com/vivaui/viva/components ./vendor/github.com/vivaui/viva/internal/platform/windows
         }
         'preview' {
             $env:VIVA_PREVIEW_DIR = Join-Path $PSScriptRoot '.dev\previews'
