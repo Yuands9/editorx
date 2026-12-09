@@ -76,7 +76,7 @@ func TestSidebarPreferencesAndTemplatePanel(t *testing.T) {
 	}
 	input, err := s.Locate("textfield:查询文本")
 	check(err)
-	editor, err := s.Locate("textfield:代码编辑区")
+	editor, err := s.Locate("Markdown 预览")
 	check(err)
 	if input.Bounds.X >= editor.Bounds.X {
 		t.Fatal("translation panel did not follow the left rail")
@@ -85,9 +85,12 @@ func TestSidebarPreferencesAndTemplatePanel(t *testing.T) {
 	click("button:侧栏")
 	click("button:右侧")
 	click("button:关闭设置页")
+	check(s.Frame())
 	input, err = s.Locate("textfield:查询文本")
-	check(err)
-	editor, err = s.Locate("textfield:代码编辑区")
+	if err != nil {
+		t.Fatalf("translation did not return after switching side: %v, position=%q, open=%t, text=%v", err, m.sidebarPrefs.Position, m.translation != nil, s.Texts())
+	}
+	editor, err = s.Locate("Markdown 预览")
 	check(err)
 	if input.Bounds.X <= editor.Bounds.X {
 		t.Fatal("open translation panel did not move right")
