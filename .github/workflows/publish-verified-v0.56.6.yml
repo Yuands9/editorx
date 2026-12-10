@@ -1,0 +1,135 @@
+name: Publish verified EditorX v0.56.6 attachments
+on:
+  push:
+    branches: ['codex/release-upload/v0.56.6']
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: editorx-v0.56.6-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify and publish the four validated platform packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=Yuands9/editorx
+          target=e8057ac059dd1c0d4c2543b6bc2db424772747e7
+          run=48589776085
+          tag=v0.56.6
+          test "$repo" = "$GITHUB_REPOSITORY"
+          gh api "repos/$repo/actions/runs/$run" |
+            jq -e --arg target "$target" '.head_sha == $target and .conclusion == "success"' >/dev/null
+          gh api "repos/$repo/actions/runs/$run/jobs?filter=latest&per_page=50" |
+            jq -e '.total_count == 4 and all(.jobs[]; .conclusion == "success")' >/dev/null
+          test "$(gh api "repos/$repo/commits/$tag" --jq .sha)" = "$target"
+          mkdir -p stage assets
+          for platform in editorx-windows-amd64 editorx-windows-arm64 editorx-macos-amd64 editorx-macos-arm64; do
+            gh run download "$run" -R "$repo" -n "$platform" -D "stage/$platform"
+            for file in "stage/$platform/"*; do
+              test -f "$file"
+              name=$(basename "$file")
+              case "$platform/$name" in
+                editorx-windows-amd64/EditorX.exe|editorx-windows-amd64/EditorX-windows-x64.zip|editorx-windows-arm64/EditorX-arm64.exe|editorx-windows-arm64/EditorX-windows-arm64.zip|editorx-macos-amd64/EditorX-macos-amd64.zip|editorx-macos-arm64/EditorX-macos-arm64.zip)
+                  ;;
+                editorx-windows-*/EditorX-component-*.zip)
+                  [[ "$name" =~ ^EditorX-component-(excel|pdf-font|pdf-preview)-([a-f0-9]{16})\.zip$ ]]
+                  expected="${BASH_REMATCH[2]}"
+                  digest=$(sha256sum "$file" | cut -d' ' -f1)
+                  [[ "$digest" == "$expected"* ]]
+                  ;;
+                *) echo "Unexpected artifact file: $platform/$name" >&2; exit 1 ;;
+              esac
+              if [[ -f "assets/$name" ]]; then
+                cmp "$file" "assets/$name"
+              else
+                cp "$file" "assets/$name"
+              fi
+            done
+          done
+          for name in EditorX.exe EditorX-arm64.exe EditorX-windows-x64.zip EditorX-windows-arm64.zip EditorX-macos-amd64.zip EditorX-macos-arm64.zip; do
+            test -s "assets/$name"
+          done
+          for kind in excel pdf-font pdf-preview; do
+            matches=(assets/EditorX-component-"$kind"-*.zip)
+            [[ ${#matches[@]} == 1 && -s "${matches[0]}" ]]
+          done
+          [[ $(find assets -maxdepth 1 -type f | wc -l) -eq 9 ]]
+          unzip -p assets/EditorX-windows-x64.zip EditorX.exe | cmp - assets/EditorX.exe
+          unzip -p assets/EditorX-windows-arm64.zip EditorX-arm64.exe | cmp - assets/EditorX-arm64.exe
+          for file in assets/*; do
+            sha=$(sha256sum "$file" | cut -d' ' -f1)
+            jq -cn --arg name "$(basename "$file")" --arg sha "$sha" --argjson bytes "$(wc -c < "$file")" '{name:$name,sha256:$sha,bytes:$bytes}'
+          done | jq -s 'sort_by(.name)' > expected.json
+          cat > notes.md <<'NOTES'
+          ## EditorX v0.56.6
+          
+          - 新增插件中心。支持本地安装和管理插件、运行选区命令、查看开发指南及导出供 AI 使用的开发文档。
+          - 集成 Excalidraw 白板，可打开默认白板、重开最近文件、自动保存编辑及另存副本。
+          - 改善 Java 的 Lombok 生成成员、构造器导航、日志补全和方法访问检查。Python 支持在分屏中 Ctrl 点击跳转定义，在声明上点击可查看引用。
+          - 调整 IDE 工具窗口的布局和英文界面文案。
+          - 未命名标签可以识别带线程名的 Java 日志，包括带日期及启动命令较长的日志。裸网址保持纯文本，显式链接继续识别为 Markdown。改善不完整 JSON 的识别和长文本粘贴性能。
+          - 修复普通编辑器与 IDE 同时打开时，关闭最后一个普通编辑窗口会丢失标签和未保存草稿的问题。
+          
+          | 平台 | 下载文件 |
+          | --- | --- |
+          | Windows x64 | EditorX.exe 或 EditorX-windows-x64.zip |
+          | Windows ARM64 | EditorX-arm64.exe 或 EditorX-windows-arm64.zip |
+          | macOS 13+ · Apple 芯片 | EditorX-macos-arm64.zip |
+          | macOS 13+ · Intel | EditorX-macos-amd64.zip |
+          
+          Windows 离线包请完整解压并保留 document-components 文件夹。macOS 包使用 ad-hoc 签名。
+          
+          ### English
+          
+          - Added Plugin Center, including local installation, selection commands, and an offline developer guide.
+          - Added a built-in Excalidraw whiteboard with recent files, autosave, and Save a Copy.
+          - Improved Java Lombok support and navigation, Python Ctrl-click in split views, and IDE tool layouts.
+          - Improved untitled-tab detection for Java logs, bare URLs, Markdown links, and incomplete JSON. Format detection samples large pasted documents.
+          - Preserved ordinary editor tabs and drafts when its last window closes while IDE remains open.
+          NOTES
+          printf '\n### SHA-256\n\n| 文件 | SHA-256 |\n| --- | --- |\n' >> notes.md
+          jq -r '.[] | "| \(.name) | \(.sha256) |"' expected.json >> notes.md
+          draft=$(gh api --paginate "repos/$repo/releases?per_page=50" --jq ".[] | select(.tag_name==\"$tag\" and .draft==true) | .id")
+          if [[ -z "$draft" ]]; then
+            gh release create "$tag" -R "$repo" --verify-tag --draft --title "EditorX $tag" --notes-file notes.md
+            draft=$(gh api --paginate "repos/$repo/releases?per_page=50" --jq ".[] | select(.tag_name==\"$tag\" and .draft==true) | .id")
+          fi
+          [[ "$draft" =~ ^[0-9]+$ ]]
+          endpoint="repos/$repo/releases/$draft"
+          gh api "$endpoint" > draft.json
+          jq -e --arg tag "$tag" --slurpfile expected expected.json '
+            . as $release | .tag_name == $tag and .name == ("EditorX " + $tag) and .draft and
+            all($expected[0][]; .sha256 as $hash | $release.body | contains($hash))
+          ' draft.json >/dev/null
+          gh api "$endpoint/assets?per_page=100" > before.json
+          while IFS=$'\t' read -r name sha; do
+            if jq -e --arg name "$name" --arg digest "sha256:$sha" 'any(.[]; .name==$name and .state=="uploaded" and .digest==$digest)' before.json >/dev/null; then
+              continue
+            fi
+            if jq -e --arg name "$name" 'any(.[]; .name==$name)' before.json >/dev/null; then
+              echo "An existing draft attachment differs: $name" >&2
+              exit 1
+            fi
+            encoded=$(jq -rn --arg name "$name" '$name|@uri')
+            gh api --method POST "https://uploads.github.com/$endpoint/assets?name=$encoded" \
+              -H 'Content-Type: application/octet-stream' --input "assets/$name" --jq '.name'
+          done < <(jq -r '.[] | [.name,.sha256] | @tsv' expected.json)
+          gh api "$endpoint/assets?per_page=100" > uploaded.json
+          jq -e --slurpfile expected expected.json '
+            ([.[] | select(.state=="uploaded") | {name,bytes:.size,sha256:(.digest|sub("^sha256:";""))}] | sort_by(.name))
+              == $expected[0]
+          ' uploaded.json >/dev/null
+          jq -n '{draft:false,prerelease:false,make_latest:"true"}' |
+            gh api --method PATCH "$endpoint" --input - --jq '.html_url'
+          test "$(gh api "repos/$repo/releases/latest" --jq .tag_name)" = "$tag"
+
