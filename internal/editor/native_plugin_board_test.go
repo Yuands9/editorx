@@ -33,7 +33,7 @@ func TestNativeExcalidrawPlugin(t *testing.T) {
 	done := make(chan struct{})
 	defer close(done)
 	var failure error
-	err = app.RunApplication(func(application *app.Application) error {
+	err = runNativeTestApplication(func(application *app.Application) error {
 		if err := openEditorWindow(application, m); err != nil {
 			return err
 		}
