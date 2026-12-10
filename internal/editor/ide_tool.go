@@ -146,20 +146,14 @@ func (m *editorApp) ideToolWindows(c ui.C, tool ideToolWindow, blocked bool) {
 		return
 	}
 	maximized := m.maximizedPanel == panelIDETool(tool)
-	panel := ui.Column(c.KeyInt(int(tool))).Fill().MinHeight(0).Margin(4).Radius(8).Background(m.theme.Background).Clip()
+	panel := m.workspaceReadingPanel(c.KeyInt(int(tool))).Fill().MinHeight(0).Margin(4)
 	headingHeight := float32(32)
 	if maximized {
-		panel.Margin(workspaceInset).Radius(12).Items(ui.Center)
+		panel.Margin(workspaceInset).Items(ui.Center)
 		headingHeight = 42
-	}
-	if tool == ideTerminal {
-		panel.Radius(terminalPanelRadius)
 	}
 	panel.Children(func() {
 		heading := ui.Row(c.Part("heading")).FillWidth().Height(headingHeight).Shrink(0).PadX(10).Gap(7).Items(ui.Center)
-		if tool != ideTerminal {
-			heading.Background(m.theme.Card)
-		}
 		heading.Children(func() {
 			if tool == ideGitLog {
 				ui.Icon(c, historyCompareIcon).Size(15, 15).Color(m.theme.MutedForeground)
@@ -229,7 +223,7 @@ func (m *editorApp) ideToolWindows(c ui.C, tool ideToolWindow, blocked bool) {
 			}
 		}
 		if !maximized {
-			content()
+			ui.Column(c.Part("tool-body")).FillWidth().Grow(1).MinHeight(0).PadSides(0, 5, 5, 5).Children(content)
 			return
 		}
 		body := ui.Column(c.Part("maximized-tool-body")).FillWidth().Grow(1).MinHeight(0).Pad(9).Gap(4)

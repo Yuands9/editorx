@@ -34,7 +34,7 @@ try {
   });
   if (build.error) throw build.error;
   if (build.status !== 0) throw new Error("Web asset build failed. Run npm --prefix office-ui ci first.");
-  for (const name of ["main.js", "xlsx.html", "pdf.html", "pdf-resources/pdf.worker.min.mjs", "THIRD-PARTY-NOTICES.txt"]) {
+  for (const name of ["main.js", "xlsx.html", "pdf.html", "excalidraw/index.html", "pdf-resources/pdf.worker.min.mjs", "THIRD-PARTY-NOTICES.txt"]) {
     if (!(await lstat(join(stage, name))).isFile()) throw new Error("Missing web asset: " + name);
   }
 

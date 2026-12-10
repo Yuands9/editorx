@@ -177,11 +177,12 @@ func (index *javaSourceIndex) unresolvedJavaMethods(ctx context.Context, path, s
 		}
 		qualified := previous == "." || methodReference
 		switch token.value {
-		case "if", "for", "while", "switch", "catch", "synchronized", "try", "this", "super",
+		case "return", "throw", "assert", "case", "if", "else", "for", "while", "do", "switch", "catch", "synchronized", "try", "this", "super",
 			"equals", "toString", "getClass", "hashCode", "clone", "wait", "notify", "notifyAll", "finalize", "values", "valueOf", "new":
 			continue
 		}
-		if javaConstructorStart(tokens, at) >= 0 || previous == "@" || methodReference && token.value == "new" || !qualified && (staticImports[token.value] || staticImports["*"]) {
+		if javaConstructorStart(tokens, at) >= 0 || previous == "@" ||
+			!qualified && (token.value == "yield" || staticImports[token.value] || staticImports["*"]) {
 			continue
 		}
 		query.owner, query.offset, query.remaining = index.sourceTypeAt(file, token.start), token.start, 256

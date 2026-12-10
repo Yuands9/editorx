@@ -20,6 +20,7 @@ const paletteResultLimit = 100
 
 type navigationItem struct {
 	workflow                             string
+	pluginID, pluginCommand              string
 	label, detail, path, search, project string
 	lowerLabel                           string
 	javaRank                             int
@@ -71,6 +72,15 @@ type navigationPalette struct {
 }
 
 func (m *editorApp) addNavigationCommands(state *navigationPalette) {
+	state.items = append(state.items, navigationItem{label: uiText("插件中心"), search: "插件中心 plugin market", pluginID: "center"})
+	if m.drawingPluginEnabled() {
+		state.items = append(state.items, navigationItem{label: uiText("打开 Excalidraw 白板"), search: "excalidraw 白板 绘图", pluginID: builtinDrawingID})
+	}
+	enabled := m.pluginSelectionAvailable(m.active)
+	for _, item := range m.enabledPluginCommands() {
+		item.disabled = !enabled
+		state.items = append(state.items, item)
+	}
 	for _, action := range workflowActions {
 		label := m.menuText(action.label)
 		state.items = append(state.items, navigationItem{label: label, search: strings.ToLower(label + " " + action.label + " " + action.id), workflow: action.id, disabled: !m.workflowEnabled(action.id)})
@@ -564,6 +574,10 @@ func (m *editorApp) chooseNavigationItem(index int) {
 		return
 	}
 	m.palette = nil
+	if item.pluginID != "" {
+		m.runPluginCommand(item.pluginID, item.pluginCommand)
+		return
+	}
 	if item.javaLocation.URI != "" {
 		m.openJavaLocation(item.javaLocation)
 		return

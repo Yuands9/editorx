@@ -141,6 +141,7 @@ func (m *editorApp) page(c ui.C) {
 	}
 	m.updateSearchBatch(c.Part("search-batch"))
 	m.updateHistoryWindow(c.Part("history-window"))
+	m.updatePluginCenter(c.Part("plugin-jobs"))
 	blocked := m.interactionBlocked()
 	if blocked || m.appSettings.open || m.active == nil || m.active.format() != "Markdown" ||
 		m.editorSplit != nil || !m.markdownOutlineFloating(m.active) {
@@ -152,6 +153,8 @@ func (m *editorApp) page(c ui.C) {
 	content := func() {
 		if m.appSettings.open {
 			m.settingsPage(c.Part("settings"))
+		} else if m.pluginBoard != nil {
+			m.pluginBoardView(c.Part("plugin-board"), blocked)
 		} else {
 			m.editorPage(c.Part("editor"), blocked)
 		}
@@ -276,6 +279,7 @@ func (m *editorApp) page(c ui.C) {
 	m.projectContentSearchDialog(c.Part("project-content-search"))
 	m.textCompareDialog(c.Part("compare-picker"))
 	m.workflowDialogView(c.Part("workflow"))
+	m.pluginResultDialog(c.Part("plugin-result"))
 	m.dialogs(c)
 	m.saveConflictDialog(c.Part("save-conflict"))
 	m.markdownCellDialog(c.Part("markdown-cell"))
@@ -870,6 +874,19 @@ func (m *editorApp) paintToolRail(c ui.C, edge string, blocked, floating bool) {
 		m.updateButton(c.Part("update-available"), blocked)
 		if !preferences.HideTheme {
 			m.themeButton(c.Part("theme-toggle"), blocked)
+		}
+		plugins := ui.Button(c.Part("plugins"), uiText("插件中心")).Icon(pluginCenterIcon).IconOnly().Ghost().Size(32, 34).
+			Disabled(blocked).Tooltip(uiText("插件中心"))
+		pluginsOpen := m.appSettings.open && m.appSettings.section == settingsPlugins
+		if pluginsOpen {
+			plugins.Secondary()
+		}
+		if plugins.Clicked() {
+			if pluginsOpen {
+				c.After(m.backFromSettings)
+			} else {
+				c.After(m.openPluginCenter)
+			}
 		}
 		if preferences.HideSettings {
 			return

@@ -63,6 +63,9 @@ jobs:
           $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-composition-webview'
           go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeDocumentComposition$' -v ./internal/editor
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-excalidraw-webview'
+          go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeExcalidrawPlugin$' -v ./internal/editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build and run Windows tests
         shell: pwsh
         env:
@@ -191,7 +194,7 @@ jobs:
           test "$(go env GOHOSTARCH)" = "$GO_BUILD_ARCH"
           export GOCACHE="$PWD/.dev/gocache" GOTMPDIR="$RUNNER_TEMP" MACOSX_DEPLOYMENT_TARGET=13.0
           ./dev-macos.sh assets
-          for test in TestNativeMacWindowBackdrop TestNativeMacHTMLPreview TestNativeDocumentOutline TestNativeOfficeEditing TestTodoXFloatingBallNativeWithoutWorkbench; do
+          for test in TestNativeMacWindowBackdrop TestNativeMacHTMLPreview TestNativeDocumentOutline TestNativeOfficeEditing TestTodoXFloatingBallNativeWithoutWorkbench TestNativeExcalidrawPlugin; do
             VIVA_NATIVE_SMOKE=1 go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run "^${test}$" -v ./internal/editor
           done
           # Exercise the normal material as well when the disposable desktop allows it.

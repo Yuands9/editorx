@@ -195,7 +195,8 @@ func startPythonLanguageServer(ctx context.Context, data, root string) (*ideLang
 
 func (m *editorApp) requestPython(action string) {
 	tab, state := m.active, &m.ide.python
-	if state.request != nil || !m.pythonTab(tab) || tab.source.text.CompositionActive() || m.editorSplit != nil {
+	if state.request != nil || !m.pythonTab(tab) || tab.source.text.CompositionActive() ||
+		action == "completion" && m.editorSplit != nil {
 		return
 	}
 	root := m.pythonProject(tab)
@@ -214,7 +215,8 @@ func (m *editorApp) requestPython(action string) {
 		state.root = root
 	}
 	source, caret, revision := tab.source.text.CommittedString(), tab.source.text.ByteOffset(tab.source.text.Caret()), tab.source.text.TrackEdits()
-	uri := lspFileURI(tab.doc.path)
+	path := tab.doc.path
+	uri := lspFileURI(path)
 	docs := []lspDocument{{uri, source, revision}}
 	remaining := (8 << 20) - len(source)
 	for _, other := range m.tabs {
@@ -227,7 +229,8 @@ func (m *editorApp) requestPython(action string) {
 			remaining -= len(value)
 		}
 	}
-	params := map[string]any{"textDocument": map[string]string{"uri": uri}, "position": lspPositionAt(source, caret)}
+	position := lspPositionAt(source, caret)
+	params := map[string]any{"textDocument": map[string]string{"uri": uri}, "position": position}
 	if action == "references" {
 		params["context"] = map[string]bool{"includeDeclaration": false}
 	}
@@ -239,6 +242,9 @@ func (m *editorApp) requestPython(action string) {
 	server, process, directory := state.server, state.process, m.dataDirectory
 	state.request = ui.NewEffect[ideLanguageResult, int](func(ctx context.Context) (ideLanguageResult, error) {
 		reply := ideLanguageResult{action: action, server: server}
+		if action == "control-click" {
+			reply.action = "definition"
+		}
 		var err error
 		if reply.server == nil {
 			reply.server, err = startPythonLanguageServer(process, directory, root)
@@ -251,7 +257,22 @@ func (m *editorApp) requestPython(action string) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		reply.completions, reply.locations, err = reply.server.query(ctx, action, params)
+		reply.completions, reply.locations, err = reply.server.query(ctx, reply.action, params)
+		if err != nil || action != "control-click" {
+			return reply, err
+		}
+		// A click inside the resolved declaration should find its uses, even after jumping to it.
+		for _, location := range reply.locations {
+			start, end := location.Range.Start, location.Range.End
+			if start.Line == position.Line && end.Line == position.Line &&
+				start.Character <= position.Character && position.Character < end.Character &&
+				editorPathsEqual(path, lspURIPath(location.URI)) {
+				params["context"] = map[string]bool{"includeDeclaration": false}
+				reply.action = "references"
+				_, reply.locations, err = reply.server.query(ctx, reply.action, params)
+				break
+			}
+		}
 		return reply, err
 	})
 	m.invalidator.Invalidate()
@@ -311,6 +332,7 @@ func (m *editorApp) updatePythonLanguage(c ui.C) {
 			state.stopLanguage()
 		}
 		state.status = err.Error()
+		m.status = state.status
 		return
 	}
 	state.status = uiText("Python 语言服务就绪")
@@ -328,10 +350,17 @@ func (m *editorApp) updatePythonLanguage(c ui.C) {
 		}
 		return
 	}
-	if reply.action == "definition" && len(reply.locations) == 1 {
-		location := reply.locations[0]
-		m.openIDELocation(location, lspURIPath(location.URI))
-		return
+	if reply.action == "definition" {
+		switch len(reply.locations) {
+		case 0:
+			state.status = uiText("未找到 Python 定义")
+			m.status = state.status
+			return
+		case 1:
+			location := reply.locations[0]
+			m.openIDELocation(location, lspURIPath(location.URI))
+			return
+		}
 	}
 	state.referencesOpen, state.locations, state.list = true, reply.locations, ui.ListState{}
 	state.referenceScroll = 0

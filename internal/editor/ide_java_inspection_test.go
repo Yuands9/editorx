@@ -12,6 +12,39 @@ import (
 	"github.com/vivaui/viva/app"
 )
 
+func TestIDEJavaInspectionsAllowCastsAndNestedPrivateCalls(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "Json.java")
+	const source = `package sample;
+class Json {
+    static String cast(Object value) { return (String) value; }
+    static boolean check(Object value) { return ((Flags) value).isEmpty(); }
+    static boolean check(Flags value) { return (value.isEmpty()); }
+    static boolean sibling(Flags value) { return Helpers.check(value); }
+    static class Flags { private boolean isEmpty() { return false; } }
+    static class Helpers {
+        private static boolean check(Flags value) { return value.isEmpty(); }
+    }
+}
+class Unrelated {
+    boolean check(Json.Flags value) { return value.isEmpty(); }
+}
+`
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	index, err := buildJavaSourceIndex(ctx, root, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems := index.unresolvedJavaMethods(ctx, path, source, nil)
+	invalidCall := strings.LastIndex(source, "isEmpty()")
+	if len(problems) != 1 || problems[0].method != "isEmpty" || problems[0].span.Start != invalidCall {
+		t.Fatalf("only the unrelated class should report a problem: %+v", problems)
+	}
+}
+
 func TestIDEJavaInspectsRenamedMethod(t *testing.T) {
 	root := t.TempDir()
 	paths := []string{filepath.Join(root, "Service.java"), filepath.Join(root, "Caller.java")}

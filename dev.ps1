@@ -83,6 +83,14 @@ try {
             foreach ($source in $notices.Keys) {
                 Copy-Item -LiteralPath (Join-Path $assets $source) -Destination (Join-Path $output $notices[$source]) -Force
             }
+            $pluginNotices = foreach ($module in @(
+                'github.com/dlclark/regexp2/v2', 'github.com/dop251/goja',
+                'github.com/go-sourcemap/sourcemap', 'github.com/google/pprof'
+            )) {
+                "`n$module/LICENSE`n"
+                Get-Content -LiteralPath (Join-Path $PSScriptRoot "vendor/$module/LICENSE") -Raw
+            }
+            $pluginNotices | Add-Content -LiteralPath (Join-Path $output 'THIRD-PARTY-NOTICES.txt') -Encoding UTF8
             $todoXModules = @(
                 'modernc.org/sqlite', 'modernc.org/libc', 'modernc.org/mathutil', 'modernc.org/memory',
                 'github.com/dustin/go-humanize', 'github.com/google/uuid', 'github.com/mattn/go-isatty',

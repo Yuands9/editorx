@@ -2,6 +2,7 @@ package editor
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -154,6 +155,9 @@ func TestIDEToolWindowsRetainStateAndEditorSpace(t *testing.T) {
 	click("接口")
 	if usages.routeQuery.Text() != "/orders" || !m.ideToolVisible(ideProblems) {
 		t.Fatal("opening a right tool should preserve the bottom tool and the endpoint query")
+	}
+	if out := os.Getenv("VIVA_PREVIEW_DIR"); out != "" {
+		check(session.Screenshot(filepath.Join(out, "ide-docked-panels.png")))
 	}
 	click("接口")
 	click("构建输出")

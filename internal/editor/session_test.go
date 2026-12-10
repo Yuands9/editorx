@@ -604,3 +604,33 @@ func TestDesktopClosesOnlyRequestedWindowAndPersistsRemainingSession(t *testing.
 		t.Fatal("opening the saved session brought back a window the user closed")
 	}
 }
+
+func TestDesktopKeepsEditorSessionWhenIDEStaysOpen(t *testing.T) {
+	directory := t.TempDir()
+	store, err := openSessionStore(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := newTestEditorWithDocument()
+	window.active.source.replace("unsaved text in the editor window")
+	store.attach(window)
+	ideStore := &sessionStore{directory: directory, fileName: ideSessionFile}
+	ide := newIDEEditorApp()
+	ideStore.attach(ide)
+	store.windows = append(store.windows, ide)
+	desktop := &editorDesktop{store: store, ide: ide, preferences: applicationPreferences{ExitOnClose: true}}
+	window.desktop, ide.desktop = desktop, desktop
+
+	desktop.close(window, window.releaseWindowState)
+	if !window.windowClosed || desktop.exiting || len(store.windows) != 1 || store.windows[0] != ide || !desktop.textSessionDeferred {
+		t.Fatal("closing the last ordinary editor must leave IDE open and defer the ordinary session")
+	}
+	reopened, err := openSessionStore(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reopened.windows) != 1 || reopened.windows[0].active == nil ||
+		reopened.windows[0].active.source.text.String() != "unsaved text in the editor window" || !reopened.windows[0].active.modified() {
+		t.Fatal("closing the ordinary editor lost its unsaved draft")
+	}
+}

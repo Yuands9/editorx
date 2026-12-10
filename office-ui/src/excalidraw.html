@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Excalidraw · EditorX</title>
+<link rel="stylesheet" href="excalidraw.css">
+<style>
+html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body { background: #f7f7fa; font: 14px system-ui, sans-serif; }
+body.dark { color: #eee; background: #17171c; }
+#notice:not(:empty) { position: fixed; z-index: 1000; right: 16px; bottom: 52px; border-radius: 8px; background: #862d37; color: white; padding: 8px 12px; }
+</style>
+<script src="bootstrap.js"></script>
+<script type="module" src="excalidraw.js"></script>
+</head>
+<body><div id="root"></div><div id="notice" role="status"></div></body>
+</html>

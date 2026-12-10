@@ -376,6 +376,8 @@ type editorApp struct {
 	dataDirectory      string
 	showHistory        bool
 	openingMore        bool
+	plugins            pluginCenter
+	pluginBoard        *pluginBoard
 	webHost            app.WebHost
 	webReady           bool
 	backgroundPreviews []backgroundPreview
@@ -775,6 +777,10 @@ func (m *editorApp) removeTab(t *editorTab) {
 }
 
 func (m *editorApp) requestClose(allow func()) {
+	if m.pluginBoard != nil {
+		m.flushPluginBoard(func() { m.closePluginBoard(); m.requestClose(allow) })
+		return
+	}
 	if s := m.directorySearch; s != nil && (s.replacing || s.replaceJob != nil) {
 		m.status = uiText("请等待目录替换完成，或先停止替换")
 		return
@@ -892,6 +898,10 @@ func (m *editorApp) load(path string) {
 }
 
 func (m *editorApp) loadWithEncoding(path string, enc textEncoding) {
+	if enc == "" && strings.EqualFold(filepath.Ext(path), ".excalidraw") && m.drawingPluginEnabled() {
+		m.openPluginBoard(path)
+		return
+	}
 	if m.ideWorkspaceFile(path, enc) {
 		m.openVSCodeWorkspaces([]string{path})
 		return
@@ -1148,6 +1158,7 @@ func (m *editorApp) editorWindowConfig(application *app.Application) app.Config 
 	m.newWindow = func() { m.openTextWindow(false) }
 	m.webHost.OnReady = func() {
 		m.webReady = true
+		m.mountPluginBoard()
 		for _, shell := range m.tools.terminals {
 			m.mountShell(shell)
 		}
@@ -1431,10 +1442,15 @@ func (d *editorDesktop) forwardActivation(paths []string, post func(func()), sto
 }
 
 func (m *editorApp) interactionBlocked() bool {
-	return m.fileFormatPromptPending() || m.mcp.confirming || m.otherInteractionsBlocked()
+	return m.fileFormatPromptPending() || m.mcp.confirming ||
+		m.pluginCenterOpen() && (m.plugins.reviewOpen || m.plugins.guideOpen) ||
+		m.otherInteractionsBlocked()
 }
 
 func (m *editorApp) otherInteractionsBlocked() bool {
+	if m.plugins.preview != nil && m.plugins.preview.Ready {
+		return true
+	}
 	if m.markdownCell != nil || m.markdownTablePrompt != nil || m.markdownLinkEdit != nil || m.markdownPDF != nil || m.markdownImageAudit != nil || m.documentComponentDownload != nil {
 		return true
 	}
@@ -1485,6 +1501,16 @@ func (m *editorApp) openDroppedFiles() {
 	if len(paths) == 0 || m.interactionBlocked() {
 		return
 	}
+	if m.appSettings.open && m.appSettings.section == settingsPlugins {
+		if len(paths) == 1 && strings.EqualFold(filepath.Ext(paths[0]), ".editorx-plugin") {
+			if m.plugins.load != nil {
+				m.plugins.problem = uiText("正在检查另一个插件包，请稍候")
+			} else {
+				m.loadLocalPlugin(paths[0], false)
+			}
+			return
+		}
+	}
 	if m.appSettings.open {
 		m.closeSettings()
 	}
@@ -1506,6 +1532,7 @@ func (m *editorApp) releaseWindowState() {
 	if m.windowClosed {
 		return
 	}
+	m.closePluginBoard()
 	_ = m.lockProtectedDocuments()
 	if m.passwordVault != nil {
 		m.closePasswordVault()

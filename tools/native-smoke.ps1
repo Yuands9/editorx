@@ -1,4 +1,4 @@
-param([int]$TimeoutSeconds = 50, [ValidateSet('TestNativeHTMLPreview','TestNativeOfficeEditing','TestNativeDocumentOutline','TestNativeDocumentComposition','TestNativeLongHTMLText','TestNativeHTMLStartupTiming','TestNativeSearchDrag','TestNativeAIEnter','TestNativeTabRenameEnter','TestNativeThemeIconSwitch','TestNativeStartupFrame','TestNativeOpenTiming','TestNativeEditorBackground','TestNativeTerminalInput','TestNativeIDETerminalInput','TestNativeFileDrop','TestNativeHistoryComparisonWindow','TestNativeGitLogWindow','TestNativeTodoXBallPreview','TestNativeEditingDepth','TestNativeMarkdownPreviewEnter','TestNativeMarkdownColumnsDrag','TestNativeIDEWindow','TestNativeJavaControlClick','TestNativeIDEProjectMemory')][string]$TestName = 'TestNativeHTMLPreview', [ValidateSet('1','2')][string]$Scale = '1', [ValidateSet('native-smoke.log', 'html-timing.log')][string]$LogName = 'native-smoke.log', [switch]$PublicRelease)
+param([int]$TimeoutSeconds = 50, [ValidateSet('TestNativeHTMLPreview','TestNativeOfficeEditing','TestNativeDocumentOutline','TestNativeDocumentComposition','TestNativeExcalidrawPlugin','TestNativeLongHTMLText','TestNativeHTMLStartupTiming','TestNativeSearchDrag','TestNativeAIEnter','TestNativeTabRenameEnter','TestNativeThemeIconSwitch','TestNativeStartupFrame','TestNativeOpenTiming','TestNativeEditorBackground','TestNativeTerminalInput','TestNativeIDETerminalInput','TestNativeFileDrop','TestNativeHistoryComparisonWindow','TestNativeGitLogWindow','TestNativeTodoXBallPreview','TestNativeEditingDepth','TestNativeMarkdownPreviewEnter','TestNativeMarkdownColumnsDrag','TestNativeIDEWindow','TestNativeJavaControlClick','TestNativeIDEProjectMemory')][string]$TestName = 'TestNativeHTMLPreview', [ValidateSet('1','2')][string]$Scale = '1', [ValidateSet('native-smoke.log', 'html-timing.log')][string]$LogName = 'native-smoke.log', [switch]$PublicRelease)
 $ErrorActionPreference = 'Stop'
 $projectDirectory = Split-Path $PSScriptRoot -Parent
 $devDirectory = Join-Path $projectDirectory '.dev'
@@ -14,7 +14,7 @@ $previousNativeDrag = $env:VIVA_NATIVE_DRAG
 $previousScale = $env:VIVA_SCALE
 $previousOpenProfile = $env:VIVA_NATIVE_OPEN_PROFILE
 $openProfile = $null
-if ($TestName -in @('TestNativeHTMLPreview', 'TestNativeOpenTiming', 'TestNativeOfficeEditing', 'TestNativeDocumentOutline','TestNativeDocumentComposition', 'TestNativeTerminalInput', 'TestNativeIDETerminalInput')) {
+if ($TestName -in @('TestNativeHTMLPreview', 'TestNativeOpenTiming', 'TestNativeOfficeEditing', 'TestNativeDocumentOutline','TestNativeDocumentComposition', 'TestNativeExcalidrawPlugin', 'TestNativeTerminalInput', 'TestNativeIDETerminalInput')) {
     # WebView2 can finish writing metrics just after the test process closes.
     $openProfile = Join-Path $env:GOTMPDIR ('viva-open-profile-' + [Guid]::NewGuid().ToString('N'))
     $env:VIVA_NATIVE_OPEN_PROFILE = $openProfile

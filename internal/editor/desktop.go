@@ -122,7 +122,7 @@ func (d *editorDesktop) presentFromTray() *editorApp {
 	if !d.preferences.modeEnabled(false) {
 		return d.presentIDE(nil)
 	}
-	if d.preferences.modeEnabled(true) && d.textSessionDeferred && d.ide != nil && !d.ide.nativeWindow.Closed() {
+	if d.preferences.effectiveOpenMode() == ideOpenMode && d.textSessionDeferred && d.ide != nil && !d.ide.nativeWindow.Closed() {
 		d.ide.nativeWindow.Show()
 		return d.ide
 	}
@@ -236,18 +236,6 @@ func (d *editorDesktop) closeWindowAfterDrafts(window *editorApp, remaining []*e
 	if d.exiting || window.windowClosed {
 		return
 	}
-	for index, tab := range remaining {
-		if tab.modified() && slices.Contains(window.tabs, tab) {
-			window.requestTab(tab, func() {
-				if window.ide != nil && tab.modified() {
-					window.removeTab(tab)
-				}
-				d.closeWindowAfterDrafts(window, remaining[index+1:], allow)
-			})
-			return
-		}
-	}
-
 	previous := d.store.windows
 	index := slices.Index(previous, window)
 	if index < 0 {
@@ -256,6 +244,23 @@ func (d *editorDesktop) closeWindowAfterDrafts(window *editorApp, remaining []*e
 	if len(previous) == 1 {
 		d.closeLastWindow(window)
 		return
+	}
+	otherWindows := slices.Delete(slices.Clone(previous), index, index+1)
+	keepTextSession := window.ide == nil && !slices.ContainsFunc(otherWindows, func(other *editorApp) bool {
+		return other.ide == nil
+	})
+	if !keepTextSession {
+		for index, tab := range remaining {
+			if tab.modified() && slices.Contains(window.tabs, tab) {
+				window.requestTab(tab, func() {
+					if window.ide != nil && tab.modified() {
+						window.removeTab(tab)
+					}
+					d.closeWindowAfterDrafts(window, remaining[index+1:], allow)
+				})
+				return
+			}
+		}
 	}
 	if window.ide != nil && window.store != nil {
 		ideWindows := window.store.windows
@@ -269,7 +274,9 @@ func (d *editorDesktop) closeWindowAfterDrafts(window *editorApp, remaining []*e
 			return
 		}
 	}
-	d.store.windows = slices.Delete(slices.Clone(previous), index, index+1)
+	if !keepTextSession {
+		d.store.windows = otherWindows
+	}
 	if window.ide == nil && !d.textSessionDeferred {
 		if err := d.store.save(); err != nil {
 			d.store.windows = previous
@@ -277,6 +284,11 @@ func (d *editorDesktop) closeWindowAfterDrafts(window *editorApp, remaining []*e
 			window.invalidator.Invalidate()
 			return
 		}
+	}
+	if keepTextSession {
+		// IDE remains open. Restore the saved editor windows on demand and pause editor autosave until then.
+		d.store.windows = otherWindows
+		d.textSessionDeferred = true
 	}
 	if d.lastActive == window {
 		d.lastActive = nil

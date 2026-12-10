@@ -29,7 +29,8 @@ func (index *javaSourceIndex) sourceMethods(receiver, name string, arity int, vi
 		}
 		for i := range typ.methods {
 			method := &typ.methods[i]
-			if name != "" && method.name != name || arity >= 0 && len(method.parameters) != arity && !(method.varargs && arity >= len(method.parameters)-1) {
+			if method.constructor || name != "" && method.name != name ||
+				arity >= 0 && !javaMethodAcceptsArity(method, arity) {
 				continue
 			}
 			target := javaSourceTarget{owner: typ, method: method, location: method.location.in(typ.file), bindings: bindings}
@@ -65,7 +66,7 @@ func (index *javaSourceIndex) sourceMethods(receiver, name string, arity int, vi
 		for _, parent := range typ.parents {
 			for _, inherited := range index.sourceMethods(index.canonicalType(typ.file, parent, bindings), name, arity, visited) {
 				key := signature(inherited)
-				if inherited.method.private || inherited.method.name == inherited.owner.name || seen[key] {
+				if inherited.method.private || seen[key] {
 					continue
 				}
 				seen[key] = true
@@ -74,6 +75,10 @@ func (index *javaSourceIndex) sourceMethods(receiver, name string, arity int, vi
 		}
 	}
 	return result
+}
+
+func javaMethodAcceptsArity(method *javaSourceMethod, arity int) bool {
+	return len(method.parameters) == arity || method.varargs && arity >= len(method.parameters)-1
 }
 
 func (index *javaSourceIndex) sourceVariable(receiver, name string, offset int, fieldsOnly bool, visited map[string]bool) (string, *javaSourceVariable, *javaSourceFile) {
@@ -136,6 +141,20 @@ func (query *javaSourceQuery) self() string {
 		return ""
 	}
 	return query.index.canonicalType(query.file, javaSelfType(query.owner), query.index.typeBindings(query.owner, query.owner.fullName))
+}
+
+func (query *javaSourceQuery) canAccessMethod(target javaSourceTarget) bool {
+	if !target.method.private || target.owner == query.owner {
+		return true
+	}
+	if query.owner == nil || target.owner.file != query.owner.file {
+		return false
+	}
+	// In Java, nested classes in the same top-level class share private access.
+	packagePrefix := query.owner.file.packageName + "."
+	declaringClass, _, _ := strings.Cut(strings.TrimPrefix(target.owner.fullName, packagePrefix), ".")
+	callingClass, _, _ := strings.Cut(strings.TrimPrefix(query.owner.fullName, packagePrefix), ".")
+	return declaringClass == callingClass
 }
 
 func (query *javaSourceQuery) arguments(open int) []int {
@@ -208,77 +227,100 @@ func (query *javaSourceQuery) call(at int) []javaSourceTarget {
 	arity := -1
 	var arguments []string
 	if query.tokens[at+1].value == "(" {
-		for argument, end := range query.arguments(at + 1) {
-			var values []string
-			if query.lambdaArgument(at+1, argument) == nil {
-				values = query.expression(end)
-			}
-			value := ""
-			if len(values) == 1 {
-				value = values[0]
-			}
-			arguments = append(arguments, value)
-		}
+		arguments = query.argumentTypes(at + 1)
 		arity = len(arguments)
 	}
 	var result []javaSourceTarget
+	direct := receiverAt >= 2 && query.tokens[receiverAt-2].value == "super"
 	for _, receiver := range query.receivers(at) {
 		candidates := query.index.sourceMethods(receiver, name, arity, make(map[string]bool))
-		best := int(^uint(0) >> 1)
-		var selected []javaSourceTarget
-		for _, candidate := range candidates {
-			if candidate.method.private && candidate.owner != query.owner {
-				continue
-			}
-			bindings := make(map[string]string, len(candidate.bindings)+len(candidate.method.typeParameters))
-			for key, value := range candidate.bindings {
-				bindings[key] = value
-			}
-			inferred := make(map[string]string)
-			for i, actual := range arguments {
-				if i < len(candidate.method.parameters) {
-					javaInferTypeArguments(candidate.method.parameters[i], actual, candidate.method.typeParameters, inferred)
-				}
-			}
-			for i, parameter := range candidate.method.typeParameters {
-				bindings[parameter.name] = query.index.canonicalType(candidate.owner.file, parameter.bound, bindings)
-				if inferred[parameter.name] != "" {
-					bindings[parameter.name] = inferred[parameter.name]
-				}
-				if i < len(explicitTypes) {
-					bindings[parameter.name] = query.index.canonicalType(query.file, explicitTypes[i], nil)
-				}
-			}
-			candidate.bindings = bindings
-			score, valid := 0, true
-			for i, actual := range arguments {
-				parameter := candidate.method.parameters[min(i, len(candidate.method.parameters)-1)]
-				parameter = query.index.canonicalType(candidate.owner.file, parameter, bindings)
-				if candidate.method.varargs && i >= len(candidate.method.parameters)-1 && !strings.HasSuffix(actual, "[]") {
-					parameter = strings.TrimSuffix(parameter, "[]")
-					score++
-				}
-				difference := query.index.argumentDistance(actual, parameter)
-				if difference < 0 {
-					valid = false
-					break
-				}
-				score += difference
-			}
-			if !valid {
-				continue
-			}
-			if score < best {
-				best, selected = score, nil
-			}
-			if score == best {
-				candidate.direct = receiverAt >= 2 && query.tokens[receiverAt-2].value == "super"
-				selected = append(selected, candidate)
-			}
+		for _, candidate := range query.matchOverloads(candidates, arguments, explicitTypes) {
+			candidate.direct = direct
+			result = append(result, candidate)
 		}
-		result = append(result, selected...)
 	}
 	return result
+}
+
+func (query *javaSourceQuery) argumentTypes(open int) []string {
+	ends := query.arguments(open)
+	arguments := make([]string, len(ends))
+	for argument, end := range ends {
+		if query.lambdaArgument(open, argument) == nil {
+			if values := query.expression(end); len(values) == 1 {
+				arguments[argument] = values[0]
+			}
+		}
+	}
+	return arguments
+}
+
+func (query *javaSourceQuery) constructorOverloads(typ *javaSourceType, receiver string, open int) []javaSourceTarget {
+	arguments := query.argumentTypes(open)
+	bindings := query.index.typeBindings(typ, query.index.canonicalType(query.file, receiver, nil))
+	var candidates []javaSourceTarget
+	for i := range typ.methods {
+		method := &typ.methods[i]
+		if method.constructor && javaMethodAcceptsArity(method, len(arguments)) {
+			candidates = append(candidates, javaSourceTarget{owner: typ, method: method, location: method.location.in(typ.file), bindings: bindings, direct: true})
+		}
+	}
+	return query.matchOverloads(candidates, arguments, nil)
+}
+
+func (query *javaSourceQuery) matchOverloads(candidates []javaSourceTarget, arguments, explicitTypes []string) []javaSourceTarget {
+	best := int(^uint(0) >> 1)
+	var selected []javaSourceTarget
+	for _, candidate := range candidates {
+		if !query.canAccessMethod(candidate) {
+			continue
+		}
+		bindings := make(map[string]string, len(candidate.bindings)+len(candidate.method.typeParameters))
+		for key, value := range candidate.bindings {
+			bindings[key] = value
+		}
+		inferred := make(map[string]string)
+		for i, actual := range arguments {
+			if i < len(candidate.method.parameters) {
+				javaInferTypeArguments(candidate.method.parameters[i], actual, candidate.method.typeParameters, inferred)
+			}
+		}
+		for i, parameter := range candidate.method.typeParameters {
+			bindings[parameter.name] = query.index.canonicalType(candidate.owner.file, parameter.bound, bindings)
+			if inferred[parameter.name] != "" {
+				bindings[parameter.name] = inferred[parameter.name]
+			}
+			if i < len(explicitTypes) {
+				bindings[parameter.name] = query.index.canonicalType(query.file, explicitTypes[i], nil)
+			}
+		}
+		candidate.bindings = bindings
+		score, valid := 0, true
+		for i, actual := range arguments {
+			parameter := candidate.method.parameters[min(i, len(candidate.method.parameters)-1)]
+			parameter = query.index.canonicalType(candidate.owner.file, parameter, bindings)
+			if candidate.method.varargs && i >= len(candidate.method.parameters)-1 && !strings.HasSuffix(actual, "[]") {
+				parameter = strings.TrimSuffix(parameter, "[]")
+				score++
+			}
+			difference := query.index.argumentDistance(actual, parameter)
+			if difference < 0 {
+				valid = false
+				break
+			}
+			score += difference
+		}
+		if !valid {
+			continue
+		}
+		if score < best {
+			best, selected = score, nil
+		}
+		if score == best {
+			selected = append(selected, candidate)
+		}
+	}
+	return selected
 }
 
 func javaInferTypeArguments(parameter, actual string, parameters []javaSourceParameter, inferred map[string]string) {

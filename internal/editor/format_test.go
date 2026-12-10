@@ -3,6 +3,7 @@ package editor
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/vivaui/viva/gfx"
@@ -25,6 +26,39 @@ func TestDBXDebugLogFormat(t *testing.T) {
 		if got := suggestOpenedFormat(test.name, test.source); got != test.want {
 			t.Fatalf("%s: got %q, want %q", test.name, got, test.want)
 		}
+	}
+}
+
+func TestUntitledPasteFormat(t *testing.T) {
+	const javaEvent = "19:37:39.486 [main] DEBUG example.Client - request to https://example.test/api"
+	const javaLog = "java.exe -classpath classes Example\n" + javaEvent
+	for _, test := range []struct{ name, text, format string }{
+		{"Java log", javaLog, "日志"},
+		{"dated Java log", "2026-12-10 " + javaEvent, "日志"},
+		{"long Java launcher", `"C:\Program Files\Java\bin\java.exe" -classpath ` + strings.Repeat("example.jar;", 6000) + " Example\n" + javaEvent, "日志"},
+		{"Markdown log example", "```text\n" + javaLog + "\n```", "Markdown"},
+		{"bare URL", "https://example.test", "纯文本"},
+		{"plain text with URL", "访问 https://example.test 获取详情", "纯文本"},
+		{"Markdown link", "[主页](https://example.test)", "Markdown"},
+		{"Markdown link with JSON-like label", "[text](https://example.test)", "Markdown"},
+		{"Markdown link with numeric label", "[1](https://example.test)", "Markdown"},
+		{"Markdown link with URL label", "[https://example.test](https://example.test)", "Markdown"},
+		{"JSON with link punctuation", `[1,"text ](https://example.test)"]`, "JSON"},
+		{"incomplete JSON with link punctuation", `["text ](https://example.test)`, "JSON"},
+		{"incomplete JSON after a numeric item", `[1,"text ](https://example.test)`, "JSON"},
+		{"large plain text with URLs", strings.Repeat("访问 https://example.test 获取详情\n", 4096), "纯文本"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := newTestEditorWithDocument()
+			session := openTestSession(t, m)
+			session.Driver().SetClipboard(test.text)
+			if handled, err := session.Driver().ShortcutChord(gfx.ModifierControl, 'v'); err != nil || !handled {
+				t.Fatalf("paste failed: handled=%v, err=%v", handled, err)
+			}
+			if tab := m.active; tab.source.text.CommittedString() != test.text || tab.format() != test.format {
+				t.Fatalf("pasted text was changed or detected as %q, want %q", tab.format(), test.format)
+			}
+		})
 	}
 }
 

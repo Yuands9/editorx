@@ -49,7 +49,7 @@ type javaSourceMethod struct {
 	offset, end                                   int
 	location                                      javaSourceSpan
 	generated, static, private, varargs, concrete bool
-	junit                                         bool
+	constructor, junit                            bool
 }
 type javaSourceVariable struct {
 	location           javaSourceSpan
@@ -449,6 +449,9 @@ func parseJavaMembers(typ *javaSourceType, source string, tokens []javaSourceTok
 	var spring javaSpringAnnotations
 	springStart := -1
 	builder := javaLombokBuilder(typ, typeAnnotations)
+	constructors := javaLombokConstructorAnnotations(typ, typeAnnotations)
+	immutable := javaHasLombok(typeAnnotations, "Value")
+	var constructorFields javaLombokConstructorFields
 	modifiers := make(map[string]bool)
 	junit := false
 	reset := func() {
@@ -526,7 +529,8 @@ func parseJavaMembers(typ *javaSourceType, source string, tokens []javaSourceTok
 			}
 			method := javaSourceMethod{name: tokens[name].value, offset: tokens[name].start, end: tokens[end].end,
 				concrete: tokens[body].value == "{", junit: junit, location: javaSourceSpanAt(source, tokens[name]), mappings: mappings,
-				returnType: typeName, typeParameters: parameters, static: modifiers["static"], private: modifiers["private"]}
+				returnType: typeName, typeParameters: parameters, static: modifiers["static"], private: modifiers["private"],
+				constructor: name == i && tokens[name].value == typ.name}
 			if name == i {
 				method.returnType = typ.fullName
 			}
@@ -590,7 +594,19 @@ func parseJavaMembers(typ *javaSourceType, source string, tokens []javaSourceTok
 							typ.addSpringInjection(spring, field.name, typeName, springStart, tokens[j].end, false)
 						}
 						generated = append(generated, javaLombokAccessors(typ, field, typeAnnotations, annotations, modifiers)...)
-						if builder != nil && !modifiers["static"] && !(modifiers["final"] && j+1 < last && tokens[j+1].value == "=" && !javaHasLombok(annotations, "Builder.Default")) {
+						final := modifiers["final"] || immutable && !javaHasLombok(annotations, "NonFinal")
+						initialized := j+1 < last && tokens[j+1].value == "="
+						builderDefault := builder != nil && javaHasLombok(annotations, "Builder.Default")
+						if len(constructors) != 0 && !modifiers["static"] && !strings.HasPrefix(field.name, "$") {
+							if !final || !initialized || builderDefault {
+								constructorFields.all = append(constructorFields.all, field.typeName)
+							}
+							if !initialized && (final || javaHasLombok(annotations, "NonNull")) {
+								constructorFields.required = append(constructorFields.required, field.typeName)
+								constructorFields.unassignedFinal = constructorFields.unassignedFinal || final
+							}
+						}
+						if builder != nil && !modifiers["static"] && (!final || !initialized || builderDefault) {
 							javaLombokBuilderField(builder, typ, field, annotations)
 						}
 					}
@@ -598,6 +614,11 @@ func parseJavaMembers(typ *javaSourceType, source string, tokens []javaSourceTok
 				if tokens[j].value == ";" {
 					i = j + 1
 					break
+				}
+				if tokens[j].value == "new" {
+					if _, end := javaSourceTypeName(tokens, j+1); end > j+1 {
+						j = end - 1
+					}
 				}
 				if end := pairs[j]; end > j {
 					j = end
@@ -611,6 +632,13 @@ func parseJavaMembers(typ *javaSourceType, source string, tokens []javaSourceTok
 	}
 	for _, method := range generated {
 		javaAddGeneratedMethod(typ, method)
+	}
+	if len(constructors) != 0 {
+		javaFinishLombokConstructors(typ, constructors, constructorFields)
+	}
+	if len(typeAnnotations) != 0 {
+		javaAddLombokObjectMethods(typ, typeAnnotations)
+		javaAddLombokLogger(typ, typeAnnotations)
 	}
 	if builder != nil {
 		javaFinishLombokBuilder(typ, builder, typeAnnotations)

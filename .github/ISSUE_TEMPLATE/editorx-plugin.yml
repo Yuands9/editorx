@@ -1,0 +1,57 @@
+name: 提交 EditorX 插件
+description: 提交新插件或新版本，供插件市场审核
+title: "[插件投稿] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交内容会公开显示。请先在 EditorX「插件中心 → 开发者」完成本地试用。
+        新版本请单独提交。包内请只放清单和脚本。
+  - type: input
+    id: plugin-id
+    attributes:
+      label: 插件 ID
+      placeholder: publisher.plugin
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: 源码及许可证链接
+      description: 请提供和所上传版本对应的源码及许可证。
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 功能、兼容性和权限
+      description: 说明插件用途、触发入口、适用平台、申请权限及用途，并附上本地试用结果。
+    validations:
+      required: true
+  - type: textarea
+    id: package
+    attributes:
+      label: 候选插件包
+      description: 上传由 EditorX 打包生成的 ZIP 附件，或粘贴 GitHub Release 下载地址。请保留候选包直到审核完成。
+    validations:
+      required: true
+  - type: input
+    id: sha256
+    attributes:
+      label: 候选包 SHA-256
+      description: Windows 可使用 Get-FileHash -Algorithm SHA256。macOS 可使用 shasum -a 256。
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: 更新说明与截图
+      description: 本次版本的更新说明，截图可选。

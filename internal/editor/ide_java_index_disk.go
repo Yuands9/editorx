@@ -18,7 +18,7 @@ import (
 
 const javaIndexDirectory = "java-indexes"
 const javaWorkspaceCacheDirectory = "java-workspaces"
-const javaIndexVersion = 2 // Bump when the cache format or declaration parser changes.
+const javaIndexVersion = 3 // Bump when the cache format or declaration parser changes.
 const maxJavaIndexDiskBytes = 256 << 20
 const maxJavaIndexFiles = 20000
 
@@ -56,7 +56,7 @@ type javaDiskMethod struct {
 	Offset, End                                   int
 	Span                                          javaDiskSpan
 	Generated, Static, Private, Varargs, Concrete bool
-	JUnit                                         bool
+	Constructor, JUnit                            bool
 }
 
 type javaDiskVariable struct {
@@ -157,7 +157,7 @@ func (file *javaSourceFile) disk(root string) javaDiskFile {
 			saved.Methods[j] = javaDiskMethod{Name: method.name, ReturnType: method.returnType, Parameters: method.parameters,
 				TypeParameters: javaToDiskParameters(method.typeParameters), Mappings: javaToDiskMappings(method.mappings),
 				Offset: method.offset, End: method.end, Span: method.location.disk(), Generated: method.generated,
-				Static: method.static, Private: method.private, Varargs: method.varargs, Concrete: method.concrete, JUnit: method.junit}
+				Static: method.static, Private: method.private, Varargs: method.varargs, Concrete: method.concrete, Constructor: method.constructor, JUnit: method.junit}
 		}
 		for j, variable := range typ.variables {
 			saved.Variables[j] = javaDiskVariable{variable.name, variable.typeName, variable.start, variable.end, variable.offset, variable.location.disk()}
@@ -186,7 +186,7 @@ func (record javaDiskFile) source(root string) (*javaSourceFile, error) {
 			typ.methods[j] = javaSourceMethod{name: method.Name, returnType: method.ReturnType, parameters: method.Parameters,
 				typeParameters: javaFromDiskParameters(method.TypeParameters), mappings: javaFromDiskMappings(method.Mappings),
 				offset: method.Offset, end: method.End, location: method.Span.source(), generated: method.Generated,
-				static: method.Static, private: method.Private, varargs: method.Varargs, concrete: method.Concrete, junit: method.JUnit}
+				static: method.Static, private: method.Private, varargs: method.Varargs, concrete: method.Concrete, constructor: method.Constructor, junit: method.JUnit}
 		}
 		for j, variable := range saved.Variables {
 			typ.variables[j] = javaSourceVariable{location: variable.Span.source(), name: variable.Name, typeName: variable.TypeName,

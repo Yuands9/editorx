@@ -476,6 +476,7 @@ func (m *editorApp) controlClickSource(tab *editorTab, offset int, pastLine bool
 	next, _ := utf8.DecodeRuneInString(value[offset:])
 	prior, priorSize := utf8.DecodeLastRuneInString(value[:offset])
 	blank := pastLine || (!sourceSymbolRune(prior) && (offset == len(value) || unicode.IsSpace(next)))
+	python := m.pythonTab(tab)
 	nav := &m.navigation
 	if nav.index > 0 && nav.index < len(nav.points) {
 		point := nav.points[nav.index]
@@ -484,7 +485,7 @@ func (m *editorApp) controlClickSource(tab *editorTab, offset int, pastLine bool
 				m.navigateLocation(-1)
 				return true
 			}
-			if edits, _, ok := editor.EditsSince(symbol.revision, nil); ok {
+			if edits, _, ok := editor.EditsSince(symbol.revision, nil); ok && !python {
 				span := symbol.span
 				for _, edit := range edits {
 					if edit.Start+edit.Removed <= span.Start {
@@ -503,8 +504,8 @@ func (m *editorApp) controlClickSource(tab *editorTab, offset int, pastLine bool
 			}
 		}
 	}
-	python, mapper, frontend, java := m.pythonTab(tab), m.mybatisXMLTab(tab), m.frontendTab(tab), m.javaTab(tab)
-	if !python && !mapper && !frontend && !java || m.editorSplit != nil && !java {
+	mapper, frontend, java := m.mybatisXMLTab(tab), m.frontendTab(tab), m.javaTab(tab)
+	if !python && !mapper && !frontend && !java || m.editorSplit != nil && !java && !python {
 		return false
 	}
 	if pastLine {
@@ -522,6 +523,9 @@ func (m *editorApp) controlClickSource(tab *editorTab, offset int, pastLine bool
 	if !sourceSymbolRune(next) && !sourceSymbolRune(prior) {
 		return false
 	}
+	if python && m.ide.python.request != nil {
+		return true
+	}
 	if !sourceSymbolRune(next) {
 		offset -= priorSize
 	}
@@ -531,7 +535,7 @@ func (m *editorApp) controlClickSource(tab *editorTab, offset int, pastLine bool
 	case frontend:
 		m.requestFrontend("definition")
 	case python:
-		m.requestPython("definition")
+		m.requestPython("control-click")
 	default:
 		m.requestJava("control-click")
 	}

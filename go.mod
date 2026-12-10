@@ -16,8 +16,12 @@ require (
 )
 
 require (
+	github.com/dlclark/regexp2/v2 v2.11.0
+	github.com/dop251/goja v0.0.0-20261203221755-2444fb574d84
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/ebitengine/purego v0.11.1 // indirect
+	github.com/go-sourcemap/sourcemap v2.1.3+incompatible
+	github.com/google/pprof v0.0.0-20230207041349-798e818bf904
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/klauspost/compress v1.18.0
 	github.com/mattn/go-isatty v0.0.24 // indirect

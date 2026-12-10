@@ -19,6 +19,7 @@ const (
 	settingsShortcuts       = "快捷键"
 	settingsAI              = "AI"
 	settingsAIExternalTools = "外部工具"
+	settingsPlugins         = "插件中心"
 	settingsUpdate          = "更新"
 	settingsOther           = "其他"
 	settingsTodoX           = "TodoX 设置"
@@ -41,6 +42,7 @@ var settingSections = []settingSection{
 	{settingsStorage, "应用数据、数据目录、存储位置、文件夹、迁移、本地历史、历史版本、保存天数、版本数、占用空间、项目索引、Java 索引、缓存、清理", folderIcon},
 	{settingsShortcuts, "文件、切换标签、查找替换、Ctrl、F3、自动折行、IntelliJ IDEA、VS Code、补全", keyboardIcon},
 	{settingsAI, "服务商、模型配置、对话字号、AI 助手、外部工具、MCP、stdio、Streamable HTTP", aiIcon},
+	{settingsPlugins, "插件、市场、Excalidraw、白板、本地开发、安装、GitHub 投稿", pluginCenterIcon},
 	{settingsUpdate, "检查更新、自动检查更新、更新日志、版本历史、下载源、GitHub、CNB", updateAvailableIcon},
 	{settingsAbout, "EditorX、版本、构建、运行平台、运行时、导入配置、导出配置、恢复默认配置、JSON、调试日志、Windows 打开方式、GitHub", infoIcon},
 	{settingsOther, "TodoX、待办、提醒、专注、全局待办快捷键、下载", externalLinkIcon},
@@ -222,6 +224,7 @@ func (m *editorApp) closeSettings() {
 	m.leaveFloatingBallSettings()
 	resume := m.appSettings.resume
 	m.update.open = false
+	m.plugins.guideOpen = false
 	m.pauseAISettings()
 	if !m.ai.settingsEditing || !m.ai.settings.dirty() {
 		m.ai.settings, m.ai.settingsEditing = aiSettingsEditor{}, false
@@ -241,6 +244,8 @@ func (m *editorApp) closeSettings() {
 
 func (m *editorApp) settingsPage(c ui.C) {
 	settings, ai, editor := &m.appSettings, &m.ai, &m.ai.settings
+	plugins := settings.section == settingsPlugins
+	pluginDialog := plugins && m.interactionBlocked()
 	todoXDetail := settings.section == settingsTodoX
 	title, category := settings.section, settings.section
 	if todoXDetail {
@@ -290,7 +295,7 @@ func (m *editorApp) settingsPage(c ui.C) {
 	case settings.openedLink || len(settings.previousPages) > 0:
 		backToParent = m.backFromSettings
 	}
-	if !todoXDetail && !m.interactionBlocked() && !settings.history.confirm && settings.importPreferences == nil && ui.Shortcut(c, 0, "escape") {
+	if !plugins && !todoXDetail && !m.interactionBlocked() && !settings.history.confirm && settings.importPreferences == nil && ui.Shortcut(c, 0, "escape") {
 		if settings.shortcutEdit.recording() {
 			settings.shortcutEdit = shortcutEditState{}
 		} else {
@@ -299,7 +304,7 @@ func (m *editorApp) settingsPage(c ui.C) {
 	}
 	ui.Column(c).Grow(1).MinWidth(0).FillHeight().Pad(10).Gap(6).Children(func() {
 		ui.Row(c.Part("heading")).FillWidth().Height(36).PadX(4).Gap(7).Items(ui.Center).Children(func() {
-			if !todoXDetail && backToParent == nil {
+			if !plugins && !todoXDetail && backToParent == nil {
 				back := uiText("返回上一页")
 				if settings.returnLabel != "" {
 					back = uiText(settings.returnLabel)
@@ -310,7 +315,8 @@ func (m *editorApp) settingsPage(c ui.C) {
 			}
 			ui.Text(c, m.menuText("设置")).FontSize(18).Weight(gfx.WeightSemibold).Grow(1)
 			if ui.Button(c.Part("close-settings-page"), m.menuText("关闭设置页")).Icon(closeIcon).
-				IconTransform(gfx.IconTransform{Scale: 1.12}).IconOnly().Ghost().Size(34, 34).Tooltip(m.menuText("关闭设置") + " · Esc").Clicked() {
+				IconTransform(gfx.IconTransform{Scale: 1.12}).IconOnly().Ghost().Size(34, 34).Disabled(pluginDialog).
+				Tooltip(m.menuText("关闭设置") + " · Esc").Clicked() {
 				c.After(m.closeSettings)
 			}
 		})
@@ -328,7 +334,7 @@ func (m *editorApp) settingsPage(c ui.C) {
 					if selected {
 						row.Background(m.theme.Secondary)
 					}
-					row.HitWith(ui.ID(c), label, gfx.HitOptions{Role: gfx.RoleButton, Selected: selected}).
+					row.HitWith(ui.ID(c), label, gfx.HitOptions{Role: gfx.RoleButton, Selected: selected, Disabled: pluginDialog}).
 						Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover))
 					row.Children(func() {
 						iconColor, textColor := m.theme.MutedForeground, m.theme.Foreground
@@ -348,11 +354,19 @@ func (m *editorApp) settingsPage(c ui.C) {
 							}
 							settings.openedLink = false
 							settings.query.SetText("")
-							m.showSettings(section.label)
+							if section.label == settingsPlugins {
+								m.openPluginCenter()
+							} else {
+								m.showSettings(section.label)
+							}
 						})
 					}
 				}
 			})
+			if plugins {
+				m.pluginCenterPage(c.Part("plugin-center"))
+				return
+			}
 			m.workspaceReadingPanel(c.Part("content")).Grow(1).Pad(16).Gap(10).Children(func() {
 				if todoXDetail {
 					wide := c.Bounds().Width-width-2*toolRailWidth >= 660

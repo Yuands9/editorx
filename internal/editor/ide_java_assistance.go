@@ -235,7 +235,7 @@ func (index *javaSourceIndex) javaQuickFixes(file *javaSourceFile, source string
 			arity := len(query.arguments(at + 1))
 			for _, method := range index.sourceMethods(receiver, "", arity, make(map[string]bool)) {
 				name := method.method.name
-				if name == token.value || seen[name] || method.method.private && method.owner != query.owner ||
+				if name == token.value || seen[name] || !query.canAccessMethod(method) ||
 					!javaNearMethodName(token.value, name) {
 					continue
 				}

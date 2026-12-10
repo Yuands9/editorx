@@ -78,6 +78,10 @@ for file in internal/markdownoutput/{NOTICE,LICENSE} internal/markdownoutput/exp
 done > "$app/Resources/MARKDOWN-THIRD-PARTY-NOTICES.txt"
 notice="internal/editor/assets/office-public/packed/THIRD-PARTY-NOTICES.txt"
 if [[ -e "$notice.gz" ]]; then gzip -dc "$notice.gz" > "$app/Resources/THIRD-PARTY-NOTICES.txt"; else cp "$notice" "$app/Resources/"; fi
+for module in github.com/dlclark/regexp2/v2 github.com/dop251/goja github.com/go-sourcemap/sourcemap github.com/google/pprof; do
+    printf '\n%s/LICENSE\n\n' "$module"
+    cat "vendor/$module/LICENSE"
+done >> "$app/Resources/THIRD-PARTY-NOTICES.txt"
 build_arch=$(go env GOARCH)
 architectures=("$build_arch")
 if [[ -n "$requested_arch" ]]; then

@@ -54,7 +54,8 @@ async function shareHyphenationPatterns() {
 
 await mkdir(output, { recursive: true });
 const pdfCompatibility = webkit ? { "pdfjs-dist": "pdfjs-dist/legacy" } : {};
-const { metafile } = await build({ metafile: true, entryPoints, outdir: output, bundle: true, format: "esm", splitting: true, minify: true, target: webkit ? "safari16.6" : "chrome120", alias: pdfCompatibility, loader: { ".woff2": "file", ".woff": "file", ".ttf": "file", ".png": "file", ".gif": "file", ".svg": "file" }, assetNames: "assets/[name]-[hash]", legalComments: "external", logLevel: "info", plugins: [await shareHyphenationPatterns()] });
+const bundle = { metafile: true, bundle: true, format: "esm", splitting: true, minify: true, target: webkit ? "safari16.6" : "chrome120", loader: { ".woff2": "file", ".woff": "file", ".ttf": "file", ".png": "file", ".gif": "file", ".svg": "file" }, assetNames: "assets/[name]-[hash]", legalComments: "external", logLevel: "info" };
+const { metafile } = await build({ ...bundle, entryPoints, outdir: output, alias: pdfCompatibility, plugins: [await shareHyphenationPatterns()] });
 function preloadViewerChunk(entry, chunk) {
   const output = Object.values(metafile.outputs).find((file) => file.entryPoint === "src/" + entry + ".js");
   const module = output?.imports.find((item) => item.kind === "dynamic-import" && basename(item.path).startsWith(chunk));
@@ -65,6 +66,12 @@ const xlsxPage = template.replaceAll("Ctrl+S", webkit ? "⌘S" : "Ctrl+S").repla
 await writeFile(join(output, "xlsx.html"), xlsxPage);
 const pdfPage = await readFile("src/pdf.html", "utf8");
 await writeFile(join(output, "pdf.html"), pdfPage.replace("</head>", preloadViewerChunk("pdf", "pdf_viewer-") + "</head>"));
+const excalidrawPackage = "node_modules/@excalidraw/excalidraw";
+const drawingOutput = join(output, "excalidraw");
+const drawing = await build({ ...bundle, conditions: ["production"], entryPoints: ["src/excalidraw.js"], outdir: drawingOutput });
+await copyFile("src/excalidraw.html", join(drawingOutput, "index.html"));
+await copyFile("src/excalidraw-bootstrap.js", join(drawingOutput, "bootstrap.js"));
+await cp(join(excalidrawPackage, "dist/prod/fonts"), join(drawingOutput, "fonts"), { recursive: true });
 const pdfPackage = "node_modules/pdfjs-dist";
 const pdfResources = join(output, "pdf-resources");
 await mkdir(pdfResources, { recursive: true });
@@ -74,11 +81,11 @@ for (const directory of ["cmaps", "iccs", "standard_fonts", "wasm"]) {
 }
 await cp(join(pdfPackage, "web/images"), join(pdfResources, "images"), { recursive: true });
 const notices = ["Bundled document viewing and editing components. Full component notices are retained below.\n"];
-const officeLicenses = [["Univer", "@univerjs/core/LICENSE"], ["PDF.js", "pdfjs-dist/LICENSE"]];
+const officeLicenses = [["Univer", "@univerjs/core/LICENSE"], ["PDF.js", "pdfjs-dist/LICENSE"], ["Excalidraw", "src/excalidraw-LICENSE.txt"]];
 for (const [name, file] of officeLicenses) {
   notices.push(`
 ## ${name}
-` + await readFile(`node_modules/${file}`, "utf8"));
+` + await readFile(file.startsWith("src/") ? file : `node_modules/${file}`, "utf8"));
 }
 if (publicRelease) {
   notices.unshift("EditorX uses a modified copy of Viva. Source and patches: https://github.com/Yuands9/editorx\n");
@@ -86,7 +93,7 @@ if (publicRelease) {
   const licenseName = /^(?:licen[cs]e|copying|notice|third[-_ ]party[-_ ](?:notices|licenses))(?:[._-].*)?$/i;
   const directories = new Set([pdfPackage, join(pdfPackage, "cmaps"), join(pdfPackage, "iccs"),
     join(pdfPackage, "standard_fonts"), join(pdfPackage, "wasm")]);
-  for (const input of Object.keys(metafile.inputs)) {
+  for (const input of [...Object.keys(metafile.inputs), ...Object.keys(drawing.metafile.inputs)]) {
     const packagePath = input.match(/^.*node_modules\/(?:@[^/]+\/)?[^/]+(?=\/)/)?.[0];
     if (packagePath) {
       directories.add(packagePath);

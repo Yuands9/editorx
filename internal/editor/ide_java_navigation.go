@@ -104,8 +104,19 @@ func (index *javaSourceIndex) queryTargets(file *javaSourceFile, tokens []javaSo
 	}
 	if start := javaConstructorStart(tokens, at); start >= 0 {
 		name, _ := javaSourceTypeName(tokens[:at+1], start)
+		callType, open := javaSourceTypeName(tokens, start)
+		base, _ := javaTypeParts(callType)
+		completeCall := name == base && open < len(tokens) && tokens[open].value == "(" && query.pairs[open] > open
 		var targets []javaSourceTarget
 		for _, typ := range index.resolveTypes(file, name) {
+			if completeCall && slices.ContainsFunc(typ.methods, func(method javaSourceMethod) bool {
+				return method.constructor && method.generated
+			}) {
+				if matches := query.constructorOverloads(typ, callType, open); len(matches) > 0 {
+					targets = append(targets, matches...)
+					continue
+				}
+			}
 			targets = append(targets, javaSourceTarget{owner: typ, location: typ.location.in(typ.file), direct: true})
 		}
 		return targets
@@ -510,11 +521,17 @@ func (index *javaSourceIndex) completions(path, source string, caret int) []lspC
 	names := make(map[string]bool)
 	for _, receiver := range receivers {
 		for _, target := range index.sourceMethods(receiver, "", -1, make(map[string]bool)) {
-			if !target.method.private || target.owner == query.owner {
+			if query.canAccessMethod(target) {
 				names[target.method.name] = true
 			}
 		}
-		for _, typ := range index.resolveTypes(file, receiver) {
+		types := index.resolveTypes(file, receiver)
+		if member && len(types) == 0 {
+			for _, method := range javaLoggerCompletions(receiver) {
+				names[method] = true
+			}
+		}
+		for _, typ := range types {
 			for _, variable := range typ.variables {
 				if variable.offset == -1 || !member && variable.start <= caret && variable.end >= caret {
 					names[variable.name] = true

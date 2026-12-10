@@ -1,0 +1,14 @@
+{
+  "id": "example.selection-prefix",
+  "name": "选区行前缀",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "description": "为选中的各行添加可配置的前缀。",
+  "permissions": ["selection.read", "selection.write"],
+  "commands": [
+    {"id": "prefix-lines", "title": "为选区添加行前缀", "script": "prefix.js"}
+  ],
+  "settings": [
+    {"id": "prefix", "label": "行前缀", "default": "> "}
+  ]
+}

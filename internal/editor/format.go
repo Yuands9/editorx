@@ -2,6 +2,8 @@ package editor
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -40,11 +42,24 @@ func (m *editorApp) selectLanguage(t *editorTab, language string) {
 	m.focusActiveSource()
 }
 
-var structuredLogEntry = regexp.MustCompile(`^\[?\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[+-]\d\d:?\d\d)?\]?\s+\[?(?:TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|FATAL|CRITICAL)(?:\]|\s|:)`)
+var structuredLogEntry = regexp.MustCompile(
+	`^(?:\[?\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[+-]\d\d:?\d\d)?\]?\s+(?:\[[^\]\r\n]+\]\s+)?|` +
+		`\d\d:\d\d:\d\d(?:[.,]\d+)?\s+\[[^\]\r\n]+\]\s+)` +
+		`\[?(?:TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|FATAL|CRITICAL)(?:\]|\s|:)`,
+)
+var javaLogLauncher = regexp.MustCompile(`(?i)^(?:"(?:[^"\r\n]*[\\/])?java(?:\.exe)?"|(?:[^\s"']*[\\/])?java(?:\.exe)?)\s`)
 
 func looksLikeLog(source string) bool {
 	// Exported logs may start with several metadata lines before the first event.
-	for line := range strings.SplitSeq(source[:min(len(source), 8<<10)], "\n") {
+	const sampleBytes = 8 << 10
+	source = strings.TrimLeft(source, " \t\r\n\ufeff")
+	if len(source) > sampleBytes && javaLogLauncher.MatchString(source[:sampleBytes]) {
+		// IntelliJ may print a Java command whose classpath fills the entire sample.
+		if end := strings.IndexByte(source, '\n'); end >= sampleBytes {
+			source = source[end+1:]
+		}
+	}
+	for line := range strings.SplitSeq(source[:min(len(source), sampleBytes)], "\n") {
 		line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
 		// An example inside a Markdown heading, quote or fenced block is still Markdown.
 		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, ">") || strings.HasPrefix(line, "\x60\x60\x60") || strings.HasPrefix(line, "~~~") {
@@ -55,6 +70,17 @@ func looksLikeLog(source string) bool {
 		}
 	}
 	return false
+}
+
+func markdownFormatSample(source string) string {
+	const sampleBytes = 64 << 10
+	if len(source) <= sampleBytes {
+		return source
+	}
+	if end := strings.LastIndexByte(source[:sampleBytes], '\n'); end >= 0 {
+		return source[:end]
+	}
+	return ""
 }
 
 func suggestOpenedFormat(name, source string) string {
@@ -82,17 +108,8 @@ func suggestOpenedFormat(name, source string) string {
 		return ""
 	}
 
-	// 在完整行处截取样本，避免打开大文本时为检测解析整篇 Markdown。
-	const sampleBytes = 64 << 10
-	if len(source) > sampleBytes {
-		end := strings.LastIndexByte(source[:sampleBytes], '\n')
-		if end < 0 {
-			return ""
-		}
-		source = source[:end]
-	}
 	var parsed markdown.Document
-	parsed.Parse(source)
+	parsed.Parse(markdownFormatSample(source))
 	// 有既定语法的文件里，注释、列表和普通引号可能与 Markdown 标记相似。
 	textLike := format == "纯文本" || format == "日志" || format == "JSON"
 	items := 0
@@ -147,6 +164,37 @@ func (m *editorApp) fileFormatDialog(c ui.C) {
 	}
 }
 
+func untitledLooksLikeJSON(value string) bool {
+	if strings.HasPrefix(value, "{") {
+		return true
+	}
+	if !strings.HasPrefix(value, "[") {
+		return false
+	}
+	items := strings.TrimSpace(value[1:])
+	if items == "" || items == "]" || strings.ContainsRune(`{["`, rune(items[0])) {
+		return true
+	}
+	if !strings.ContainsRune("-0123456789tfn", rune(items[0])) {
+		return false
+	}
+	// A leading Markdown link can start with a digit or a JSON literal's first letter.
+	line, _, _ := strings.Cut(markdownFormatSample(value), "\n")
+	labelEnd := strings.Index(line, "](")
+	if labelEnd < 0 || json.Valid([]byte(value)) {
+		return true
+	}
+	var parsed markdown.Document
+	parsed.Parse(line)
+	if parsed.InlineObjectAt(0).Destination == "" {
+		return true
+	}
+	// A bracket inside an unfinished JSON string cannot close the link label.
+	var prefix json.RawMessage
+	err := json.NewDecoder(strings.NewReader(line[:labelEnd+1])).Decode(&prefix)
+	return errors.Is(err, io.ErrUnexpectedEOF)
+}
+
 // 自动识别只对没有后缀的未保存文档推断正文类型。
 func (t *editorTab) detectFormat() string {
 	if _, composing := t.source.text.Composition(); composing {
@@ -161,24 +209,23 @@ func (t *editorTab) detectFormat() string {
 	}
 	kind := "纯文本"
 	value := strings.TrimSpace(source)
-	arrayValue := strings.TrimSpace(strings.TrimPrefix(value, "["))
-	lower := strings.ToLower(value)
+	lower := strings.ToLower(value[:min(len(value), len("<!doctype html"))])
 	if strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html>") || strings.HasPrefix(lower, "<html ") {
 		kind = "HTML"
 	} else if looksLikeLog(value) {
 		kind = "日志"
-	} else if strings.HasPrefix(value, "{") || strings.HasPrefix(value, "[") && (arrayValue == "" || json.Valid([]byte(value)) || strings.ContainsRune("{[\"-0123456789tfn]", rune(arrayValue[0]))) {
+	} else if untitledLooksLikeJSON(value) {
 		kind = "JSON"
 	} else {
 		var parsed markdown.Document
-		parsed.Parse(source)
+		parsed.Parse(markdownFormatSample(source))
 		for _, block := range parsed.Blocks {
 			if block.Kind != markdown.Paragraph || block.Quote > 0 {
 				kind = "Markdown"
 				break
 			}
 			for _, span := range parsed.Spans(&block) {
-				if span.Style != 0 || span.Link != "" || span.Image != "" {
+				if span.Style != 0 || span.Link != "" && span.LinkSource != 0 || span.Image != "" {
 					kind = "Markdown"
 					break
 				}

@@ -31,10 +31,12 @@ func TestIDEPythonVirtualEnvironmentLanguageAndDebug(t *testing.T) {
 	}
 	write("pyproject.toml", "[project]\nname = 'editorx-test'\nversion = '0.0.0'\n")
 	write(".venv/Lib/site-packages/editorx_qa_sdk/__init__.py", "def venv_only() -> str:\n    return 'virtual environment'\n")
-	service := write("service.py", "def describe(name: str) -> str:\n    count = 3\n    label = name.upper()\n    return label + str(count)\n")
+	const serviceSource = "def describe(name: str) -> str:\n    count = 3\n    label = name.upper()\n    return label + str(count)\n\nclass Counter:\n    async def 计算(self):\n        return 1\n"
+	service := write("service.py", serviceSource)
 	controllerSource := "from service import describe\nfrom editorx_qa_sdk import venv_only\nresult = describe(venv_only())\nprint(result)\n"
 	controller := write("controller.py", controllerSource)
-	write("another.py", "from service import describe\nprint(describe('another'))\n")
+	const anotherSource = "from service import Counter, describe\nprint(describe('another'))\nasync def run():\n    return await Counter().计算()\n"
+	another := write("another.py", anotherSource)
 	prefs, err := configuredPython(data, root)
 	check(err)
 	interpreter, _, err := prefs.interpreter(root)
@@ -81,6 +83,50 @@ func TestIDEPythonVirtualEnvironmentLanguageAndDebug(t *testing.T) {
 	move("describe(", 3)
 	check(s.Driver().Key(gfx.KeyF12, gfx.ModifierShift))
 	wait("Python references", func() bool { return state.referencesOpen && len(state.locations) >= 2 })
+	m.hideIDETools()
+	m.load(controller)
+	check(s.Frame())
+	ctrlClickSourceText(t, s, m.active, strings.LastIndex(controllerSource, "describe(")+2)
+	wait("Ctrl-click Python call", func() bool {
+		return editorPathsEqual(m.active.doc.path, service) &&
+			m.active.source.text.ByteOffset(m.active.source.text.Caret()) == strings.Index(serviceSource, "describe(")
+	})
+	ctrlClickSourceText(t, s, m.active, strings.Index(serviceSource, "describe(")+2)
+	wait("Ctrl-click Python declaration", func() bool {
+		return state.request == nil && m.ideToolVisible(ideUsages) && state.referencesOpen
+	})
+	found := false
+	for _, location := range state.locations {
+		path := lspURIPath(location.URI)
+		if editorPathsEqual(path, service) {
+			t.Fatalf("Python usages included the declaration: %+v", location)
+		}
+		if editorPathsEqual(path, another) && location.Range.Start.Line == 1 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing Python call in the unopened file: %+v", state.locations)
+	}
+	check(s.Frame())
+	check(s.ClickLabel("button:controller.py:3"))
+	wait("open Python call site from results", func() bool {
+		return editorPathsEqual(m.active.doc.path, controller) &&
+			m.active.source.text.ByteOffset(m.active.source.text.Caret()) == strings.LastIndex(controllerSource, "describe(")
+	})
+	m.load(another)
+	m.openEditorSplit(m.active)
+	check(s.Frame())
+	split := m.editorSplit
+	click := split.left.source.onControlClick
+	if click == nil || !click(strings.Index(anotherSource, "计算(")+len("计"), false) {
+		t.Fatal("split pane did not accept the Python method call")
+	}
+	wait("Ctrl-click async Python method in split", func() bool {
+		return split.left == m.active && editorPathsEqual(m.active.doc.path, service) &&
+			m.active.source.text.ByteOffset(m.active.source.text.Caret()) == strings.Index(serviceSource, "计算(")
+	})
+	m.editorSplit = nil
 	m.load(controller)
 	check(s.Frame())
 	ctrlClickSourceText(t, s, m.active, strings.Index(controllerSource, "service")+2)

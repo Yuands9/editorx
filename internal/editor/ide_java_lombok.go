@@ -12,6 +12,17 @@ type javaLombokAnnotation struct {
 	location javaSourceSpan
 }
 
+var javaLombokLoggers = map[string]struct{ annotation, loggerType string }{
+	"Slf4j":      {"lombok.extern.slf4j.Slf4j", "org.slf4j.Logger"},
+	"XSlf4j":     {"lombok.extern.slf4j.XSlf4j", "org.slf4j.ext.XLogger"},
+	"Log4j2":     {"lombok.extern.log4j.Log4j2", "org.apache.logging.log4j.Logger"},
+	"Log4j":      {"lombok.extern.log4j.Log4j", "org.apache.log4j.Logger"},
+	"Log":        {"lombok.extern.java.Log", "java.util.logging.Logger"},
+	"CommonsLog": {"lombok.extern.apachecommons.CommonsLog", "org.apache.commons.logging.Log"},
+	"JBossLog":   {"lombok.extern.jbosslog.JBossLog", "org.jboss.logging.Logger"},
+	"Flogger":    {"lombok.extern.flogger.Flogger", "com.google.common.flogger.FluentLogger"},
+}
+
 func javaParseLombok(file *javaSourceFile, tokens []javaSourceToken, source string) (javaLombokAnnotation, bool) {
 	if len(tokens) < 2 {
 		return javaLombokAnnotation{}, false
@@ -29,7 +40,9 @@ func javaParseLombok(file *javaSourceFile, tokens []javaSourceToken, source stri
 		}
 		if imported == "" {
 			prefix := "lombok."
-			if base == "Accessors" || base == "NonFinal" || base == "SuperBuilder" && !slices.Contains(file.imports, "lombok.*") {
+			if logger, ok := javaLombokLoggers[base]; ok {
+				prefix = strings.TrimSuffix(logger.annotation, base)
+			} else if base == "Accessors" || base == "NonFinal" || base == "SuperBuilder" && !slices.Contains(file.imports, "lombok.*") {
 				prefix = "lombok.experimental."
 			}
 			if slices.Contains(file.imports, prefix+"*") {
@@ -41,11 +54,17 @@ func javaParseLombok(file *javaSourceFile, tokens []javaSourceToken, source stri
 		}
 		full = imported + strings.TrimPrefix(name, base)
 	}
-	full = strings.TrimPrefix(strings.TrimPrefix(full, "lombok."), "experimental.")
-	switch full {
-	case "Data", "Value", "Getter", "Setter", "Accessors", "Builder", "Builder.Default", "With", "NonFinal", "Singular", "SuperBuilder":
-	default:
-		return javaLombokAnnotation{}, false
+	short := full[strings.LastIndexByte(full, '.')+1:]
+	if logger, ok := javaLombokLoggers[short]; ok && full == logger.annotation {
+		full = short
+	} else {
+		full = strings.TrimPrefix(strings.TrimPrefix(full, "lombok."), "experimental.")
+		switch full {
+		case "Data", "Value", "Getter", "Setter", "Accessors", "Builder", "Builder.Default", "With", "NonFinal", "NonNull", "Singular", "SuperBuilder",
+			"NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor", "ToString", "EqualsAndHashCode":
+		default:
+			return javaLombokAnnotation{}, false
+		}
 	}
 	annotation := javaLombokAnnotation{name: strings.Clone(full), options: make(map[string][]string), location: javaSourceSpanAt(source, tokens[0])}
 	key := "value"
@@ -199,18 +218,162 @@ func javaLombokAccessors(typ *javaSourceType, field javaSourceVariable, typeAnno
 		generated = append(generated, set)
 	}
 	if !modifiers["static"] && javaLombokEnabled(typeAnnotations, fieldAnnotations, "With", false) {
-		generated = append(generated, method("with"+javaLombokCapitalized(property), javaSelfType(typ), []string{field.typeName}))
+		with := method("with"+javaLombokCapitalized(property), javaSelfType(typ), []string{field.typeName})
+		with.private = privateAccess("With")
+		generated = append(generated, with)
 	}
 	return generated
 }
 
 func javaAddGeneratedMethod(typ *javaSourceType, method javaSourceMethod) {
 	for _, existing := range typ.methods {
-		if strings.EqualFold(existing.name, method.name) && (len(existing.parameters) == len(method.parameters) || existing.varargs && len(method.parameters) >= len(existing.parameters)-1) {
+		if !existing.constructor && strings.EqualFold(existing.name, method.name) &&
+			(len(existing.parameters) == len(method.parameters) || existing.varargs && len(method.parameters) >= len(existing.parameters)-1) {
 			return
 		}
 	}
 	typ.methods = append(typ.methods, method)
+}
+
+type javaLombokConstructorFields struct {
+	all, required   []string
+	unassignedFinal bool
+}
+
+func javaLombokConstructorAnnotations(typ *javaSourceType, annotations []javaLombokAnnotation) []javaLombokAnnotation {
+	if typ.kind != "class" && typ.kind != "enum" {
+		return nil
+	}
+	var explicit []javaLombokAnnotation
+	var data, value, builder javaLombokAnnotation
+	for _, annotation := range annotations {
+		switch annotation.name {
+		case "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor":
+			explicit = append(explicit, annotation)
+		case "Data":
+			data = annotation
+		case "Value":
+			value = annotation
+		case "Builder":
+			builder = annotation
+		}
+	}
+	if len(explicit) != 0 {
+		return explicit
+	}
+	for _, annotation := range []javaLombokAnnotation{builder, value, data} {
+		if annotation.name != "" && typ.kind == "class" {
+			return []javaLombokAnnotation{annotation}
+		}
+	}
+	return nil
+}
+
+func javaFinishLombokConstructors(typ *javaSourceType, annotations []javaLombokAnnotation, fields javaLombokConstructorFields) {
+	hasConstructor := slices.ContainsFunc(typ.methods, func(method javaSourceMethod) bool { return method.constructor })
+	for _, annotation := range annotations {
+		access := annotation.options["access"]
+		if slices.Contains(access, "NONE") {
+			continue
+		}
+		parameters := fields.all
+		factoryOption := "staticName"
+		switch annotation.name {
+		case "NoArgsConstructor":
+			if fields.unassignedFinal && !slices.Contains(annotation.options["force"], "true") {
+				continue
+			}
+			parameters = nil
+		case "RequiredArgsConstructor", "Data":
+			parameters = fields.required
+		}
+		switch annotation.name {
+		case "Builder", "Value", "Data":
+			if hasConstructor {
+				continue
+			}
+			factoryOption = "staticConstructor"
+		}
+		factory := ""
+		if names := annotation.options[factoryOption]; len(names) > 0 && typ.kind != "enum" {
+			factory = names[0]
+		}
+		private := slices.Contains(access, "PRIVATE")
+		method := javaSourceMethod{name: typ.name, returnType: javaSelfType(typ), parameters: parameters,
+			offset: -1, location: annotation.location, generated: true, concrete: true, constructor: true,
+			private: private || factory != "" || typ.kind == "enum"}
+		if !slices.ContainsFunc(typ.methods, func(existing javaSourceMethod) bool {
+			return existing.constructor && slices.Equal(existing.parameters, parameters)
+		}) {
+			typ.methods = append(typ.methods, method)
+		}
+		if factory != "" {
+			method.name, method.constructor, method.static, method.private = factory, false, true, private
+			method.typeParameters = typ.typeParameters
+			if !slices.ContainsFunc(typ.methods, func(existing javaSourceMethod) bool {
+				return !existing.constructor && existing.name == factory && slices.Equal(existing.parameters, parameters)
+			}) {
+				typ.methods = append(typ.methods, method)
+			}
+		}
+	}
+}
+
+func javaAddLombokObjectMethods(typ *javaSourceType, annotations []javaLombokAnnotation) {
+	if typ.kind != "class" && typ.kind != "enum" {
+		return
+	}
+	for _, name := range []string{"ToString", "EqualsAndHashCode"} {
+		at := slices.IndexFunc(annotations, func(annotation javaLombokAnnotation) bool { return annotation.name == name })
+		if at < 0 && typ.kind == "class" {
+			at = slices.IndexFunc(annotations, func(annotation javaLombokAnnotation) bool {
+				return annotation.name == "Data" || annotation.name == "Value"
+			})
+		}
+		if at < 0 {
+			continue
+		}
+		method := javaSourceMethod{generated: true, concrete: true, offset: -1, location: annotations[at].location}
+		if name == "ToString" {
+			method.name, method.returnType = "toString", "java.lang.String"
+			javaAddGeneratedMethod(typ, method)
+		} else if typ.kind == "class" && !slices.ContainsFunc(typ.methods, func(existing javaSourceMethod) bool {
+			return !existing.constructor && (existing.name == "equals" && len(existing.parameters) == 1 ||
+				existing.name == "hashCode" && len(existing.parameters) == 0)
+		}) {
+			method.name, method.returnType = "hashCode", "int"
+			javaAddGeneratedMethod(typ, method)
+			method.name, method.returnType, method.parameters = "equals", "boolean", []string{"java.lang.Object"}
+			javaAddGeneratedMethod(typ, method)
+		}
+	}
+}
+
+func javaAddLombokLogger(typ *javaSourceType, annotations []javaLombokAnnotation) {
+	if typ.kind == "interface" {
+		return
+	}
+	for _, annotation := range annotations {
+		logger, ok := javaLombokLoggers[annotation.name]
+		if !ok {
+			continue
+		}
+		if !slices.ContainsFunc(typ.variables, func(field javaSourceVariable) bool { return field.offset < 0 && field.name == "log" }) {
+			typ.variables = append(typ.variables, javaSourceVariable{name: "log", typeName: logger.loggerType,
+				location: annotation.location, start: typ.start, end: typ.end, offset: -1})
+		}
+		return
+	}
+}
+
+func javaLoggerCompletions(receiver string) []string {
+	switch receiver {
+	case "org.slf4j.Logger", "org.slf4j.ext.XLogger", "org.apache.logging.log4j.Logger", "org.apache.commons.logging.Log":
+		return []string{"trace", "debug", "info", "warn", "error", "isTraceEnabled", "isDebugEnabled", "isInfoEnabled", "isWarnEnabled", "isErrorEnabled"}
+	case "java.util.logging.Logger":
+		return []string{"log", "severe", "warning", "info", "config", "fine", "finer", "finest", "isLoggable"}
+	}
+	return nil
 }
 
 func javaLombokBuilder(typ *javaSourceType, annotations []javaLombokAnnotation) *javaSourceType {
