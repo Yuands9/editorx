@@ -4236,5 +4236,6 @@
   "无法打开白板文件 %s": "Could not open whiteboard %s",
   "已启用 Excalidraw": "Enabled Excalidraw",
   "已禁用 Excalidraw": "Disabled Excalidraw",
+  "Excalidraw 白板": "Excalidraw Whiteboard",
   "这个白板已在另一个 EditorX 窗口打开": "This whiteboard is already open in another EditorX window"
 }

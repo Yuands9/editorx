@@ -50,6 +50,8 @@ func documentComponentLabel(kind string) string {
 		return uiText("Excel 编辑")
 	case doccomponents.PDF:
 		return uiText("PDF 预览")
+	case doccomponents.Excalidraw:
+		return uiText("Excalidraw 白板")
 	default:
 		return uiText("中文 PDF 导出字体")
 	}

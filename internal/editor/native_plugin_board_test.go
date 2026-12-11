@@ -3,13 +3,17 @@
 package editor
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Yuands9/editorx/internal/doccomponents"
 	"github.com/vivaui/viva/app"
 )
 
@@ -19,6 +23,9 @@ func TestNativeExcalidrawPlugin(t *testing.T) {
 	}
 	root := t.TempDir()
 	setNativeWebViewProfile(t, root)
+	if externalDocumentComponents {
+		useBundledExcalidrawComponent(t)
+	}
 	m := newEditorApp()
 	store, err := openSessionStore(root)
 	if err != nil {
@@ -112,4 +119,38 @@ func TestNativeExcalidrawPlugin(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
+}
+
+func useBundledExcalidrawComponent(t *testing.T) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind := doccomponents.Excalidraw
+	packages, err := filepath.Glob(filepath.Join(filepath.Dir(exe), doccomponents.Folder, "EditorX-component-"+kind+"-*.zip"))
+	if err != nil || len(packages) != 1 {
+		t.Fatalf("expected one whiteboard component beside the test executable: %v, %v", packages, err)
+	}
+	data, err := os.ReadFile(packages[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(data)
+	spec := doccomponents.Spec{Bytes: int64(len(data)), SHA256: hex.EncodeToString(digest[:])}
+	if !spec.Valid() || filepath.Base(packages[0]) != spec.Filename(kind) {
+		t.Fatalf("unexpected packaged whiteboard: %s", packages[0])
+	}
+	archive, err := readDocumentComponent(packages[0], spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fonts, err := fs.Glob(archive, kind+"/fonts/Xiaolai/*.woff2")
+	if err != nil || len(fonts) == 0 {
+		t.Fatalf("bundled whiteboard is missing its Chinese fonts: %v", err)
+	}
+	original := documentComponents
+	documentComponents = func() map[string]doccomponents.Spec { return map[string]doccomponents.Spec{kind: spec} }
+	t.Cleanup(func() { documentComponents = original })
+	t.Setenv("EDITORX_COMPONENT_SOURCE", "http://127.0.0.1:1")
 }

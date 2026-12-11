@@ -21,8 +21,8 @@
 | macOS 13 or later · Apple Silicon | — | [Download Apple Silicon ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-arm64.zip) |
 | macOS 13 or later · Intel | — | [Download Intel ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-amd64.zip) |
 
-- The **slim Windows EXE** downloads Excel editing, PDF viewing, and the Markdown PDF export font separately on first use. Installed components work offline.
-- The **complete Windows ZIP** is ready for offline setup. Extract the whole archive and keep `document-components` beside the EXE. HTML, Excel, and PDF previews use the installed WebView2 runtime. Optional OCR and translation components use x64 emulation on Windows Arm.
+- The **slim Windows EXE** offers separate downloads on first use of the Excalidraw whiteboard, Excel editing, PDF preview, and the Markdown PDF export font. Installed components work offline.
+- The **complete Windows ZIP** includes the whiteboard, its Chinese fonts, and all document components. Extract the whole archive and keep `document-components` beside the EXE. The whiteboard and HTML, Excel, and PDF views use the installed WebView2 runtime. Optional OCR and translation components use x64 emulation on Windows Arm.
 - **macOS** bundles Excel, PDF, and the export font, with previews using the system WKWebView. Extract the ZIP for your Mac, then drag `EditorX.app` into Applications. [macOS installation](docs/macos.md)
 
 On Windows, check System type under Settings → System → About. [GitHub releases](https://github.com/Yuands9/editorx/releases) · [CNB releases](https://cnb.cool/yuands9/editorx/-/releases)

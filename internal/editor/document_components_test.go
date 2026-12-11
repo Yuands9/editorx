@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,7 +25,7 @@ func TestDocumentComponentsInstallIndependentlyAndOpenOffline(t *testing.T) {
 	work := t.TempDir()
 	contents := make(map[string][]byte)
 	specs := make(map[string]doccomponents.Spec)
-	kinds := []string{doccomponents.Excel, doccomponents.PDF, doccomponents.PDFFont}
+	kinds := []string{doccomponents.Excel, doccomponents.PDF, doccomponents.PDFFont, doccomponents.Excalidraw}
 	for _, kind := range kinds {
 		var buffer bytes.Buffer
 		writer := zip.NewWriter(&buffer)
@@ -132,8 +133,87 @@ func TestDocumentComponentsInstallIndependentlyAndOpenOffline(t *testing.T) {
 		}
 		check(archive, kind)
 	}
-	if downloads.Load() != 6 || !strings.HasPrefix(source.URL, "http://127.0.0.1:") {
+	if downloads.Load() != int32(len(kinds)+3) || !strings.HasPrefix(source.URL, "http://127.0.0.1:") {
 		t.Fatalf("unexpected download count or fixture address: %d, %s", downloads.Load(), source.URL)
+	}
+}
+
+func TestExcalidrawComponentDownloadsAndReopensOffline(t *testing.T) {
+	if !externalDocumentComponents {
+		t.Skip("on-demand Windows build only")
+	}
+	kind := doccomponents.Excalidraw
+	const page = "<html>Excalidraw</html>"
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	entry, err := writer.CreateHeader(&zip.FileHeader{Name: kind + "/index.html", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(entry, page); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(buffer.Bytes())
+	spec := doccomponents.Spec{Bytes: int64(buffer.Len()), SHA256: hex.EncodeToString(digest[:])}
+	original := documentComponents
+	documentComponents = func() map[string]doccomponents.Spec { return map[string]doccomponents.Spec{kind: spec} }
+	t.Cleanup(func() { documentComponents = original })
+
+	var downloads atomic.Int32
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/"+spec.Filename(kind) {
+			http.NotFound(w, r)
+			return
+		}
+		downloads.Add(1)
+		w.Write(buffer.Bytes())
+	}))
+	defer source.Close()
+	t.Setenv("EDITORX_COMPONENT_SOURCE", source.URL)
+
+	m := newTestEditorWithDocument()
+	m.dataDirectory = t.TempDir()
+	m.post = func(resume func()) { resume() }
+	path := filepath.Join(m.dataDirectory, "drawing.excalidraw")
+	m.openPluginCenter()
+	m.load(path)
+	if request := m.documentComponentDownload; request == nil || request.kind != kind || m.pluginBoard != nil {
+		t.Fatal("opening the whiteboard did not request its component before opening a board")
+	}
+	session := openTestSession(t, m)
+	if err := session.ClickLabel("button:取消"); err != nil {
+		t.Fatal(err)
+	}
+	if m.documentComponentDownload != nil || !m.pluginCenterOpen() || downloads.Load() != 0 {
+		t.Fatal("canceling the component prompt changed the plugin center or started a download")
+	}
+	m.load(path)
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.ClickLabel("button:下载并继续"); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.WaitFor(func(app.Snapshot) bool { return m.pluginBoard != nil }, 5*time.Second); err != nil {
+		t.Fatalf("whiteboard did not open after download: downloads=%d request=%+v status=%q: %v", downloads.Load(), m.documentComponentDownload, m.status, err)
+	}
+	defer m.closePluginBoard()
+	if body, err := fs.ReadFile(m.pluginBoard.assets, "index.html"); err != nil || string(body) != page {
+		t.Fatalf("downloaded board page = %q, %v", body, err)
+	}
+	if m.pluginBoard.path != path || !m.pluginBoard.returnToCenter || downloads.Load() != 1 {
+		t.Fatal("download did not resume the original whiteboard")
+	}
+
+	m.closePluginBoard()
+	m.documentResources = nil
+	source.Close()
+	m.load(path)
+	if m.pluginBoard == nil || m.documentComponentDownload != nil || downloads.Load() != 1 {
+		t.Fatal("an installed whiteboard did not reopen without the download server")
 	}
 }
 

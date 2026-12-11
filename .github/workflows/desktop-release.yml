@@ -63,9 +63,6 @@ jobs:
           $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-composition-webview'
           go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeDocumentComposition$' -v ./internal/editor
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-excalidraw-webview'
-          go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeExcalidrawPlugin$' -v ./internal/editor
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build and run Windows tests
         shell: pwsh
         env:
@@ -143,6 +140,19 @@ jobs:
           } finally {
               if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
           }
+      - name: Verify on-demand and offline Excalidraw
+        shell: pwsh
+        run: |
+          go test -mod=vendor -tags 'editorx_public,editorx_ondemand' -count=1 -timeout 60s -run '^TestExcalidrawComponentDownloadsAndReopensOffline$' -v ./internal/editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $package = Join-Path $env:RUNNER_TEMP 'editorx-windows-unzipped'
+          $test = Join-Path $package 'editorx-whiteboard-test.exe'
+          go test -mod=vendor -tags 'editorx_public,editorx_ondemand' -c -o $test ./internal/editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:VIVA_NATIVE_SMOKE = '1'
+          $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-excalidraw-webview'
+          & $test '-test.v' '-test.timeout=110s' '-test.run=^TestNativeExcalidrawPlugin$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Verify Office through native WebView2
         shell: pwsh
         run: |

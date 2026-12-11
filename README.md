@@ -21,8 +21,8 @@
 | macOS 13 及以上 · Apple 芯片 | — | [下载 Apple 芯片版](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-arm64.zip) |
 | macOS 13 及以上 · Intel | — | [下载 Intel 版](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-amd64.zip) |
 
-- **Windows 精简 EXE**直接运行。首次使用 Excel 编辑、PDF 预览或 Markdown 导出 PDF 时，分别提示下载安装所需组件，安装后可离线使用。
-- **Windows 完整 ZIP**适合离线环境。完整解压，并保留 EXE 同目录的 `document-components` 文件夹。HTML、PDF 和 Excel 使用已安装的 Microsoft Edge WebView2。ARM64 上的可选离线 OCR 和翻译组件使用 Windows 的 x64 模拟。
+- **Windows 精简 EXE**直接运行。首次使用 Excalidraw 白板、Excel 编辑、PDF 预览或 Markdown 导出 PDF 时，分别提示下载安装所需组件，安装后可离线使用。
+- **Windows 完整 ZIP**包含白板及其中文字体和全部文档组件。完整解压，并保留 EXE 同目录的 `document-components` 文件夹。白板、HTML、PDF 和 Excel 使用已安装的 Microsoft Edge WebView2。ARM64 上的可选离线 OCR 和翻译组件使用 Windows 的 x64 模拟。
 - **macOS**解压对应芯片的 ZIP，将 `EditorX.app` 拖入「应用程序」。Excel、PDF 和中文导出字体随应用提供，预览使用系统 WKWebView。发布包使用 ad-hoc 签名。 [macOS 安装说明](docs/macos.md)
 
 Windows 的「设置 → 系统 → 关于」会显示系统类型。 [GitHub 发布记录](https://github.com/Yuands9/editorx/releases) · [CNB 镜像发布页](https://cnb.cool/yuands9/editorx/-/releases)

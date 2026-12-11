@@ -12,12 +12,13 @@ import (
 )
 
 const (
-	Excel    = "excel"
-	PDF      = "pdf-preview"
-	PDFFont  = "pdf-font"
-	Folder   = "document-components"
-	FontFile = "NotoSansSC-Regular.ttf.zst"
-	maxBytes = 32 << 20
+	Excel      = "excel"
+	PDF        = "pdf-preview"
+	PDFFont    = "pdf-font"
+	Excalidraw = "excalidraw"
+	Folder     = "document-components"
+	FontFile   = "NotoSansSC-Regular.ttf.zst"
+	maxBytes   = 32 << 20
 )
 
 type Spec struct {

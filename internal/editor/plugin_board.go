@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Yuands9/editorx/internal/doccomponents"
 	"github.com/Yuands9/editorx/internal/plugins"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -36,6 +38,7 @@ var openPluginBoards sync.Map
 
 type pluginBoard struct {
 	path           string
+	assets         fs.FS
 	view           *app.WebView
 	server         *http.Server
 	ready          bool
@@ -87,6 +90,20 @@ func (m *editorApp) openPluginBoard(path string) {
 		})
 		return
 	}
+	assets, err := m.viewerAssets(doccomponents.Excalidraw)
+	if err != nil {
+		if externalDocumentComponents {
+			m.requestDocumentComponent(doccomponents.Excalidraw, err, func() { m.openPluginBoard(path) }, func() {})
+		} else {
+			m.fail(err)
+		}
+		return
+	}
+	assets, err = fs.Sub(assets, doccomponents.Excalidraw)
+	if err != nil {
+		m.fail(err)
+		return
+	}
 	key := editorPathKey(path)
 	if _, owned := openPluginBoards.LoadOrStore(key, true); owned {
 		m.status = uiText("这个白板已在另一个 EditorX 窗口打开")
@@ -96,7 +113,7 @@ func (m *editorApp) openPluginBoard(path string) {
 		return
 	}
 	m.closeSettings()
-	m.pluginBoard = &pluginBoard{path: path, returnToCenter: returnToCenter}
+	m.pluginBoard = &pluginBoard{path: path, assets: assets, returnToCenter: returnToCenter}
 	m.mountPluginBoard()
 	m.invalidator.Invalidate()
 }
@@ -106,12 +123,7 @@ func (m *editorApp) mountPluginBoard() {
 	if board == nil || board.view != nil || !m.webReady || board.issue != "" {
 		return
 	}
-	assets, err := pluginBoardAssets()
-	if err != nil {
-		board.issue = err.Error()
-		return
-	}
-	if _, err = os.Stat(board.path); err == nil {
+	if _, err := os.Stat(board.path); err == nil {
 		data, readErr := plugins.ReadFile(board.path, maxPluginBoardBytes)
 		if readErr != nil || !validPluginScene(data) {
 			board.issue = uiText("无法读取 Excalidraw 白板或文件超过 24 MB")
@@ -121,6 +133,7 @@ func (m *editorApp) mountPluginBoard() {
 		board.issue = err.Error()
 		return
 	}
+	assets := board.assets
 	server, address, err := serveLocalDocument(assets, func(w http.ResponseWriter, r *http.Request, path string) bool {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")

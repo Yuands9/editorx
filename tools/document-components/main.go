@@ -38,6 +38,18 @@ func pack(assets, output string) error {
 		return err
 	}
 	packed := os.DirFS(filepath.Join(assets, "packed"))
+	if _, err := fs.Stat(packed, "excalidraw/index.html"); err != nil {
+		return err
+	}
+	boardFiles := []string{"THIRD-PARTY-NOTICES.txt"}
+	if err := fs.WalkDir(packed, doccomponents.Excalidraw, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			boardFiles = append(boardFiles, path)
+		}
+		return err
+	}); err != nil {
+		return err
+	}
 	font := os.DirFS("internal/markdownoutput/exportpdf/font")
 	manifest := make(map[string]doccomponents.Spec)
 	for _, component := range []struct {
@@ -48,6 +60,7 @@ func pack(assets, output string) error {
 		{doccomponents.Excel, packed, files.Excel},
 		{doccomponents.PDF, packed, files.PDF},
 		{doccomponents.PDFFont, font, []string{doccomponents.FontFile, "OFL.txt"}},
+		{doccomponents.Excalidraw, packed, boardFiles},
 	} {
 		data, err := packFiles(component.source, component.files)
 		if err != nil {
