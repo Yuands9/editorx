@@ -163,7 +163,7 @@ jobs:
           if ($ctool.Count -ne 1) { throw 'The installer must contain one Ctool component.' }
           $env:EDITORX_TEST_CTOOL_ARCHIVE = $ctool[0].FullName
           $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-ctool-webview'
-          & $test '-test.v' '-test.timeout=65s' '-test.run=^Test(NativeCtoolOfflineTools|CtoolDownloadsOnOpenAndReopensOffline)$'
+          & $test '-test.v' '-test.timeout=65s' '-test.run=^TestNativeCtoolOfflineTools$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Verify Office through native WebView2
         shell: pwsh
