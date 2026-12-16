@@ -236,7 +236,7 @@ func (m *editorApp) downloadEditorRelease() {
 	release := state.cache.Release
 	go func() {
 		defer cancel()
-		err := downloadPreferredEditorUpdate(ctx, editorUpdateHTTP, editorCNBHTTP, repository, release, path, progress)
+		err := downloadEditorUpgrade(ctx, editorUpdateHTTP, editorCNBHTTP, repository, release, executable, path, progress)
 		job.result <- err
 		m.notifyEditorUpdate()
 	}()

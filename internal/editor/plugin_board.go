@@ -78,6 +78,7 @@ func (m *editorApp) openPluginBoard(path string) {
 		if editorPathsEqual(board.path, path) {
 			board.returnToCenter = board.returnToCenter || returnToCenter
 			board.notice = ""
+			m.closeCtool()
 			m.closeSettings()
 			return
 		}
@@ -112,6 +113,7 @@ func (m *editorApp) openPluginBoard(path string) {
 		}
 		return
 	}
+	m.closeCtool()
 	m.closeSettings()
 	m.pluginBoard = &pluginBoard{path: path, assets: assets, returnToCenter: returnToCenter}
 	m.mountPluginBoard()

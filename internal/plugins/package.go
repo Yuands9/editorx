@@ -48,12 +48,23 @@ type Setting struct {
 }
 
 func (m Manifest) Validate() error {
+	return m.validate(false)
+}
+
+func (m Manifest) ValidateResources() error {
+	return m.validate(true)
+}
+
+func (m Manifest) validate(resources bool) error {
 	if !pluginID.MatchString(m.ID) || strings.HasPrefix(m.ID, "editorx.") || !version.MatchString(m.Version) ||
 		strings.TrimSpace(m.Name) == "" || len(m.Name) > 120 || len(m.Description) > 2048 {
 		return errors.New("invalid plugin identity or version")
 	}
 	if m.API != API {
 		return fmt.Errorf("unsupported plugin API %d (expected %d)", m.API, API)
+	}
+	if resources && len(m.Commands) == 0 && len(m.Permissions) == 0 && len(m.Settings) == 0 {
+		return nil
 	}
 	if len(m.Commands) == 0 || len(m.Commands) > 12 || len(m.Settings) > 12 {
 		return errors.New("invalid number of commands or settings")

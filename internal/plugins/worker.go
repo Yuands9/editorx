@@ -22,6 +22,7 @@ const WorkerTimeout = 2 * time.Second
 type Input struct {
 	Selection string            `json:"selection"`
 	Settings  map[string]string `json:"settings"`
+	Command   string            `json:"command,omitempty"`
 }
 type workerRequest struct {
 	Script string
@@ -68,6 +69,18 @@ func execute(script string, input Input) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if input.Command != "" {
+		if promise, ok := value.Export().(*goja.Promise); ok {
+			switch promise.State() {
+			case goja.PromiseStateFulfilled:
+				value = promise.Result()
+			case goja.PromiseStateRejected:
+				return "", errors.New(promise.Result().String())
+			default:
+				return "", errors.New("extension command requires an unsupported asynchronous API")
+			}
+		}
+	}
 	stringValue, ok := value.(goja.String)
 	if !ok {
 		return "", errors.New("plugin must return a string")
@@ -80,11 +93,15 @@ func execute(script string, input Input) (string, error) {
 }
 
 func Run(ctx context.Context, script string, input Input) (string, error) {
-	data, err := json.Marshal(workerRequest{Script: script, Input: input})
+	executable, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	executable, err := os.Executable()
+	return RunWorker(ctx, executable, script, input)
+}
+
+func RunWorker(ctx context.Context, executable, script string, input Input) (string, error) {
+	data, err := json.Marshal(workerRequest{Script: script, Input: input})
 	if err != nil {
 		return "", err
 	}

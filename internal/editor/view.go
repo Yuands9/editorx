@@ -153,6 +153,8 @@ func (m *editorApp) page(c ui.C) {
 	content := func() {
 		if m.appSettings.open {
 			m.settingsPage(c.Part("settings"))
+		} else if m.ctool != nil {
+			m.ctoolView(c.Part("ctool"), blocked)
 		} else if m.pluginBoard != nil {
 			m.pluginBoardView(c.Part("plugin-board"), blocked)
 		} else {
@@ -907,6 +909,9 @@ func (m *editorApp) paintToolRail(c ui.C, edge string, blocked, floating bool) {
 }
 
 func (m *editorApp) fileAppearance(name string) (gfx.Icon, gfx.Color) {
+	if icon, ok := m.plugins.appearance.fileIcon(name); ok {
+		return icon, m.theme.Foreground.WithAlpha(1)
+	}
 	if isImageFile(name) {
 		return imageIcon, m.theme.Ring
 	}

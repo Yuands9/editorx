@@ -19,10 +19,13 @@ const pluginRecordLimit = 6 << 20
 var pluginRegistryMu sync.Mutex
 
 type pluginEdition struct {
-	Manifest  plugins.Manifest `json:"manifest"`
-	Package   []byte           `json:"package"`
-	Directory string           `json:"directory,omitempty"`
-	Market    bool             `json:"market,omitempty"`
+	Manifest  plugins.Manifest      `json:"manifest"`
+	Package   []byte                `json:"package,omitempty"`
+	Directory string                `json:"directory,omitempty"`
+	Market    bool                  `json:"market,omitempty"`
+	Source    string                `json:"source,omitempty"`
+	Resources *plugins.VSXResources `json:"resources,omitempty"`
+	Runtime   bool                  `json:"runtime,omitempty"`
 }
 type pluginRecord struct {
 	Active   pluginEdition     `json:"active"`
@@ -44,7 +47,12 @@ func readPluginRecord(path string) (pluginRecord, error) {
 	if err = json.Unmarshal(data, &item); err != nil {
 		return item, err
 	}
-	if err = item.Active.Manifest.Validate(); err != nil {
+	if item.Active.Source == "Open VSX" && item.Active.Resources != nil {
+		err = item.Active.Manifest.ValidateResources()
+	} else {
+		err = item.Active.Manifest.Validate()
+	}
+	if err != nil {
 		return item, err
 	}
 	if filepath.Base(path) != item.Active.Manifest.ID+".json" {
@@ -85,6 +93,7 @@ func (m *editorApp) readPluginRegistry() ([]pluginRecord, error) {
 		item.Active.Package = nil
 		if item.Previous != nil {
 			item.Previous.Package = nil
+			item.Previous.Resources = nil
 		}
 		records = append(records, item)
 	}
@@ -144,6 +153,8 @@ func (m *editorApp) setDrawingPluginEnabled(enabled bool) error {
 
 func (edition pluginEdition) label() string {
 	switch {
+	case edition.Source != "":
+		return edition.Source
 	case edition.Market:
 		return uiText("市场")
 	case edition.Directory != "":
@@ -154,6 +165,9 @@ func (edition pluginEdition) label() string {
 }
 
 func pluginPermissions(manifest plugins.Manifest) string {
+	if len(manifest.Commands) == 0 {
+		return uiText("应用主题和图标")
+	}
 	labels := []string{uiText("读取当前选区")}
 	for _, permission := range manifest.Permissions {
 		if permission == "selection.write" {

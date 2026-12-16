@@ -9,6 +9,8 @@ import (
 	"syscall"
 )
 
+func (location editorDataLocation) prepareInstalledData() (string, error) { return "", nil }
+
 const macDataFallbackMarker = ".use-alternate-data"
 
 func macAccountHome() (string, error) {

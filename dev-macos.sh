@@ -30,7 +30,8 @@ work=$(mktemp -d "$root/dist/.build-XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 app="$work/EditorX.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources"
-build_flags=(-mod=vendor -tags editorx_public -trimpath -ldflags "-s -w -X github.com/Yuands9/editorx/internal/version.BuildDate=$(date -u +%F)")
+build_flags=(-mod=vendor -tags editorx_public -trimpath)
+linker="-s -w -X github.com/Yuands9/editorx/internal/version.BuildDate=$(date -u +%F)"
 version=$(sed -n 's/^const Number = "\(.*\)"/\1/p' internal/version/version.go)
 python3 - "$app" "$version" <<'PY'
 import plistlib, sys
@@ -90,8 +91,16 @@ elif [[ "$action" == release ]]; then
     # Keep the native application in dist when building both ZIPs.
     if [[ "$build_arch" == amd64 ]]; then architectures=(arm64 amd64); else architectures=(amd64 arm64); fi
 fi
+runtime_out="$work"
+if [[ "$action" == build ]]; then runtime_out="$app/Resources/document-components"; fi
+mkdir -p "$runtime_out"
+ctool_assets=$(node tools/ctool-assets.mjs)
+ctool_manifest=$(go run -mod=vendor ./tools/document-components --ctool "$ctool_assets" "$runtime_out")
 for arch in "${architectures[@]}"; do
-    GOARCH=$arch go build "${build_flags[@]}" -o "$app/MacOS/EditorX" ./cmd/editorx
+    GOARCH=$arch CGO_ENABLED=0 go build -mod=vendor -buildvcs=false -trimpath -ldflags '-s -w' -o "$work/extension-host" ./cmd/editorx-extension-host
+    codesign --force --sign - "$work/extension-host"
+    runtime_manifest=$(go run -mod=vendor ./tools/document-components --runtime "$work/extension-host" "$runtime_out" "darwin-$arch")
+    GOARCH=$arch go build "${build_flags[@]}" -ldflags "$linker -X github.com/Yuands9/editorx/internal/editor.extensionHostManifest=$runtime_manifest -X github.com/Yuands9/editorx/internal/editor.ctoolComponentManifest=$ctool_manifest" -o "$app/MacOS/EditorX" ./cmd/editorx
     codesign --force --sign - "$work/EditorX.app"
     codesign --verify --strict "$work/EditorX.app"
     if [[ "$action" == release ]]; then
@@ -125,8 +134,10 @@ except OSError as error:
         raise OSError(code, os.strerror(code), os.fsdecode(destination))
 PUBLISH
 if [[ "$action" == release ]]; then
+    mv -f "$work"/EditorX-component-ctool-*.zip dist/
     for arch in "${architectures[@]}"; do
         mv -f "$work/EditorX-macos-$arch.zip" "dist/EditorX-macos-$arch.zip"
+        mv -f "$work"/EditorX-component-extension-host-darwin-"$arch"-*.zip dist/
     done
 fi
 echo "$root/dist/EditorX.app"

@@ -706,6 +706,9 @@ func (m *editorApp) paintProjectDrag(d *ui.DrawContext, tree *folderTree) {
 }
 
 func (m *editorApp) projectFolderAppearance(row fileRow) (gfx.Icon, gfx.Color) {
+	if icon, ok := m.plugins.appearance.icons["/"]; ok {
+		return icon, m.theme.Foreground.WithAlpha(1)
+	}
 	switch row.kind {
 	case testProjectFolder:
 		color := gfx.RGB(189, 153, 235)

@@ -246,7 +246,12 @@ func (d *editorDesktop) refreshSystemTheme() {
 }
 
 func (m *editorApp) setLightMode(light bool) {
-	m.setWorkbenchTheme(styledWorkbenchTheme(m.workbenchStyle, m.workbenchPalette, m.workbenchAccent, light), light)
+	m.plugins.appearance.baseLight = light
+	if !m.plugins.appearance.loaded && m.dataDirectory != "" {
+		m.refreshPluginAppearance()
+		return
+	}
+	m.applyPluginWorkbenchTheme(light)
 }
 
 func (m *editorApp) setWorkbenchTheme(theme gfx.Theme, light bool) {

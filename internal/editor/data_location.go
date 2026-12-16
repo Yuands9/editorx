@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/vivaui/viva/app"
 )
 
 const (
@@ -25,6 +27,7 @@ type editorDataLocation struct {
 	path         string
 	legacyTarget string
 	alternate    bool
+	installed    bool
 }
 
 func editorDataDirectory() (string, error) {
@@ -94,16 +97,22 @@ func defaultEditorDataLocation(path string) (editorDataLocation, error) {
 	}
 	for _, entry := range entries {
 		// The executable may be in Downloads alongside another app's data folder.
-		switch strings.ToLower(entry.Name()) {
-		case "session.json", "session.json.bak", ideSessionFile, ideSessionFile + ".bak", ideJavaSettingsFile, idePythonSettingsFile,
-			applicationSettingsFile, templateLibraryFile, workflowSettingsFile,
-			"ai-settings.json", passwordVaultName, passwordVaultArchives, translationLibraryFile, localHistoryDirectory,
-			offlineTranslationDirectory, dictionaryDirectory:
+		if isEditorDataEntry(entry.Name()) {
 			location.Directory, location.legacyTarget = legacy, location.Directory
 			return location, nil
 		}
 	}
 	return location, nil
+}
+
+func isEditorDataEntry(name string) bool {
+	switch strings.ToLower(name) {
+	case "session.json", "session.json.bak", ideSessionFile, ideSessionFile + ".bak", ideJavaSettingsFile, idePythonSettingsFile,
+		applicationSettingsFile, templateLibraryFile, workflowSettingsFile, "ai-settings.json", passwordVaultName,
+		passwordVaultArchives, translationLibraryFile, localHistoryDirectory, offlineTranslationDirectory, dictionaryDirectory:
+		return true
+	}
+	return false
 }
 
 func (location editorDataLocation) save() error {
@@ -117,8 +126,22 @@ func (location editorDataLocation) save() error {
 func claimEditorDataLocation(location editorDataLocation, paths []string) (editorDataLocation, func(), string, error) {
 	for {
 		release, err := claimEditorInstance(location.Directory, paths)
-		if err != nil || release == nil || location.path == "" {
+		if err != nil || release == nil {
 			return location, release, "", err
+		}
+		if location.installed {
+			notice, err := location.prepareInstalledData()
+			if err != nil {
+				release()
+				if errors.Is(err, app.ErrCanceled) {
+					return location, nil, "", nil
+				}
+				return location, nil, "", err
+			}
+			return location, release, notice, nil
+		}
+		if location.path == "" {
+			return location, release, "", nil
 		}
 		// Another launch may have completed the migration while this one was
 		// waiting on the source lock.

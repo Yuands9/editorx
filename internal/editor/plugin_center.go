@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -30,7 +31,9 @@ type pluginLoadResult struct {
 }
 type pluginCenter struct {
 	page                        pluginCenterPage
-	pages                       [3]pluginCenterList
+	pages                       [4]pluginCenterList
+	external                    externalPluginMarket
+	appearance                  pluginAppearance
 	installedFilter             string
 	moreOpen, developerMenuOpen bool
 	guideOpen                   bool
@@ -69,6 +72,20 @@ func (m *editorApp) refreshPluginRegistry() {
 	p.records, p.loaded = records, true
 	if err != nil {
 		p.problem = err.Error()
+	}
+	m.refreshPluginAppearance()
+}
+
+func (m *editorApp) refreshAllPluginRegistries() {
+	m.refreshPluginRegistry()
+	m.invalidator.Invalidate()
+	if m.desktop != nil {
+		for _, window := range m.desktop.store.windows {
+			if window != m && !window.windowClosed {
+				window.refreshPluginRegistry()
+				window.invalidator.Invalidate()
+			}
+		}
 	}
 }
 
@@ -151,6 +168,7 @@ func (m *editorApp) loadLocalPlugin(path string, directory bool) {
 
 func (m *editorApp) updatePluginCenter(c ui.C) {
 	p := &m.plugins
+	m.updateExternalPluginSearch(c.Part("external-search"))
 	if job := p.catalogJob; job != nil {
 		ui.Effect(c.Part("catalog"), job, 0)
 		if result, err, done := job.Take(); done {
@@ -187,7 +205,10 @@ func (m *editorApp) confirmPluginInstall() {
 	id := edition.Manifest.ID
 	notice := "已安装 %s"
 	err := m.changePluginRecord(id, func(item *pluginRecord) error {
-		if edition.Market && item.Active.Market && plugins.CompareVersions(item.Active.Manifest.Version, edition.Manifest.Version) >= 0 {
+		if item.Active.Manifest.ID != "" && item.Active.Source != edition.Source {
+			return errors.New(uiText("已安装其他来源的同名插件，请先卸载"))
+		}
+		if (edition.Source != "" || edition.Market && item.Active.Market) && plugins.CompareVersions(item.Active.Manifest.Version, edition.Manifest.Version) >= 0 {
 			return errors.New(uiText("该插件已安装相同或更新的版本"))
 		}
 		if item.Active.Manifest.ID != "" {
@@ -195,7 +216,8 @@ func (m *editorApp) confirmPluginInstall() {
 			if edition.Directory != "" && editorPathsEqual(edition.Directory, item.Active.Directory) {
 				notice = "已重新加载 %s"
 			}
-			if !bytes.Equal(item.Active.Package, edition.Package) {
+			if !samePluginManifest(item.Active.Manifest, edition.Manifest) || !bytes.Equal(item.Active.Package, edition.Package) ||
+				!reflect.DeepEqual(item.Active.Resources, edition.Resources) {
 				prior := item.Active
 				item.Previous = &prior
 			}
@@ -220,7 +242,7 @@ func (m *editorApp) confirmPluginInstall() {
 	p.pages[p.page].search.SetText("")
 	p.notice = fmt.Sprintf(uiText(notice), edition.Manifest.Name)
 	m.status = p.notice
-	m.refreshPluginRegistry()
+	m.refreshAllPluginRegistries()
 }
 
 func (m *editorApp) mutateInstalledPlugin(id string, update func(*pluginRecord) error) {
@@ -234,7 +256,7 @@ func (m *editorApp) mutateInstalledPlugin(id string, update func(*pluginRecord) 
 	}); err != nil {
 		p.problem = err.Error()
 	}
-	m.refreshPluginRegistry()
+	m.refreshAllPluginRegistries()
 }
 
 func (m *editorApp) restorePluginVersion(id string, active, previous pluginEdition) {

@@ -378,6 +378,7 @@ type editorApp struct {
 	openingMore        bool
 	plugins            pluginCenter
 	pluginBoard        *pluginBoard
+	ctool              *ctoolPanel
 	webHost            app.WebHost
 	webReady           bool
 	backgroundPreviews []backgroundPreview
@@ -1159,6 +1160,7 @@ func (m *editorApp) editorWindowConfig(application *app.Application) app.Config 
 	m.webHost.OnReady = func() {
 		m.webReady = true
 		m.mountPluginBoard()
+		m.mountCtool()
 		for _, shell := range m.tools.terminals {
 			m.mountShell(shell)
 		}
@@ -1533,6 +1535,7 @@ func (m *editorApp) releaseWindowState() {
 		return
 	}
 	m.closePluginBoard()
+	m.closeCtool()
 	_ = m.lockProtectedDocuments()
 	if m.passwordVault != nil {
 		m.closePasswordVault()

@@ -222,11 +222,11 @@ macOS 开发准备可通过跨平台脚本 tools/web-assets.mjs 从同一前端�
 
 ## 发布范围
 
-EditorX 的自有源码采用 [Apache-2.0](../LICENSE)。GitHub 仓库提供 Go 和前端源码、依赖锁、vendored Go 源码、补丁、文档和示例。公开发行文件位于 [GitHub Releases](https://github.com/Yuands9/editorx/releases/latest)，提供 Windows x64 免安装 EXE。构建输出、生成的 Web 资源、`node_modules`、工具缓存及会话数据由本地流程管理。
+EditorX 的自有源码采用 [Apache-2.0](../LICENSE)。GitHub 仓库提供 Go 和前端源码、依赖锁、vendored Go 源码、补丁、文档和示例。Windows x64 与 ARM64 安装包在 [GitHub Releases](https://github.com/Yuands9/editorx/releases/latest) 提供下载。用户选择安装目录，运行数据保存在其 `data` 子目录。首次启动可导入旧版数据，卸载时保留 `data`。构建输出、生成的 Web 资源、`node_modules`、工具缓存及会话数据由本地流程管理。
 
-「更新」设置页进入时加载 GitHub Releases 的第一批 5 条记录。用户点击加载更多时才请求下一页。GitHub API 受限时，更新日志回退到 GitHub 公开订阅。版本检查使用 GitHub 公开发布页校验附件，必要时使用官方 CNB 发布页提供的版本与附件信息。GitHub 和 CNB 下载均校验 SHA-256 与 Windows x64 PE 格式，已知大小时也校验长度。Windows 从 GitHub 下载失败时，清理失败文件，提示从官方 CNB 下载，并将 CNB 保存为下次的默认来源。用户点击「从 CNB 下载」后才开始本次镜像下载。两边发布使用同一个 Git 标签和相同的 Windows、macOS 发布附件，分别发布后核对附件下载结果和 SHA-256。 [CNB 镜像仓库](https://cnb.cool/yuands9/editorx)
+「更新」设置页进入时加载 GitHub Releases 的第一批 5 条记录。用户点击加载更多时才请求下一页。GitHub API 受限时，更新日志回退到 GitHub 公开订阅。版本检查使用 GitHub 公开发布页校验附件，必要时使用官方 CNB 发布页提供的版本与附件信息。GitHub 和 CNB 下载的更新均校验最终 EXE 的 SHA-256 与 Windows PE 架构，已知大小时也校验长度。Windows 从 GitHub 下载失败时，清理失败文件，提示从官方 CNB 下载，并将 CNB 保存为下次的默认来源。用户点击「从 CNB 下载」后才开始本次镜像下载。两边发布使用同一个 Git 标签和相同的 Windows、macOS 发布附件，分别发布后核对附件下载结果和 SHA-256。 [CNB 镜像仓库](https://cnb.cool/yuands9/editorx)
 
-公开版使用 `-PublicRelease` 构建，使用独立的 Office 前端资源和 `editorx_public` 标签。发布时将版本标签指向对应源码，上传 Windows x64 和 ARM64 的独立 EXE 及 ZIP，以及分开的 macOS Apple 芯片和 Intel ZIP。GitHub 为该标签自动生成 ZIP 和 TAR.GZ 源码包。EXE 内嵌汇总的第三方许可文本 `THIRD-PARTY-NOTICES.txt`，构建目录也提供明文副本。发布前执行公开版测试，按改动范围运行原生检查。Office 或渲染变更覆盖 Excel 和 PDF，内置待办变更覆盖 Windows 浮球及对应交互。
+公开版使用 `-PublicRelease` 构建，使用独立的 Office 前端资源和 `editorx_public` 标签。发布时将版本标签指向对应源码，上传 Windows x64 与 ARM64 的 NSIS 安装包、用于更新的完整 EXE 及可用差分包、按需组件，以及分开的 macOS Apple 芯片和 Intel ZIP。GitHub 为该标签自动生成 ZIP 和 TAR.GZ 源码包。EXE 内嵌汇总的第三方许可文本 `THIRD-PARTY-NOTICES.txt`，构建目录也提供明文副本。发布前执行公开版测试，按改动范围运行原生检查。Office 或渲染变更覆盖 Excel 和 PDF，内置待办变更覆盖 Windows 浮球及对应交互。
 
 设置「关于」的 Windows「打开方式」入口将应用与常用扩展名登记到当前用户的 `Software/Classes`，写入应用路径、OpenWithProgids 和经典右键动词，并通知资源管理器更新关联缓存。现有默认应用由 Windows 管理。构建目录提供兼容旧版 EXE 的 `register-open-with.ps1`，支持显式路径和撤销脚本登记。
 
@@ -234,7 +234,7 @@ EditorX 的自有源码采用 [Apache-2.0](../LICENSE)。GitHub 仓库提供 Go 
 
 遇到 403／429 时按限流响应头退避，并从仓库公开发布页读取稳定版标签和附件摘要。公开页的校验信息不可用时尝试官方 CNB，缺少可验证附件时提供发布页入口。Windows 命令启动使用当前用户的 `EDITORX_HOME` 和 PATH，变更后广播环境更新，供新启动的终端获取。
 
-检查和下载由 `editorDesktop` 共享，关闭单个窗口不取消任务。仅新版且未跳过时显示侧栏绿色图标，无文档时也可进入；弹窗使用现有 Markdown 渲染器和滚动区域。选择「稍后」或关闭弹窗保留提示，跳过只针对一个版本；后台下载仍可编辑。更新器遵循代理环境变量和 Windows 系统代理，按 `EditorX.exe` 文件名定位附件，校验长度、SHA-256 和 Windows x64 PE 后才允许「安装并重启」。先保存全部会话及草稿，失败则中止安装；替换 EXE 时保留 `.editorx-previous` 作为回退副本，新版成功启动后清理。取消下载及退出时清理暂存文件。
+检查和下载由 `editorDesktop` 共享，关闭单个窗口不取消任务。仅新版且未跳过时显示侧栏绿色图标，无文档时也可进入；弹窗使用现有 Markdown 渲染器和滚动区域。选择「稍后」或关闭弹窗保留提示，跳过只针对一个版本；后台下载仍可编辑。更新器遵循代理环境变量和 Windows 系统代理，按当前 EXE 的 SHA-256 匹配差分包。差分缺失或重建校验失败时下载对应架构的完整 EXE，旧版更新器也可继续使用完整 EXE。更新前保存全部会话及草稿，保存失败则中止安装。替换 EXE 时保留 `.editorx-previous` 作为回退副本，新版成功启动后清理。取消下载及退出时清理暂存文件。
 
 | 依赖或资源 | 许可位置 |
 | --- | --- |

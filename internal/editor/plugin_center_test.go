@@ -1,12 +1,14 @@
 package editor
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/Yuands9/editorx/internal/doccomponents"
 	"github.com/Yuands9/editorx/internal/plugins"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -16,6 +18,7 @@ import (
 func TestPluginCenterFilePickerFeedback(t *testing.T) {
 	m := newEditorApp()
 	m.dataDirectory = t.TempDir()
+	cacheExcalidrawForPluginCenterTest(t, m)
 	s := openTestSession(t, m)
 	t.Cleanup(m.closePluginBoard)
 	check := func(err error) {
@@ -385,6 +388,7 @@ func TestPluginCenterRecentWhiteboardAndReturn(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.attach(m)
+	cacheExcalidrawForPluginCenterTest(t, m)
 	path := filepath.Join(root, "项目白板.excalidraw")
 	if err := os.WriteFile(path, []byte(emptyPluginBoard), 0600); err != nil {
 		t.Fatal(err)
@@ -441,4 +445,17 @@ func TestPluginCenterRecentWhiteboardAndReturn(t *testing.T) {
 	if !m.drawingPluginEnabled() || !s.HasText("打开白板文件…") {
 		t.Fatal("enabling the whiteboard did not restore its actions")
 	}
+}
+
+func cacheExcalidrawForPluginCenterTest(t *testing.T, m *editorApp) {
+	t.Helper()
+	if !externalDocumentComponents {
+		return
+	}
+	data, spec := testExcalidrawArchive(t, "<html>Excalidraw</html>")
+	archive, err := doccomponents.Read(bytes.NewReader(data), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.cacheDocumentComponent(doccomponents.Excalidraw, archive)
 }

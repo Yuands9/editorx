@@ -73,6 +73,7 @@ type navigationPalette struct {
 
 func (m *editorApp) addNavigationCommands(state *navigationPalette) {
 	state.items = append(state.items, navigationItem{label: uiText("插件中心"), search: "插件中心 plugin market", pluginID: "center"})
+	state.items = append(state.items, navigationItem{label: uiText("打开 Ctool"), search: "ctool 加密 解密 哈希 编码 格式化", pluginID: builtinCtoolID})
 	if m.drawingPluginEnabled() {
 		state.items = append(state.items, navigationItem{label: uiText("打开 Excalidraw 白板"), search: "excalidraw 白板 绘图", pluginID: builtinDrawingID})
 	}

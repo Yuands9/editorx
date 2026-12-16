@@ -14,15 +14,15 @@
 
 ## Download and install
 
-| System | Slim EXE | Complete ZIP |
-| --- | --- | --- |
-| Windows 10/11 · Intel or AMD (x64) | [Download EXE](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) | [Download offline ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-x64.zip) |
-| Windows 11 · ARM64 | [Download EXE](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe) | [Download offline ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-arm64.zip) |
-| macOS 13 or later · Apple Silicon | — | [Download Apple Silicon ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-arm64.zip) |
-| macOS 13 or later · Intel | — | [Download Intel ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-amd64.zip) |
+| System | Download |
+| --- | --- |
+| Windows 10/11 · Intel or AMD (x64) | [Download x64 installer](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-Setup-x64.exe) |
+| Windows 11 · ARM64 | [Download ARM64 installer](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-Setup-arm64.exe) |
+| macOS 13 or later · Apple Silicon | [Download Apple Silicon ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-arm64.zip) |
+| macOS 13 or later · Intel | [Download Intel ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-amd64.zip) |
 
-- The **slim Windows EXE** offers separate downloads on first use of the Excalidraw whiteboard, Excel editing, PDF preview, and the Markdown PDF export font. Installed components work offline.
-- The **complete Windows ZIP** includes the whiteboard, its Chinese fonts, and all document components. Extract the whole archive and keep `document-components` beside the EXE. The whiteboard and HTML, Excel, and PDF views use the installed WebView2 runtime. Optional OCR and translation components use x64 emulation on Windows Arm.
+- **Windows** lets you choose an installation folder. User data lives in its `data` subfolder and is retained when you uninstall. The installer includes the offline document components, whiteboard, and Ctool. The whiteboard and HTML, Excel, and PDF views use Microsoft Edge WebView2.
+- **Upgrading** supports installing into your previous program folder or choosing your previous program or data folder when first launching the installed app. Updates use a matching delta when available and fall back to the complete executable. Earlier updaters can still use the original update asset names.
 - **macOS** bundles Excel, PDF, and the export font, with previews using the system WKWebView. Extract the ZIP for your Mac, then drag `EditorX.app` into Applications. [macOS installation](docs/macos.md)
 
 On Windows, check System type under Settings → System → About. [GitHub releases](https://github.com/Yuands9/editorx/releases) · [CNB releases](https://cnb.cool/yuands9/editorx/-/releases)
@@ -107,7 +107,7 @@ The same repository is available from CNB.
 git clone https://cnb.cool/yuands9/editorx.git
 ```
 
-The build defaults to the host architecture. Use `-Architecture amd64` or `-Architecture arm64` to select a target. A public build writes the slim EXE, the complete offline ZIP, and three `EditorX-component-*.zip` files to `dist`. Attach all three components to the same GitHub release as the slim EXE. The build uses pinned Go and frontend dependencies. Initial frontend setup requires access to npm. Install Git, a JDK, Maven, Gradle, Python, and other tools for the features you use.
+The build defaults to the host architecture. Use `-Architecture amd64` or `-Architecture arm64` to select a target. A public build writes the Windows installer, the full EXE for in-app updates, and the `EditorX-component-*.zip` files to `dist`. Pass `-UpdateBaseDirectory` a directory containing a previous EXE for the target architecture to build a delta for that version. Publish the same assets on GitHub and CNB. The build uses pinned Go and frontend dependencies. Initial frontend and NSIS setup requires network access. Install Git, a JDK, Maven, Gradle, Python, and other tools for the features you use.
 
 ## Building on macOS
 

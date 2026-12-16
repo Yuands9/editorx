@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -83,13 +84,75 @@ func markdownFormatSample(source string) string {
 	return ""
 }
 
+func hasScriptFileName(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".bat", ".cmd", ".groovy", ".rb", ".lua", ".pl", ".fish", ".vbs", ".dockerfile", ".jenkinsfile":
+		return true
+	}
+	switch strings.ToLower(filepath.Base(name)) {
+	case "jenkinsfile", "dockerfile", "makefile", "gnumakefile":
+		return true
+	}
+	return false
+}
+
+var scriptStatement = regexp.MustCompile(
+	`^(?:` +
+		// Python imports, definitions and multiline string assignments.
+		`from[ \t]+[.A-Za-z_][\w.]*[ \t]+import[ \t]+[A-Za-z_*(]|` +
+		`(?:async[ \t]+)?def[ \t]+[A-Za-z_]\w*[ \t]*\([^\r\n]*\)[ \t]*(?:->[^:\r\n]+)?:|` +
+		`[A-Za-z_]\w*[ \t]*=[ \t]*[brufBRUF]{0,2}(?:"""|''')|` +
+		// PowerShell variable assignments can begin with a type in brackets.
+		`(?:\[[\w.]+(?:\[\])?\][ \t]*)?\$[A-Za-z_][\w:]*[ \t]*[+*/%-]?=[ \t]*[^= \t]|` +
+		// JavaScript/Groovy declarations and Jenkins pipeline syntax.
+		`(?:const|let|var|def)[ \t]+[A-Za-z_$][\w$]*[ \t]*=[ \t]*(?:['"\x60{\[]|[^= \t][^\r\n]*;[ \t]*$)|` +
+		`(?:async[ \t]+)?function[ \t]+[A-Za-z_$][\w$]*[ \t]*\([^\r\n]*\)[ \t]*\{|console\.(?:log|info|warn|error|debug)\(|` +
+		`@Library[ \t]*\(|pipeline[ \t]*\{|` +
+		// Shell options, heredocs, batch startup and Ruby imports.
+		`set[ \t]+[-+][A-Za-z]+(?:[ \t]|$)|(?:cat|tee)[ \t]+<<-?[ \t]*(?:'[A-Za-z_]\w*'|"[A-Za-z_]\w*"|[A-Za-z_]\w*)(?:[ \t>#]|$)|` +
+		`(?i:@echo[ \t]+(?:off|on)(?:[ \t]|$))|require[ \t]+['"][\w./:-]+['"](?:[ \t]*;)?(?:[ \t]*#.*)?$` +
+		`)`,
+)
+
+// A build instruction or a target name can be prose on its own. Require the
+// next Dockerfile instruction or a tab-prefixed Make recipe with a command prefix.
+var buildScriptStart = regexp.MustCompile(
+	`^(?:FROM[ \t]+(?:--platform=[^ \t\r\n]+[ \t]+)?[^ \t\r\n]+(?:[ \t]+(?i:AS)[ \t]+[\w.-]+)?[ \t]*\r?\n` +
+		`(?:[ \t]*(?:#[^\r\n]*)?\r?\n)*(?:ADD|COPY|CMD|ENTRYPOINT|ENV|EXPOSE|LABEL|RUN|USER|WORKDIR)[ \t]+\S|` +
+		`[\w./%-]+(?:[ \t]+[\w./%-]+)*[ \t]*:[^\r\n]*\r?\n\t(?:[@+-][^ \t\r\n]|\$\())`,
+)
+
+func looksLikeScript(source string) bool {
+	if strings.HasPrefix(strings.TrimLeft(source, " \t\r\n\ufeff"), "#!") {
+		return true
+	}
+	const sampleBytes = 8 << 10
+	source = strings.TrimPrefix(source, "\ufeff")
+	for sample := source[:min(len(source), sampleBytes)]; sample != ""; {
+		line, rest, _ := strings.Cut(sample, "\n")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") {
+			sample = rest
+			continue
+		}
+		// Only consider the first statement after leading comments. Code in
+		// Markdown prose, a fence, or an indented example cannot reclassify it.
+		indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		if len(indent) >= 4 || strings.ContainsRune(indent, '\t') {
+			return false
+		}
+		return scriptStatement.MatchString(trimmed) || buildScriptStart.MatchString(sample)
+	}
+	return false
+}
+
 func suggestOpenedFormat(name, source string) string {
 	value := strings.TrimLeft(source, " \t\r\n")
 	if value == "" {
 		return ""
 	}
 	format := documentFormat(name)
-	if format == "HTTP" {
+	if format == "HTTP" || codeSyntaxByName[format] != nil || hasScriptFileName(name) || looksLikeScript(source) {
 		return ""
 	}
 	if (value[0] == '{' || value[0] == '[') && json.Valid([]byte(value)) {
@@ -98,7 +161,7 @@ func suggestOpenedFormat(name, source string) string {
 		}
 		return ""
 	}
-	if format == "Markdown" || strings.HasPrefix(value, "#!") {
+	if format == "Markdown" {
 		return ""
 	}
 	if (format == "纯文本" || format == "日志") && looksLikeLog(source) {
@@ -209,14 +272,18 @@ func (t *editorTab) detectFormat() string {
 	}
 	kind := "纯文本"
 	value := strings.TrimSpace(source)
+	script := looksLikeScript(source)
 	lower := strings.ToLower(value[:min(len(value), len("<!doctype html"))])
-	if strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html>") || strings.HasPrefix(lower, "<html ") {
+	switch {
+	case script:
+		// Keep the existing plain-text editor for detected scripts.
+	case strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html>") || strings.HasPrefix(lower, "<html "):
 		kind = "HTML"
-	} else if looksLikeLog(value) {
+	case looksLikeLog(value):
 		kind = "日志"
-	} else if untitledLooksLikeJSON(value) {
+	case untitledLooksLikeJSON(value):
 		kind = "JSON"
-	} else {
+	default:
 		var parsed markdown.Document
 		parsed.Parse(markdownFormatSample(source))
 		for _, block := range parsed.Blocks {
@@ -233,7 +300,7 @@ func (t *editorTab) detectFormat() string {
 		}
 	}
 	// 未命名 JSON 暂时不完整时保留双栏，清空左侧仍可回到起始页。
-	if kind == "纯文本" && t.detectedFormat == "JSON" && (value != "" || t.result.focused) {
+	if kind == "纯文本" && !script && t.detectedFormat == "JSON" && (value != "" || t.result.focused) {
 		kind = "JSON"
 	}
 	if t.detectedFormat != "" && kind != t.detectedFormat {

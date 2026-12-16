@@ -12,14 +12,18 @@ import (
 )
 
 const (
-	Excel      = "excel"
-	PDF        = "pdf-preview"
-	PDFFont    = "pdf-font"
-	Excalidraw = "excalidraw"
-	Folder     = "document-components"
-	FontFile   = "NotoSansSC-Regular.ttf.zst"
-	maxBytes   = 32 << 20
+	Excel         = "excel"
+	PDF           = "pdf-preview"
+	PDFFont       = "pdf-font"
+	Excalidraw    = "excalidraw"
+	Ctool         = "ctool"
+	Folder        = "document-components"
+	FontFile      = "NotoSansSC-Regular.ttf.zst"
+	ExtensionHost = "extension-host"
+	maxBytes      = 32 << 20
 )
+
+func ExtensionHostKind(os, arch string) string { return ExtensionHost + "-" + os + "-" + arch }
 
 type Spec struct {
 	Bytes  int64  `json:"bytes"`

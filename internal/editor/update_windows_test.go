@@ -17,8 +17,71 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Yuands9/editorx/internal/updatedelta"
 	"github.com/vivaui/viva/app"
 )
+
+func TestUpdateDownloadsDeltaAndFallsBack(t *testing.T) {
+	old, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := append(bytes.Clone(old), []byte("new release")...)
+	var delta bytes.Buffer
+	if err := updatedelta.Build(&delta, old, current); err != nil {
+		t.Fatal(err)
+	}
+	if delta.Len() > len(current)/20 {
+		t.Fatalf("small change produced a large delta: %d bytes", delta.Len())
+	}
+	oldPath := filepath.Join(t.TempDir(), updateExecutable)
+	if err := os.WriteFile(oldPath, old, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		patch    []byte
+		wantFull int32
+	}{
+		{"matching base", delta.Bytes(), 0},
+		{"damaged delta", delta.Bytes()[:delta.Len()-2], 1},
+		{"older release without delta", nil, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var full, attempts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/" + updateExecutable:
+					full.Add(1)
+					_, _ = w.Write(current)
+				case "/" + updatedelta.Filename(updateExecutable, sha256.Sum256(old)):
+					attempts.Add(1)
+					if tc.patch == nil {
+						http.NotFound(w, r)
+						return
+					}
+					_, _ = w.Write(tc.patch)
+				default:
+					t.Errorf("unexpected request: %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			release := editorRelease{Download: server.URL + "/" + updateExecutable, Size: int64(len(current)), Checksum: sha256.Sum256(current)}
+			stage := filepath.Join(t.TempDir(), "staged.exe")
+			if err := os.WriteFile(stage, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := downloadEditorUpgrade(context.Background(), server.Client(), server.Client(), "", release, oldPath, stage, &dictionaryProgress{}); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(stage)
+			if err != nil || sha256.Sum256(data) != release.Checksum || attempts.Load() != 1 || full.Load() != tc.wantFull {
+				t.Fatalf("update mismatch: error=%v delta=%d full=%d", err, attempts.Load(), full.Load())
+			}
+		})
+	}
+}
 
 func TestUpdateUsesPublicAttachmentDigestAfterGitHub403(t *testing.T) {
 	checksum := sha256.Sum256([]byte("release fixture"))
@@ -225,7 +288,11 @@ func TestUpdateOffersAndSavesCNBWhenGitHubDownloadIsBlocked(t *testing.T) {
 	release := testEditorRelease(t, 1)
 	release.Size, release.Checksum = 0, sha256.Sum256(binary)
 	var githubCalls, mirrorCalls atomic.Int32
+	deltaName := updatedelta.Filename(updateExecutable, release.Checksum)
 	github := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(request.URL.Path, "/"+deltaName) {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
 		githubCalls.Add(1)
 		if request.URL.String() != release.Download {
 			t.Errorf("wrong GitHub download: %s", request.URL)
@@ -233,6 +300,9 @@ func TestUpdateOffersAndSavesCNBWhenGitHubDownloadIsBlocked(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})}
 	mirror := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(request.URL.Path, "/"+deltaName) {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
 		mirrorCalls.Add(1)
 		expected := officialCNBRepository + "/-/releases/download/v" + release.Version + "/" + updateExecutable
 		if request.URL.String() != expected {

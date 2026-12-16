@@ -21,6 +21,7 @@ const (
 	pluginInstalled pluginCenterPage = iota
 	pluginMarket
 	pluginDeveloper
+	pluginExternal
 )
 
 type pluginCenterList struct {
@@ -86,7 +87,11 @@ func (p *pluginCenter) entries(builtinEnabled bool) []pluginCenterEntry {
 			manifest: plugins.Manifest{ID: builtinDrawingID, Name: "Excalidraw", Description: uiText("离线白板，可绘制流程图、结构图和草图，并打开或另存 .excalidraw 文件。")},
 			record:   &pluginRecord{Enabled: builtinEnabled},
 		}
-		entries = append([]pluginCenterEntry{builtin}, entries...)
+		ctool := pluginCenterEntry{
+			manifest: plugins.Manifest{ID: builtinCtoolID, Name: "Ctool", Description: uiText("加解密、哈希、编解码和格式转换。首次打开时下载，之后可离线使用本地工具。")},
+			record:   &pluginRecord{Enabled: true},
+		}
+		entries = append([]pluginCenterEntry{builtin, ctool}, entries...)
 	}
 	return entries
 }
@@ -117,7 +122,7 @@ func (entry pluginCenterEntry) matches(terms []string) bool {
 }
 
 func (entry pluginCenterEntry) sourceLabel() string {
-	if entry.manifest.ID == builtinDrawingID {
+	if entry.manifest.ID == builtinDrawingID || entry.manifest.ID == builtinCtoolID {
 		return uiText("内置")
 	}
 	if entry.release != nil {
@@ -192,7 +197,11 @@ func (m *editorApp) pluginCenterPage(c ui.C) {
 			} else if p.notice != "" {
 				m.pluginFeedback(c.Part("notice"), p.notice, false, blocked, func() { p.notice = "" })
 			}
-			m.pluginCenterContent(c.Part("content").KeyInt(int(p.page)), compact, busy, blocked)
+			if p.page == pluginExternal {
+				m.externalPluginContent(c.Part("external"), busy, blocked)
+			} else {
+				m.pluginCenterContent(c.Part("content").KeyInt(int(p.page)), compact, busy, blocked)
+			}
 		})
 	})
 	if p.reviewOpen && p.proposal != nil {
@@ -222,7 +231,7 @@ func (m *editorApp) pluginFeedback(c ui.C, message string, problem, blocked bool
 func (m *editorApp) pluginCenterToolbar(c ui.C, busy, blocked bool) {
 	p := &m.plugins
 	ui.Row(c).FillWidth().Height(34).Gap(6).Items(ui.Center).Children(func() {
-		for index, name := range []string{"已安装", "市场", "开发者"} {
+		for index, name := range []string{"已安装", "市场", "开发者", "扩展来源"} {
 			page := pluginCenterPage(index)
 			button := ui.Button(c.KeyInt(index), uiText(name)).Ghost().Height(34).PadX(14).Disabled(blocked)
 			if p.page == page {
@@ -536,6 +545,10 @@ func (m *editorApp) pluginCenterDetail(c ui.C, entry pluginCenterEntry, busy boo
 			m.pluginRemovePreview(c.Part("remove"), manifest, busy)
 		case manifest.ID == builtinDrawingID:
 			m.pluginDrawingActions(c.Part("actions"), entry.record.Enabled, busy)
+		case manifest.ID == builtinCtoolID:
+			if settingsAction(c.Part("open"), uiText("打开 Ctool")).Disabled(busy).Clicked() {
+				c.After(m.openCtool)
+			}
 		case entry.release != nil:
 			m.pluginMarketActions(c.Part("actions"), entry, busy)
 		default:
@@ -552,7 +565,8 @@ func (m *editorApp) pluginCenterDetail(c ui.C, entry pluginCenterEntry, busy boo
 		})
 	}
 	if manifest.ID != builtinDrawingID && entry.release == nil && entry.record != nil {
-		m.pluginRunActions(c.Part("run"), manifest, entry.record.Enabled, busy)
+		m.pluginRunActions(c.Part("run"), entry.record.Active, entry.record.Enabled, busy)
+		m.pluginAppearanceActions(c.Part("appearance"), *entry.record, busy)
 	}
 	if manifest.Description != "" {
 		ui.Wrap(c.Part("description"), manifest.Description).FillWidth()
@@ -807,6 +821,9 @@ func (m *editorApp) pluginInstallPreview(c ui.C, edition *pluginEdition) {
 				}
 				ui.Text(c.Part("permission-title"), uiText("此插件申请以下权限")).Bold()
 				ui.Wrap(c.Part("permissions"), pluginPermissions(manifest)).FillWidth()
+				if edition.Runtime {
+					ui.Wrap(c.Part("runtime"), uiText("首次运行选区命令时下载扩展运行环境。仅支持部分 VS Code 扩展 API。")).FillWidth().Muted()
+				}
 				if addsWrite {
 					ui.Wrap(c.Part("new-permission"), uiText("新增权限：经确认替换当前选区")).FillWidth().Color(m.theme.Ring)
 				}

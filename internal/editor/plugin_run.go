@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Yuands9/editorx/internal/doccomponents"
 	"github.com/Yuands9/editorx/internal/plugins"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/text"
@@ -16,29 +17,35 @@ import (
 )
 
 type pluginPreview struct {
-	Open      bool
-	Ready     bool
-	Title     string
-	Output    string
-	Field     ui.Field
-	Copied    bool
-	Tab       *editorTab
-	Selection text.Range
-	Revision  uint64
-	Write     bool
+	Open       bool
+	Ready      bool
+	Title      string
+	Output     string
+	Field      ui.Field
+	Copied     bool
+	Tab        *editorTab
+	Selection  text.Range
+	Revision   uint64
+	Write      bool
+	AllowEmpty bool
 }
 
 func (m *editorApp) pluginSelectionAvailable(tab *editorTab) bool {
+	return m.pluginTextAvailable(tab, false)
+}
+
+func (m *editorApp) pluginTextAvailable(tab *editorTab, allowEmpty bool) bool {
 	if !historyEditableTab(tab) || tab.protection != nil || tab != m.active || m.vaultActive() ||
-		m.pluginBoard != nil || m.editorSplit != nil || tab.format() == "Markdown" && tab.markdownMode == "预览" {
+		m.pluginBoard != nil || m.ctool != nil || m.editorSplit != nil || tab.format() == "Markdown" && tab.markdownMode == "预览" {
 		return false
 	}
 	editor := tab.source.text
 	selection := editor.Selection()
-	return editor.SelectionCount() == 1 && selection.Start != selection.End && !editor.CompositionActive()
+	return editor.SelectionCount() == 1 && (allowEmpty || selection.Start != selection.End) && !editor.CompositionActive()
 }
 
-func (m *editorApp) pluginRunActions(c ui.C, manifest plugins.Manifest, enabled, busy bool) {
+func (m *editorApp) pluginRunActions(c ui.C, edition pluginEdition, enabled, busy bool) {
+	manifest := edition.Manifest
 	if len(manifest.Commands) == 0 {
 		return
 	}
@@ -52,14 +59,17 @@ func (m *editorApp) pluginRunActions(c ui.C, manifest plugins.Manifest, enabled,
 			hint = uiText("启用插件后即可运行")
 		case selected:
 			hint = fmt.Sprintf(uiText("运行于 %s 的选区"), m.active.tabTitle())
+		case edition.Source == "Open VSX" && strings.HasPrefix(manifest.Commands[0].ID, "snippet-"):
+			hint = uiText("在当前光标处插入片段")
 		}
 		ui.Wrap(c.Part("selection"), hint).FillWidth().FontSize(12).Muted()
 		for _, command := range manifest.Commands {
+			available := selected || edition.Source == "Open VSX" && strings.HasPrefix(command.ID, "snippet-") && m.pluginTextAvailable(m.active, true)
 			part := c.Key(command.ID)
 			ui.Row(part).FillWidth().Height(33).Gap(8).Items(ui.Center).Children(func() {
 				ui.Text(part.Part("name"), command.Title).Grow(1).MinWidth(0).Ellipsis().FontSize(13)
 				if ui.Button(part.Part("run"), uiText("运行")).Secondary().Height(29).
-					Label(fmt.Sprintf(uiText("运行 %s"), command.Title)).Disabled(!enabled || !selected || busy || p.run != nil || p.preview != nil).Clicked() {
+					Label(fmt.Sprintf(uiText("运行 %s"), command.Title)).Disabled(!enabled || !available || busy || p.run != nil || p.preview != nil).Clicked() {
 					c.After(func() { m.runPluginCommand(manifest.ID, command.ID) })
 				}
 			})
@@ -111,10 +121,13 @@ func (m *editorApp) runPluginCommand(id, commandID string) {
 			m.openPluginBoard("")
 		}
 		return
+	case builtinCtoolID:
+		m.openCtool()
+		return
 	}
 	p := &m.plugins
 	tab := m.active
-	if p.run != nil || p.preview != nil || !m.pluginSelectionAvailable(tab) {
+	if p.run != nil || p.preview != nil || !m.pluginTextAvailable(tab, true) {
 		return
 	}
 	item, err := readPluginRecord(filepath.Join(m.pluginRegistryDirectory(), id+".json"))
@@ -124,6 +137,10 @@ func (m *editorApp) runPluginCommand(id, commandID string) {
 	}
 	if !item.Enabled {
 		m.reportPluginRunProblem(uiText("该插件已禁用"))
+		return
+	}
+	allowEmpty := item.Active.Source == "Open VSX" && strings.HasPrefix(commandID, "snippet-")
+	if !m.pluginTextAvailable(tab, allowEmpty) {
 		return
 	}
 	pkg, err := plugins.ReadPackage(item.Active.Package)
@@ -156,10 +173,36 @@ func (m *editorApp) runPluginCommand(id, commandID string) {
 		settings[field.ID] = value
 	}
 	input := plugins.Input{Selection: strings.Clone(editor.CommittedString()[a:b]), Settings: settings}
+	var archive *doccomponents.Archive
+	if item.Active.Runtime {
+		archive, err = m.documentComponent(extensionHostKind)
+		if err != nil {
+			revision := editor.TrackEdits()
+			m.requestDocumentComponent(extensionHostKind, err, func() {
+				if m.active == tab && editor.TrackEdits() == revision && editor.Selection() == selection {
+					m.runPluginCommand(id, commandID)
+				} else {
+					m.reportPluginRunProblem(uiText("选区或文档已变化，请重新运行插件"))
+				}
+			}, func() {})
+			return
+		}
+		input.Command = cmd.ID
+	}
 	script := pkg.Scripts[cmd.Script]
 	p.preview = &pluginPreview{Title: cmd.Title, Tab: tab, Selection: selection, Revision: editor.TrackEdits(),
-		Write: slices.Contains(pkg.Manifest.Permissions, "selection.write")}
-	p.run = ui.NewEffect[string, int](func(ctx context.Context) (string, error) { return plugins.Run(ctx, script, input) })
+		Write: slices.Contains(pkg.Manifest.Permissions, "selection.write"), AllowEmpty: allowEmpty}
+	directory := m.dataDirectory
+	p.run = ui.NewEffect[string, int](func(ctx context.Context) (string, error) {
+		if archive == nil {
+			return plugins.Run(ctx, script, input)
+		}
+		executable, err := installExtensionHost(directory, archive)
+		if err != nil {
+			return "", err
+		}
+		return plugins.RunWorker(ctx, executable, script, input)
+	})
 	m.status = uiText("正在运行插件…")
 	if m.pluginCenterOpen() {
 		p.problem, p.notice = "", m.status
@@ -221,7 +264,7 @@ func (m *editorApp) updatePluginRun(c ui.C) {
 }
 
 func (m *editorApp) applyPluginPreview(result *pluginPreview) {
-	if !result.Write || !m.pluginSelectionAvailable(result.Tab) ||
+	if !result.Write || !m.pluginTextAvailable(result.Tab, result.AllowEmpty) ||
 		result.Tab.source.text.TrackEdits() != result.Revision || result.Tab.source.text.Selection() != result.Selection {
 		m.reportPluginRunProblem(uiText("选区或文档已变化，请重新运行插件"))
 		m.plugins.preview = nil
@@ -276,7 +319,11 @@ func (m *editorApp) pluginResultDialog(c ui.C) {
 				}
 			})
 		}
-		if result.Write && settingsAction(c.Part("apply"), uiText("替换选区")).Clicked() {
+		label := "替换选区"
+		if result.AllowEmpty && result.Selection.Start == result.Selection.End {
+			label = "插入片段"
+		}
+		if result.Write && settingsAction(c.Part("apply"), uiText(label)).Clicked() {
 			c.After(func() { m.applyPluginPreview(result) })
 		}
 	})

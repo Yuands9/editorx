@@ -12,7 +12,9 @@ func (m *editorApp) dataLocationPending(c ui.C) {
 	if desktop == nil {
 		return
 	}
-	if desktop.dataLocation.path == "" {
+	if desktop.dataLocation.installed {
+		ui.Wrap(c, uiText("安装版将用户数据保存在安装目录的 data 文件夹。")).FillWidth().Muted().FontSize(12)
+	} else if desktop.dataLocation.path == "" {
 		ui.Wrap(c, uiText("当前目录由 VIVA_EDITOR_DATA_DIR 指定。")).FillWidth().Muted().FontSize(12)
 	}
 	if desktop.dataLocation.Pending != "" {

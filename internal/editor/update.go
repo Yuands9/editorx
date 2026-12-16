@@ -358,6 +358,10 @@ func receiveEditorUpdate(ctx context.Context, client *http.Client, release edito
 	if err := file.Close(); err != nil {
 		return err
 	}
+	return validateEditorUpdate(ctx, target)
+}
+
+func validateEditorUpdate(ctx context.Context, target string) error {
 	exe, err := pe.Open(target)
 	if err != nil {
 		return fmt.Errorf(uiText("更新文件不是有效的 Windows EXE：%w"), err)

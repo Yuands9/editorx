@@ -4,7 +4,8 @@ param(
     [switch]$RebuildAssets,
     [ValidateSet('amd64', 'arm64')][string]$Architecture,
     [string]$TestTimeout = '10m',
-    [switch]$PublicRelease
+    [switch]$PublicRelease,
+    [string[]]$UpdateBaseDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,6 +28,7 @@ if ($PublicRelease) {
 }
 
 $previousPreviewDirectory = $env:VIVA_PREVIEW_DIR
+$previousNSIS = $env:NSIS_HOME
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 Push-Location -LiteralPath $PSScriptRoot
 try {
@@ -51,20 +53,33 @@ try {
             $buildDate = Get-Date -Format 'yyyy-MM-dd'
             $linker = "-s -w -H windowsgui -X github.com/Yuands9/editorx/internal/version.BuildDate=$buildDate"
             $buildOptions = @($goOptions)
+            $stage = Join-Path $env:GOTMPDIR ('document-release-' + [Guid]::NewGuid().ToString('N'))
+            $runtimeFolder = if ($PublicRelease) { $output } else { Join-Path $output 'document-components' }
+            New-Item -ItemType Directory -Path $stage, $runtimeFolder -Force | Out-Null
+            $extensionHost = Join-Path $stage 'extension-host.exe'
+            & $go build -mod=vendor -buildvcs=false -trimpath -ldflags '-s -w' -o $extensionHost ./cmd/editorx-extension-host
+            if ($LASTEXITCODE -ne 0) { throw 'Extension host build failed.' }
+            $env:GOARCH = $hostArchitecture
+            $runtimeManifest = & $go run -mod=vendor ./tools/document-components --runtime $extensionHost $runtimeFolder "windows-$Architecture"
+            if ($LASTEXITCODE -ne 0 -or $runtimeManifest -cnotmatch '^[A-Za-z0-9_-]+$') { throw 'Extension host packaging failed.' }
+            $linker += " -X github.com/Yuands9/editorx/internal/editor.extensionHostManifest=$runtimeManifest"
+            $componentFolder = if ($PublicRelease) { Join-Path $stage 'document-components' } else { $runtimeFolder }
+            New-Item -ItemType Directory -Path $componentFolder -Force | Out-Null
+            $ctoolAssets = & node (Join-Path $PSScriptRoot 'tools/ctool-assets.mjs')
+            if ($LASTEXITCODE -ne 0) { throw 'Ctool web build failed.' }
+            $ctoolManifest = & $go run -mod=vendor ./tools/document-components --ctool $ctoolAssets $componentFolder
+            if ($LASTEXITCODE -ne 0 -or $ctoolManifest -cnotmatch '^[A-Za-z0-9_-]+$') { throw 'Ctool component packaging failed.' }
+            $linker += " -X github.com/Yuands9/editorx/internal/editor.ctoolComponentManifest=$ctoolManifest"
             if ($PublicRelease) {
-                $stage = Join-Path $env:GOTMPDIR ('document-release-' + [Guid]::NewGuid().ToString('N'))
-                $componentFolder = Join-Path $stage 'document-components'
-                New-Item -ItemType Directory -Path $componentFolder -Force | Out-Null
-                $env:GOARCH = $hostArchitecture
                 $manifest = & $go run -mod=vendor ./tools/document-components "internal/editor/assets/$officeAssetDirectory" $componentFolder
                 if ($LASTEXITCODE -ne 0 -or $manifest -cnotmatch '^[A-Za-z0-9_-]+$') { throw 'Document component packaging failed.' }
-                $env:GOARCH = $Architecture
                 $linker += " -X github.com/Yuands9/editorx/internal/editor.documentComponentManifest=$manifest"
                 $buildOptions = @('-mod=vendor', '-tags', 'editorx_public,editorx_ondemand')
                 Get-ChildItem -LiteralPath $componentFolder -File | ForEach-Object {
                     Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $output $_.Name) -Force
                 }
             }
+            $env:GOARCH = $Architecture
             & $go build @buildOptions -trimpath -ldflags $linker -o $exe ./cmd/editorx
             if ($LASTEXITCODE -ne 0) { throw 'Go build failed.' }
             $env:GOARCH = $hostArchitecture
@@ -116,15 +131,16 @@ try {
             $markdownNotices | Set-Content -LiteralPath (Join-Path $output 'MARKDOWN-THIRD-PARTY-NOTICES.txt') -Encoding UTF8
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'tools\register-open-with.ps1') -Destination $output -Force
             if ($PublicRelease) {
-                $archiveArchitecture = if ($Architecture -eq 'amd64') { 'x64' } else { 'arm64' }
-                $archive = Join-Path $output "EditorX-windows-$archiveArchitecture.zip"
-                $packageFiles = @($exe, 'README.md', 'README.en.md', 'LICENSE')
-                $packageFiles += @($notices.Values | Sort-Object | ForEach-Object { Join-Path $output $_ })
-                $packageFiles += Join-Path $output 'TODOX-THIRD-PARTY-NOTICES.txt'
-                $packageFiles += Join-Path $output 'MARKDOWN-THIRD-PARTY-NOTICES.txt'
-                $packageFiles += Join-Path $output 'register-open-with.ps1'
-                $packageFiles += $componentFolder
-                Compress-Archive -LiteralPath $packageFiles -DestinationPath $archive -CompressionLevel Optimal -Force
+                $env:GOARCH = $hostArchitecture
+                $env:NSIS_HOME = & (Join-Path $PSScriptRoot 'tools/nsis.ps1')
+                & $go run -mod=vendor ./tools/windows-installer $Architecture $exe $componentFolder $output
+                if ($LASTEXITCODE -ne 0) { throw 'Windows installer build failed.' }
+                foreach ($directory in $UpdateBaseDirectory) {
+                    $base = Join-Path $directory $fileName
+                    if (!(Test-Path -LiteralPath $base -PathType Leaf)) { throw "Previous executable missing: $base" }
+                    & $go run -mod=vendor ./tools/update-delta $base $exe $output
+                    if ($LASTEXITCODE -ne 0) { throw 'Incremental update build failed.' }
+                }
             }
             if ($Action -eq 'run') {
                 Start-Process -FilePath $exe -WorkingDirectory $PSScriptRoot -WindowStyle Normal
@@ -138,5 +154,6 @@ try {
     $env:GOTMPDIR = $previousGoTmp
     $env:GOARCH = $previousArchitecture
     $env:VIVA_PREVIEW_DIR = $previousPreviewDirectory
+    $env:NSIS_HOME = $previousNSIS
     Pop-Location
 }

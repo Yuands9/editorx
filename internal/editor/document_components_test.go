@@ -138,15 +138,11 @@ func TestDocumentComponentsInstallIndependentlyAndOpenOffline(t *testing.T) {
 	}
 }
 
-func TestExcalidrawComponentDownloadsAndReopensOffline(t *testing.T) {
-	if !externalDocumentComponents {
-		t.Skip("on-demand Windows build only")
-	}
-	kind := doccomponents.Excalidraw
-	const page = "<html>Excalidraw</html>"
+func testExcalidrawArchive(t *testing.T, page string) ([]byte, doccomponents.Spec) {
+	t.Helper()
 	var buffer bytes.Buffer
 	writer := zip.NewWriter(&buffer)
-	entry, err := writer.CreateHeader(&zip.FileHeader{Name: kind + "/index.html", Method: zip.Store})
+	entry, err := writer.CreateHeader(&zip.FileHeader{Name: doccomponents.Excalidraw + "/index.html", Method: zip.Store})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +154,16 @@ func TestExcalidrawComponentDownloadsAndReopensOffline(t *testing.T) {
 	}
 	digest := sha256.Sum256(buffer.Bytes())
 	spec := doccomponents.Spec{Bytes: int64(buffer.Len()), SHA256: hex.EncodeToString(digest[:])}
+	return buffer.Bytes(), spec
+}
+
+func TestExcalidrawComponentDownloadsAndReopensOffline(t *testing.T) {
+	if !externalDocumentComponents {
+		t.Skip("on-demand Windows build only")
+	}
+	kind := doccomponents.Excalidraw
+	const page = "<html>Excalidraw</html>"
+	data, spec := testExcalidrawArchive(t, page)
 	original := documentComponents
 	documentComponents = func() map[string]doccomponents.Spec { return map[string]doccomponents.Spec{kind: spec} }
 	t.Cleanup(func() { documentComponents = original })
@@ -169,7 +175,7 @@ func TestExcalidrawComponentDownloadsAndReopensOffline(t *testing.T) {
 			return
 		}
 		downloads.Add(1)
-		w.Write(buffer.Bytes())
+		w.Write(data)
 	}))
 	defer source.Close()
 	t.Setenv("EDITORX_COMPONENT_SOURCE", source.URL)

@@ -9,6 +9,8 @@ import (
 	"github.com/vivaui/viva/gfx"
 )
 
+const groovyScript = "#!groovy\n@Library('pipeline') _\ndef config = \"\"\"\nitems:\n  - first\n  - second\n\"\"\""
+
 func TestDBXDebugLogFormat(t *testing.T) {
 	const source = "DBX debug log\r\nExported: 2026-11-27T23:49:41+08:00\r\nPlatform: Win32\r\n\r\n" +
 		"[2026-11-27T19:37:39.486+08:00] [DEBUG] [DBX][api:success] request to https://example.test **operation**\r\n"
@@ -39,10 +41,21 @@ func TestUntitledPasteFormat(t *testing.T) {
 		{"Markdown log example", "```text\n" + javaLog + "\n```", "Markdown"},
 		{"bare URL", "https://example.test", "纯文本"},
 		{"plain text with URL", "访问 https://example.test 获取详情", "纯文本"},
+		{"Jenkins Groovy script", groovyScript, "纯文本"},
+		{"Jenkins Groovy script with BOM", "\ufeff" + strings.ReplaceAll(groovyScript, "\n", "\r\n"), "纯文本"},
+		{"shell script with comments", "#!/bin/sh\n# Heading\necho ok", "纯文本"},
+		{"Markdown Groovy example", "```groovy\n" + groovyScript + "\n```", "Markdown"},
+		{"Markdown heading and list", "# 发布说明\n\n- 生成文件\n- 上传附件", "Markdown"},
+		{"Markdown with later source example", "# 发布说明\n\n以下是示例。\n\nconst name = 'editor';", "Markdown"},
+		{"Markdown with indented source example", "# 发布说明\n\n    const name = 'editor';", "Markdown"},
+		{"Markdown with ambiguous assignment", "# 变量\n\nlet x = 2", "Markdown"},
+		{"Markdown like a Make target", "# 构建说明\n\nBuild:\n\t- prepare input", "Markdown"},
+		{"Markdown like a Docker instruction", "# 说明\nFROM scratch\n\n这是镜像名。", "Markdown"},
 		{"Markdown link", "[主页](https://example.test)", "Markdown"},
 		{"Markdown link with JSON-like label", "[text](https://example.test)", "Markdown"},
 		{"Markdown link with numeric label", "[1](https://example.test)", "Markdown"},
 		{"Markdown link with URL label", "[https://example.test](https://example.test)", "Markdown"},
+		{"Markdown link with a PowerShell type as its label", "[float](https://example.test)", "Markdown"},
 		{"JSON with link punctuation", `[1,"text ](https://example.test)"]`, "JSON"},
 		{"incomplete JSON with link punctuation", `["text ](https://example.test)`, "JSON"},
 		{"incomplete JSON after a numeric item", `[1,"text ](https://example.test)`, "JSON"},
@@ -59,6 +72,18 @@ func TestUntitledPasteFormat(t *testing.T) {
 				t.Fatalf("pasted text was changed or detected as %q, want %q", tab.format(), test.format)
 			}
 		})
+	}
+}
+
+func TestScriptReplacesDetectedJSON(t *testing.T) {
+	tab := newTestEditorWithDocument().active
+	tab.source.replace(`{"value": 1}`)
+	if got := tab.format(); got != "JSON" {
+		t.Fatalf("detected %q before replacing JSON", got)
+	}
+	tab.source.replace("[float]$ratio = 0.25\nWrite-Output $ratio")
+	if got := tab.format(); got != "纯文本" {
+		t.Fatalf("replacement script detected as %q", got)
 	}
 }
 
@@ -81,11 +106,69 @@ func TestSuggestOpenedFormat(t *testing.T) {
 		{"native.Markdown", "# 标题", ""},
 		{"config.yaml", "# 配置\nvalue: true", ""},
 		{"script", "#!/bin/sh\n# 注释\necho hello", ""},
+		{"script.txt", "\ufeff" + groovyScript, ""},
+		{"pipeline.groovy", strings.TrimPrefix(groovyScript, "#!groovy\n"), ""},
+		{"Jenkinsfile", strings.TrimPrefix(groovyScript, "#!groovy\n"), ""},
+		{"settings.ps1", `[1,2,3]`, ""},
+		{"draft.txt", "[float]$ratio = 0.25\nWrite-Output $ratio", ""},
 		{"plain.txt", "普通正文 https://example.test", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := suggestOpenedFormat(test.name, test.source); got != test.want {
 				t.Fatalf("got %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestScriptFileAndClipboardFormats(t *testing.T) {
+	const fence = "```text\nExample\n```"
+	jenkins := strings.TrimPrefix(groovyScript, "#!groovy\n")
+	for _, fixture := range []struct {
+		label, name, language, source string
+	}{
+		{"Python heading-like comment", "task.py", "Python", "# 数据导出\nfrom pathlib import Path\nPath('out.txt').write_text('ready')"},
+		{"Python docstring", "task.py", "Python", "def summary():\n    \"\"\"\n" + fence + "\n    \"\"\"\n    return 'ready'"},
+		{"Python with embedded Java log", "sample.py", "Python", "sample = \"\"\"\n12:34:56.789 [main] INFO example.Worker - started\n\"\"\"\nprint(sample)"},
+		{"Bash without shebang", "deploy.sh", "Shell", "# 打包\nset -eu\nprintf '%s\\n' ready"},
+		{"Bash heredoc", "deploy.sh", "Shell", "cat <<'EOF'\n[帮助](https://example.test)\nEOF"},
+		{"PowerShell comment", "deploy.ps1", "PowerShell", "# 准备目录\n$folder = 'output'\nWrite-Output $folder"},
+		{"PowerShell float annotation", "ratio.ps1", "PowerShell", "[float]$ratio = 0.25\nWrite-Output $ratio"},
+		{"PowerShell here-string", "deploy.ps1", "PowerShell", "$guide = @'\n" + fence + "\n'@\nWrite-Output $guide"},
+		{"JavaScript template literal", "build.js", "JavaScript", "const name = 'package';\nconsole.log(`building ${name}`);"},
+		{"JavaScript template with link", "build.mjs", "JavaScript", "const guide = `[帮助](https://example.test)`;\nconsole.log(guide);"},
+		{"Windows batch with link", "start.cmd", "纯文本", "@echo off\necho [使用说明](https://example.test)"},
+		{"Groovy without shebang", "build.groovy", "纯文本", jenkins},
+		{"Jenkinsfile without shebang", "Jenkinsfile", "纯文本", jenkins},
+		{"Dockerfile comment", "Dockerfile", "纯文本", "# 构建基础镜像\nFROM scratch\nCOPY app /app"},
+		{"Makefile comment", "Makefile", "纯文本", "# 生成文件\nbuild:\n\t@echo ready"},
+		{"Ruby without shebang", "tasks.rb", "纯文本", "# 任务\nrequire 'json'\nputs JSON.generate({ready: true})"},
+		{"Bash with shebang", "deploy.sh", "Shell", "#!/usr/bin/env bash\n# 打包\nset -eu\nprintf '%s\\n' ready"},
+		{"Python with shebang", "tool.py", "Python", "#!/usr/bin/env python3\n# 准备\nprint('ready')"},
+		{"Node with shebang", "bin.mjs", "JavaScript", "#!/usr/bin/env node\nconst name = 'package';\nconsole.log(`building ${name}`);"},
+	} {
+		t.Run(fixture.label, func(t *testing.T) {
+			m := newTestEditorWithDocument()
+			session := openTestSession(t, m)
+			session.Driver().SetClipboard(fixture.source)
+			if handled, err := session.Driver().ShortcutChord(gfx.ModifierControl, 'v'); err != nil || !handled {
+				t.Fatalf("paste failed: handled=%v, err=%v", handled, err)
+			}
+			if tab := m.active; tab.format() != "纯文本" || tab.source.text.CommittedString() != fixture.source {
+				t.Fatalf("pasted script was changed or detected as %q", tab.format())
+			}
+			path := filepath.Join(t.TempDir(), fixture.name)
+			if err := os.WriteFile(path, []byte(fixture.source), 0600); err != nil {
+				t.Fatal(err)
+			}
+			m.load(path)
+			if err := session.Frame(); err != nil {
+				t.Fatal(err)
+			}
+			tab := m.active
+			if tab.doc.path != path || tab.source.text.CommittedString() != fixture.source ||
+				tab.format() != fixture.language || tab.formatPromptOpen || tab.suggestedFormat != "" {
+				t.Fatalf("opened script as %q with suggestion %q, want %q without a suggestion", tab.format(), tab.suggestedFormat, fixture.language)
 			}
 		})
 	}

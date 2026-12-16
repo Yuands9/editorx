@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -21,16 +22,18 @@ import (
 )
 
 // Set by the release packer. The executable pins the complete archive digests.
-var documentComponentManifest string
+var documentComponentManifest, extensionHostManifest, ctoolComponentManifest string
 
 var documentComponents = sync.OnceValue(func() map[string]doccomponents.Spec {
-	raw, err := base64.RawURLEncoding.DecodeString(documentComponentManifest)
-	if err != nil {
-		return nil
-	}
-	var specs map[string]doccomponents.Spec
-	if json.Unmarshal(raw, &specs) != nil {
-		return nil
+	specs := make(map[string]doccomponents.Spec)
+	for _, encoded := range []string{documentComponentManifest, extensionHostManifest, ctoolComponentManifest} {
+		raw, err := base64.RawURLEncoding.DecodeString(encoded)
+		var manifest map[string]doccomponents.Spec
+		if err == nil && json.Unmarshal(raw, &manifest) == nil {
+			for kind, spec := range manifest {
+				specs[kind] = spec
+			}
+		}
 	}
 	return specs
 })
@@ -52,6 +55,10 @@ func documentComponentLabel(kind string) string {
 		return uiText("PDF 预览")
 	case doccomponents.Excalidraw:
 		return uiText("Excalidraw 白板")
+	case doccomponents.Ctool:
+		return "Ctool"
+	case extensionHostKind:
+		return uiText("扩展运行环境")
 	default:
 		return uiText("中文 PDF 导出字体")
 	}
@@ -78,7 +85,11 @@ func (m *editorApp) documentComponent(kind string) (*doccomponents.Archive, erro
 	archive, localErr := readDocumentComponent(filepath.Join(m.dataDirectory, doccomponents.Folder, name), spec)
 	if archive == nil {
 		if exe, err := os.Executable(); err == nil {
-			if bundled, err := readDocumentComponent(filepath.Join(filepath.Dir(exe), doccomponents.Folder, name), spec); err == nil {
+			folder := filepath.Dir(exe)
+			if runtime.GOOS == "darwin" {
+				folder = filepath.Join(folder, "..", "Resources")
+			}
+			if bundled, err := readDocumentComponent(filepath.Join(folder, doccomponents.Folder, name), spec); err == nil {
 				archive = bundled
 			} else if !errors.Is(err, fs.ErrNotExist) {
 				localErr = err

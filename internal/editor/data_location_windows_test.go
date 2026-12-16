@@ -7,9 +7,58 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Yuands9/editorx/internal/installlayout"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 )
+
+func TestInstalledDataLocationImportsLegacySession(t *testing.T) {
+	root := t.TempDir()
+	install := filepath.Join(root, "自定义安装位置")
+	old := filepath.Join(root, "历史数据")
+	target := filepath.Join(install, installlayout.Data)
+	store, err := openSessionStore(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newEditorApp()
+	store.attach(m)
+	m.newDocument()
+	m.active.source.replace("未保存的旧版标签")
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	putDataLocationFixture(t, old, "plugins/data/excalidraw.excalidraw", "legacy drawing")
+	putDataLocationFixture(t, install, installlayout.Marker, "installed")
+	if err := (editorDataLocation{path: filepath.Join(install, editorDataLocationFile), Directory: old}).save(); err != nil {
+		t.Fatal(err)
+	}
+	location, err := windowsEditorDataLocation(install)
+	if err != nil || location.Directory != target || !location.installed || location.path != "" {
+		t.Fatalf("installed location: %+v, %v", location, err)
+	}
+	_, release, _, err := claimEditorDataLocation(location, nil)
+	if err != nil || release == nil {
+		t.Fatalf("legacy import: %v", err)
+	}
+	defer release()
+	for _, directory := range []string{old, target} {
+		restored, err := openSessionStore(directory)
+		if err != nil || len(restored.windows) != 1 || restored.windows[0].active.source.text.String() != "未保存的旧版标签" {
+			t.Fatalf("old unsaved tab missing in %s: %v", directory, err)
+		}
+		contents, err := os.ReadFile(filepath.Join(directory, "plugins/data/excalidraw.excalidraw"))
+		if err != nil || string(contents) != "legacy drawing" {
+			t.Fatalf("old drawing missing in %s: %v", directory, err)
+		}
+	}
+	if err := importInstalledEditorData(old, target); err == nil {
+		t.Fatal("legacy import overwrote a populated data folder")
+	}
+	if source, err := legacyWindowsEditorData(install); err != nil || source != target {
+		t.Fatalf("selecting an existing installation picked stale data: %q, %v", source, err)
+	}
+}
 
 func TestDataLocationSettingsAndMigration(t *testing.T) {
 	folder := t.TempDir()

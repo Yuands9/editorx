@@ -16,6 +16,16 @@
 
 在「已安装」可以检查市场插件更新，并筛选「可更新」或「已禁用」的插件。选择更新时，确认窗口展示版本变化及新增权限。
 
+## 扩展来源
+
+在「插件中心 → 扩展来源」可安装四个 [Boop](https://github.com/IvanMathy/Boop) 选区处理脚本，也可搜索 [Open VSX](https://open-vsx.org/) 并下载 VSIX。Boop 下载按上游提交和校验值固定。插件安装后可以离线使用。
+
+在「已安装」可启用 Open VSX 主题的界面配色和 SVG 文件图标。代码片段通过插件命令在光标处插入，保留简单占位符的默认值。每个扩展导入最多 12 条代码片段或选区命令。
+
+功能扩展支持单文件 CommonJS 入口中的选区命令，例如 [Sort Lines](https://open-vsx.org/extension/Tyriar/sort-lines) 的普通升序排序。运行环境在第一次执行命令时单独下载并校验。命令只读取和编辑选区对应的临时文档，修改应用前会显示预览。当前支持命令注册、行和选区读取、编辑及部分设置默认值，完整 VS Code 工作区、终端和调试 API 尚未接入。
+
+Windows 和 macOS 的发布构建会分别生成 `EditorX-component-extension-host-<系统>-<架构>-<校验值>.zip`。发布时将对应架构的运行组件和主程序上传到同一版本，程序按内置校验值下载和缓存组件。
+
 ## 提交市场
 
 在「开发者 → 更多」点击「在 GitHub 提交插件」，提供源码和许可证、候选包或 GitHub Release 链接及 SHA-256。本机打包时可选 ZIP，便于作为 GitHub 附件上传。每个已发布的版本对应固定字节。对已上架插件进行修改时，递增版本后重新提交。
@@ -26,4 +36,10 @@
 
 ## 内置 Excalidraw
 
-在「插件中心 → 已安装 → Excalidraw」可以打开默认白板、继续当前白板，或从最近列表重开已有的 `.excalidraw` 文件。从插件中心打开的白板保存后可以直接返回插件中心。默认白板也可以从命令面板打开，自动保存在应用数据目录的 `plugins/data/excalidraw.excalidraw`，并支持另存副本。白板资源和字体随应用打包。白板使用开源 [Excalidraw](https://github.com/excalidraw/excalidraw) 组件。
+在「插件中心 → 已安装 → Excalidraw」可以打开默认白板、继续当前白板，或从最近列表重开已有的 `.excalidraw` 文件。从插件中心打开的白板保存后可以直接返回插件中心。默认白板也可以从命令面板打开，自动保存在应用数据目录的 `plugins/data/excalidraw.excalidraw`，并支持另存副本。Windows 安装包附带白板和中文字体，缺少对应版本的组件时会在首次打开提示下载。白板使用开源 [Excalidraw](https://github.com/excalidraw/excalidraw) 组件。
+
+## 内置 Ctool
+
+在「插件中心 → 已安装 → Ctool」打开加解密、哈希、编解码和格式转换工具。Windows 安装包随包提供组件，缺少对应版本的组件时会在首次打开提示下载并校验。工作区只加载本地资源，在线 IP 查询等依赖外部服务的功能在面板内不可用。
+
+发布构建以固定提交构建 [Ctool Web 版](https://github.com/baiy/Ctool)，生成 `EditorX-component-ctool-<校验值>.zip`。将该组件与主程序一起上传到同一版本，以便独立版首次下载。

@@ -14,15 +14,15 @@
 
 ## 下载与安装
 
-| 系统 | 精简 EXE | 完整 ZIP |
-| --- | --- | --- |
-| Windows 10/11 · Intel 或 AMD（x64） | [下载 EXE](https://github.com/Yuands9/editorx/releases/latest/download/EditorX.exe) | [下载离线 ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-x64.zip) |
-| Windows 11 · ARM64 | [下载 EXE](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-arm64.exe) | [下载离线 ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-windows-arm64.zip) |
-| macOS 13 及以上 · Apple 芯片 | — | [下载 Apple 芯片版](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-arm64.zip) |
-| macOS 13 及以上 · Intel | — | [下载 Intel 版](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-amd64.zip) |
+| 系统 | 下载 |
+| --- | --- |
+| Windows 10/11 · Intel 或 AMD（x64） | [下载 x64 安装包](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-Setup-x64.exe) |
+| Windows 11 · ARM64 | [下载 ARM64 安装包](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-Setup-arm64.exe) |
+| macOS 13 及以上 · Apple 芯片 | [下载 Apple 芯片版](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-arm64.zip) |
+| macOS 13 及以上 · Intel | [下载 Intel 版](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-amd64.zip) |
 
-- **Windows 精简 EXE**直接运行。首次使用 Excalidraw 白板、Excel 编辑、PDF 预览或 Markdown 导出 PDF 时，分别提示下载安装所需组件，安装后可离线使用。
-- **Windows 完整 ZIP**包含白板及其中文字体和全部文档组件。完整解压，并保留 EXE 同目录的 `document-components` 文件夹。白板、HTML、PDF 和 Excel 使用已安装的 Microsoft Edge WebView2。ARM64 上的可选离线 OCR 和翻译组件使用 Windows 的 x64 模拟。
+- **Windows**运行安装包并选择安装目录。用户数据保存在该目录下的 `data` 文件夹，卸载时会保留。安装包包含离线文档组件、白板和 Ctool。白板、HTML、PDF 和 Excel 使用 Microsoft Edge WebView2。ARM64 上的可选离线 OCR 和翻译组件使用 Windows 的 x64 模拟。
+- **旧版升级**可选择原程序目录安装，或在安装版首次启动时选择旧程序目录或数据目录导入标签、草稿和设置。更新优先下载与本机 EXE 匹配的差分包，找不到匹配的差分包时下载完整程序。旧版更新器仍可使用原名的更新附件。
 - **macOS**解压对应芯片的 ZIP，将 `EditorX.app` 拖入「应用程序」。Excel、PDF 和中文导出字体随应用提供，预览使用系统 WKWebView。发布包使用 ad-hoc 签名。 [macOS 安装说明](docs/macos.md)
 
 Windows 的「设置 → 系统 → 关于」会显示系统类型。 [GitHub 发布记录](https://github.com/Yuands9/editorx/releases) · [CNB 镜像发布页](https://cnb.cool/yuands9/editorx/-/releases)
@@ -107,7 +107,7 @@ cd editorx
 git clone https://cnb.cool/yuands9/editorx.git
 ```
 
-默认构建本机架构。使用 `-Architecture amd64` 或 `-Architecture arm64` 可指定架构。公开构建在 `dist` 生成精简 EXE、完整离线 ZIP 和三个 `EditorX-component-*.zip`。发布精简版时应将这三个组件作为同一版本的 GitHub Release 附件上传。构建使用固定的 Go 依赖和前端锁文件，首次准备前端依赖需要访问 npm 源。Git、JDK、Maven、Gradle、Python 等工具按所用功能安装。
+默认构建本机架构。使用 `-Architecture amd64` 或 `-Architecture arm64` 可指定架构。公开构建在 `dist` 生成 Windows 安装包、供更新器使用的完整 EXE 和 `EditorX-component-*.zip`。通过 `-UpdateBaseDirectory` 传入包含对应架构旧版 EXE 的目录，可生成供该版本使用的差分包。GitHub 和 CNB 应上传同一组发布附件。构建使用固定的 Go 依赖和前端锁文件，首次准备前端依赖和 NSIS 需要联网。Git、JDK、Maven、Gradle、Python 等工具按所用功能安装。
 
 ## 在 macOS 上构建
 

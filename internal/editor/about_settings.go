@@ -185,9 +185,10 @@ func (m *editorApp) updateDialog(c ui.C) {
 				}
 				if state.download != nil {
 					received := state.progress.received.Load()
-					if release.Size > 0 {
-						ui.Text(c, fmt.Sprintf(uiText("正在下载并校验 · %.1f / %.1f MiB"), float64(received)/(1<<20), float64(release.Size)/(1<<20))).Muted().FontSize(12)
-						ui.Progress(c, float32(received)/float32(release.Size)).FillWidth().Height(5)
+					total := state.progress.total.Load()
+					if total > 0 {
+						ui.Text(c, fmt.Sprintf(uiText("正在下载并校验 · %.1f / %.1f MiB"), float64(received)/(1<<20), float64(total)/(1<<20))).Muted().FontSize(12)
+						ui.Progress(c, min(1, float32(received)/float32(total))).FillWidth().Height(5)
 					} else {
 						ui.Text(c, fmt.Sprintf(uiText("正在下载并校验 · %.1f MiB"), float64(received)/(1<<20))).Muted().FontSize(12)
 					}
