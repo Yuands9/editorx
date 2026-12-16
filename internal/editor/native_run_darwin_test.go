@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/Yuands9/editorx/internal/plugins"
 	"github.com/vivaui/viva/app"
 )
 
@@ -24,6 +25,10 @@ func init() {
 }
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == plugins.WorkerArgument {
+		plugins.Worker(os.Stdin, os.Stdout)
+		return
+	}
 	if os.Getenv("VIVA_NATIVE_SMOKE") != "1" {
 		os.Exit(m.Run())
 	}
