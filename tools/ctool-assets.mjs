@@ -12,8 +12,8 @@ const cache = join(root, '.dev', 'ctool');
 const source = join(cache, `Ctool-${revision}`);
 const output = join(cache, `web-${revision}-release`);
 
-function run(program, args, cwd = root) {
-    const result = spawnSync(program, args, { cwd, stdio: ['ignore', 2, 2], windowsHide: true });
+function run(program, args, cwd = root, env = process.env) {
+    const result = spawnSync(program, args, { cwd, env, stdio: ['ignore', 2, 2], windowsHide: true });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`${program} failed (${result.status ?? result.signal})`);
 }
@@ -47,7 +47,12 @@ if (!existsSync(join(output, 'tool.html'))) {
     if (!existsSync(join(source, 'node_modules/.modules.yaml'))) {
         run(npm, [...pnpmArgs, 'install', '--frozen-lockfile', '--ignore-scripts', '--store-dir', join(cache, 'pnpm-store')], source);
     }
-    run(npm, [...pnpmArgs, 'run', 'build'], source);
+    const nodeOptions = process.env.NODE_OPTIONS ?? '';
+    // Vite can exceed Node's default 2 GiB heap on macOS ARM64 runners.
+    const buildOptions = /--max[-_]old[-_]space[-_]size(?:=|\s|$)/.test(nodeOptions)
+        ? nodeOptions
+        : `${nodeOptions} --max-old-space-size=4096`.trim();
+    run(npm, [...pnpmArgs, 'run', 'build'], source, { ...process.env, NODE_OPTIONS: buildOptions });
 
     const dist = join(source, 'packages/ctool-core/dist');
     const stage = mkdtempSync(join(cache, 'assets-'));

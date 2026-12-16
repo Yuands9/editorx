@@ -99,7 +99,10 @@ func TestGitWatchAndConflictResolution(t *testing.T) {
 	if err := s.ClickLabel("button:保存并标记已解决"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.WaitFor(func(app.Snapshot) bool { return m.tools.git.request == nil && m.tools.git.snapshot.hasStaged() }, 10*time.Second); err != nil {
+	if err := s.WaitFor(func(app.Snapshot) bool {
+		git := &m.tools.git
+		return git.request == nil && !git.snapshot.hasConflicts() && git.snapshot.hasStaged()
+	}, 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
 	if git("ls-files", "-u") != "" || git("show", ":conflict.txt") != "theirs\n" {
