@@ -266,6 +266,7 @@ func TestIDEMavenBatchSkipAndSingleClick(t *testing.T) {
 	m.addProjects(first, second)
 	m.chooseToolbarProject(first)
 	s := openTestSession(t, m)
+	waitProjectLoads(t, m, s)
 	check(s.ClickLabel("button:设置"))
 	check(s.ClickLabel("button:项目与构建"))
 	check(s.ClickLabel("combobox:构建任务执行方式"))

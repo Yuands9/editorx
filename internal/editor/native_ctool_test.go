@@ -109,7 +109,9 @@ func TestNativeCtoolOfflineTools(t *testing.T) {
 }
 
 const ctoolToolSmoke = `(() => {
-    if (window.editorxCtoolTest || !document.querySelector('#app')?.firstElementChild) return;
+    // The Ctool home route redirects to its default tool after mounting.
+    if (window.editorxCtoolTest || !location.hash.startsWith('#/tool/') ||
+        !document.querySelector('.ctool-main-tool')?.firstElementChild) return;
     window.editorxCtoolTest = true;
     const wait = async (read, label) => {
         for (let attempt = 0; attempt < 80; attempt++) {
