@@ -1,0 +1,148 @@
+name: Publish verified EditorX v0.56.9 attachments
+on:
+  push:
+    branches: ['codex/release-upload/v0.56.9']
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: editorx-v0.56.9-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify and publish the four validated platform packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=Yuands9/editorx
+          target=c916f8e7e00847989f5a0c139d23545680032583
+          run=50057616213
+          tag=v0.56.9
+          test "$repo" = "$GITHUB_REPOSITORY"
+          gh run view "$run" -R "$repo" --json headSha,conclusion |
+            jq -e --arg target "$target" '.headSha == $target and .conclusion == "success"' >/dev/null
+          gh api "repos/$repo/actions/runs/$run/jobs?filter=all&per_page=100" |
+            jq -e '.jobs | group_by(.name) | map(max_by(.id)) | length == 4 and all(.[]; .conclusion == "success")' >/dev/null
+          test "$(gh api "repos/$repo/commits/$tag" --jq .sha)" = "$target"
+          mkdir -p stage assets
+          for platform in editorx-windows-amd64 editorx-windows-arm64 editorx-macos-amd64 editorx-macos-arm64; do
+            gh run download "$run" -R "$repo" -n "$platform" -D "stage/$platform"
+            for file in "stage/$platform/"*; do
+              test -f "$file"
+              name=$(basename "$file")
+              case "$platform/$name" in
+                editorx-windows-amd64/EditorX.exe|editorx-windows-amd64/EditorX-Setup-x64.exe|editorx-windows-arm64/EditorX-arm64.exe|editorx-windows-arm64/EditorX-Setup-arm64.exe|editorx-macos-amd64/EditorX-macos-amd64.zip|editorx-macos-arm64/EditorX-macos-arm64.zip)
+                  ;;
+                editorx-windows-amd64/EditorX-update-*.delta|editorx-windows-arm64/EditorX-arm64-update-*.delta)
+                  [[ "$name" =~ ^EditorX(-arm64)?-update-[a-f0-9]{64}\.delta$ ]]
+                  ;;
+                editorx-windows-amd64/EditorX-component-extension-host-windows-amd64-*.zip|editorx-windows-arm64/EditorX-component-extension-host-windows-arm64-*.zip|editorx-macos-amd64/EditorX-component-extension-host-darwin-amd64-*.zip|editorx-macos-arm64/EditorX-component-extension-host-darwin-arm64-*.zip|editorx-windows-*/EditorX-component-excalidraw-*.zip|editorx-windows-*/EditorX-component-excel-*.zip|editorx-windows-*/EditorX-component-pdf-font-*.zip|editorx-windows-*/EditorX-component-pdf-preview-*.zip|*/EditorX-component-ctool-*.zip)
+                  [[ "$name" =~ -([a-f0-9]{16})\.zip$ ]]
+                  expected="${BASH_REMATCH[1]}"
+                  digest=$(sha256sum "$file" | cut -d' ' -f1)
+                  [[ "$digest" == "$expected"* ]]
+                  ;;
+                *) echo "Unexpected artifact file: $platform/$name" >&2; exit 1 ;;
+              esac
+              test -s "$file"
+              if [[ -f "assets/$name" ]]; then
+                cmp "$file" "assets/$name"
+              else
+                cp "$file" "assets/$name"
+              fi
+            done
+          done
+          for name in EditorX.exe EditorX-arm64.exe EditorX-Setup-x64.exe EditorX-Setup-arm64.exe EditorX-macos-amd64.zip EditorX-macos-arm64.zip; do
+            test -s "assets/$name"
+          done
+          for kind in excel pdf-font pdf-preview excalidraw extension-host-windows-amd64 extension-host-windows-arm64 extension-host-darwin-amd64 extension-host-darwin-arm64; do
+            matches=(assets/EditorX-component-"$kind"-*.zip)
+            [[ ${#matches[@]} == 1 && -s "${matches[0]}" ]]
+          done
+          shopt -s nullglob
+          delta=(assets/EditorX*-update-*.delta)
+          [[ ${#delta[@]} == 4 ]]
+          for base in v0.56.8 v0.56.7; do
+            for exe in EditorX.exe EditorX-arm64.exe; do
+              base_sha=$(gh api "repos/$repo/releases/tags/$base" --jq ".assets[] | select(.name==\"$exe\") | .digest | sub(\"^sha256:\"; \"\")")
+              [[ "$base_sha" =~ ^[0-9a-f]{64}$ ]]
+              delta_file="assets/${exe%.exe}-update-$base_sha.delta"
+              test -s "$delta_file"
+              test "$(wc -c < "$delta_file")" -lt "$(wc -c < "assets/$exe")"
+            done
+          done
+          for platform in stage/editorx-{windows,macos}-{amd64,arm64}; do
+            ctool=("$platform"/EditorX-component-ctool-*.zip)
+            [[ ${#ctool[@]} == 1 && -s "${ctool[0]}" ]]
+          done
+          board=(assets/EditorX-component-excalidraw-*.zip)
+          unzip -Z1 "${board[0]}" > board-index.txt
+          grep -Fx 'excalidraw/index.html' board-index.txt >/dev/null
+          test "$(grep -c '^excalidraw/fonts/Xiaolai/.*\.woff2$' board-index.txt)" -eq 209
+          for file in assets/*; do
+            sha=$(sha256sum "$file" | cut -d' ' -f1)
+            jq -cn --arg name "$(basename "$file")" --arg sha "$sha" --argjson bytes "$(wc -c < "$file")" '{name:$name,sha256:$sha,bytes:$bytes}'
+          done | jq -s 'sort_by(.name)' > expected.json
+          cat > notes.md <<'NOTES'
+          ## 编辑器与插件中心
+          
+          - 插件中心显示插件图标、发布者和评分。Open VSX 默认按页加载，每页 12 条，可搜索、翻页并查看开发者、版本、下载量和评价数。返回列表时保留搜索词和页码。
+          - 密码本复制密码后，可切回编辑器按 Ctrl+F、Ctrl+V 搜索。密码本照常锁定，剪贴板按设定时间清理。
+          - 项目树显示隐藏项时，隐藏目录的名称和图标使用当前主题的弱色。
+          
+          ## Python
+          
+          - Ctrl 单击函数调用可跳到定义，Ctrl 单击函数声明可跳到调用方。多个调用位置列在「查找用法」，Shift+F12 可查看全部引用。单独打开 Python 文件时，也会向上查找项目配置。
+          - 首次使用 Python 跳转会下载缺少的 Node.js 和 Pyright。组件保存在 EditorX 数据目录中，下载后可离线使用。
+          
+          ## 安装与更新
+          
+          - 更新弹框可直接选择下载源。官方镜像下载失败时自动选中 CNB，点击「从 CNB 下载」即可继续。
+          
+          - Windows 提供 x64 和 ARM64 安装包，可自选安装目录，数据保存在安装目录下的 data 文件夹。安装包附带白板和中文字体、Ctool 及文档组件。
+          - v0.56.7 和 v0.56.8 均提供两种架构的增量包。更早版本和需要回退下载的更新可继续使用 EditorX.exe 或 EditorX-arm64.exe。
+          - macOS 提供 Apple 芯片版和 Intel 版。
+          NOTES
+          printf '\n### SHA-256\n\n| 文件 | SHA-256 |\n| --- | --- |\n' >> notes.md
+          jq -r '.[] | "| \(.name) | \(.sha256) |"' expected.json >> notes.md
+          draft=$(gh api --paginate "repos/$repo/releases?per_page=50" --jq ".[] | select(.tag_name==\"$tag\" and .draft==true) | .id")
+          if [[ -z "$draft" ]]; then
+            gh release create "$tag" -R "$repo" --verify-tag --draft --title "EditorX $tag" --notes-file notes.md
+            draft=$(gh api --paginate "repos/$repo/releases?per_page=50" --jq ".[] | select(.tag_name==\"$tag\" and .draft==true) | .id")
+          fi
+          [[ "$draft" =~ ^[0-9]+$ ]]
+          endpoint="repos/$repo/releases/$draft"
+          gh api "$endpoint" > draft.json
+          jq -e --arg tag "$tag" --slurpfile expected expected.json '
+            . as $release | .tag_name == $tag and .name == ("EditorX " + $tag) and .draft and
+            all($expected[0][]; .sha256 as $hash | $release.body | contains($hash))
+          ' draft.json >/dev/null
+          gh api "$endpoint/assets?per_page=100" > before.json
+          while IFS=$'\t' read -r name sha; do
+            if jq -e --arg name "$name" --arg digest "sha256:$sha" 'any(.[]; .name==$name and .state=="uploaded" and .digest==$digest)' before.json >/dev/null; then
+              continue
+            fi
+            if jq -e --arg name "$name" 'any(.[]; .name==$name)' before.json >/dev/null; then
+              echo "An existing draft attachment differs: $name" >&2
+              exit 1
+            fi
+            encoded=$(jq -rn --arg name "$name" '$name|@uri')
+            gh api --method POST "https://uploads.github.com/$endpoint/assets?name=$encoded" \
+              -H 'Content-Type: application/octet-stream' --input "assets/$name" --jq '.name'
+          done < <(jq -r '.[] | [.name,.sha256] | @tsv' expected.json)
+          gh api "$endpoint/assets?per_page=100" > uploaded.json
+          jq -e --slurpfile expected expected.json '
+            ([.[] | select(.state=="uploaded") | {name,bytes:.size,sha256:(.digest|sub("^sha256:";""))}] | sort_by(.name))
+              == $expected[0]
+          ' uploaded.json >/dev/null
+          jq -n '{draft:false,prerelease:false,make_latest:"true"}' |
+            gh api --method PATCH "$endpoint" --input - --jq '.html_url'
+          test "$(gh api "repos/$repo/releases/latest" --jq .tag_name)" = "$tag"
