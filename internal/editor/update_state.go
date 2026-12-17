@@ -234,6 +234,9 @@ func (m *editorApp) downloadEditorRelease() {
 	state.staged, state.problem, state.download, state.progress = path, "", job, progress
 	state.mirrorOffered, state.downloadFallback = false, false
 	release := state.cache.Release
+	if preferences.UpdateSource == updateSourceGitHub {
+		release.CNB = false
+	}
 	go func() {
 		defer cancel()
 		err := downloadEditorUpgrade(ctx, editorUpdateHTTP, editorCNBHTTP, repository, release, executable, path, progress)

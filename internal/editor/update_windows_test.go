@@ -319,13 +319,31 @@ func TestUpdateOffersAndSavesCNBWhenGitHubDownloadIsBlocked(t *testing.T) {
 	state.cache.Release = release
 	t.Cleanup(state.close)
 	s := openTestSession(t, m)
-	m.downloadEditorRelease()
+	m.update.open = true
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if !s.HasText("官方镜像（GitHub）") {
+		t.Fatal("the update dialog did not display the default download source")
+	}
+	for _, option := range []string{"CNB", "官方镜像（GitHub）"} {
+		if err := s.ClickLabel("combobox:更新源"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ClickLabel("option:" + option); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ClickLabel("button:下载更新"); err != nil {
+		t.Fatal(err)
+	}
 	rejected := state.staged
 	if err := s.WaitFor(func(app.Snapshot) bool { return state.downloadFallback && m.update.open }, 5*time.Second); err != nil {
 		t.Fatal(err, state.problem)
 	}
-	if !s.HasText("GitHub 下载失败") || githubCalls.Load() != 1 || mirrorCalls.Load() != 0 {
-		t.Fatal("GitHub failure should open the fallback dialog before retrying")
+	if !s.HasText("官方镜像下载失败") || !s.HasText("CNB") || !s.HasText("中英双向离线整句翻译") ||
+		githubCalls.Load() != 1 || mirrorCalls.Load() != 0 {
+		t.Fatal("the update dialog should select CNB and wait before retrying")
 	}
 	if _, err := os.Stat(rejected); !os.IsNotExist(err) {
 		t.Fatalf("failed GitHub download left an executable behind: %v", err)
