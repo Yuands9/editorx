@@ -44,7 +44,7 @@ func passwordKindLabel(kind string) string {
 
 func (m *editorApp) passwordVaultPage(c ui.C, blocked bool) {
 	v := m.passwordVault
-	v.expire(time.Now())
+	m.expirePasswordVault(time.Now())
 	headingHeight := float32(36)
 	if m.maximizedPanel == panelVault {
 		headingHeight = 48
@@ -59,7 +59,7 @@ func (m *editorApp) passwordVaultPage(c ui.C, blocked bool) {
 			}
 			if v.store != nil && ui.Button(c, uiText("锁定密码本")).Icon(passwordLockIcon).IconOnly().Ghost().Size(27, 28).
 				Tooltip(uiText("锁定密码本")).Disabled(blocked).Clicked() {
-				c.After(v.lock)
+				c.After(m.lockPasswordVault)
 			}
 			m.panelMaximizeButton(c.Part("maximize"), panelVault, blocked)
 			if ui.Button(c, uiText("关闭密码本")).Icon(closeIcon).IconOnly().Ghost().Size(27, 28).

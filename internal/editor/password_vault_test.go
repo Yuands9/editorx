@@ -653,7 +653,7 @@ func TestPasswordVaultTimingOptions(t *testing.T) {
 		t.Fatal("custom durations were not saved")
 	}
 	lastUse := v.lastUse
-	if v.expire(lastUse.Add(7*time.Minute-time.Second)) || !v.expire(lastUse.Add(7*time.Minute)) {
+	if m.expirePasswordVault(lastUse.Add(7*time.Minute-time.Second)) || !m.expirePasswordVault(lastUse.Add(7*time.Minute)) {
 		t.Fatal("vault did not expire at the configured idle threshold")
 	}
 	v.password.SetText(testVaultMaster)
@@ -661,7 +661,7 @@ func TestPasswordVaultTimingOptions(t *testing.T) {
 	click("button:解锁")
 	click("button:示例账户 · example-user · 默认分组")
 	click("button:复制密码")
-	pending := v.clipboardCleanup
+	pending := m.passwordClipboard
 	if pending == nil || s.Driver().Clipboard() != secret || !strings.Contains(v.message, "3 秒") {
 		t.Fatal("copy did not schedule the custom cleanup")
 	}
@@ -674,8 +674,8 @@ func TestPasswordVaultTimingOptions(t *testing.T) {
 		t.Fatal("disabled idle timer still displayed its input")
 	}
 	click("button:完成")
-	if v.dialog != nil || !pending.stopped.Load() || v.clipboardCleanup != nil ||
-		!v.store.data.DisableIdleLock || !v.store.data.DisableClipboardCleanup || v.expire(v.lastUse.Add(time.Hour)) {
+	if v.dialog != nil || !pending.stopped.Load() || m.passwordClipboard != nil ||
+		!v.store.data.DisableIdleLock || !v.store.data.DisableClipboardCleanup || m.expirePasswordVault(v.lastUse.Add(time.Hour)) {
 		t.Fatal("turning off the timers did not cancel their behavior")
 	}
 	click("button:锁定密码本")
@@ -689,7 +689,7 @@ func TestPasswordVaultTimingOptions(t *testing.T) {
 	}
 	click("button:示例账户 · example-user · 默认分组")
 	click("button:复制密码")
-	if s.Driver().Clipboard() != secret || v.clipboardCleanup != nil || v.clipboardTimer != nil {
+	if s.Driver().Clipboard() != secret || m.passwordClipboard != nil {
 		t.Fatal("copy scheduled cleanup while the setting was off")
 	}
 
@@ -705,6 +705,77 @@ func TestPasswordVaultTimingOptions(t *testing.T) {
 	click("button:锁定密码本")
 	if s.Driver().Clipboard() != "" {
 		t.Fatal("re-enabling clipboard cleanup did not restore clearing on lock")
+	}
+}
+
+func TestPasswordVaultCopyThenFind(t *testing.T) {
+	for _, closePanel := range []bool{false, true} {
+		name := "open find from the password vault"
+		if closePanel {
+			name = "close the password panel before finding"
+		}
+		t.Run(name, func(t *testing.T) {
+			const secret = "synthetic-vault-search-example"
+			m := newTestEditorWithDocument()
+			m.dataDirectory = t.TempDir()
+			tab := m.active
+			tab.source.replace("find " + secret + " here")
+			m.openPasswordVault()
+			v := m.passwordVault
+			v.password.SetText(testVaultMaster)
+			v.confirmation.SetText(testVaultMaster)
+			m.submitPasswordVault()
+			if v.store == nil {
+				t.Fatal(v.problem)
+			}
+			data := v.store.data.clone()
+			data.Next++
+			data.Entries = []passwordEntry{{ID: data.Next, Group: data.DefaultGroup, Kind: vaultLogin, Name: "示例账户", Account: "example-user", Secret: secret}}
+			if !m.savePasswordData(data) {
+				t.Fatal(v.problem)
+			}
+			s := openTestSession(t, m)
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			check(s.ClickLabel("button:示例账户 · example-user · 默认分组"))
+			check(s.ClickLabel("button:复制密码"))
+			pending := m.passwordClipboard
+			if pending == nil || s.Driver().Clipboard() != secret {
+				t.Fatal("copy did not leave a pending cleanup")
+			}
+			// Headless clipboard copies do not start native timers.
+			pending.timer = time.NewTimer(time.Hour)
+			t.Cleanup(func() { pending.timer.Stop() })
+			if closePanel {
+				check(s.ClickLabel("button:关闭密码本"))
+			}
+			check(s.Keys(testPrimaryKeys("Ctrl+F")))
+			if v.store != nil || m.vaultActive() || !tab.search.open || m.passwordClipboard != pending {
+				t.Fatal("opening find did not lock the vault and retain the clipboard cleanup")
+			}
+			handled, err := s.Driver().ShortcutChord(testPrimary, 'v')
+			check(err)
+			check(s.Frame())
+			if !handled || tab.search.query.String() != secret || len(tab.search.matches) != 1 {
+				t.Fatal("the copied password could not be pasted into find")
+			}
+			if !pending.timer.Stop() {
+				t.Fatal("switching to find stopped the pending clipboard timer")
+			}
+			want := ""
+			if closePanel {
+				want = "later clipboard text"
+				s.Driver().SetClipboard(want)
+			}
+			pending.try(0)
+			if s.Driver().Clipboard() != want {
+				t.Fatal("clipboard expiry failed to clear only the original copy")
+			}
+		})
 	}
 }
 

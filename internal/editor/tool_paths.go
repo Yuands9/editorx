@@ -51,12 +51,19 @@ func jdtConfiguration() string {
 }
 
 func npmCLIEntry(node string) (string, error) {
+	directory := filepath.Dir(node)
+	local := filepath.Join(directory, "node_modules", "npm", "bin", "npm-cli.js")
+	if runtime.GOOS != "windows" {
+		local = filepath.Join(directory, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")
+	}
+	if info, err := os.Stat(local); err == nil && info.Mode().IsRegular() {
+		return local, nil
+	}
 	if runtime.GOOS == "windows" {
-		directory := filepath.Dir(node)
 		if shim, err := exec.LookPath("npm.cmd"); err == nil {
-			directory = filepath.Dir(shim)
+			return filepath.Join(filepath.Dir(shim), "node_modules", "npm", "bin", "npm-cli.js"), nil
 		}
-		return filepath.Join(directory, "node_modules", "npm", "bin", "npm-cli.js"), nil
+		return local, nil
 	}
 	// The Unix npm launcher is a script with a Node shebang, often a symlink.
 	return exec.LookPath("npm")

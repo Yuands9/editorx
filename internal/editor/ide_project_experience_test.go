@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 )
 
 func TestIDEProjectHistoryAndTree(t *testing.T) {
@@ -173,6 +174,20 @@ func TestProjectTreeOpenModeAndHiddenVisibility(t *testing.T) {
 			check(s.RightClickLabel("project"))
 			check(s.ClickLabel("显示隐藏文件"))
 			testHidden(true)
+			for _, entry := range []struct {
+				name  string
+				color gfx.Color
+			}{
+				{".private", m.glassChromeSecondaryColor()},
+				{"hidden-dir", m.glassChromeSecondaryColor()},
+				{"docs", m.theme.Foreground},
+			} {
+				if !slices.ContainsFunc(s.Snapshot().Texts, func(label gfx.Text) bool {
+					return label.Value == entry.name && label.Style.Color == entry.color
+				}) {
+					t.Fatalf("missing project tree label %q with color %v", entry.name, entry.color)
+				}
+			}
 
 			check(s.ClickLabel("docs"))
 			directory := m.workspace.findNode(filepath.Join(root, "docs"))
@@ -229,12 +244,14 @@ func TestProjectTreeOpenModeAndHiddenVisibility(t *testing.T) {
 func TestProjectTreeKeepsConventionalDirectoriesSeparate(t *testing.T) {
 	root := t.TempDir()
 	for _, directory := range []string{"src/main/java/example/impl", "src/main/resources/config",
-		"src/test/java/example/testsuite", "target/classes/generated", "ordinary/compact"} {
+		"src/test/java/example/testsuite", "target/classes/generated", "ordinary/compact",
+		"visible-parent/.hidden-child", ".hidden-parent/visible-child"} {
 		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(directory)), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	tree := newFolderTree()
+	tree.showHidden = true
 	tree.roots = []*fileNode{tree.newProject(root)}
 	var walk func(*fileNode)
 	walk = func(node *fileNode) {
@@ -253,7 +270,8 @@ func TestProjectTreeKeepsConventionalDirectoriesSeparate(t *testing.T) {
 	for _, row := range tree.rows {
 		labels[row.label] = true
 	}
-	for _, label := range []string{"src", "main", "test", "target", "resources", "java", "ordinary.compact", "example.impl"} {
+	for _, label := range []string{"src", "main", "test", "target", "resources", "java", "ordinary.compact", "example.impl",
+		"visible-parent", ".hidden-child", ".hidden-parent", "visible-child"} {
 		if !labels[label] {
 			t.Fatalf("missing directory row %q in %v", label, labels)
 		}

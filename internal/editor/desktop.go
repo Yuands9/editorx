@@ -212,11 +212,8 @@ func (d *editorDesktop) close(window *editorApp, allow func()) {
 func (d *editorDesktop) lockPasswordVaults() {
 	for _, window := range d.store.windows {
 		_ = window.lockProtectedDocuments()
+		window.lockPasswordVault()
 		window.invalidator.Invalidate()
-		if window.passwordVault != nil {
-			window.passwordVault.lock()
-			window.invalidator.Invalidate()
-		}
 	}
 }
 

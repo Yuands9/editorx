@@ -11,6 +11,52 @@ import (
 	"github.com/vivaui/viva/gfx"
 )
 
+func TestIDEPythonNavigationFromSingleFile(t *testing.T) {
+	data := os.Getenv("EDITORX_TEST_PYTHON_DATA")
+	if data == "" {
+		t.Skip("set EDITORX_TEST_PYTHON_DATA for real Pyright verification")
+	}
+	root := t.TempDir()
+	const serviceSource = "def describe():\n    return 'ok'\n"
+	const callerSource = "from library.service import describe\n\ndef handle():\n    return describe()\n"
+	const entrySource = "from tasks.caller import handle\n\nhandle()\n"
+	for name, value := range map[string]string{
+		"pyproject.toml":      "[project]\nname = 'editorx-navigation'\nversion = '0.0.0'\n",
+		"library/__init__.py": "", "library/service.py": serviceSource,
+		"tasks/__init__.py": "", "tasks/caller.py": callerSource, "main.py": entrySource,
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := newIDEEditorApp()
+	m.dataDirectory = data
+	m.load(filepath.Join(root, "tasks", "caller.py"))
+	s := openTestSession(t, m)
+	defer m.ide.python.stopLanguage()
+	click := func(from, path, source, token string) {
+		t.Helper()
+		ctrlClickSourceText(t, s, m.active, strings.LastIndex(from, token)+2)
+		wantOffset := strings.LastIndex(source, token)
+		expected := filepath.Join(root, path)
+		err := s.WaitFor(func(app.Snapshot) bool {
+			return m.ide.python.request == nil && editorPathsEqual(m.active.doc.path, expected) &&
+				m.active.source.text.ByteOffset(m.active.source.text.Caret()) == wantOffset
+		}, 85*time.Second)
+		if err != nil {
+			t.Fatalf("navigation to %s:%d: %v (active %s, Python status %q)",
+				path, wantOffset, err, m.active.doc.path, m.ide.python.status)
+		}
+	}
+	click(callerSource, "library/service.py", serviceSource, "describe(")
+	click(serviceSource, "tasks/caller.py", callerSource, "describe(")
+	click(callerSource, "main.py", entrySource, "handle(")
+}
+
 func TestIDEPythonVirtualEnvironmentLanguageAndDebug(t *testing.T) {
 	root, data := os.Getenv("EDITORX_TEST_PYTHON_PROJECT"), os.Getenv("EDITORX_TEST_PYTHON_DATA")
 	if root == "" || data == "" {
@@ -99,7 +145,10 @@ func TestIDEPythonVirtualEnvironmentLanguageAndDebug(t *testing.T) {
 	for _, location := range state.locations {
 		path := lspURIPath(location.URI)
 		if editorPathsEqual(path, service) {
-			t.Fatalf("Python usages included the declaration: %+v", location)
+			t.Fatalf("Python callers included the declaration: %+v", location)
+		}
+		if location.Range.Start.Line == 0 && (editorPathsEqual(path, controller) || editorPathsEqual(path, another)) {
+			t.Fatalf("Python callers included an import: %+v", location)
 		}
 		if editorPathsEqual(path, another) && location.Range.Start.Line == 1 {
 			found = true

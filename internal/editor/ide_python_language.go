@@ -23,6 +23,7 @@ type idePythonLanguage struct {
 	cancel               context.CancelFunc
 	server               *ideLanguageServer
 	request              *ui.EffectState[ideLanguageResult, int]
+	nodeDownload         *dictionaryProgress
 	install              *ui.EffectState[bool, int]
 	tab                  *editorTab
 	revision             uint64
@@ -49,6 +50,7 @@ func (p *idePythonLanguage) releaseLanguage() {
 		}
 	}
 	p.server, p.request, p.cancel, p.process = nil, nil, nil, nil
+	p.nodeDownload = nil
 	p.root, p.status, p.tab = "", "", nil
 	p.used = time.Time{}
 }
@@ -68,7 +70,15 @@ func (m *editorApp) pythonProject(tab *editorTab) string {
 	if root := m.projectRoot(tab.doc.path); root != "" {
 		return root
 	}
-	return filepath.Dir(tab.doc.path)
+	directory := filepath.Dir(tab.doc.path)
+	for parent := directory; ; parent = filepath.Dir(parent) {
+		if hasProjectFile(parent, "pyrightconfig.json", "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile") {
+			return parent
+		}
+		if filepath.Dir(parent) == parent {
+			return directory
+		}
+	}
 }
 
 func configuredPython(data, root string) (idePythonSettings, error) {
@@ -78,7 +88,7 @@ func configuredPython(data, root string) (idePythonSettings, error) {
 
 func pythonToolDirectory(data string) string { return filepath.Join(data, "python-tools") }
 
-func pyrightCommand(ctx context.Context, data, root string) (*exec.Cmd, error) {
+func pythonLanguageEntry(data string) string {
 	var paths = []string{filepath.Join(pythonToolDirectory(data), "node_modules", "pyright", "langserver.index.js")}
 	if shim, err := exec.LookPath(toolName("pyright-langserver.cmd")); err == nil {
 		paths = append(paths, filepath.Join(filepath.Dir(shim), "node_modules", "pyright", "langserver.index.js"))
@@ -87,25 +97,51 @@ func pyrightCommand(ctx context.Context, data, root string) (*exec.Cmd, error) {
 		}
 	}
 	for _, entry := range paths {
-		if info, err := os.Stat(entry); err == nil && !info.IsDir() {
-			node, err := lookupIDERuntime(toolName("node.exe"), readIDERuntimeToolPaths(data, root)["Node.js"])
-			if err != nil {
-				return nil, errors.New(uiText("未找到 Node.js，Python 语义分析需要 Node.js"))
-			}
-			command := exec.CommandContext(ctx, node, entry, "--stdio")
-			command.Dir, command.WaitDelay = root, 2*time.Second
-			configureCustomTool(command)
-			return command, nil
+		if info, err := os.Stat(entry); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			return entry
 		}
 	}
-	return nil, errors.New(uiText("未找到 Pyright，请从 Python 工具菜单安装开发组件"))
+	return ""
 }
 
-func startPythonLanguageServer(ctx context.Context, data, root string) (*ideLanguageServer, error) {
-	command, err := pyrightCommand(ctx, data, root)
-	if err != nil {
-		return nil, err
+func preparePythonLanguage(ctx context.Context, data, root string, desktop *editorDesktop, progress *dictionaryProgress) (node, entry string, err error) {
+	node, entry = findPythonNode(data, root), pythonLanguageEntry(data)
+	if node != "" && entry != "" {
+		return node, entry, nil
 	}
+	if desktop != nil {
+		if !desktop.pythonTools.TryLock() {
+			return "", "", errors.New(uiText("正在另一个窗口安装 Python 开发组件"))
+		}
+		defer desktop.pythonTools.Unlock()
+	}
+	if node == "" {
+		downloadCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		node, err = downloadPythonNode(downloadCtx, data, progress)
+		cancel()
+		if err != nil {
+			return "", "", err
+		}
+	}
+	if entry == "" {
+		installCtx, cancel := context.WithTimeout(ctx, time.Minute)
+		err = installPyright(installCtx, data, node)
+		cancel()
+		if err != nil {
+			return "", "", err
+		}
+		entry = pythonLanguageEntry(data)
+		if entry == "" {
+			return "", "", errors.New(uiText("未找到 Pyright，请从 Python 工具菜单安装开发组件"))
+		}
+	}
+	return node, entry, nil
+}
+
+func startPythonLanguageServer(ctx context.Context, data, root, node, entry string) (*ideLanguageServer, error) {
+	command := exec.CommandContext(ctx, node, entry, "--stdio")
+	command.Dir, command.WaitDelay = root, 2*time.Second
+	configureCustomTool(command)
 	prefs, err := configuredPython(data, root)
 	if err != nil {
 		return nil, err
@@ -238,8 +274,13 @@ func (m *editorApp) requestPython(action string) {
 	state.status = uiText("正在查询 Python…")
 	if state.server == nil {
 		state.status = uiText("正在启动 Python 语言服务…")
+		state.nodeDownload = &dictionaryProgress{invalidate: m.invalidator.Invalidate}
 	}
-	server, process, directory := state.server, state.process, m.dataDirectory
+	if action != "completion" {
+		m.status = state.status
+	}
+	server, process, directory, desktop := state.server, state.process, m.dataDirectory, m.desktop
+	progress := state.nodeDownload
 	state.request = ui.NewEffect[ideLanguageResult, int](func(ctx context.Context) (ideLanguageResult, error) {
 		reply := ideLanguageResult{action: action, server: server}
 		if action == "control-click" {
@@ -247,7 +288,11 @@ func (m *editorApp) requestPython(action string) {
 		}
 		var err error
 		if reply.server == nil {
-			reply.server, err = startPythonLanguageServer(process, directory, root)
+			node, entry, err := preparePythonLanguage(ctx, directory, root, desktop, progress)
+			if err != nil {
+				return reply, err
+			}
+			reply.server, err = startPythonLanguageServer(process, directory, root, node, entry)
 			if err != nil {
 				return reply, err
 			}
@@ -261,12 +306,16 @@ func (m *editorApp) requestPython(action string) {
 		if err != nil || action != "control-click" {
 			return reply, err
 		}
-		// A click inside the resolved declaration should find its uses, even after jumping to it.
+		// A click on the declaration leads back to the places which call it.
 		for _, location := range reply.locations {
 			start, end := location.Range.Start, location.Range.End
 			if start.Line == position.Line && end.Line == position.Line &&
 				start.Character <= position.Character && position.Character < end.Character &&
 				editorPathsEqual(path, lspURIPath(location.URI)) {
+				if callers := pythonCallerLocations(ctx, reply.server, params); len(callers) > 0 {
+					reply.action, reply.locations = "callers", callers
+					return reply, nil
+				}
 				params["context"] = map[string]bool{"includeDeclaration": false}
 				reply.action = "references"
 				_, reply.locations, err = reply.server.query(ctx, reply.action, params)
@@ -276,6 +325,39 @@ func (m *editorApp) requestPython(action string) {
 		return reply, err
 	})
 	m.invalidator.Invalidate()
+}
+
+func pythonCallerLocations(ctx context.Context, server *ideLanguageServer, position map[string]any) []lspLocation {
+	var items []json.RawMessage
+	if err := server.rpc.call(ctx, "textDocument/prepareCallHierarchy", position, &items); err != nil || len(items) == 0 {
+		return nil
+	}
+	var item struct{ Kind int }
+	if err := json.Unmarshal(items[0], &item); err != nil {
+		return nil
+	}
+	switch item.Kind {
+	case 6, 9, 12: // Method, constructor, function.
+	default:
+		return nil
+	}
+	var calls []struct {
+		From       struct{ URI string }
+		FromRanges []lspRange
+	}
+	if err := server.rpc.call(ctx, "callHierarchy/incomingCalls", map[string]json.RawMessage{"item": items[0]}, &calls); err != nil {
+		return nil
+	}
+	var locations []lspLocation
+	for _, call := range calls {
+		for _, span := range call.FromRanges {
+			locations = append(locations, lspLocation{URI: call.From.URI, Range: span})
+			if len(locations) == 1000 {
+				return locations
+			}
+		}
+	}
+	return locations
 }
 
 func (m *editorApp) updatePythonLanguage(c ui.C) {
@@ -320,9 +402,23 @@ func (m *editorApp) updatePythonLanguage(c ui.C) {
 	ui.Effect(c.Part("request"), state.request, 0)
 	reply, err, done := state.request.Take()
 	if !done {
+		if progress := state.nodeDownload; progress != nil {
+			total, received := progress.total.Load(), progress.received.Load()
+			if total > 0 {
+				status := uiText("正在启动 Python 语言服务…")
+				if received < total {
+					status = fmt.Sprintf(uiText("正在下载 Node.js · %.1f / %.1f MiB"), float64(received)/(1<<20), float64(total)/(1<<20))
+				}
+				if m.status == state.status {
+					m.status = status
+				}
+				state.status = status
+			}
+		}
 		return
 	}
 	state.request, state.server = nil, reply.server
+	state.nodeDownload = nil
 	state.used = time.Now()
 	if canvas := c.Canvas(); state.server != nil && canvas != nil {
 		canvas.RequestFrameIn(pythonLanguageIdleTimeout)
@@ -334,6 +430,9 @@ func (m *editorApp) updatePythonLanguage(c ui.C) {
 		state.status = err.Error()
 		m.status = state.status
 		return
+	}
+	if m.status == state.status {
+		m.status = ""
 	}
 	state.status = uiText("Python 语言服务就绪")
 	tab := state.tab
@@ -350,17 +449,15 @@ func (m *editorApp) updatePythonLanguage(c ui.C) {
 		}
 		return
 	}
-	if reply.action == "definition" {
-		switch len(reply.locations) {
-		case 0:
-			state.status = uiText("未找到 Python 定义")
-			m.status = state.status
-			return
-		case 1:
-			location := reply.locations[0]
-			m.openIDELocation(location, lspURIPath(location.URI))
-			return
-		}
+	if reply.action == "definition" && len(reply.locations) == 0 {
+		state.status = uiText("未找到 Python 定义")
+		m.status = state.status
+		return
+	}
+	if (reply.action == "definition" || reply.action == "callers") && len(reply.locations) == 1 {
+		location := reply.locations[0]
+		m.openIDELocation(location, lspURIPath(location.URI))
+		return
 	}
 	state.referencesOpen, state.locations, state.list = true, reply.locations, ui.ListState{}
 	state.referenceScroll = 0
@@ -382,20 +479,8 @@ func (m *editorApp) installPythonTools(root string) {
 			}
 			defer desktop.pythonTools.Unlock()
 		}
-		ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
-		tools := pythonToolDirectory(data)
-		if err := os.MkdirAll(tools, 0700); err != nil {
-			return false, err
-		}
-		node, err := exec.LookPath(toolName("node.exe"))
-		if err != nil {
-			return false, errors.New(uiText("请先安装 Node.js，以便安装 Python 语义组件"))
-		}
-		npm, err := npmCLIEntry(node)
-		if err != nil {
-			return false, err
-		}
 		prefs, err := configuredPython(data, root)
 		if err != nil {
 			return false, err
@@ -404,25 +489,52 @@ func (m *editorApp) installPythonTools(root string) {
 		if err != nil {
 			return false, err
 		}
+		node := findPythonNode(data, root)
+		if node == "" {
+			node, err = downloadPythonNode(ctx, data, &dictionaryProgress{})
+			if err != nil {
+				return false, err
+			}
+		}
+		if err := installPyright(ctx, data, node); err != nil {
+			return false, err
+		}
+		tools := pythonToolDirectory(data)
 		target := filepath.Join(tools, "debugpy")
 		args := append(launcher, "-m", "pip", "install", "--disable-pip-version-check", "--target", target, "debugpy==1.8.20")
 		if uv, err := exec.LookPath(toolName("uv.exe")); err == nil && len(launcher) == 0 {
 			python, args = uv, []string{"pip", "install", "--target", target, "--python", python, "debugpy==1.8.20"}
 		}
-		for _, cmd := range []*exec.Cmd{
-			exec.CommandContext(ctx, node, npm, "install", "--prefix", tools, "--registry=https://registry.npmjs.org", "--ignore-scripts", "--no-fund", "--no-audit", "pyright@1.1.408"),
-			exec.CommandContext(ctx, python, args...),
-		} {
-			cmd.Dir, cmd.WaitDelay = tools, 2*time.Second
-			configureCustomTool(cmd)
-			logs := &ideBuildRun{}
-			cmd.Stdout, cmd.Stderr = logs, logs
-			if err := runEditorTool(cmd); err != nil {
-				log, _, _ := logs.snapshot(0, 1500)
-				return false, fmt.Errorf("%w %s", err, strings.TrimSpace(log))
-			}
+		if err := runPythonToolInstaller(exec.CommandContext(ctx, python, args...), tools); err != nil {
+			return false, err
 		}
 		return true, nil
 	})
 	m.invalidator.Invalidate()
+}
+
+func installPyright(ctx context.Context, data, node string) error {
+	npm, err := npmCLIEntry(node)
+	if err != nil {
+		return err
+	}
+	tools := pythonToolDirectory(data)
+	if err := os.MkdirAll(tools, 0700); err != nil {
+		return err
+	}
+	command := exec.CommandContext(ctx, node, npm, "install", "--prefix", tools, "--registry=https://registry.npmjs.org",
+		"--cache", filepath.Join(tools, "npm-cache"), "--ignore-scripts", "--no-fund", "--no-audit", "pyright@1.1.408")
+	return runPythonToolInstaller(command, tools)
+}
+
+func runPythonToolInstaller(command *exec.Cmd, tools string) error {
+	command.Dir, command.WaitDelay = tools, 2*time.Second
+	configureCustomTool(command)
+	logs := &ideBuildRun{}
+	command.Stdout, command.Stderr = logs, logs
+	if err := runEditorTool(command); err != nil {
+		log, _, _ := logs.snapshot(0, 1500)
+		return fmt.Errorf("%w %s", err, strings.TrimSpace(log))
+	}
+	return nil
 }

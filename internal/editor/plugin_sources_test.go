@@ -22,6 +22,103 @@ import (
 	"github.com/vivaui/viva/text"
 )
 
+func TestPluginCenterExternalBrowsing(t *testing.T) {
+	m := newTestEditorWithDocument()
+	m.dataDirectory = t.TempDir()
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	rating := 4.5
+	entry := plugins.VSXEntry{Namespace: "example", Name: "text-tools", DisplayName: "Text Tools", Version: "1.0.0",
+		Description: "Tools for text", AverageRating: &rating, ReviewCount: 2, DownloadCount: 123}
+	state := &m.plugins.external
+	m.openPluginCenter()
+	m.showPluginCenterPage(pluginExternal)
+	if !state.requested || state.search == nil || state.page != 0 || state.query != "" {
+		t.Fatal("opening extension sources did not request the default page")
+	}
+	state.search, state.page, state.query = nil, 1, "text tools"
+	state.result = plugins.VSXPage{Offset: pluginPageSize, Total: pluginPageSize + 1, Extensions: []plugins.VSXEntry{entry}}
+	m.plugins.pages[pluginExternal].search.SetText(state.query)
+	check(s.Frame())
+	for _, label := range []string{"Text Tools", "example · ★ 4.5", "第 2 页 / 共 2 页"} {
+		if !s.HasText(label) {
+			t.Fatalf("missing extension list text %q", label)
+		}
+	}
+	previous, err := s.Locate("button:上一页")
+	check(err)
+	next, err := s.Locate("button:下一页")
+	check(err)
+	if previous.Disabled || !next.Disabled {
+		t.Fatal("the final page did not stop forward navigation")
+	}
+	m.openExternalPluginDetails(entry, nil)
+	state.detail.job = nil
+	state.detail.info.VSXEntry = entry
+	state.detail.info.PublishedBy.FullName = "Example Developer"
+	check(s.Frame())
+	for _, label := range []string{"开发者 Example Developer", "★ 4.5 / 5（2 条评价）", "下载次数 123"} {
+		if !s.HasText(label) {
+			t.Fatalf("missing extension detail text %q", label)
+		}
+	}
+	check(s.ClickLabel("button:返回插件列表"))
+	check(s.Frame())
+	if state.page != 1 || !s.HasText("Text Tools") || m.plugins.pages[pluginExternal].search.Text() != "text tools" {
+		t.Fatal("returning from details lost the current search page")
+	}
+	check(s.ClickLabel("button:Boop"))
+	check(s.Frame())
+	check(s.ClickLabel("button:Join Lines"))
+	check(s.Frame())
+	if state.detail == nil || state.detail.script == nil || !s.HasText("开发者 riesentoaster") ||
+		!s.HasText("暂无评分") || !s.HasText("合并为一行") {
+		t.Fatal("the Boop card did not open its detail page")
+	}
+	if out := os.Getenv("VIVA_PREVIEW_DIR"); out != "" {
+		check(s.Screenshot(filepath.Join(out, "plugin-center-extension-detail.png")))
+	}
+}
+
+func TestPluginCenterMarketPagination(t *testing.T) {
+	m := newEditorApp()
+	m.dataDirectory = t.TempDir()
+	m.plugins.catalogAsked = true
+	for number := 1; number <= pluginPageSize+1; number++ {
+		m.plugins.catalog = append(m.plugins.catalog, plugins.Release{Manifest: plugins.Manifest{
+			ID: fmt.Sprintf("example.tool-%02d", number), Name: fmt.Sprintf("分页示例 %02d", number), Version: "1.0.0", API: plugins.API,
+		}})
+	}
+	m.openPluginCenter()
+	m.showPluginCenterPage(pluginMarket)
+	s := openTestSession(t, m)
+	if !s.HasText("第 1 页 / 共 2 页") || s.HasText("分页示例 13") {
+		t.Fatal("the community market did not open on the first page")
+	}
+	if err := s.ClickLabel("button:下一页"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if !s.HasText("第 2 页 / 共 2 页") || !s.HasText("分页示例 13") || s.HasText("分页示例 01") {
+		t.Fatal("the community market did not show the last page")
+	}
+	state := &m.plugins.pages[pluginMarket]
+	state.search.SetText("example.tool-01")
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if state.page != 0 || !s.HasText("分页示例 01") || s.HasText("分页示例 13") {
+		t.Fatal("filtering did not reset pagination to the first result page")
+	}
+}
+
 func TestPluginCenterImportsOpenVSXResources(t *testing.T) {
 	var archive bytes.Buffer
 	writer := zip.NewWriter(&archive)
@@ -56,6 +153,7 @@ func TestPluginCenterImportsOpenVSXResources(t *testing.T) {
 	m.dataDirectory = t.TempDir()
 	session := openTestSession(t, m)
 	m.openPluginCenter()
+	m.plugins.external.boop = true
 	m.showPluginCenterPage(pluginExternal)
 	if err := session.Frame(); err != nil || !session.HasText("Boop") || !session.HasText("Open VSX") || !session.HasText("Join Lines") {
 		t.Fatalf("external market did not render: %v", err)

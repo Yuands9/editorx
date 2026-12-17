@@ -19,6 +19,7 @@ type fileNode struct {
 	path                        string
 	name                        string
 	directory                   bool
+	hiddenDirectory             bool
 	compactable, compactChecked bool
 	expanded                    bool
 	loaded                      bool
@@ -158,10 +159,9 @@ func (tree *folderTree) readChildren(node *fileNode) error {
 		return err
 	}
 	for _, entry := range entries {
-		if !tree.visibleProjectEntry(entry) {
-			continue
+		if child := tree.newVisibleFileNode(node, entry); child != nil {
+			node.children = append(node.children, child)
 		}
-		node.children = append(node.children, tree.newFileNode(node, entry))
 	}
 	sort.SliceStable(node.children, func(i, j int) bool {
 		a, b := node.children[i], node.children[j]
@@ -174,15 +174,18 @@ func (tree *folderTree) readChildren(node *fileNode) error {
 	return nil
 }
 
-func (tree *folderTree) visibleProjectEntry(entry os.DirEntry) bool {
-	return tree.showHidden || !strings.HasPrefix(entry.Name(), ".") && !projectEntryHidden(entry)
-}
-
-func (tree *folderTree) newFileNode(parent *fileNode, entry os.DirEntry) *fileNode {
+func (tree *folderTree) newVisibleFileNode(parent *fileNode, entry os.DirEntry) *fileNode {
+	name, directory := entry.Name(), entry.IsDir()
+	hidden := false
+	if directory || !tree.showHidden {
+		hidden = strings.HasPrefix(name, ".") || projectEntryHidden(entry)
+	}
+	if hidden && !tree.showHidden {
+		return nil
+	}
 	tree.nextID++
-	return &fileNode{id: tree.nextID, name: entry.Name(), path: filepath.Join(parent.path, entry.Name()),
-		directory:   entry.IsDir(),
-		compactable: entry.Type() == os.ModeDir}
+	return &fileNode{id: tree.nextID, name: name, path: filepath.Join(parent.path, name),
+		directory: directory, hiddenDirectory: hidden, compactable: entry.Type() == os.ModeDir}
 }
 
 func (tree *folderTree) discoverCompactChild(node *fileNode) *fileNode {
@@ -195,9 +198,11 @@ func (tree *folderTree) discoverCompactChild(node *fileNode) *fileNode {
 		if directory, err := os.Open(node.path); err == nil {
 			entries, err := directory.ReadDir(2)
 			directory.Close()
-			if (err == nil || errors.Is(err, io.EOF)) && len(entries) == 1 && entries[0].Type() == os.ModeDir && tree.visibleProjectEntry(entries[0]) {
-				node.children = []*fileNode{tree.newFileNode(node, entries[0])}
-				node.loaded = true
+			if (err == nil || errors.Is(err, io.EOF)) && len(entries) == 1 && entries[0].Type() == os.ModeDir {
+				if child := tree.newVisibleFileNode(node, entries[0]); child != nil {
+					node.children = []*fileNode{child}
+					node.loaded = true
+				}
 			}
 		}
 	}
@@ -209,8 +214,9 @@ func (tree *folderTree) compactChild(node *fileNode) *fileNode {
 		return nil
 	}
 	child := node.children[0]
-	// Keep conventional project directories visible at both ends of a compact path.
-	if node.folderKind() != ordinaryProjectFolder || child.folderKind() != ordinaryProjectFolder {
+	// Keep conventional directories separate and preserve hidden-directory styling in mixed paths.
+	if node.folderKind() != ordinaryProjectFolder || child.folderKind() != ordinaryProjectFolder ||
+		node.hiddenDirectory != child.hiddenDirectory {
 		return nil
 	}
 	return child
@@ -534,6 +540,9 @@ func (m *editorApp) filePanel(c ui.C, blocked bool) {
 			}
 			ui.Icon(place, icon).Size(m.projectTreeIconSize(), m.projectTreeIconSize()).Color(color)
 			name := ui.Text(place, row.label).FontSize(13).Grow(1).MinWidth(0).Ellipsis().LabelFor(tree.state.RowID(i))
+			if node.hiddenDirectory {
+				name.Color(m.glassChromeSecondaryColor())
+			}
 			if node.directory && m.ide != nil {
 				name.ClippedTooltip(row.label).TooltipOn(ui.TooltipRight)
 				if repo := m.workspaceToolbar.git.repository(node.path); repo.head != "" {
@@ -677,6 +686,9 @@ func (m *editorApp) paintProjectDrag(d *ui.DrawContext, tree *folderTree) {
 	viewport := d.Frame.GetBounds()
 	canvas := d.Canvas
 	style := gfx.TextStyle{Size: 13, Color: m.theme.Foreground}
+	if source.hiddenDirectory {
+		style.Color = m.glassChromeSecondaryColor()
+	}
 	width := min(canvas.TextWidthStyle(source.name, style)+textLeft+trailing, 280, viewport.Width-2*margin)
 	if width <= textLeft+trailing || viewport.Height < height+2*margin {
 		return
@@ -706,27 +718,31 @@ func (m *editorApp) paintProjectDrag(d *ui.DrawContext, tree *folderTree) {
 }
 
 func (m *editorApp) projectFolderAppearance(row fileRow) (gfx.Icon, gfx.Color) {
-	if icon, ok := m.plugins.appearance.icons["/"]; ok {
-		return icon, m.theme.Foreground.WithAlpha(1)
-	}
-	switch row.kind {
-	case testProjectFolder:
-		color := gfx.RGB(189, 153, 235)
-		if m.light {
-			color = gfx.RGB(103, 65, 153)
-		}
-		return testFolderIcon, color
-	case resourceProjectFolder:
-		return resourceFolderIcon, m.theme.Success
-	case sourceProjectFolder:
-		return sourceFolderIcon, m.theme.Ring
-	case buildProjectFolder:
-		return ideBuildIcon, m.theme.MutedForeground
-	}
+	icon, color := folderIcon, m.theme.MutedForeground
 	if row.node.expanded {
-		return folderOpenIcon, m.theme.MutedForeground
+		icon = folderOpenIcon
 	}
-	return folderIcon, m.theme.MutedForeground
+	if customIcon, ok := m.plugins.appearance.icons["/"]; ok {
+		icon, color = customIcon, m.theme.Foreground.WithAlpha(1)
+	} else {
+		switch row.kind {
+		case testProjectFolder:
+			icon, color = testFolderIcon, gfx.RGB(189, 153, 235)
+			if m.light {
+				color = gfx.RGB(103, 65, 153)
+			}
+		case resourceProjectFolder:
+			icon, color = resourceFolderIcon, m.theme.Success
+		case sourceProjectFolder:
+			icon, color = sourceFolderIcon, m.theme.Ring
+		case buildProjectFolder:
+			icon = ideBuildIcon
+		}
+	}
+	if row.node.hiddenDirectory {
+		color = m.glassChromeSecondaryColor().WithAlpha(0.75)
+	}
+	return icon, color
 }
 
 func (m *editorApp) projectRow(c ui.C, rowID gfx.ID, root *fileNode, blocked bool) {

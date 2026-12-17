@@ -152,7 +152,7 @@ func (m *editorApp) archiveCurrentPasswordVault() {
 		return
 	}
 	pending := v.pendingSource
-	v.lock()
+	m.lockPasswordVault()
 	v.exists, v.windowsProtected, v.useMaster = false, false, true
 	v.group, v.selected, v.favorites = passwordVaultAllGroups, 0, false
 	v.pendingSource, v.archives = pending, readPasswordVaultArchives(path)
@@ -215,7 +215,7 @@ func (m *editorApp) restorePasswordArchive() {
 	}
 
 	pending := v.pendingSource
-	v.lock()
+	m.lockPasswordVault()
 	v.store, v.exists = restored, true
 	v.windowsProtected = passwordVaultUsesWindows(restored.header)
 	v.archives = readPasswordVaultArchives(path)

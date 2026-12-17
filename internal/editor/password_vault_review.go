@@ -87,7 +87,7 @@ func (m *editorApp) purgeDeletedPasswords() {
 	data.History = slices.DeleteFunc(data.History, func(item passwordRevision) bool { return removed[item.EntryID] })
 	if m.savePasswordData(data) {
 		v.dialog = d.returnToReview
-		v.releaseClipboard()
+		m.releasePasswordClipboard()
 		v.message = fmt.Sprintf(uiText("已彻底删除 %d 条"), len(removed))
 	}
 }

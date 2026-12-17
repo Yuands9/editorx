@@ -128,7 +128,7 @@ func discoverIDETests(ctx context.Context, project paletteProjectSource) []maven
 			if !ok {
 				config = runner{project.root, idePytestTool}
 				for parent := directory; gitPathWithin(project.root, parent); parent = filepath.Dir(parent) {
-					if hasTestProjectFile(parent, "pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini") {
+					if hasProjectFile(parent, "pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini") {
 						config.module = parent
 						break
 					}
@@ -145,9 +145,9 @@ func discoverIDETests(ctx context.Context, project paletteProjectSource) []maven
 			config, ok := configs[key]
 			if !ok {
 				for parent := directory; gitPathWithin(project.root, parent); parent = filepath.Dir(parent) {
-					if hasTestProjectFile(parent, "package.json") {
+					if hasProjectFile(parent, "package.json") {
 						if vitestEntry(parent, project.root) != "" ||
-							hasTestProjectFile(parent, "vitest.config.ts", "vitest.config.js", "vitest.config.mts", "vitest.config.mjs") {
+							hasProjectFile(parent, "vitest.config.ts", "vitest.config.js", "vitest.config.mts", "vitest.config.mjs") {
 							config = runner{parent, ideVitestTool}
 						}
 						break
@@ -166,7 +166,7 @@ func discoverIDETests(ctx context.Context, project paletteProjectSource) []maven
 	return tests
 }
 
-func hasTestProjectFile(directory string, names ...string) bool {
+func hasProjectFile(directory string, names ...string) bool {
 	for _, name := range names {
 		if info, err := os.Stat(filepath.Join(directory, name)); err == nil && info.Mode().IsRegular() {
 			return true

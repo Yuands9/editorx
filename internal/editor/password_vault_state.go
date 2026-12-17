@@ -36,8 +36,7 @@ type passwordVaultView struct {
 	collapsed                                        map[string]bool
 	message, problem, backupSource, pendingSource    string
 	lastUse                                          time.Time
-	idleTimer, clipboardTimer                        *time.Timer
-	clipboardCleanup                                 *passwordClipboardCleanup
+	idleTimer                                        *time.Timer
 	dialog                                           *passwordVaultDialog
 	archives                                         []passwordVaultArchive
 	searchCache                                      passwordEntrySearch
@@ -183,12 +182,18 @@ func (m *editorApp) leavePasswordVault() bool {
 	return true
 }
 
+func (m *editorApp) lockPasswordVault() {
+	m.releasePasswordClipboard()
+	if v := m.passwordVault; v != nil {
+		v.lock()
+	}
+}
+
 func (v *passwordVaultView) lock() {
 	if v.idleTimer != nil {
 		v.idleTimer.Stop()
 		v.idleTimer = nil
 	}
-	v.releaseClipboard()
 	if v.store != nil {
 		v.store.clear()
 	}
@@ -223,18 +228,19 @@ func (m *editorApp) vaultTouch() {
 	delay := time.Duration(v.store.data.IdleMinutes) * time.Minute
 	v.idleTimer = time.AfterFunc(delay, func() {
 		m.post(func() {
-			if m.passwordVault == v && v.expire(time.Now()) {
+			if m.passwordVault == v && m.expirePasswordVault(time.Now()) {
 				m.invalidator.Invalidate()
 			}
 		})
 	})
 }
 
-func (v *passwordVaultView) expire(now time.Time) bool {
+func (m *editorApp) expirePasswordVault(now time.Time) bool {
+	v := m.passwordVault
 	if v.store == nil || v.store.data.DisableIdleLock || now.Sub(v.lastUse) < time.Duration(v.store.data.IdleMinutes)*time.Minute {
 		return false
 	}
-	v.lock()
+	m.lockPasswordVault()
 	return true
 }
 
@@ -318,8 +324,11 @@ func (m *editorApp) lockOtherPasswordVaults() {
 		return
 	}
 	for _, window := range m.desktop.store.windows {
-		if window != m && window.passwordVault != nil {
-			window.passwordVault.lock()
+		if window == m {
+			continue
+		}
+		window.lockPasswordVault()
+		if window.passwordVault != nil {
 			window.passwordVault.exists = m.passwordVault.exists
 			window.passwordVault.windowsProtected = m.passwordVault.windowsProtected
 			window.passwordVault.archives = m.passwordVault.archives
@@ -392,7 +401,7 @@ func (m *editorApp) savePasswordVaultSettings() {
 	if d.useMaster == !v.windowsProtected {
 		if m.savePasswordData(data) {
 			if data.DisableClipboardCleanup {
-				v.cancelClipboardCleanup()
+				m.cancelPasswordClipboardCleanup()
 			}
 			v.dialog = nil
 		}
@@ -421,7 +430,7 @@ func (m *editorApp) savePasswordVaultSettings() {
 	v.store.clear()
 	v.store, v.windowsProtected, v.dialog = next, !d.useMaster, nil
 	if data.DisableClipboardCleanup {
-		v.cancelClipboardCleanup()
+		m.cancelPasswordClipboardCleanup()
 	}
 	m.lockOtherPasswordVaults()
 	m.vaultTouch()
@@ -443,6 +452,7 @@ func (m *editorApp) choosePasswordVaultBackup() {
 
 type passwordClipboardCleanup struct {
 	clear   func() bool
+	timer   *time.Timer
 	stopped atomic.Bool
 }
 
@@ -459,25 +469,24 @@ func (cleanup *passwordClipboardCleanup) try(attempts int) {
 	}
 }
 
-func (v *passwordVaultView) takeClipboardCleanup() *passwordClipboardCleanup {
-	if v.clipboardTimer != nil {
-		v.clipboardTimer.Stop()
-		v.clipboardTimer = nil
+func (m *editorApp) takePasswordClipboardCleanup() *passwordClipboardCleanup {
+	cleanup := m.passwordClipboard
+	m.passwordClipboard = nil
+	if cleanup != nil && cleanup.timer != nil {
+		cleanup.timer.Stop()
 	}
-	cleanup := v.clipboardCleanup
-	v.clipboardCleanup = nil
 	return cleanup
 }
 
-func (v *passwordVaultView) cancelClipboardCleanup() {
-	if cleanup := v.takeClipboardCleanup(); cleanup != nil {
+func (m *editorApp) cancelPasswordClipboardCleanup() {
+	if cleanup := m.takePasswordClipboardCleanup(); cleanup != nil {
 		cleanup.stopped.Store(true)
-		v.message = ""
+		m.passwordVault.message = ""
 	}
 }
 
-func (v *passwordVaultView) releaseClipboard() {
-	if cleanup := v.takeClipboardCleanup(); cleanup != nil {
+func (m *editorApp) releasePasswordClipboard() {
+	if cleanup := m.takePasswordClipboardCleanup(); cleanup != nil {
 		cleanup.try(20)
 	}
 }
@@ -527,7 +536,7 @@ func (m *editorApp) passwordClipboardShortcut(event gfx.KeyEvent) gfx.EventResul
 
 func (m *editorApp) copyPasswordField(value, label string) bool {
 	v := m.passwordVault
-	v.releaseClipboard()
+	m.releasePasswordClipboard()
 	clearClipboard, err := setPasswordClipboard(value, m.nativeWindow != nil)
 	if err != nil {
 		v.problem = err.Error()
@@ -541,10 +550,10 @@ func (m *editorApp) copyPasswordField(value, label string) bool {
 	v.problem, v.message = "", fmt.Sprintf(uiText("已复制%s"), uiText(label))
 	if !v.store.data.DisableClipboardCleanup {
 		cleanup := &passwordClipboardCleanup{clear: clearClipboard}
-		v.clipboardCleanup = cleanup
+		m.passwordClipboard = cleanup
 		seconds := v.store.data.ClipboardSeconds
 		if m.nativeWindow != nil {
-			v.clipboardTimer = time.AfterFunc(time.Duration(seconds)*time.Second, func() { cleanup.try(20) })
+			cleanup.timer = time.AfterFunc(time.Duration(seconds)*time.Second, func() { cleanup.try(20) })
 		}
 		v.message = fmt.Sprintf(uiText("已复制%s，%d 秒后清理剪贴板"), uiText(label), seconds)
 	}
@@ -763,7 +772,7 @@ func (m *editorApp) deletePasswordEntry() {
 	if count > 0 && m.savePasswordData(data) {
 		v.revealed, v.detailOpen = false, false
 		v.checked, v.dialog = nil, nil
-		v.releaseClipboard()
+		m.releasePasswordClipboard()
 		v.message = fmt.Sprintf(uiText("已移到最近删除 · %d 条"), count)
 	}
 }

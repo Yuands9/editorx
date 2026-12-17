@@ -29,6 +29,8 @@ type pluginCenterList struct {
 	selected string
 	focus    bool
 	reveal   bool
+	page     int
+	query    string
 }
 
 type pluginCenterEntry struct {
@@ -131,13 +133,28 @@ func (entry pluginCenterEntry) sourceLabel() string {
 	return entry.record.Active.label()
 }
 
+func (entry pluginCenterEntry) developer() string {
+	switch entry.manifest.ID {
+	case builtinDrawingID:
+		return "Excalidraw"
+	case builtinCtoolID:
+		return "baiy"
+	}
+	developer, _, _ := strings.Cut(entry.manifest.ID, ".")
+	return developer
+}
+
 func (m *editorApp) showPluginCenterPage(page pluginCenterPage) {
 	p := &m.plugins
 	p.page, p.remove, p.moreOpen, p.developerMenuOpen = page, "", false, false
 	p.problem, p.notice = "", ""
 	p.guideOpen = false
+	p.external.detail = nil
 	if page == pluginMarket && !p.catalogAsked {
 		m.startPluginCatalog()
+	}
+	if page == pluginExternal && !p.external.boop && !p.external.requested {
+		m.searchExternalPlugins("", 0)
 	}
 }
 
@@ -152,6 +169,7 @@ func (m *editorApp) pluginCenterPage(c ui.C) {
 	blocked := m.interactionBlocked()
 	busy := blocked || p.load != nil || p.proposal != nil
 	if !blocked && ui.Shortcut(c.Part("focus-search"), keymap.Primary, "f") {
+		p.external.detail = nil
 		p.pages[p.page].focus = true
 	}
 	if !blocked && ui.Shortcut(c, 0, "escape") {
@@ -165,6 +183,8 @@ func (m *editorApp) pluginCenterPage(c ui.C) {
 				p.remove = ""
 			case p.configuring != "":
 				p.configuring, p.fields = "", nil
+			case p.page == pluginExternal && p.external.detail != nil:
+				p.external.detail = nil
 			default:
 				m.backFromSettings()
 			}
@@ -175,7 +195,13 @@ func (m *editorApp) pluginCenterPage(c ui.C) {
 		ui.Row(c.Part("heading")).FillWidth().Height(36).Gap(8).Items(ui.Center).Children(func() {
 			back := uiText("返回上一页")
 			if ui.Button(c.Part("back"), back).Icon(settingsBackIcon).IconOnly().Ghost().Size(34, 34).Tooltip(back).Disabled(blocked).Clicked() {
-				c.After(m.backFromSettings)
+				c.After(func() {
+					if p.page == pluginExternal && p.external.detail != nil {
+						p.external.detail = nil
+						return
+					}
+					m.backFromSettings()
+				})
 			}
 			ui.Text(c, uiText("插件中心")).FontSize(19).Bold().Grow(1).MinWidth(0).Ellipsis()
 			if settingsAction(c.Part("install-file"), uiText("从文件安装…")).Icon(folderOpenIcon).
@@ -284,6 +310,16 @@ func (m *editorApp) pluginCenterContent(c ui.C, compact, busy, blocked bool) {
 		}
 		return false
 	})
+	total := len(entries)
+	if p.page == pluginMarket {
+		query := strings.Join(terms, " ")
+		if state.query != query {
+			state.page, state.query, state.reveal = 0, query, true
+		}
+		state.page = min(state.page, max(0, (total-1)/pluginPageSize))
+		start := state.page * pluginPageSize
+		entries = entries[start:min(start+pluginPageSize, total)]
+	}
 	selected := slices.IndexFunc(entries, func(entry pluginCenterEntry) bool { return entry.manifest.ID == state.selected })
 	if selected < 0 && len(entries) > 0 {
 		selected = 0
@@ -308,7 +344,7 @@ func (m *editorApp) pluginCenterContent(c ui.C, compact, busy, blocked bool) {
 			if p.page == pluginInstalled {
 				m.pluginInstalledFilter(c.Part("filter"), blocked)
 			}
-			rows := ui.Scroll(c.Part("entries")).FillWidth().Grow(1).Basis(0).MinHeight(0).Scrollbars()
+			rows := ui.Scroll(c.Part("entries").KeyInt(state.page)).FillWidth().Grow(1).Basis(0).MinHeight(0).Scrollbars()
 			if state.reveal && selected >= 0 {
 				scroll := rows.ScrollState()
 				top := float32(selected * (pluginRowHeight + pluginRowGap))
@@ -326,6 +362,12 @@ func (m *editorApp) pluginCenterContent(c ui.C, compact, busy, blocked bool) {
 					}
 				})
 			})
+			if p.page == pluginMarket && total > pluginPageSize {
+				pluginPager(c.Part("pagination"), state.page, total, blocked, func(page int) {
+					state.page, state.selected, state.reveal = page, "", true
+					p.remove, p.moreOpen = "", false
+				})
+			}
 		})
 		detail := ui.Scroll(c.Part("detail").Key(detailKey)).Grow(1).Basis(0).MinHeight(0).MinWidth(0).Scrollbars()
 		if compact {
@@ -427,6 +469,8 @@ func (m *editorApp) pluginCenterRow(c ui.C, entry pluginCenterEntry, selected, b
 			meta := entry.sourceLabel()
 			if whiteboard {
 				meta += " · " + uiText("离线白板")
+			} else if entry.release != nil {
+				meta = entry.developer() + " · " + uiText("暂无评分")
 			} else if entry.manifest.Version != "" {
 				meta += " · " + entry.manifest.Version
 			}
@@ -540,6 +584,10 @@ func (m *editorApp) pluginCenterDetail(c ui.C, entry pluginCenterEntry, busy boo
 			meta += " · " + uiText(label)
 		}
 		ui.Text(c.Part("metadata"), meta).Muted().FillWidth().Ellipsis()
+		ui.Wrap(c.Part("developer"), fmt.Sprintf(uiText("开发者 %s"), entry.developer())).FillWidth().Muted()
+		if entry.release != nil {
+			ui.Text(c.Part("rating"), uiText("暂无评分")).Muted()
+		}
 		switch {
 		case entry.record != nil && p.remove == manifest.ID:
 			m.pluginRemovePreview(c.Part("remove"), manifest, busy)

@@ -66,13 +66,27 @@ func TestOpenVSXSearchAndDownload(t *testing.T) {
 	original := pluginHTTPClient
 	t.Cleanup(func() { pluginHTTPClient = original })
 	const download = "https://open-vsx.org/api/Example/text-tools/1.0.0/file/Example.text-tools-1.0.0.vsix"
+	const icon = "https://open-vsx.org/api/Example/text-tools/1.0.0/file/icon.png"
 	pluginHTTPClient = &http.Client{Transport: pluginSourceTransport(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.Path {
 		case "/api/-/search":
-			if r.URL.Query().Get("query") != "text tools & test" {
-				t.Fatalf("query was not preserved: %s", r.URL)
+			query := r.URL.Query()
+			if query.Get("query") == "" {
+				if query.Get("offset") != "0" || query.Get("size") != "12" || query.Get("sortBy") != "downloadCount" {
+					t.Fatalf("invalid default page: %s", r.URL)
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"offset":0,"totalSize":0,"extensions":[]}`))}, nil
 			}
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"extensions":[{"namespace":"Example","name":"text-tools","version":"1.0.0","files":{"download":"` + download + `"}}]}`))}, nil
+			if query.Get("query") != "text tools & test" || query.Get("offset") != "12" || query.Get("size") != "12" {
+				t.Fatalf("query or page was not preserved: %s", r.URL)
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"offset":0,"totalSize":13,"extensions":[{"namespace":"Example","name":"text-tools","version":"1.0.0","averageRating":4.5,"reviewCount":2,"files":{"download":"` + download + `","icon":"` + icon + `"}}]}`))}, nil
+		case "/api/Example/text-tools/1.0.0":
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"namespace":"Example","name":"text-tools","version":"1.0.0","publishedBy":{"fullName":"Example Developer"},"license":"MIT"}`))}, nil
+		case "/api/Example/text-tools/1.0.0/file/icon.png":
+			return &http.Response{StatusCode: 302, Header: http.Header{"Location": {"https://openvsx.eclipsecontent.org/Example/text-tools/icon.png"}}, Body: io.NopCloser(strings.NewReader(""))}, nil
+		case "/Example/text-tools/icon.png":
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("test icon"))}, nil
 		case "/api/Example/text-tools/1.0.0/file/Example.text-tools-1.0.0.vsix":
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("test archive"))}, nil
 		default:
@@ -80,16 +94,34 @@ func TestOpenVSXSearchAndDownload(t *testing.T) {
 			return nil, nil
 		}
 	})}
-	entries, err := SearchOpenVSX(context.Background(), "text tools & test")
-	if err != nil || len(entries) != 1 || entries[0].ID() != "example.text-tools" {
-		t.Fatalf("unexpected search result: %+v, %v", entries, err)
+	ctx := context.Background()
+	if page, err := SearchOpenVSX(ctx, "", 0, 12); err != nil || page.Total != 0 {
+		t.Fatalf("unexpected default page: %+v, %v", page, err)
 	}
-	data, err := DownloadOpenVSX(context.Background(), entries[0])
+	page, err := SearchOpenVSX(ctx, "text tools & test", 12, 12)
+	if err != nil || len(page.Extensions) != 1 || page.Offset != 12 || page.Total != 13 || page.Extensions[0].ID() != "example.text-tools" {
+		t.Fatalf("unexpected search result: %+v, %v", page, err)
+	}
+	entry := page.Extensions[0]
+	if entry.AverageRating == nil || *entry.AverageRating != 4.5 || entry.ReviewCount != 2 {
+		t.Fatalf("unexpected rating: %+v", entry)
+	}
+	if details, err := OpenVSXDetails(ctx, entry); err != nil || details.PublishedBy.FullName != "Example Developer" || details.License != "MIT" {
+		t.Fatalf("unexpected details: %+v, %v", details, err)
+	}
+	if image, err := OpenVSXIcon(ctx, entry); err != nil || string(image) != "test icon" {
+		t.Fatalf("unexpected icon: %q, %v", image, err)
+	}
+	data, err := DownloadOpenVSX(ctx, entry)
 	if err != nil || string(data) != "test archive" {
 		t.Fatalf("unexpected download: %q, %v", data, err)
 	}
-	entries[0].Files["download"] = strings.Replace(download, "open-vsx.org", "example.com", 1)
-	if _, err := DownloadOpenVSX(context.Background(), entries[0]); err == nil {
+	entry.Files["download"] = strings.Replace(download, "open-vsx.org", "example.com", 1)
+	if _, err := DownloadOpenVSX(ctx, entry); err == nil {
 		t.Fatal("accepted a VSIX download outside Open VSX")
+	}
+	entry.Files["icon"] = strings.Replace(icon, "open-vsx.org", "example.com", 1)
+	if _, err := OpenVSXIcon(ctx, entry); err == nil {
+		t.Fatal("accepted an icon outside Open VSX")
 	}
 }

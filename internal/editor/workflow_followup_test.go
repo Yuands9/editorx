@@ -68,7 +68,7 @@ func TestPasswordVaultProtectedSelectionAndDuplicateReview(t *testing.T) {
 	v.dialog.secret.Select(0, 7)
 	check(s.Frame())
 	press('c')
-	if s.Driver().Clipboard() != "example" || v.clipboardCleanup == nil {
+	if s.Driver().Clipboard() != "example" || m.passwordClipboard == nil {
 		t.Fatal("revealed field copy did not enter the password clipboard path")
 	}
 	press('x')
@@ -140,7 +140,7 @@ func TestPasswordVaultProtectedSelectionAndDuplicateReview(t *testing.T) {
 	v.selectSaved(imported)
 	check(s.Frame())
 	check(s.ClickLabel("button:复制商户号"))
-	if s.Driver().Clipboard() != "00123" || v.clipboardCleanup == nil {
+	if s.Driver().Clipboard() != "00123" || m.passwordClipboard == nil {
 		t.Fatal("copying a mapped field did not use the protected clipboard")
 	}
 }

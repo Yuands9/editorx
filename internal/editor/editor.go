@@ -290,6 +290,7 @@ type editorApp struct {
 	savingAll               bool
 	saveConflict            *saveConflictState
 	passwordVault           *passwordVaultView
+	passwordClipboard       *passwordClipboardCleanup // Clipboard expiry continues after the password panel closes.
 	linkedFile              linkedFileState
 	imageOCR                *imageOCRDialog
 	imageAI                 *imageAIDialog
@@ -1227,9 +1228,7 @@ func (m *editorApp) editorWindowConfig(application *app.Application) app.Config 
 			}
 		},
 		OnCloseRequest: func(allow func()) {
-			if m.passwordVault != nil {
-				m.passwordVault.lock()
-			}
+			m.lockPasswordVault()
 			if m.desktop == nil {
 				if m.appSettings.open {
 					m.closeSettings()
@@ -1537,6 +1536,7 @@ func (m *editorApp) releaseWindowState() {
 	m.closePluginBoard()
 	m.closeCtool()
 	_ = m.lockProtectedDocuments()
+	m.releasePasswordClipboard()
 	if m.passwordVault != nil {
 		m.closePasswordVault()
 	}
