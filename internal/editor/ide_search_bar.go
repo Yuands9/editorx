@@ -138,10 +138,12 @@ func (m *editorApp) ideSearchScopeMenu(c ui.C, tab *editorTab, blocked, disabled
 	if search.selectionOnly {
 		label = uiText("选区内")
 	}
-	button := ui.Button(c.Part("button"), label).Icon(chevronDownIcon).Ghost().Height(26).
+	button := ui.Button(c.Part("button"), label).Icon(dropdownIcon(search.scopeMenuOpen)).Height(26).
 		FontSize(12).PadX(5).Gap(3).Tooltip(uiText("查找范围")).Disabled(blocked)
 	if search.selectionOnly {
 		button.Secondary()
+	} else {
+		button.ButtonRecipe(dropdownButtonRecipe(search.scopeMenuOpen))
 	}
 	if blocked {
 		search.scopeMenuOpen = false

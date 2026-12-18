@@ -91,7 +91,7 @@ func (m *editorApp) aiProfilePicker(c ui.C, blocked bool) {
 	} else {
 		model = label
 	}
-	button := m.aiPickerPill(c, label, tooltip, blocked).PadX(5).Justify(ui.End).Grow(1).MinWidth(75).Clip()
+	button := m.aiPickerPill(c, label, tooltip, a.profileMenu, blocked).PadX(5).Justify(ui.End).Grow(1).MinWidth(75).Clip()
 	button.Children(func() {
 		if profile.ID != 0 && !profile.usesCLI() {
 			m.aiProviderMark(c, profile.Provider, 16)
@@ -100,7 +100,7 @@ func (m *editorApp) aiProfilePicker(c ui.C, blocked bool) {
 		if profile.ID != 0 && a.effort != "" {
 			ui.Text(c, reasoning).FontSize(11).Muted().MinWidth(0).Ellipsis()
 		}
-		ui.Icon(c, chevronDownIcon).Size(10, 10).Shrink(0).Color(m.theme.MutedForeground)
+		ui.Icon(c, dropdownIcon(a.profileMenu)).Size(12, 12).Shrink(0).Color(m.theme.Foreground)
 	})
 	if button.Clicked() {
 		c.After(func() { m.openAIModelPicker(!a.profileMenu) })

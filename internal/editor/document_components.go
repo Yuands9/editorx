@@ -24,6 +24,13 @@ import (
 // Set by the release packer. The executable pins the complete archive digests.
 var documentComponentManifest, extensionHostManifest, ctoolComponentManifest string
 
+const documentComponentTagPrefix = "components-v"
+
+type documentComponentSource struct {
+	base   string
+	client *http.Client
+}
+
 var documentComponents = sync.OnceValue(func() map[string]doccomponents.Spec {
 	specs := make(map[string]doccomponents.Spec)
 	for _, encoded := range []string{documentComponentManifest, extensionHostManifest, ctoolComponentManifest} {
@@ -146,17 +153,56 @@ func (m *editorApp) requestDocumentComponent(kind string, problem error, resume,
 	m.invalidator.Invalidate()
 }
 
-func documentComponentSource() (string, *http.Client) {
+func documentComponentSources(number string) []documentComponentSource {
 	// A loopback mirror is useful for an offline installer or release verification.
 	if local, err := url.Parse(os.Getenv("EDITORX_COMPONENT_SOURCE")); err == nil &&
 		local.Scheme == "http" && local.Hostname() == "127.0.0.1" && local.User == nil &&
 		local.RawQuery == "" && local.Fragment == "" && (local.Path == "" || local.Path == "/") {
-		return "http://" + local.Host + "/", &http.Client{
+		return []documentComponentSource{{"http://" + local.Host + "/", &http.Client{
 			Timeout:       editorUpdateHTTP.Timeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}}}
+	}
+	if release, err := editorReleaseForTag(number, "0.56.9"); err != nil || release.comparison <= 0 {
+		return []documentComponentSource{{editorRepositoryURL + "/releases/download/v" + number + "/", editorUpdateHTTP}}
+	}
+	tag := documentComponentTagPrefix + number
+	return []documentComponentSource{
+		{editorRepositoryURL + "/releases/download/" + tag + "/", editorUpdateHTTP},
+		{officialCNBRepository + "/-/releases/download/" + tag + "/", editorCNBHTTP},
+	}
+}
+
+func downloadDocumentComponent(ctx context.Context, sources []documentComponentSource, name string, spec doccomponents.Spec, path string, progress *dictionaryProgress) error {
+	var downloadErr error
+	for index, source := range sources {
+		attempt := ctx
+		cancel := func() {}
+		if index < len(sources)-1 {
+			attempt, cancel = context.WithTimeout(ctx, time.Minute)
+		}
+		err := downloadOfflineArchive(attempt, source.client, offlineArchive{URL: source.base + name, SHA256: spec.SHA256, Bytes: spec.Bytes}, path, progress)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var localErr *os.PathError
+		if errors.As(err, &localErr) {
+			return err
+		}
+		downloadErr = errors.Join(downloadErr, err)
+		if index < len(sources)-1 {
+			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			progress.received.Store(0)
+			progress.notified = 0
 		}
 	}
-	return editorRepositoryURL + "/releases/download/v" + version.Number + "/", editorUpdateHTTP
+	return downloadErr
 }
 
 func installDocumentComponent(ctx context.Context, directory, kind string, spec doccomponents.Spec, progress *dictionaryProgress) (*doccomponents.Archive, error) {
@@ -178,8 +224,7 @@ func installDocumentComponent(ctx context.Context, directory, kind string, spec 
 	}
 	defer os.RemoveAll(temporary)
 	path := filepath.Join(temporary, name)
-	base, client := documentComponentSource()
-	if err := downloadOfflineArchive(ctx, client, offlineArchive{URL: base + name, SHA256: spec.SHA256, Bytes: spec.Bytes}, path, progress); err != nil {
+	if err := downloadDocumentComponent(ctx, documentComponentSources(version.Number), name, spec, path, progress); err != nil {
 		return nil, err
 	}
 	archive, err := readDocumentComponent(path, spec)

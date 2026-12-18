@@ -17,7 +17,10 @@ func TestNativeMouseSideButtonsNavigate(t *testing.T) {
 	cases := []struct {
 		editor *editorApp
 		title  string
-	}{{newEditorApp(), applicationName}, {newIDEEditorApp(), applicationIDEName}}
+	}{
+		{newEditorApp(), fmt.Sprintf("EditorX mouse navigation test %d", os.Getpid())},
+		{newIDEEditorApp(), fmt.Sprintf("EditorX IDE mouse navigation test %d", os.Getpid())},
+	}
 	directory := t.TempDir()
 	var failure error
 	completed := false
@@ -27,12 +30,22 @@ func TestNativeMouseSideButtonsNavigate(t *testing.T) {
 			if err := openEditorWindow(application, entry.editor); err != nil {
 				return err
 			}
+			if err := entry.editor.nativeWindow.SetTitle(entry.title); err != nil {
+				return err
+			}
 		}
 		application.Post(func() {
 			defer application.Quit()
 			find := editorUser.NewProc("FindWindowW")
 			send := editorUser.NewProc("SendMessageW")
-			const xButtonDown, xButtonUp = 0x020B, 0x020C
+			const (
+				xButtonDown = 0x020B
+				xButtonUp   = 0x020C
+				appCommand  = 0x0319
+				mouseDevice = 0x8000
+				keyDown     = 0x0100
+				keyUp       = 0x0101
+			)
 			for _, entry := range cases {
 				m := entry.editor
 				title, _ := syscall.UTF16PtrFromString(entry.title)
@@ -47,16 +60,34 @@ func TestNativeMouseSideButtonsNavigate(t *testing.T) {
 				second := m.addTab(document{saved: "second file"}, "second.txt")
 				second.source.text.MoveTo(6, false)
 				m.observeNavigation()
-				for _, step := range []struct {
-					button, flags uintptr
-					tab           *editorTab
-					caret         int
-				}{{1, 0x20, first, 4}, {2, 0x40, second, 6}} {
+				pressSideButton := func(button, flags uintptr) {
 					const at = 480 | 240<<16
-					send.Call(handle, xButtonDown, step.button<<16|step.flags, at)
-					send.Call(handle, xButtonUp, step.button<<16, at)
+					send.Call(handle, xButtonDown, button<<16|flags, at)
+					send.Call(handle, xButtonUp, button<<16, at)
+				}
+				pressCommand := func(command uintptr) {
+					send.Call(handle, appCommand, handle, (command|mouseDevice)<<16)
+				}
+				pressBrowserKey := func(key uintptr) {
+					send.Call(handle, keyDown, key, 1)
+					send.Call(handle, keyUp, key, 1|3<<30)
+				}
+				for _, step := range []struct {
+					name  string
+					press func()
+					tab   *editorTab
+					caret int
+				}{
+					{"side button back", func() { pressSideButton(1, 0x20) }, first, 4},
+					{"application command forward", func() { pressCommand(2) }, second, 6},
+					{"application command back", func() { pressCommand(1) }, first, 4},
+					{"side button forward", func() { pressSideButton(2, 0x40) }, second, 6},
+					{"browser key back", func() { pressBrowserKey(0xA6) }, first, 4},
+					{"browser key forward", func() { pressBrowserKey(0xA7) }, second, 6},
+				} {
+					step.press()
 					if m.active != step.tab || m.active.source.text.Caret() != step.caret {
-						failure = fmt.Errorf("%s button %d selected %s at %d", entry.title, step.button, m.active.name, m.active.source.text.Caret())
+						failure = fmt.Errorf("%s %s selected %s at %d (history index %d of %d)", entry.title, step.name, m.active.name, m.active.source.text.Caret(), m.navigation.index, len(m.navigation.points))
 						return
 					}
 				}

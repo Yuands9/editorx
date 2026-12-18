@@ -74,11 +74,11 @@ func (m *editorApp) fileTabScopePicker(c ui.C, blocked bool) {
 	}
 	name := uiText("文件标签范围")
 	button := ui.Row(c.Part("button")).Height(28).MaxWidth(138).PadX(8).Gap(5).Items(ui.Center).Radius(7).
-		HitWith(ui.ID(c.Part("scope")), name, gfx.HitOptions{Role: gfx.RoleButton, Value: label, Disabled: blocked}).
-		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Ring(1, m.theme.Ring)).Tooltip(name)
+		HitWith(ui.ID(c.Part("scope")), name, gfx.HitOptions{Role: gfx.RoleButton, Value: label, Disabled: blocked, Expandable: true, Expanded: state.fileTabsMenu}).Tooltip(name)
+	m.dropdownFrame(button, state.fileTabsMenu, blocked)
 	button.Children(func() {
 		ui.Text(c, label).FontSize(12).MinWidth(0).Ellipsis()
-		ui.Icon(c, chevronDownIcon).Size(9, 9).Shrink(0).Color(m.theme.MutedForeground)
+		ui.Icon(c, dropdownIcon(state.fileTabsMenu)).Size(12, 12).Shrink(0).Color(m.theme.Foreground)
 	})
 	if blocked {
 		state.fileTabsMenu = false

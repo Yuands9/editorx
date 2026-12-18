@@ -31,6 +31,8 @@ type SelectOptions struct {
 	Disabled    bool
 	Invalid     bool
 	Size        SelectSize
+	// Recipe replaces the theme's trigger look. The popup keeps its menu styling.
+	Recipe func(gfx.Theme, gfx.State, bool) SelectLook
 	// Icon, when it has any geometry, is painted before the trigger's value. A
 	// single-color icon takes the value's color; a multi-color one keeps its own.
 	Icon gfx.Icon
@@ -288,8 +290,15 @@ func (selectControl Select) paintTrigger() {
 			Invalid:  options.Invalid,
 			Disabled: options.Disabled,
 			Hovered:  enabled && (canvas.Hovered() == options.TriggerID || canvas.Pressed() == options.TriggerID),
+			Open:     options.Open,
 		}
-		look := selectRecipe(&selectControl.theme, state, options.Value == "")
+		placeholder := options.Value == ""
+		var look SelectLook
+		if options.Recipe != nil {
+			look = options.Recipe(selectControl.theme, state, placeholder)
+		} else {
+			look = selectRecipe(&selectControl.theme, state, placeholder)
+		}
 		paintTextEntryLook(canvas, selectControl.theme.Background.Alpha, bounds, look.Surface)
 		foreground := look.Foreground
 		value := options.Value
@@ -307,12 +316,16 @@ func (selectControl Select) paintTrigger() {
 		canvas.Label(value, gfx.Rect{X: textX, Y: bounds.Y, Width: selectMax(0, textWidth), Height: bounds.Height}, gfx.TextStyle{
 			Size: selectControl.textSize, Weight: gfx.WeightRegular, Color: foreground,
 		})
-		paintChevron(canvas, &chevronDownIcon, gfx.Rect{X: bounds.X + bounds.Width - chevronSpan, Y: bounds.Y, Width: selectIconSize, Height: bounds.Height}, look.Chevron)
+		chevron := &chevronDownIcon
+		if options.Open {
+			chevron = &chevronUpIcon
+		}
+		paintChevron(canvas, chevron, gfx.Rect{X: bounds.X + bounds.Width - chevronSpan, Y: bounds.Y, Width: selectIconSize, Height: bounds.Height}, look.Chevron)
 	}
 	if !options.TriggerID.IsZero() {
 		canvas.HitWithOptions(options.TriggerID, bounds, options.Label, gfx.HitOptions{
 			Role: gfx.RoleCombobox, Value: options.Value, Hint: options.Hint,
-			Disabled: options.Disabled, Expanded: options.Open, Invalid: options.Invalid,
+			Disabled: options.Disabled, Expandable: true, Expanded: options.Open, Invalid: options.Invalid,
 		})
 	}
 }

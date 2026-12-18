@@ -40,6 +40,9 @@ func paintSelect(f *Frame, n *Node) {
 		options.Size = components.SelectSizeSmall
 	}
 	options.Unpainted = n.Flags&FlagThemed == 0
+	if styles := f.GetStyles(); styles != nil {
+		options.Recipe = styles.Select
+	}
 	if d.GetSelected() >= 0 && d.GetSelected() < count {
 		options.Value = d.GetLabels()[d.GetSelected()]
 		if d.GetSelected() < len(d.GetIcons()) {

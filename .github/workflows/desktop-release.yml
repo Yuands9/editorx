@@ -63,6 +63,11 @@ jobs:
           $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-composition-webview'
           go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeDocumentComposition$' -v ./internal/editor
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify native mouse navigation
+        shell: pwsh
+        env:
+          VIVA_NATIVE_SMOKE: '1'
+        run: go test -mod=vendor -tags editorx_public -count=1 -timeout 45s -run '^TestNativeMouseSideButtonsNavigate$' -v ./internal/editor
       - name: Build and run Windows tests
         shell: pwsh
         env:

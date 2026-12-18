@@ -27,6 +27,8 @@ type Styles struct {
 	Checkbox func(Palette gfx.Theme, state gfx.State) style.CheckboxLook
 	// Switch dresses Switch, progress being how far the thumb has travelled.
 	Switch func(Palette gfx.Theme, state gfx.State, progress float32) style.SwitchLook
+	// Select dresses the trigger of a Select. state.Open reports the open list.
+	Select func(Palette gfx.Theme, state gfx.State, placeholder bool) style.SelectLook
 	// TextEntry dresses Input and Textarea: their fill, border, corners and
 	// shadow. Their padding, and where the text sits, stay the metrics'.
 	TextEntry func(Palette gfx.Theme, state gfx.State) style.TextEntryLook

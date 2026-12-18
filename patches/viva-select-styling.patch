@@ -1,0 +1,76 @@
+diff --git a/vendor/github.com/vivaui/viva/base/styles.go b/vendor/github.com/vivaui/viva/base/styles.go
+index 5a3dabd..f84f952 100644
+--- a/vendor/github.com/vivaui/viva/base/styles.go
++++ b/vendor/github.com/vivaui/viva/base/styles.go
+@@ -27,6 +27,8 @@ type Styles struct {
+ 	Checkbox func(Palette gfx.Theme, state gfx.State) style.CheckboxLook
+ 	// Switch dresses Switch, progress being how far the thumb has travelled.
+ 	Switch func(Palette gfx.Theme, state gfx.State, progress float32) style.SwitchLook
++	// Select dresses the trigger of a Select. state.Open reports the open list.
++	Select func(Palette gfx.Theme, state gfx.State, placeholder bool) style.SelectLook
+ 	// TextEntry dresses Input and Textarea: their fill, border, corners and
+ 	// shadow. Their padding, and where the text sits, stay the metrics'.
+ 	TextEntry func(Palette gfx.Theme, state gfx.State) style.TextEntryLook
+diff --git a/vendor/github.com/vivaui/viva/components/select.go b/vendor/github.com/vivaui/viva/components/select.go
+index 7ea6f3b..70a2011 100644
+--- a/vendor/github.com/vivaui/viva/components/select.go
++++ b/vendor/github.com/vivaui/viva/components/select.go
+@@ -31,6 +31,8 @@ type SelectOptions struct {
+ 	Disabled    bool
+ 	Invalid     bool
+ 	Size        SelectSize
++	// Recipe replaces the theme's trigger look. The popup keeps its menu styling.
++	Recipe func(gfx.Theme, gfx.State, bool) SelectLook
+ 	// Icon, when it has any geometry, is painted before the trigger's value. A
+ 	// single-color icon takes the value's color; a multi-color one keeps its own.
+ 	Icon gfx.Icon
+@@ -288,8 +290,15 @@ func (selectControl Select) paintTrigger() {
+ 			Invalid:  options.Invalid,
+ 			Disabled: options.Disabled,
+ 			Hovered:  enabled && (canvas.Hovered() == options.TriggerID || canvas.Pressed() == options.TriggerID),
++			Open:     options.Open,
++		}
++		placeholder := options.Value == ""
++		var look SelectLook
++		if options.Recipe != nil {
++			look = options.Recipe(selectControl.theme, state, placeholder)
++		} else {
++			look = selectRecipe(&selectControl.theme, state, placeholder)
+ 		}
+-		look := selectRecipe(&selectControl.theme, state, options.Value == "")
+ 		paintTextEntryLook(canvas, selectControl.theme.Background.Alpha, bounds, look.Surface)
+ 		foreground := look.Foreground
+ 		value := options.Value
+@@ -307,12 +316,16 @@ func (selectControl Select) paintTrigger() {
+ 		canvas.Label(value, gfx.Rect{X: textX, Y: bounds.Y, Width: selectMax(0, textWidth), Height: bounds.Height}, gfx.TextStyle{
+ 			Size: selectControl.textSize, Weight: gfx.WeightRegular, Color: foreground,
+ 		})
+-		paintChevron(canvas, &chevronDownIcon, gfx.Rect{X: bounds.X + bounds.Width - chevronSpan, Y: bounds.Y, Width: selectIconSize, Height: bounds.Height}, look.Chevron)
++		chevron := &chevronDownIcon
++		if options.Open {
++			chevron = &chevronUpIcon
++		}
++		paintChevron(canvas, chevron, gfx.Rect{X: bounds.X + bounds.Width - chevronSpan, Y: bounds.Y, Width: selectIconSize, Height: bounds.Height}, look.Chevron)
+ 	}
+ 	if !options.TriggerID.IsZero() {
+ 		canvas.HitWithOptions(options.TriggerID, bounds, options.Label, gfx.HitOptions{
+ 			Role: gfx.RoleCombobox, Value: options.Value, Hint: options.Hint,
+-			Disabled: options.Disabled, Expanded: options.Open, Invalid: options.Invalid,
++			Disabled: options.Disabled, Expandable: true, Expanded: options.Open, Invalid: options.Invalid,
+ 		})
+ 	}
+ }
+diff --git a/vendor/github.com/vivaui/viva/ui/select_paint.go b/vendor/github.com/vivaui/viva/ui/select_paint.go
+index 8e1b4dc..1ec2925 100644
+--- a/vendor/github.com/vivaui/viva/ui/select_paint.go
++++ b/vendor/github.com/vivaui/viva/ui/select_paint.go
+@@ -40,6 +40,9 @@ func paintSelect(f *Frame, n *Node) {
+ 		options.Size = components.SelectSizeSmall
+ 	}
+ 	options.Unpainted = n.Flags&FlagThemed == 0
++	if styles := f.GetStyles(); styles != nil {
++		options.Recipe = styles.Select
++	}
+ 	if d.GetSelected() >= 0 && d.GetSelected() < count {
+ 		options.Value = d.GetLabels()[d.GetSelected()]
+ 		if d.GetSelected() < len(d.GetIcons()) {

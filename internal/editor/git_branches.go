@@ -42,9 +42,9 @@ func (m *editorApp) gitBranchControls(c ui.C, busy bool) {
 		hint += " · " + gitWorkspaceTrackingLabel(repo)
 	}
 	context := c.Part("switch")
-	control := ui.Row(context).Grow(1).MinWidth(0).Height(25).Gap(6).PadRight(4).Radius(5).Items(ui.Center)
-	control.HitWith(ui.ID(context), uiText("切换分支"), gfx.HitOptions{Role: gfx.RoleButton, Value: label, Disabled: busy}).
-		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover)).Tooltip(hint)
+	control := ui.Row(context).Grow(1).MinWidth(0).Height(25).Gap(6).PadX(6).Radius(5).Items(ui.Center)
+	control.HitWith(ui.ID(context), uiText("切换分支"), gfx.HitOptions{Role: gfx.RoleButton, Value: label, Disabled: busy}).Tooltip(hint)
+	m.dropdownFrame(control, git.branches.switching, busy)
 	control.Children(func() {
 		ui.Icon(c, gitBranchIcon).Size(14, 14).Shrink(0).Color(m.theme.Ring)
 		ui.Text(c, label).FontSize(13).Bold().Grow(1).MinWidth(0).Ellipsis()
@@ -53,7 +53,7 @@ func (m *editorApp) gitBranchControls(c ui.C, busy bool) {
 		} else if git.snapshot.branch != "" && git.snapshot.hasCommit && !strings.HasPrefix(git.snapshot.branch, "HEAD ") {
 			ui.Text(c, uiText("没有上游")).FontSize(10).Muted().Ellipsis()
 		}
-		ui.Icon(c, chevronDownIcon).Size(10, 10).Shrink(0).Color(m.theme.MutedForeground)
+		ui.Icon(c, dropdownIcon(git.branches.switching)).Size(12, 12).Shrink(0).Color(m.theme.Foreground)
 	})
 	if control.Clicked() {
 		c.After(m.openGitBranchPicker)

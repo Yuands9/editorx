@@ -30,8 +30,8 @@ func (m *editorApp) gitWorkspaceButton(c ui.C, project string, blocked bool) {
 		hint += " · " + chord.Label()
 	}
 	button := ui.Row(c.Part("button")).MinWidth(60).MaxWidth(228).Height(28).PadX(8).Gap(6).Items(ui.Center).Radius(7).
-		HitWith(ui.ID(c.Part("git-button")), uiText("Git 分支"), gfx.HitOptions{Role: gfx.RoleButton, Value: label, Disabled: blocked}).
-		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover)).Tooltip(hint)
+		HitWith(ui.ID(c.Part("git-button")), uiText("Git 分支"), gfx.HitOptions{Role: gfx.RoleButton, Value: label, Disabled: blocked, Expandable: true, Expanded: state.open}).Tooltip(hint)
+	m.dropdownFrame(button, state.open, blocked)
 	button.Children(func() {
 		ui.Icon(c, gitBranchIcon).Size(14, 14).Shrink(0).Color(m.theme.Ring)
 		ui.Text(c, label).FontSize(13).Bold().MinWidth(0).Ellipsis()
@@ -41,7 +41,7 @@ func (m *editorApp) gitWorkspaceButton(c ui.C, project string, blocked bool) {
 		if current.behind > 0 {
 			ui.Text(c, fmt.Sprintf("↓%d", current.behind)).FontSize(11).Color(m.theme.Ring).Shrink(0)
 		}
-		ui.Icon(c, chevronDownIcon).Size(10, 10).Shrink(0).Color(m.theme.MutedForeground)
+		ui.Icon(c, dropdownIcon(state.open)).Size(12, 12).Shrink(0).Color(m.theme.Foreground)
 	})
 	if blocked {
 		state.open = false

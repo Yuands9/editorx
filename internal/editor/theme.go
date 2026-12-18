@@ -116,6 +116,7 @@ var editorControlStyles = ui.Styles{
 		}
 		return components.TextEntryLook{Fill: fill, Radius: theme.Metrics.RadiusControl}
 	},
+	Select: dropdownRecipe,
 	Checkbox: func(theme gfx.Theme, state gfx.State) components.CheckboxLook {
 		theme.Input = theme.MutedForeground
 		theme.Input.Alpha = .7
@@ -126,6 +127,57 @@ var editorControlStyles = ui.Styles{
 		theme.Primary = theme.Ring
 		return components.SwitchRecipe(theme, state, progress)
 	},
+}
+
+func dropdownRecipe(theme gfx.Theme, state gfx.State, placeholder bool) components.SelectLook {
+	fill := theme.Muted.Mix(theme.CardElevated, .5)
+	border := theme.Border.Mix(theme.MutedForeground, .75)
+	foreground, chevron := theme.Foreground, theme.Foreground
+	if placeholder {
+		foreground = theme.MutedForeground
+	}
+	if state.Disabled {
+		fill, border = theme.Muted, theme.Border
+		foreground, chevron = theme.MutedForeground, theme.MutedForeground.WithAlpha(.6)
+	} else {
+		if state.Hovered || state.Open {
+			fill = theme.Hover
+		}
+		if state.Focused || state.FocusVisible || state.Open {
+			border = theme.Ring
+		}
+		if state.Invalid {
+			border = theme.Danger
+		}
+	}
+	return components.SelectLook{
+		Surface:    components.TextEntryLook{Fill: fill, Border: border, BorderWidth: 1, Radius: theme.Metrics.RadiusControl},
+		Foreground: foreground, Chevron: chevron,
+	}
+}
+
+func (m *editorApp) dropdownFrame(box ui.Box, open, disabled bool) ui.Box {
+	look := dropdownRecipe(m.theme, gfx.State{Open: open, Disabled: disabled}, false).Surface
+	return box.Background(look.Fill).Border(look.BorderWidth, look.Border).
+		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Border(m.theme.Ring))
+}
+
+func dropdownIcon(open bool) gfx.Icon {
+	if open {
+		return chevronUpIcon
+	}
+	return chevronDownIcon
+}
+
+func dropdownButtonRecipe(open bool) func(gfx.Theme, components.ButtonVariant, gfx.State) components.ButtonLook {
+	return func(theme gfx.Theme, _ components.ButtonVariant, state gfx.State) components.ButtonLook {
+		state.Open = open
+		look := dropdownRecipe(theme, state, false)
+		return components.ButtonLook{
+			Background: look.Surface.Fill, Border: look.Surface.Border, Radius: look.Surface.Radius,
+			Foreground: look.Foreground, Filled: true, Bordered: true,
+		}
+	}
 }
 
 func settingsBackButton(c ui.C, blocked bool) ui.Box {

@@ -38,7 +38,9 @@ func (m *editorApp) eolPicker(c ui.C, tab *editorTab, blocked bool) {
 	if label == "" {
 		label = "LF"
 	}
-	button := ui.Button(c.Part("file-eol"), label).Icon(chevronDownIcon).Ghost().Height(24).PadX(7).FontSize(12).Tooltip(m.menuText("转换换行格式")).Disabled(blocked || !canConvertText(tab))
+	button := ui.Button(c.Part("file-eol"), label).Icon(dropdownIcon(m.eolMenu)).
+		ButtonRecipe(dropdownButtonRecipe(m.eolMenu)).Height(24).PadX(7).FontSize(12).
+		Tooltip(m.menuText("转换换行格式")).Disabled(blocked || !canConvertText(tab))
 	if button.Clicked() {
 		m.eolMenu = !m.eolMenu
 	}

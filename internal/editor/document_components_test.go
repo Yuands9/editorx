@@ -21,6 +21,59 @@ import (
 	"github.com/vivaui/viva/app"
 )
 
+func TestDocumentComponentReleaseSources(t *testing.T) {
+	t.Setenv("EDITORX_COMPONENT_SOURCE", "")
+	legacy := documentComponentSources("0.56.9")
+	if len(legacy) != 1 || legacy[0].base != editorRepositoryURL+"/releases/download/v0.56.9/" {
+		t.Fatalf("legacy component source changed: %v", legacy)
+	}
+	sources := documentComponentSources("0.56.10")
+	if len(sources) != 2 || sources[0].base != editorRepositoryURL+"/releases/download/components-v0.56.10/" ||
+		sources[1].base != officialCNBRepository+"/-/releases/download/components-v0.56.10/" {
+		t.Fatalf("unexpected split component sources: %v", sources)
+	}
+
+	const payload = "verified component"
+	digest := sha256.Sum256([]byte(payload))
+	spec := doccomponents.Spec{Bytes: int64(len(payload)), SHA256: hex.EncodeToString(digest[:])}
+	name := spec.Filename(doccomponents.Excalidraw)
+	for _, test := range []struct {
+		name, githubBody string
+		githubStatus     int
+		wantMirror       bool
+	}{
+		{"GitHub available", payload, http.StatusOK, false},
+		{"GitHub missing", "", http.StatusNotFound, true},
+		{"GitHub corrupt", strings.Repeat("x", len(payload)), http.StatusOK, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			sources[0].client = &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+				if request.URL.String() != sources[0].base+name {
+					t.Errorf("unexpected GitHub URL %s", request.URL)
+				}
+				return &http.Response{StatusCode: test.githubStatus, Body: io.NopCloser(strings.NewReader(test.githubBody))}, nil
+			})}
+			var mirrorCalled bool
+			sources[1].client = &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+				mirrorCalled = true
+				if request.URL.String() != sources[1].base+name {
+					t.Errorf("unexpected CNB URL %s", request.URL)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(payload))}, nil
+			})}
+			path := filepath.Join(t.TempDir(), name)
+			progress := &dictionaryProgress{}
+			if err := downloadDocumentComponent(context.Background(), sources, name, spec, path, progress); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || string(data) != payload || progress.received.Load() != spec.Bytes || mirrorCalled != test.wantMirror {
+				t.Fatalf("unexpected download %q, mirror used %t: %v", data, mirrorCalled, err)
+			}
+		})
+	}
+}
+
 func TestDocumentComponentsInstallIndependentlyAndOpenOffline(t *testing.T) {
 	work := t.TempDir()
 	contents := make(map[string][]byte)

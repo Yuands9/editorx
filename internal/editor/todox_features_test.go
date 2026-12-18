@@ -460,6 +460,21 @@ func TestTodoXWorkflowAndTaskSorting(t *testing.T) {
 			check(session.Screenshot(filepath.Join(output, name+".png")))
 		}
 	}
+	previewDropdowns := func(name string) {
+		t.Helper()
+		if os.Getenv("VIVA_PREVIEW_DIR") == "" {
+			return
+		}
+		light := m.light
+		m.setLightMode(false)
+		check(session.Frame())
+		preview(name + "-dark")
+		m.setLightMode(true)
+		check(session.Frame())
+		preview(name + "-light")
+		m.setLightMode(light)
+		check(session.Frame())
+	}
 	check(session.ClickLabel("button:3/3"))
 	wait(func() bool { return p.stepDialog != nil })
 	preview("TodoX-Step-Dialog")
@@ -480,6 +495,7 @@ func TestTodoXWorkflowAndTaskSorting(t *testing.T) {
 	}
 	click("返回待办")
 	click("TodoX 设置")
+	previewDropdowns("TodoX-Settings-Picker")
 	click("交付时间")
 	click("保存设置")
 	wait(func() bool { return service.current.settings.SortByDue })
@@ -561,6 +577,7 @@ func TestTodoXWorkflowAndTaskSorting(t *testing.T) {
 		t.Fatal("due-date sort did not preserve urgent priority")
 	}
 	preview("TodoX-Task-List")
+	previewDropdowns("TodoX-List-Filters")
 	click("全屏显示面板")
 	wait(func() bool { return p.wide })
 	preview("TodoX-Wide-Task-List")
@@ -602,6 +619,7 @@ func TestTodoXWorkflowAndTaskSorting(t *testing.T) {
 		t.Fatal("date-added sort did not preserve urgent priority")
 	}
 	check(session.ClickLabel("combobox:任务来源"))
+	previewDropdowns("TodoX-Source-Open")
 	check(session.ClickLabel("option:交付项目"))
 	if _, err := session.Locate("button:加急任务"); err == nil {
 		t.Fatal("source filter still showed an unrelated task")

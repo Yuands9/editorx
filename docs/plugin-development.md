@@ -24,7 +24,7 @@
 
 功能扩展支持单文件 CommonJS 入口中的选区命令，例如 [Sort Lines](https://open-vsx.org/extension/Tyriar/sort-lines) 的普通升序排序。运行环境在第一次执行命令时单独下载并校验。命令只读取和编辑选区对应的临时文档，修改应用前会显示预览。当前支持命令注册、行和选区读取、编辑及部分设置默认值，完整 VS Code 工作区、终端和调试 API 尚未接入。
 
-Windows 和 macOS 的发布构建会分别生成 `EditorX-component-extension-host-<系统>-<架构>-<校验值>.zip`。发布时将对应架构的运行组件和主程序上传到同一版本，程序按内置校验值下载和缓存组件。
+Windows 和 macOS 的发布构建会分别生成 `EditorX-component-extension-host-<系统>-<架构>-<校验值>.zip`。从 v0.56.10 起，运行组件与其他按需组件一起发布到 `components-v<版本号>`，程序按内置校验值下载和缓存组件。
 
 ## 提交市场
 
@@ -42,4 +42,4 @@ Windows 和 macOS 的发布构建会分别生成 `EditorX-component-extension-ho
 
 在「插件中心 → 已安装 → Ctool」打开加解密、哈希、编解码和格式转换工具。Windows 安装包随包提供组件，缺少对应版本的组件时会在首次打开提示下载并校验。工作区只加载本地资源，在线 IP 查询等依赖外部服务的功能在面板内不可用。
 
-发布构建以固定提交构建 [Ctool Web 版](https://github.com/baiy/Ctool)，生成 `EditorX-component-ctool-<校验值>.zip`。将该组件与主程序一起上传到同一版本，以便独立版首次下载。
+发布构建以固定提交构建 [Ctool Web 版](https://github.com/baiy/Ctool)，生成 `EditorX-component-ctool-<校验值>.zip`。组件发布页按版本提供 Windows 和 macOS 所需的压缩包。

@@ -42,6 +42,7 @@ func TestUpdateSettingsAndDiagnosticsControls(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(strings.NewReader(
 			`[
 				{"tag_name":"v0.42.0","published_at":"2026-11-28T03:00:00Z","body":"### 改进\n- 调整更新设置。"},
+				{"tag_name":"components-v0.42.0","prerelease":true,"body":"按需组件。"},
 				{"tag_name":"v0.41.0","published_at":"2026-11-27T03:00:00Z","body":"### 问题修复\n- 已修复保存提示\n- 保留外部修改和本地草稿。\n\n### 改进\n- 更新日志按版本展开。"},
 				{"tag_name":"v0.40.0","published_at":"2026-11-26T03:00:00Z","body":"优化项目文件定位。"}
 			]`,

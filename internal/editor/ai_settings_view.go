@@ -167,15 +167,15 @@ func (m *editorApp) aiChatPreferences(c ui.C) {
 func (m *editorApp) aiProviderPicker(c ui.C, disabled bool) {
 	a, e := &m.ai, &m.ai.settings
 	m.aiSettingsRow(c, "服务商", func() {
-		trigger := m.workbenchFrame(ui.Row(c).Width(222).Height(36).PadX(10).Gap(7).Items(ui.Center), 9).
-			Background(m.theme.Card)
+		trigger := m.dropdownFrame(ui.Row(c).Width(222).Height(36).PadX(10).Gap(7).Items(ui.Center).
+			Radius(m.theme.Metrics.RadiusControl), e.providersOpen, disabled)
 		trigger.HitWith(ui.ID(c), uiText("服务商预设"), gfx.HitOptions{
 			Role: gfx.RoleCombobox, Value: aiProviderLabel(e.provider), Expandable: true, Expanded: e.providersOpen, Disabled: disabled,
-		}).Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Border(m.theme.Ring))
+		})
 		trigger.Children(func() {
 			m.aiProviderMark(c, e.provider, 17)
 			ui.Text(c, aiProviderLabel(e.provider)).FontSize(13).Grow(1).MinWidth(0).Ellipsis()
-			ui.Icon(c, chevronDownIcon).Size(12, 12).Shrink(0).Color(m.theme.MutedForeground)
+			ui.Icon(c, dropdownIcon(e.providersOpen)).Size(14, 14).Shrink(0).Color(m.theme.Foreground)
 		})
 		if trigger.Clicked() {
 			e.providersOpen = !e.providersOpen

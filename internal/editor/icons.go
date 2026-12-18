@@ -99,6 +99,10 @@ var chevronDownIcon = gfx.Icon{
 	ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound,
 	Commands: []gfx.PathCommand{gfx.MoveTo(7, 10), gfx.LineTo(12, 15), gfx.LineTo(17, 10)},
 }
+var chevronUpIcon = gfx.Icon{
+	ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound,
+	Commands: []gfx.PathCommand{gfx.MoveTo(7, 14), gfx.LineTo(12, 9), gfx.LineTo(17, 14)},
+}
 var markdownCheckIcon = gfx.Icon{
 	ViewBox: 24, Stroke: 2, Cap: gfx.CapRound, Join: gfx.JoinRound,
 	Commands: []gfx.PathCommand{gfx.MoveTo(5, 12), gfx.LineTo(10, 17), gfx.LineTo(19, 7)},

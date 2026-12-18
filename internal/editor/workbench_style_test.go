@@ -251,6 +251,15 @@ func TestWorkbenchStyleColorsAndNativeMaterial(t *testing.T) {
 		if blue.Blue <= blue.Red {
 			t.Fatalf("Midnight Blue lost its blue tint, light=%t: %+v", light, blue)
 		}
+		for _, palette := range workbenchPaletteIDs {
+			theme := styledWorkbenchTheme("", palette, "", light)
+			closed := dropdownRecipe(theme, gfx.State{}, false)
+			opened := dropdownRecipe(theme, gfx.State{Open: true}, false)
+			if closed.Surface.Fill.Alpha != 1 || workbenchContrast(closed.Surface.Border, closed.Surface.Fill) < 3 ||
+				workbenchContrast(closed.Chevron, closed.Surface.Fill) < 4.5 || opened.Surface.Border != theme.Ring {
+				t.Fatalf("weak dropdown affordance, palette=%q light=%t", palette, light)
+			}
+		}
 	}
 	for _, style := range workbenchStyles {
 		for _, light := range []bool{false, true} {

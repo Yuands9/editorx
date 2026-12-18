@@ -11,7 +11,9 @@ func (m *editorApp) encodingPicker(c ui.C, tab *editorTab, blocked bool) {
 		m.encodingMenu = false
 	}
 	_, composing := tab.source.text.Composition()
-	button := ui.Button(c.Part("file-encoding"), tab.doc.encoding.label(tab.doc.bom)).Icon(chevronDownIcon).Ghost().Height(24).PadX(7).FontSize(12).Tooltip(m.menuText("文件编码")).Disabled(blocked || composing || tab.savingText != nil)
+	button := ui.Button(c.Part("file-encoding"), tab.doc.encoding.label(tab.doc.bom)).Icon(dropdownIcon(m.encodingMenu)).
+		ButtonRecipe(dropdownButtonRecipe(m.encodingMenu)).Height(24).PadX(7).FontSize(12).
+		Tooltip(m.menuText("文件编码")).Disabled(blocked || composing || tab.savingText != nil)
 	if button.Clicked() {
 		m.encodingMenu = !m.encodingMenu
 	}

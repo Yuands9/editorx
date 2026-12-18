@@ -31,6 +31,7 @@ func TestTodoXOpensFromSidebarByDefault(t *testing.T) {
 				m = newIDEEditorApp()
 			}
 			m.dataDirectory = t.TempDir()
+			m.menuLanguage = menuChinese
 			t.Setenv("LOCALAPPDATA", t.TempDir())
 			t.Cleanup(m.localTodoWorkbench.close)
 			session := openTestSession(t, m)
@@ -41,6 +42,29 @@ func TestTodoXOpensFromSidebarByDefault(t *testing.T) {
 				return m.todoXEnabled && m.todoXEnablePrompt == nil && m.todoPanel != nil && m.todoWorkbench().current != nil
 			}, 3*time.Second); err != nil {
 				t.Fatal("first click should open the built-in workbench", err)
+			}
+			for _, size := range [][2]int{{1440, 900}, {900, 560}} {
+				if err := session.Resize(size[0], size[1]); err != nil {
+					t.Fatal(err)
+				}
+				var bounds gfx.Rect
+				var tabWidth float32
+				for _, label := range []string{"列表", "看板", "日历", "记录", "项目"} {
+					hit, err := session.Locate("tab:" + label)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if tabWidth == 0 {
+						bounds, tabWidth = hit.Bounds, hit.Bounds.Width
+					}
+					if hit.Bounds.Y != bounds.Y || hit.Bounds.Width < tabWidth-1 || hit.Bounds.Width > tabWidth+1 {
+						t.Fatalf("TodoX tabs do not share a row equally at %v: %q %+v", size, label, hit.Bounds)
+					}
+					bounds.Width = hit.Bounds.X + hit.Bounds.Width - bounds.X
+				}
+				if bounds.Width < m.todoPanel.bounds.Width-40 {
+					t.Fatalf("TodoX tabs leave unused space at %v: tabs=%.0f panel=%.0f", size, bounds.Width, m.todoPanel.bounds.Width)
+				}
 			}
 		})
 	}

@@ -118,12 +118,11 @@ func (m *editorApp) todoXWorkspace(c ui.C, p *todoXPanel, data *todoXSnapshot, b
 }
 
 func (m *editorApp) todoXWorkspaceTabs(c ui.C, p *todoXPanel, blocked bool) {
-	var layout ui.Box
+	height := float32(30)
 	if p.wide {
-		layout = ui.Row(c).Grow(1).MinWidth(0).Gap(4)
-	} else {
-		layout = ui.Flow(c).FillWidth().Gap(3).LineGap(3)
+		height = 36
 	}
+	layout := ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(4)
 	m.workbenchFrame(layout.Pad(4), 12).Background(m.theme.Card).Children(func() {
 		for _, view := range []struct {
 			id, label string
@@ -134,20 +133,17 @@ func (m *editorApp) todoXWorkspaceTabs(c ui.C, p *todoXPanel, blocked bool) {
 		} {
 			item, label := c.Key(view.id), uiText(view.label)
 			selected := p.page == view.id
-			tab := ui.Row(item).Height(30).PadX(6).Gap(5).Center().Radius(8).
+			tab := ui.Row(item).Height(height).Grow(1).Basis(0).MinWidth(0).PadX(4).Gap(4).Center().Radius(8).
 				HitWith(ui.ID(item), label, gfx.HitOptions{Role: gfx.RoleTab, Selected: selected, Disabled: blocked}).
-				Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Ring(1, m.theme.Ring))
-			if p.wide {
-				tab.Height(36).Grow(1).Basis(0).MinWidth(0)
-			}
+				Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Ring(1, m.theme.Ring)).Tooltip(label)
 			color := m.theme.MutedForeground
 			if selected {
 				tab.Background(m.theme.Secondary)
 				color = m.theme.SecondaryForeground
 			}
 			tab.Children(func() {
-				ui.Icon(item.Part("icon"), view.icon).Size(14, 14).Color(color).Shrink(0)
-				text := ui.Text(item.Part("label"), label).FontSize(13).Color(color)
+				ui.Icon(item.Part("icon"), view.icon).Size(13, 13).Color(color).Shrink(0)
+				text := ui.Text(item.Part("label"), label).FontSize(13).Color(color).MinWidth(0).Ellipsis().Shrink(1)
 				if selected {
 					text.Bold()
 				}
@@ -313,7 +309,7 @@ func (m *editorApp) todoXWorkspaceSearch(c ui.C, p *todoXPanel, sources []string
 					return uiText("全部来源")
 				}
 				return value
-			}).Width(100).Height(30).Label(uiText("任务来源")).Disabled(blocked)
+			}).Width(114).Height(30).Label(uiText("任务来源")).Disabled(blocked)
 			if previous != p.source {
 				p.list, p.cardMenu = ui.ListState{}, false
 			}

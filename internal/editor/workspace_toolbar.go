@@ -267,8 +267,8 @@ func (m *editorApp) projectToolbarButton(c ui.C, project string, compact, blocke
 		label = filepath.Base(project)
 	}
 	button := ui.Row(c.Part("button")).MinWidth(67).MaxWidth(185).Height(28).PadX(8).Gap(6).Items(ui.Center).Radius(7).
-		HitWith(ui.ID(c.Part("project-button")), uiText("切换项目"), gfx.HitOptions{Role: gfx.RoleButton, Value: label, Disabled: blocked}).
-		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Background(m.theme.Hover))
+		HitWith(ui.ID(c.Part("project-button")), uiText("切换项目"), gfx.HitOptions{Role: gfx.RoleButton, Value: label, Disabled: blocked, Expandable: true, Expanded: state.projectMenu})
+	m.dropdownFrame(button, state.projectMenu, blocked)
 	if compact {
 		button.Width(42).MinWidth(0).PadX(4).Justify(ui.Center).Tooltip(uiText("切换项目"))
 	}
@@ -277,7 +277,7 @@ func (m *editorApp) projectToolbarButton(c ui.C, project string, compact, blocke
 		if !compact {
 			ui.Text(c, label).FontSize(13).Bold().MinWidth(0).Ellipsis()
 		}
-		ui.Icon(c, chevronDownIcon).Size(10, 10).Shrink(0).Color(m.theme.MutedForeground)
+		ui.Icon(c, dropdownIcon(state.projectMenu)).Size(12, 12).Shrink(0).Color(m.theme.Foreground)
 	})
 	if blocked {
 		state.projectMenu = false

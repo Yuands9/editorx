@@ -65,6 +65,7 @@ const (
 	wmFontChange       = 29
 	wmMouseLeave       = 675
 	wmDPIChanged       = 736
+	wmAppCommand       = 0x0319
 	wmAllowClose       = 32769
 	wmApplyCursor      = 32770
 	wmRedraw           = 32771
@@ -77,6 +78,13 @@ const (
 	spiSetFontSmoothingContrast    = 0x200b
 	spiSetFontSmoothingType        = 0x200d
 	spiSetFontSmoothingOrientation = 0x2013
+)
+
+const (
+	appCommandBrowserBack    = 1
+	appCommandBrowserForward = 2
+	vkBrowserBack            = 0xa6
+	vkBrowserForward         = 0xa7
 )
 
 type windowState struct {
@@ -870,6 +878,10 @@ func windowProc(window, kind, first, second uintptr) (result uintptr) {
 		}
 		invalidateRect.Call(window, 0, 0)
 		return 0
+	case wmAppCommand:
+		if state.browserNavigationCommand((second >> 16) & 0x0fff) { // Strip the device flags.
+			return 1
+		}
 	case wmLeftDown, wmLeftUp, wmRightDown, wmRightUp, wmMiddleDown, wmMiddleUp, wmXButtonDown, wmXButtonUp, wmMouseMove:
 		x16, y16 := int32(int16(second)), int32(int16(second>>16))
 		switch kind {
@@ -985,6 +997,15 @@ func windowProc(window, kind, first, second uintptr) (result uintptr) {
 		}
 		state.modifierTap(first, second, true, modifiers())
 	case wmKeyDown, wmSysKeyDown:
+		if first == vkBrowserBack || first == vkBrowserForward {
+			command := uintptr(appCommandBrowserBack)
+			if first == vkBrowserForward {
+				command = appCommandBrowserForward
+			}
+			if state.browserNavigationCommand(command) {
+				return 0
+			}
+		}
 		if state.textEnabled && state.imeComposing {
 			break // IME candidate keys must not submit or dismiss the surrounding form.
 		}
@@ -1469,6 +1490,35 @@ func (state *windowState) testEvents() {
 	if os.Getenv("VIVA_TEST_AUTOCLOSE") != "" {
 		postMessage.Call(state.window, wmAllowClose, 0, 0)
 	}
+}
+
+// A side button or a browser key can arrive as WM_APPCOMMAND. The raw side
+// button path already consumes WM_XBUTTONUP, so DefWindowProc cannot echo it.
+func (state *windowState) browserNavigationCommand(command uintptr) bool {
+	if state.config.OnPointer == nil {
+		return false
+	}
+	var button gfx.PointerButton
+	switch command {
+	case appCommandBrowserBack:
+		button = gfx.PointerButtonBack
+	case appCommandBrowserForward:
+		button = gfx.PointerButtonForward
+	default:
+		return false
+	}
+	var screen point
+	getCursorPos.Call(uintptr(unsafe.Pointer(&screen)))
+	client := screen
+	screenToClient.Call(state.window, uintptr(unsafe.Pointer(&client)))
+	state.pointerEvents++
+	frame, err := state.config.OnPointer(platform.PointerEvent{
+		Kind: platform.PointerDown, Button: button, Modifiers: modifiers(), ClickCount: 1,
+		X: float32(client.X) / state.scale, Y: float32(client.Y) / state.scale,
+		ScreenX: float32(screen.X) / state.scale, ScreenY: float32(screen.Y) / state.scale,
+	})
+	state.frame(frame, err)
+	return true
 }
 
 // sideButton is the button a WM_XBUTTON message is for. The high word of wParam

@@ -2,7 +2,7 @@ package version
 
 import "runtime/debug"
 
-const Number = "0.56.9"
+const Number = "0.56.10"
 
 // BuildDate is set by dev.ps1 when packaging the executable.
 var BuildDate string

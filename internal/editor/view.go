@@ -1392,7 +1392,9 @@ func (m *editorApp) languagePicker(c ui.C, t *editorTab, blocked bool) {
 	if blocked {
 		m.languageMenu = false
 	}
-	button := ui.Button(c, m.menuText(t.format())).Icon(chevronDownIcon).Ghost().Height(24).FontSize(12).PadX(7).Tooltip(m.menuText("切换文件类型")).Disabled(blocked)
+	button := ui.Button(c, m.menuText(t.format())).Icon(dropdownIcon(m.languageMenu)).
+		ButtonRecipe(dropdownButtonRecipe(m.languageMenu)).Height(24).FontSize(12).PadX(7).
+		Tooltip(m.menuText("切换文件类型")).Disabled(blocked)
 	if button.Clicked() {
 		m.languageMenu = !m.languageMenu
 	}

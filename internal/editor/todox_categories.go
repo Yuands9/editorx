@@ -74,7 +74,7 @@ func (m *editorApp) todoXCategoryFilters(c ui.C, p *todoXPanel, categories []tod
 	previous := p.categoryID
 	ui.Select(c, &p.categoryID, choices, func(id int64) string {
 		return names[id]
-	}).Label(uiText("任务分类")).FillWidth().Height(28).Disabled(blocked)
+	}).Label(uiText("任务分类")).FillWidth().Height(30).Disabled(blocked)
 	if p.categoryID != previous {
 		p.list, p.cardMenu = ui.ListState{}, false
 	}

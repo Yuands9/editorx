@@ -226,7 +226,11 @@ EditorX 的自有源码采用 [Apache-2.0](../LICENSE)。GitHub 仓库提供 Go 
 
 「更新」设置页进入时加载 GitHub Releases 的第一批 5 条记录。用户点击加载更多时才请求下一页。GitHub API 受限时，更新日志回退到 GitHub 公开订阅。版本检查使用 GitHub 公开发布页校验附件，必要时使用官方 CNB 发布页提供的版本与附件信息。GitHub 和 CNB 下载的更新均校验最终 EXE 的 SHA-256 与 Windows PE 架构，已知大小时也校验长度。Windows 从 GitHub 下载失败时，清理失败文件，提示从官方 CNB 下载，并将 CNB 保存为下次的默认来源。用户点击「从 CNB 下载」后才开始本次镜像下载。两边发布使用同一个 Git 标签和相同的 Windows、macOS 发布附件，分别发布后核对附件下载结果和 SHA-256。 [CNB 镜像仓库](https://cnb.cool/yuands9/editorx)
 
-公开版使用 `-PublicRelease` 构建，使用独立的 Office 前端资源和 `editorx_public` 标签。发布时将版本标签指向对应源码，上传 Windows x64 与 ARM64 的 NSIS 安装包、用于更新的完整 EXE 及可用差分包、按需组件，以及分开的 macOS Apple 芯片和 Intel ZIP。GitHub 为该标签自动生成 ZIP 和 TAR.GZ 源码包。EXE 内嵌汇总的第三方许可文本 `THIRD-PARTY-NOTICES.txt`，构建目录也提供明文副本。发布前执行公开版测试，按改动范围运行原生检查。Office 或渲染变更覆盖 Excel 和 PDF，内置待办变更覆盖 Windows 浮球及对应交互。
+公开版使用 `-PublicRelease` 构建，使用独立的 Office 前端资源和 `editorx_public` 标签。从 v0.56.10 起，主版本附件包括 Windows x64 与 ARM64 的 NSIS 安装包、用于更新的完整 EXE 和增量包，以及 macOS Apple 芯片和 Intel 安装 ZIP。GitHub 自动生成 ZIP 和 TAR.GZ 源码包。Windows 安装包仍附带白板和字体等离线资源。EXE 内嵌汇总的第三方许可文本 `THIRD-PARTY-NOTICES.txt`，构建目录也提供明文副本。
+
+按需组件使用 `components-v<版本号>` 标签，GitHub 和 CNB 提供相同的 ZIP。客户端先从 GitHub 下载，遇到网络或校验错误可回退到官方 CNB，并按主程序内置的完整 SHA-256 校验后缓存。v0.56.9 及更早版本继续使用原发布页中的同名组件附件。
+
+四个平台的 `Desktop release verification` 通过后，在默认分支运行 `Publish verified EditorX desktop release`，填入验证任务 ID 和 Markdown 发布说明。发布任务使用 `CNB_RELEASE_TOKEN` secret，令牌范围为 `yuands9/editorx` 的代码和发布读写。工作流同步版本和组件标签，在 GitHub 和 CNB 都发布并校验组件后再发布主版本，最后下载验证两站主版本附件的 SHA-256。组件发布标记为预发布，主版本发布标记为最新。
 
 设置「关于」的 Windows「打开方式」入口将应用与常用扩展名登记到当前用户的 `Software/Classes`，写入应用路径、OpenWithProgids 和经典右键动词，并通知资源管理器更新关联缓存。现有默认应用由 Windows 管理。构建目录提供兼容旧版 EXE 的 `register-open-with.ps1`，支持显式路径和撤销脚本登记。
 

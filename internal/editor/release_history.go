@@ -72,7 +72,7 @@ func fetchEditorReleaseHistory(ctx context.Context, client *http.Client, endpoin
 		}
 	}
 	for _, record := range records {
-		if record.Draft || record.Tag == "" || record.Tag == "." || record.Tag == ".." {
+		if record.Draft || record.Tag == "" || record.Tag == "." || record.Tag == ".." || strings.HasPrefix(record.Tag, documentComponentTagPrefix) {
 			continue
 		}
 		result.versions = append(result.versions, editorReleasedVersion{

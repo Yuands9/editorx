@@ -17,11 +17,10 @@ var aiSelectedIcon = gfx.Icon{ViewBox: 24, Stroke: 1.9, Cap: gfx.CapRound, Join:
 	gfx.MoveTo(5, 12), gfx.LineTo(9.5, 16.5), gfx.LineTo(19, 7),
 }}
 
-func (m *editorApp) aiPickerPill(c ui.C, label, tooltip string, blocked bool) ui.Box {
-	pill := ui.Row(c).Height(30).PadX(8).Gap(4).Items(ui.Center).Radius(8)
-	pill.HitWith(ui.ID(c), label, gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked}).
-		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Border(m.theme.Ring)).Tooltip(tooltip)
-	return pill
+func (m *editorApp) aiPickerPill(c ui.C, label, tooltip string, open, blocked bool) ui.Box {
+	pill := ui.Row(c).Height(30).PadX(8).Gap(4).Items(ui.Center).Radius(8).
+		HitWith(ui.ID(c), label, gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked, Expandable: true, Expanded: open}).Tooltip(tooltip)
+	return m.dropdownFrame(pill, open, blocked)
 }
 
 func (m *editorApp) aiSendRecipe(theme gfx.Theme, variant components.ButtonVariant, state gfx.State) components.ButtonLook {
@@ -49,11 +48,11 @@ func (m *editorApp) aiApprovalPicker(c ui.C, blocked bool) {
 	case aiApprovalReadOnly:
 		label = uiText("仅可查看")
 	}
-	button := m.aiPickerPill(c, uiText("改动审批"), label, blocked).PadX(5).Width(99).MinWidth(46).Shrink(1).Clip()
+	button := m.aiPickerPill(c, uiText("改动审批"), label, a.approvalMenu, blocked).PadX(5).Width(99).MinWidth(46).Shrink(1).Clip()
 	button.Children(func() {
 		ui.Icon(c, aiApprovalIcon).Size(14, 14).Shrink(0).Color(m.theme.MutedForeground)
 		ui.Text(c, label).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
-		ui.Icon(c, chevronDownIcon).Size(9, 9).Shrink(0).Color(m.theme.MutedForeground)
+		ui.Icon(c, dropdownIcon(a.approvalMenu)).Size(12, 12).Shrink(0).Color(m.theme.Foreground)
 	})
 	if button.Clicked() {
 		a.approvalMenu = !a.approvalMenu

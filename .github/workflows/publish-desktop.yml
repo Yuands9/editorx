@@ -1,0 +1,80 @@
+name: Publish verified EditorX desktop release
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Desktop release verification run ID
+        required: true
+      notes:
+        description: Release notes in Markdown
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: editorx-desktop-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Yuands9/editorx' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Collect the four verified release builds
+        id: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          NOTES: ${{ inputs.notes }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -er '
+            select(.path == ".github/workflows/desktop-release.yml" and .conclusion == "success") | .head_sha')
+          [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$commit" HEAD
+          number=$(git show "$commit:internal/version/version.go" | sed -n 's/^const Number = "\([0-9.]*\)"$/\1/p')
+          tag="v$number"
+          for platform in editorx-{windows,macos}-{amd64,arm64}; do
+            gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$platform" --dir "$RUNNER_TEMP/editorx-release/$platform"
+          done
+          node tools/publish-desktop.mjs "$RUNNER_TEMP/editorx-release" "$tag" --check
+          printf '%s\n' "$NOTES" > "$RUNNER_TEMP/editorx-notes.md"
+          printf 'tag=%s\ncommit=%s\n' "$tag" "$commit" >> "$GITHUB_OUTPUT"
+      - name: Synchronize tags and publish components before the app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CNB_RELEASE_TOKEN: ${{ secrets.CNB_RELEASE_TOKEN }}
+          TAG: ${{ steps.stage.outputs.tag }}
+          TARGET_COMMIT: ${{ steps.stage.outputs.commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${CNB_RELEASE_TOKEN:?Configure CNB_RELEASE_TOKEN for the EditorX release}"
+          cnb_remote=https://cnb.cool/yuands9/editorx.git
+          refs=()
+          for tag in "$TAG" "components-$TAG"; do
+            ref="refs/tags/$tag"
+            if ! git show-ref --verify --quiet "$ref"; then
+              git tag "$tag" "$TARGET_COMMIT"
+            fi
+            test "$(git rev-parse "$ref^{commit}")" = "$TARGET_COMMIT"
+            refs+=("$ref:$ref")
+          done
+          git push origin "${refs[@]}"
+          cnb_auth=$(printf 'cnb:%s' "$CNB_RELEASE_TOKEN" | base64 -w0)
+          echo "::add-mask::$cnb_auth"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$cnb_remote.extraHeader" \
+            GIT_CONFIG_VALUE_0="Authorization: Basic $cnb_auth" \
+            git push "$cnb_remote" "$TARGET_COMMIT:refs/heads/main" "${refs[@]}"
+          node tools/publish-desktop.mjs "$RUNNER_TEMP/editorx-release" "$TAG" "$TARGET_COMMIT" "$RUNNER_TEMP/editorx-notes.md"
