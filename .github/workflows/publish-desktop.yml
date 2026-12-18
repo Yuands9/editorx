@@ -76,5 +76,5 @@ jobs:
           echo "::add-mask::$cnb_auth"
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$cnb_remote.extraHeader" \
             GIT_CONFIG_VALUE_0="Authorization: Basic $cnb_auth" \
-            git push "$cnb_remote" "$TARGET_COMMIT:refs/heads/main" "${refs[@]}"
+            git push "$cnb_remote" "HEAD:refs/heads/main" "${refs[@]}"
           node tools/publish-desktop.mjs "$RUNNER_TEMP/editorx-release" "$TAG" "$TARGET_COMMIT" "$RUNNER_TEMP/editorx-notes.md"

@@ -79,12 +79,22 @@ function gh(endpoint, method = "GET", body) {
 async function cnb(endpoint, method = "GET", body) {
   const url = new URL(endpoint, cnbAPI + "/");
   if (url.href !== cnbAPI && !url.href.startsWith(cnbAPI + "/")) throw new Error("Unexpected CNB API URL");
+  const headers = {
+    Accept: "application/vnd.cnb.api+json",
+    "User-Agent": "EditorX-Release",
+    Authorization: "Bearer " + process.env.CNB_RELEASE_TOKEN,
+  };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(url, {
     method, redirect: "error", signal: AbortSignal.timeout(45_000),
-    headers: { Authorization: "Bearer " + process.env.CNB_RELEASE_TOKEN, "Content-Type": "application/json" },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!response.ok) throw new Error(`CNB ${method} returned HTTP ${response.status}`);
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    const detail = Number.isInteger(error?.errcode) ? ` (CNB error ${error.errcode})` : "";
+    throw new Error(`CNB ${method} returned HTTP ${response.status}${detail}`);
+  }
   const data = await response.text();
   return data ? JSON.parse(data) : null;
 }
