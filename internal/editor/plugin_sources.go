@@ -3,6 +3,7 @@ package editor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"net/url"
@@ -32,12 +33,22 @@ type externalPluginMarket struct {
 }
 
 type externalPluginDetails struct {
-	entry  plugins.VSXEntry
-	script *plugins.BoopScript
-	info   plugins.VSXDetails
-	job    *ui.EffectState[plugins.VSXDetails, int]
-	failed bool
+	entry         plugins.VSXEntry
+	script        *plugins.BoopScript
+	info          plugins.VSXDetails
+	job           *ui.EffectState[plugins.VSXDetails, int]
+	failed        bool
+	checkJob      *ui.EffectState[openVSXCompatibility, int]
+	compatibility openVSXCompatibility
 }
+
+type openVSXCompatibility struct {
+	edition *pluginEdition
+	problem error
+	retry   bool
+}
+
+var errOpenVSXActivation = errors.New("Open VSX extension activation failed")
 
 func (m *editorApp) searchExternalPlugins(query string, page int) {
 	state := &m.plugins.external
@@ -74,10 +85,29 @@ func (m *editorApp) updateExternalPluginSearch(c ui.C) {
 			state.iconJob, state.icons = nil, icons
 		}
 	}
-	if detail := state.detail; detail != nil && detail.job != nil {
-		ui.Effect(c.Part("detail"), detail.job, 0)
-		if info, err, done := detail.job.Take(); done {
-			detail.job, detail.info, detail.failed = nil, info, err != nil
+	if detail := state.detail; detail != nil {
+		panel := c.Part("open-vsx").Key(detail.entry.ID() + "@" + detail.entry.Version)
+		if detail.job != nil {
+			ui.Effect(panel.Part("detail"), detail.job, 0)
+			if info, err, done := detail.job.Take(); done {
+				detail.job, detail.info, detail.failed = nil, info, err != nil
+				if detail.entry.Files["download"] == "" {
+					if err == nil && info.Files["download"] != "" {
+						m.checkExternalPlugin(detail, info.VSXEntry)
+					} else {
+						detail.compatibility = openVSXCompatibility{problem: errors.New(uiText("无法获取此版本的 VSIX 下载地址。")), retry: true}
+					}
+				}
+			}
+		}
+		if detail.checkJob != nil {
+			ui.Effect(panel.Part("compatibility"), detail.checkJob, 0)
+			if result, err, done := detail.checkJob.Take(); done {
+				detail.checkJob, detail.compatibility = nil, result
+				if err != nil {
+					detail.compatibility = openVSXCompatibility{problem: err, retry: true}
+				}
+			}
 		}
 	}
 }
@@ -130,9 +160,51 @@ func (m *editorApp) openExternalPluginDetails(entry plugins.VSXEntry, script *pl
 		detail.job = ui.NewEffect[plugins.VSXDetails, int](func(ctx context.Context) (plugins.VSXDetails, error) {
 			return plugins.OpenVSXDetails(ctx, entry)
 		})
+		if entry.Files["download"] != "" {
+			m.checkExternalPlugin(detail, entry)
+		}
 	}
 	m.plugins.external.detail = detail
 	m.invalidator.Invalidate()
+}
+
+func (m *editorApp) checkExternalPlugin(detail *externalPluginDetails, entry plugins.VSXEntry) {
+	detail.compatibility = openVSXCompatibility{}
+	detail.checkJob = ui.NewEffect[openVSXCompatibility, int](func(ctx context.Context) (openVSXCompatibility, error) {
+		data, err := plugins.DownloadOpenVSX(ctx, entry)
+		if err != nil {
+			return openVSXCompatibility{problem: err, retry: !errors.Is(err, plugins.ErrVSIXPackageTooLarge)}, nil
+		}
+		edition, err := prepareOpenVSXPlugin(ctx, entry, data)
+		return openVSXCompatibility{edition: edition, problem: err}, nil
+	})
+	m.invalidator.Invalidate()
+}
+
+func prepareOpenVSXPlugin(ctx context.Context, entry plugins.VSXEntry, data []byte) (*pluginEdition, error) {
+	pkg, resources, runtime, err := plugins.ReadVSIX(data, entry, cleanWorkspaceJSON)
+	if err != nil {
+		return nil, err
+	}
+	if runtime {
+		if err := plugins.CheckVSIXCommands(ctx, &pkg); err != nil {
+			return nil, fmt.Errorf("%w: %v", errOpenVSXActivation, err)
+		}
+	}
+	return externalPluginEdition("Open VSX", pkg, &resources, runtime)
+}
+
+func externalPluginEdition(source string, pkg plugins.Package, resources *plugins.VSXResources, runtime bool) (*pluginEdition, error) {
+	edition := &pluginEdition{Manifest: pkg.Manifest, Source: source, Resources: resources, Runtime: runtime}
+	if len(pkg.Manifest.Commands) == 0 {
+		return edition, nil
+	}
+	data, err := pkg.Archive()
+	if err != nil {
+		return nil, err
+	}
+	edition.Package = data
+	return edition, nil
 }
 
 func (m *editorApp) downloadExternalPlugin(source string, load func(context.Context) (plugins.Package, *plugins.VSXResources, bool, error)) {
@@ -146,10 +218,7 @@ func (m *editorApp) downloadExternalPlugin(source string, load func(context.Cont
 		if err != nil {
 			return pluginLoadResult{}, err
 		}
-		edition := &pluginEdition{Manifest: pkg.Manifest, Source: source, Resources: resources, Runtime: runtime}
-		if len(pkg.Manifest.Commands) != 0 {
-			edition.Package, err = pkg.Archive()
-		}
+		edition, err := externalPluginEdition(source, pkg, resources, runtime)
 		return pluginLoadResult{Proposal: edition}, err
 	})
 	m.invalidator.Invalidate()
@@ -178,6 +247,12 @@ func (m *editorApp) externalPluginContent(c ui.C, busy, blocked bool) {
 							m.searchExternalPlugins("", 0)
 						}
 					})
+				}
+			}
+			if !state.boop && theiaWorkbenchAvailable() {
+				ui.Slot(c.Part("theia-spacer")).Grow(1)
+				if ui.Button(c.Part("theia"), uiText("Theia 扩展工作台（试用）")).Outline().Height(31).Disabled(blocked).Clicked() {
+					c.After(m.openTheiaWorkbench)
 				}
 			}
 		})
@@ -303,8 +378,12 @@ func (m *editorApp) externalPluginRow(c ui.C, entry plugins.VSXEntry, script *pl
 			}
 			ui.Text(c.Part("metadata"), publisher+" · "+pluginRating(entry, false)).FillWidth().Ellipsis().Muted().FontSize(12)
 		})
-		m.externalPluginInstallButton(c.Part("install"), entry, script, busy)
-		ui.Icon(c.Part("arrow"), chevronRightIcon).Size(13, 13).Shrink(0).Color(m.theme.MutedForeground)
+		if script != nil {
+			m.externalPluginInstallButton(c.Part("install"), entry, script, nil, busy)
+			ui.Icon(c.Part("arrow"), chevronRightIcon).Size(13, 13).Shrink(0).Color(m.theme.MutedForeground)
+		} else if ui.Button(c.Part("compatibility"), uiText("查看兼容性")).Outline().Height(30).Shrink(0).Disabled(blocked).Clicked() {
+			c.After(func() { m.openExternalPluginDetails(entry, nil) })
+		}
 	})
 	if row.Clicked() && !blocked {
 		c.After(func() { m.openExternalPluginDetails(entry, script) })
@@ -344,8 +423,11 @@ func (m *editorApp) externalPluginDetailsPage(c ui.C, detail *externalPluginDeta
 						ui.Wrap(c.Part("author"), fmt.Sprintf(uiText("开发者 %s"), author)).FillWidth().Muted()
 						ui.Text(c.Part("source"), source+" · "+entry.Version).FillWidth().Ellipsis().Muted().FontSize(12)
 					})
-					m.externalPluginInstallButton(c.Part("install"), entry, script, busy)
+					m.externalPluginInstallButton(c.Part("install"), entry, script, detail.compatibility.edition, busy)
 				})
+				if script == nil {
+					m.openVSXCompatibilityView(c.Part("compatibility"), detail, blocked)
+				}
 				ui.Flow(c.Part("stats")).FillWidth().Gap(16).LineGap(6).Children(func() {
 					ui.Text(c.Part("rating"), pluginRating(score, true)).Bold()
 					if script == nil {
@@ -363,9 +445,6 @@ func (m *editorApp) externalPluginDetailsPage(c ui.C, detail *externalPluginDeta
 				})
 				if len(detail.info.Categories) != 0 {
 					ui.Wrap(c.Part("categories"), strings.Join(detail.info.Categories, " · ")).FillWidth().Muted()
-				}
-				if script == nil {
-					ui.Wrap(c.Part("compatibility"), uiText("支持主题、文件图标、代码片段及部分选区命令。兼容性在下载后检查。")).FillWidth().Muted().FontSize(12)
 				}
 				if detail.job != nil {
 					ui.Text(c.Part("loading"), uiText("正在加载插件详情…")).Muted().FontSize(12)
@@ -390,7 +469,7 @@ func (m *editorApp) externalPluginDetailsPage(c ui.C, detail *externalPluginDeta
 	})
 }
 
-func (m *editorApp) externalPluginInstallButton(c ui.C, entry plugins.VSXEntry, script *plugins.BoopScript, busy bool) {
+func (m *editorApp) externalPluginInstallButton(c ui.C, entry plugins.VSXEntry, script *plugins.BoopScript, edition *pluginEdition, busy bool) {
 	item := m.plugins.installedPlugin(entry.ID())
 	installed := item != nil && plugins.CompareVersions(item.Active.Manifest.Version, entry.Version) >= 0
 	label := "安装"
@@ -399,7 +478,7 @@ func (m *editorApp) externalPluginInstallButton(c ui.C, entry plugins.VSXEntry, 
 	} else if item != nil {
 		label = "更新"
 	}
-	if !ui.Button(c, uiText(label)).Secondary().Height(30).Shrink(0).Disabled(busy || installed).Clicked() {
+	if !ui.Button(c, uiText(label)).Secondary().Height(30).Shrink(0).Disabled(busy || installed || script == nil && edition == nil).Clicked() {
 		return
 	}
 	c.After(func() {
@@ -410,13 +489,76 @@ func (m *editorApp) externalPluginInstallButton(c ui.C, entry plugins.VSXEntry, 
 			})
 			return
 		}
-		m.downloadExternalPlugin("Open VSX", func(ctx context.Context) (plugins.Package, *plugins.VSXResources, bool, error) {
-			data, err := plugins.DownloadOpenVSX(ctx, entry)
-			if err != nil {
-				return plugins.Package{}, nil, false, err
-			}
-			pkg, resources, runtime, err := plugins.ReadVSIX(data, entry, cleanWorkspaceJSON)
-			return pkg, &resources, runtime, err
-		})
+		p := &m.plugins
+		if edition != nil && p.load == nil && p.proposal == nil {
+			p.problem, p.notice = "", ""
+			p.proposal, p.reviewOpen = edition, true
+		}
 	})
+}
+
+func (m *editorApp) openVSXCompatibilityView(c ui.C, detail *externalPluginDetails, blocked bool) {
+	result := detail.compatibility
+	if result.problem == nil {
+		ui.Wrap(c.Part("status"), openVSXCompatibilityMessage(result)).FillWidth().Muted().FontSize(12)
+		return
+	}
+	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		ui.Wrap(c.Part("reason"), openVSXCompatibilityMessage(result)).Grow(1).MinWidth(0).Color(m.theme.Danger).FontSize(12)
+		if result.retry && ui.Button(c.Part("retry"), uiText("重试兼容性检查")).Ghost().Height(28).Shrink(0).Disabled(blocked).Clicked() {
+			c.After(func() {
+				if detail.entry.Files["download"] != "" {
+					m.checkExternalPlugin(detail, detail.entry)
+				} else if detail.info.Files["download"] != "" {
+					m.checkExternalPlugin(detail, detail.info.VSXEntry)
+				} else {
+					m.openExternalPluginDetails(detail.entry, nil)
+				}
+			})
+		}
+	})
+}
+
+func openVSXCompatibilityMessage(result openVSXCompatibility) string {
+	err := result.problem
+	switch {
+	case errors.Is(err, plugins.ErrVSIXPackageTooLarge):
+		return uiText("不兼容：VSIX 安装包超过 24 MiB 上限。")
+	case errors.Is(err, plugins.ErrVSIXManifestTooLarge):
+		return uiText("不兼容：VSIX 清单超过 1 MiB 上限。")
+	case errors.Is(err, plugins.ErrVSIXEntryTooLarge):
+		return uiText("不兼容：扩展脚本超过选区运行环境的大小限制。")
+	case errors.Is(err, plugins.ErrVSIXCustomEditor):
+		return uiText("不兼容：此扩展需要 VS Code 的自定义编辑器接口。")
+	case errors.Is(err, plugins.ErrVSIXUnsupported):
+		return uiText("不兼容：未找到可导入的主题、文件图标、代码片段或选区命令。")
+	case errors.Is(err, errOpenVSXActivation):
+		reason, _, _ := strings.Cut(strings.TrimPrefix(err.Error(), errOpenVSXActivation.Error()+": "), "\n")
+		return fmt.Sprintf(uiText("不兼容：扩展启动检查失败（%s）。"), reason)
+	case result.retry:
+		return uiText("暂时无法检查兼容性。请检查网络后重试。")
+	case err != nil:
+		return fmt.Sprintf(uiText("不兼容：无法导入此 VSIX（%s）。"), err)
+	}
+	edition := result.edition
+	if edition == nil {
+		return uiText("正在检查 Open VSX 插件兼容性…")
+	}
+	if edition.Runtime {
+		return fmt.Sprintf(uiText("可导入 %d 个选区命令。扩展启动和命令注册已通过检查。"), len(edition.Manifest.Commands))
+	}
+	var supported []string
+	if edition.Resources != nil && len(edition.Resources.Themes) != 0 {
+		supported = append(supported, uiText("界面主题"))
+	}
+	if edition.Resources != nil && len(edition.Resources.Icons) != 0 {
+		supported = append(supported, uiText("文件图标"))
+	}
+	if len(edition.Manifest.Commands) != 0 {
+		if len(supported) == 0 {
+			return uiText("仅可导入代码片段。原扩展的功能命令不可用。")
+		}
+		supported = append(supported, uiText("代码片段"))
+	}
+	return fmt.Sprintf(uiText("此扩展可导入的内容：%s。"), strings.Join(supported, uiText("、")))
 }

@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -24,8 +25,9 @@ async function stageAssets(directory) {
     const names = (await readdir(folder)).sort();
     const windows = platform.startsWith("windows-");
     const runtime = "extension-host-" + platform.replace(/^macos-/, "darwin-");
-    const kinds = ["ctool", runtime];
+    const kinds = ["ctool", "drawio", runtime];
     if (windows) kinds.push("excalidraw", "excel", "pdf-font", "pdf-preview");
+    if (platform === "windows-amd64") kinds.push("theia-windows-amd64");
     for (const kind of kinds) {
       if (names.filter(name => name.startsWith(`EditorX-component-${kind}-`)).length !== 1) {
         throw new Error(`${platform} must contain one ${kind} component`);
@@ -45,19 +47,22 @@ async function stageAssets(directory) {
         throw new Error(`Unexpected artifact ${platform}/${name}`);
       }
       const file = join(folder, name);
-      const content = await readFile(file);
-      const hashes = Object.fromEntries(["sha256", "sha1", "md5"].map(algorithm =>
-        [algorithm, createHash(algorithm).update(content).digest("hex")],
-      ));
-      if (!content.length || (component && !hashes.sha256.startsWith(component[2]))) {
+      const digests = Object.fromEntries(["sha256", "sha1", "md5"].map(algorithm => [algorithm, createHash(algorithm)]));
+      let size = 0;
+      for await (const chunk of createReadStream(file)) {
+        size += chunk.length;
+        for (const digest of Object.values(digests)) digest.update(chunk);
+      }
+      const hashes = Object.fromEntries(Object.entries(digests).map(([algorithm, digest]) => [algorithm, digest.digest("hex")]));
+      if (!size || (component && !hashes.sha256.startsWith(component[2]))) {
         throw new Error(`Invalid artifact ${platform}/${name}`);
       }
       const group = component ? components : application;
       const existing = group.get(name);
-      if (existing && (existing.size !== content.length || existing.hashes.sha256 !== hashes.sha256)) {
+      if (existing && (existing.size !== size || existing.hashes.sha256 !== hashes.sha256)) {
         throw new Error(`Conflicting copies of ${name}`);
       }
-      group.set(name, { name, file, size: content.length, hashes });
+      group.set(name, { name, file, size, hashes });
     }
     for (const asset of application.values()) {
       if (windows && delta.test(asset.name) && asset.size >= application.get(packages[0]).size) {
@@ -129,11 +134,17 @@ async function uploadCNB(endpoint, asset) {
     throw new Error("Unexpected CNB upload confirmation URL");
   }
   const sent = await fetch(upload, {
-    method: "PUT", body: await readFile(asset.file), redirect: "error", signal: AbortSignal.timeout(125_000),
+    method: "PUT", body: createReadStream(asset.file), duplex: "half",
+    headers: { "Content-Length": String(asset.size) }, redirect: "error",
+    signal: AbortSignal.timeout(transferTimeout(asset, 125_000)),
   });
   await sent.body?.cancel();
   if (!sent.ok) throw new Error(`CNB storage returned HTTP ${sent.status}`);
   await cnb(confirmation.href, "POST");
+}
+
+function transferTimeout(asset, timeout) {
+  return asset.size >= 128 * 1024 * 1024 ? 480_000 : timeout;
 }
 
 async function prepareRelease(platform, tag, title, notes, assets, commit, prerelease) {
@@ -160,7 +171,7 @@ async function prepareRelease(platform, tag, title, notes, assets, commit, prere
         if (github) {
           execFileSync("gh", ["api", "--method", "POST",
             `https://uploads.github.com/${endpoint}/assets?name=${encodeURIComponent(asset.name)}`,
-            "-H", "Content-Type: application/octet-stream", "--input", asset.file, "--silent"], { timeout: 180_000 });
+            "-H", "Content-Type: application/octet-stream", "--input", asset.file, "--silent"], { timeout: transferTimeout(asset, 180_000) });
         } else {
           await uploadCNB(endpoint, asset);
         }
@@ -184,7 +195,7 @@ async function verifyPublicDownloads(target, tag, assets) {
     for (let asset; (asset = files.shift()); ) {
       for (let attempt = 1; ; attempt++) {
         try {
-          const response = await fetch(`${root}/${tag}/${encodeURIComponent(asset.name)}`, { signal: AbortSignal.timeout(120_000) });
+          const response = await fetch(`${root}/${tag}/${encodeURIComponent(asset.name)}`, { signal: AbortSignal.timeout(transferTimeout(asset, 120_000)) });
           if (!response.ok) {
             await response.body?.cancel();
             throw new Error(`HTTP ${response.status}`);

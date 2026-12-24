@@ -13,6 +13,7 @@ type offlineComponent struct {
 	Archives                     []offlineArchive
 	Files                        []offlineComponentFile
 	Required                     []string
+	MaxUnpackedBytes             int64
 }
 
 type offlineComponentFile struct {

@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 	uimarkdown "github.com/vivaui/viva/ui/markdown"
@@ -528,7 +530,7 @@ func TestMarkdownPreviewSelectsAndCopiesRenderedText(t *testing.T) {
 	}
 }
 
-func TestUnsupportedWordShowsOpenError(t *testing.T) {
+func TestWordOpensInBinaryPreview(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "文档.DOCX")
 	if err := os.WriteFile(path, sampleDocx(t), 0600); err != nil {
 		t.Fatal(err)
@@ -543,9 +545,96 @@ func TestUnsupportedWordShowsOpenError(t *testing.T) {
 		if err := s.Frame(); err != nil {
 			t.Fatal(err)
 		}
-		if !m.showError || !strings.Contains(m.errorText, errUnsupportedWord.Error()) || m.tabAtPath(path) != nil {
-			t.Fatalf("Word should show an error without opening a tab: %t, %q", ide, m.errorText)
+		tab := m.tabAtPath(path)
+		if m.showError || tab == nil || tab.preview == nil || tab.preview.binary == nil || !tab.readOnlyPreview() {
+			t.Fatalf("Word should open in a read-only binary tab: %t, %q", ide, m.errorText)
 		}
+	}
+}
+
+func TestJavaHeapDumpOpensInBinaryPreview(t *testing.T) {
+	for _, sample := range []struct {
+		name string
+		size int64
+		enc  textEncoding
+	}{
+		{name: "small.hprof"},
+		{name: "large.HPROF", size: largeTextThreshold + 1, enc: utf8Encoding},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), sample.name)
+			header := []byte("JAVA PROFILE 1.0.2\x00\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00")
+			if err := os.WriteFile(path, header, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if sample.size != 0 {
+				if err := os.Truncate(path, sample.size); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, m := range []*editorApp{newEditorApp(), newIDEEditorApp()} {
+				s := openTestSession(t, m)
+				m.loadWithEncoding(path, sample.enc)
+				if err := s.WaitFor(func(app.Snapshot) bool { return m.showError || m.tabAtPath(path) != nil }, 3*time.Second); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.Frame(); err != nil {
+					t.Fatal(err)
+				}
+				tab := m.tabAtPath(path)
+				if m.showError || tab == nil || tab.preview == nil || tab.preview.binary == nil || tab.largeText != nil || !tab.readOnlyPreview() {
+					t.Fatalf("expected a binary preview tab: %q", m.errorText)
+				}
+				preview := tab.preview.binary
+				if tab.format() != heapDumpPreviewKind || preview.page.heapIDBytes != 8 || !s.HasText("JAVA PROFILE 1.0.2") ||
+					!strings.Contains(preview.page.value, "4A 41 56 41") || len(preview.page.value) > binaryPageBytes*6 {
+					t.Fatal("Java heap dump preview did not render the header and bounded byte view")
+				}
+				if sample.size > 0 {
+					if err := s.ClickLabel("下一页"); err != nil {
+						t.Fatal(err)
+					}
+					if err := s.WaitFor(func(app.Snapshot) bool { return preview.page.start == binaryPageBytes }, 3*time.Second); err != nil {
+						t.Fatal(err)
+					}
+					if !strings.HasPrefix(preview.page.value, "0000000000001000") || !strings.Contains(preview.page.value, "00 00 00 00") {
+						t.Fatal("the next page did not display the bytes at the new offset")
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestBinaryFallbackAndSessionPage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "no-known-extension")
+	data := []byte(strings.Repeat("a", binaryPageBytes) + "\x00END")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := newEditorApp()
+	m.load(path)
+	tab := m.tabAtPath(path)
+	if tab == nil || tab.preview == nil || tab.preview.binary == nil || tab.format() != binaryPreviewKind || m.saveTab(tab, false) {
+		t.Fatal("unsupported binary should open read-only")
+	}
+	preview := tab.preview.binary
+	s := openTestSession(t, m)
+	preview.offset.SetText("0x1001")
+	if err := s.ClickLabel("跳转"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WaitFor(func(app.Snapshot) bool { return preview.page.start == binaryPageBytes }, 3*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if selection := preview.pane.text.Selection(); selection.End-selection.Start != 2 ||
+		preview.page.value[selection.Start:selection.End] != "45" || !strings.Contains(preview.page.value, "|.END|") {
+		t.Fatal("the byte jump did not select the target byte")
+	}
+	restored := newEditorApp()
+	restored.restoreSession(m.snapshotSession())
+	if restored.active.preview == nil || restored.active.preview.binary.page.start != binaryPageBytes {
+		t.Fatal("session did not restore the binary page")
 	}
 }
 

@@ -17,6 +17,9 @@ const (
 	PDFFont       = "pdf-font"
 	Excalidraw    = "excalidraw"
 	Ctool         = "ctool"
+	Drawio        = "drawio"
+	TheiaWindows  = "theia-windows-amd64"
+	TheiaMaxBytes = 512 << 20
 	Folder        = "document-components"
 	FontFile      = "NotoSansSC-Regular.ttf.zst"
 	ExtensionHost = "extension-host"
@@ -31,8 +34,12 @@ type Spec struct {
 }
 
 func (spec Spec) Valid() bool {
+	return spec.ValidSize(maxBytes)
+}
+
+func (spec Spec) ValidSize(maximum int64) bool {
 	digest, err := hex.DecodeString(spec.SHA256)
-	return spec.Bytes > 0 && spec.Bytes <= maxBytes && err == nil && len(digest) == sha256.Size
+	return spec.Bytes > 0 && spec.Bytes <= maximum && err == nil && len(digest) == sha256.Size
 }
 
 func (spec Spec) Filename(kind string) string {

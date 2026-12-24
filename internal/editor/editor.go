@@ -201,6 +201,10 @@ func (t *editorTab) readOnlyPreview() bool {
 	return t.protection != nil && t.protection.pane == nil || t.picture != nil || t.preview != nil || t.largeText != nil && t.largeText.editing == nil
 }
 
+func (t *editorTab) canSaveDocument() bool {
+	return t != nil && (!t.readOnlyPreview() || t.preview != nil && t.preview.drawio != nil)
+}
+
 func (t *editorTab) isTemporaryLink() bool {
 	return t.linked && t.doc.path == "" && !t.modified() && !t.hasResultDraft() &&
 		(!t.jsonCompare || t.comparison.text.CommittedString() == "")
@@ -229,7 +233,7 @@ func (t *editorTab) modified() bool {
 	if t.markdownInput.live.ownsComposition() {
 		source = t.source.text.CommittedString()
 	}
-	return !t.readOnlyPreview() && (source != t.doc.saved || t.doc.formatDirty ||
+	return t.canSaveDocument() && (source != t.doc.saved || t.doc.formatDirty ||
 		t.format() == "JSON" && !t.jsonCompare && t.jsonLiveResult() && !t.hasResultDraft() && t.result.text.CommittedString() != t.resultOutput)
 }
 
@@ -569,7 +573,7 @@ func (m *editorApp) activate(t *editorTab) {
 	if t.office != nil && m.webReady {
 		m.openOffice(t)
 	}
-	if t.preview != nil && t.preview.issue == "" && m.webReady {
+	if t.preview != nil && t.preview.issue == "" && (m.webReady || t.preview.drawio != nil) {
 		m.openDocumentPreview(t)
 	}
 	t.source.focus = t.largeText != nil || t.office == nil && !t.readOnlyPreview()
@@ -642,7 +646,7 @@ func (m *editorApp) saveBeforeClosing(tab *editorTab, complete func(bool)) {
 		m.saveOfficeTab(tab, false, complete)
 		return
 	}
-	if tab.readOnlyPreview() || tab.jsonComposing() {
+	if !tab.canSaveDocument() || tab.jsonComposing() {
 		complete(false)
 		return
 	}
@@ -860,7 +864,7 @@ func (m *editorApp) openWithEncoding(enc textEncoding) {
 	}
 	paths, err := app.OpenFiles(app.OpenFileOptions{
 		Title: title, AllowMultiple: true,
-		Filters: []app.FileFilter{{Name: uiText("所有文件"), Pattern: "*.*"}, {Name: uiText("代码与配置"), Pattern: "*.xml;*.json;*.md;*.yaml;*.yml;*.properties;*.toml;*.ini;*.env;.env.*;*.go;*.java;*.txt;*.html;*.htm;*.css;*.js;*.svg;*.code-workspace"}, {Name: uiText("Excel 工作簿"), Pattern: "*.xlsx"}, {Name: uiText("PDF 与思维导图"), Pattern: "*.pdf;*.xmind"}, {Name: uiText("图片"), Pattern: imageFilePatterns}},
+		Filters: []app.FileFilter{{Name: uiText("所有文件"), Pattern: "*.*"}, {Name: uiText("代码与配置"), Pattern: "*.xml;*.json;*.md;*.yaml;*.yml;*.properties;*.toml;*.ini;*.env;.env.*;*.go;*.java;*.txt;*.html;*.htm;*.css;*.js;*.svg;*.code-workspace"}, {Name: uiText("Excel 工作簿"), Pattern: "*.xlsx"}, {Name: uiText("PDF 与思维导图"), Pattern: "*.pdf;*.xmind"}, {Name: "draw.io", Pattern: "*.drawio;*.dio"}, {Name: uiText("图片"), Pattern: imageFilePatterns}},
 	})
 	m.focusActiveSource()
 	if errors.Is(err, app.ErrCanceled) {
@@ -932,6 +936,16 @@ func readEditorFile(path string, enc textEncoding) (openedEditorFile, error) {
 	if protectedFileOnDisk(path) {
 		return openedEditorFile{protected: true, doc: document{path: path}}, nil
 	}
+	if binaryPreviewFile(path) {
+		return readBinaryEditorFile(path)
+	}
+	if previewFormat(path) == drawioPreviewKind {
+		file.doc, err = readDrawioDocument(path)
+		if err == nil {
+			file.preview, err = readDocumentPreview(path)
+		}
+		return file, err
+	}
 	if enc == "" && delimitedFileName(path) {
 		file.doc, file.office, err = readRenamedWorkbook(path)
 		if err != nil || file.office != nil {
@@ -939,15 +953,11 @@ func readEditorFile(path string, enc textEncoding) (openedEditorFile, error) {
 		}
 	}
 	switch {
-	case wordDocument(path):
-		err = errUnsupportedWord
 	case previewFormat(path) != "":
 		file.preview, err = readDocumentPreview(path)
 		file.doc.path = path
 	case officeKind(path) != "":
 		file.doc, file.office, err = readOffice(path)
-	case strings.EqualFold(filepath.Ext(path), ".xls"):
-		err = errLegacyOfficeFormat
 	case isImageFile(path):
 		file.picture, err = readImage(path)
 		file.doc.path = path
@@ -959,6 +969,12 @@ func readEditorFile(path string, enc textEncoding) (openedEditorFile, error) {
 		file.doc, err = readDocumentAs(path, enc)
 		if err == nil {
 			file.suggestedFormat = suggestOpenedFormat(path, file.doc.saved)
+		}
+	}
+	if err != nil && (previewFormat(path) != "" || officeKind(path) != "" || isImageFile(path) ||
+		errors.Is(err, errTextHasNUL) || errors.Is(err, errTextPE) || enc == "" && errors.Is(err, errTextEncoding)) {
+		if binaryFile, binaryErr := readBinaryEditorFile(path); binaryErr == nil {
+			return binaryFile, nil
 		}
 	}
 	return file, err
@@ -1013,7 +1029,7 @@ func (m *editorApp) openLoadedFileInTab(file openedEditorFile, reuse *editorTab)
 	if tab.office != nil && m.webReady {
 		m.openOffice(tab)
 	}
-	if tab.preview != nil && m.webReady {
+	if tab.preview != nil && (m.webReady || tab.preview.drawio != nil) {
 		m.openDocumentPreview(tab)
 	}
 	if tab.readOnlyPreview() || tab.office != nil {
@@ -1049,7 +1065,7 @@ func (m *editorApp) saveTab(t *editorTab, saveAs bool) bool {
 		m.saveOfficeTab(t, saveAs, nil)
 		return false
 	}
-	if t.readOnlyPreview() {
+	if !t.canSaveDocument() {
 		return false
 	}
 	if t.format() == "JSON" && !t.jsonCompare {

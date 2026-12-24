@@ -160,6 +160,9 @@ func (s *largeEditStorage) afterBreak(n int) (int64, error) {
 }
 
 func loadLargeEdit(ctx context.Context, store *largeEditStorage, path string, requested textEncoding, initialStart int64, cached *largeUTF8Index) (largeEditLoad, error) {
+	if javaHeapDumpFile(path) {
+		return largeEditLoad{}, javaHeapDumpError{}
+	}
 	file, err := openSharedTextFile(path)
 	if err != nil {
 		return largeEditLoad{}, err

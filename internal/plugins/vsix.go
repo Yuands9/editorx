@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path"
 	"regexp"
 	"slices"
@@ -15,6 +16,14 @@ import (
 
 const maxVSIXBytes = 24 << 20
 const maxIconThemeBytes = 512 << 10
+
+var (
+	ErrVSIXPackageTooLarge  = errors.New("VSIX package exceeds 24 MiB")
+	ErrVSIXManifestTooLarge = errors.New("VSIX manifest exceeds 1 MiB")
+	ErrVSIXEntryTooLarge    = errors.New("VSIX selection command entry exceeds the size limit")
+	ErrVSIXCustomEditor     = errors.New("VSIX requires a VS Code custom editor")
+	ErrVSIXUnsupported      = errors.New("this VSIX has no supported theme, icons, snippets or bundled selection commands")
+)
 
 type VSXTheme struct {
 	Name   string            `json:"name"`
@@ -35,6 +44,7 @@ type vsxManifest struct {
 		IconThemes    []struct{ Path string }
 		Snippets      []struct{ Path string }
 		Commands      []struct{ Command, Title string }
+		CustomEditors []json.RawMessage
 		Configuration json.RawMessage
 	}
 }
@@ -43,7 +53,7 @@ func ReadVSIX(data []byte, entry VSXEntry, cleanJSON func([]byte) ([]byte, error
 	var pkg Package
 	var resources VSXResources
 	if len(data) > maxVSIXBytes {
-		return pkg, resources, false, errors.New("VSIX is too large")
+		return pkg, resources, false, ErrVSIXPackageTooLarge
 	}
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -64,8 +74,11 @@ func ReadVSIX(data []byte, entry VSXEntry, cleanJSON func([]byte) ([]byte, error
 	read := func(name string, limit int64) ([]byte, error) {
 		name = path.Clean(path.Join("extension", name))
 		file := files[name]
-		if file == nil || file.UncompressedSize64 > uint64(limit) {
-			return nil, fmt.Errorf("VSIX resource missing or too large: %s", name)
+		if file == nil {
+			return nil, fmt.Errorf("VSIX resource missing: %s: %w", name, fs.ErrNotExist)
+		}
+		if file.UncompressedSize64 > uint64(limit) {
+			return nil, fmt.Errorf("VSIX resource too large: %s: %w", name, errPluginSizeLimit)
 		}
 		stream, err := file.Open()
 		if err != nil {
@@ -87,6 +100,9 @@ func ReadVSIX(data []byte, entry VSXEntry, cleanJSON func([]byte) ([]byte, error
 	}
 	var manifest vsxManifest
 	if err = decode("package.json", &manifest); err != nil {
+		if errors.Is(err, errPluginSizeLimit) {
+			err = ErrVSIXManifestTooLarge
+		}
 		return pkg, resources, false, err
 	}
 	if strings.ToLower(manifest.Publisher+"."+manifest.Name) != entry.ID() || manifest.Version != entry.Version {
@@ -123,10 +139,10 @@ func ReadVSIX(data []byte, entry VSXEntry, cleanJSON func([]byte) ([]byte, error
 	}
 	functional := false
 	if len(resources.Themes) == 0 && len(resources.Icons) == 0 && len(pkg.Manifest.Commands) == 0 {
-		functional = addVSXCommands(&pkg, read, manifest)
-		if !functional {
-			return pkg, resources, false, errors.New("this VSIX has no supported theme, icons, snippets or bundled selection commands")
+		if err := addVSXCommands(&pkg, read, manifest); err != nil {
+			return pkg, resources, false, err
 		}
+		functional = true
 	}
 	if len(pkg.Manifest.Commands) != 0 {
 		pkg.Manifest.Permissions = []string{"selection.read", "selection.write"}

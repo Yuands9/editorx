@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -15,6 +16,23 @@ type pluginSourceTransport func(*http.Request) (*http.Response, error)
 
 func (transport pluginSourceTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	return transport(request)
+}
+
+func TestOpenVSXDownloadReportsOversizedPackage(t *testing.T) {
+	original := pluginHTTPClient
+	t.Cleanup(func() { pluginHTTPClient = original })
+	pluginHTTPClient = &http.Client{Transport: pluginSourceTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK, ContentLength: maxVSIXBytes + 1,
+			Body: io.NopCloser(strings.NewReader("large archive")),
+		}, nil
+	})}
+	entry := VSXEntry{Namespace: "example", Name: "oversized", Version: "1.0.0", Files: map[string]string{
+		"download": "https://open-vsx.org/api/example/oversized/1.0.0/file/example.oversized-1.0.0.vsix",
+	}}
+	if _, err := DownloadOpenVSX(context.Background(), entry); !errors.Is(err, ErrVSIXPackageTooLarge) {
+		t.Fatalf("oversized package error = %v", err)
+	}
 }
 
 func TestBoopPinnedScripts(t *testing.T) {

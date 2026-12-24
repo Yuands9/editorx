@@ -19,6 +19,8 @@ const MaxPackageBytes = 2 << 20
 const MaxTextBytes = 256 << 10
 const manifestFile = "manifest.json"
 
+var errPluginSizeLimit = errors.New("plugin file exceeds size limit")
+
 var pluginID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}\.[a-z][a-z0-9-]{0,47}$`)
 var commandID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}$`)
 var version = regexp.MustCompile(`^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$`)
@@ -116,7 +118,7 @@ func readLimited(r io.Reader, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, errors.New("plugin file exceeds size limit")
+		return nil, errPluginSizeLimit
 	}
 	return data, nil
 }

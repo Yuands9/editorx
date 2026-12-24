@@ -1,26 +1,39 @@
 package plugins
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-func addVSXCommands(pkg *Package, read func(string, int64) ([]byte, error), manifest vsxManifest) bool {
+func addVSXCommands(pkg *Package, read func(string, int64) ([]byte, error), manifest vsxManifest) error {
+	if len(manifest.Contributes.CustomEditors) != 0 {
+		return ErrVSIXCustomEditor
+	}
+	if len(manifest.Contributes.Commands) == 0 {
+		return ErrVSIXUnsupported
+	}
 	entry := manifest.Browser
 	if entry == "" {
 		entry = manifest.Main
 	}
 	if entry == "" {
-		return false
+		return ErrVSIXUnsupported
 	}
 	code, err := read(entry, MaxTextBytes/2)
-	if err != nil && path.Ext(entry) == "" {
+	if errors.Is(err, fs.ErrNotExist) && path.Ext(entry) == "" {
 		code, err = read(entry+".js", MaxTextBytes/2)
 	}
 	if err != nil {
-		return false
+		if errors.Is(err, errPluginSizeLimit) {
+			return ErrVSIXEntryTooLarge
+		}
+		return ErrVSIXUnsupported
 	}
 	commandNames := make(map[string]string)
 	for _, command := range manifest.Contributes.Commands {
@@ -35,7 +48,7 @@ func addVSXCommands(pkg *Package, read func(string, int64) ([]byte, error), mani
 		pkg.Manifest.Commands = append(pkg.Manifest.Commands, Command{id, command.Title, "extension.js"})
 	}
 	if len(commandNames) == 0 {
-		return false
+		return ErrVSIXUnsupported
 	}
 	type configuration struct {
 		Properties map[string]struct{ Default json.RawMessage }
@@ -61,10 +74,32 @@ func addVSXCommands(pkg *Package, read func(string, int64) ([]byte, error), mani
 	settings, _ := json.Marshal(defaults)
 	script := "const source = " + string(body) + ";\nconst commandNames = " + string(names) + ";\nconst defaults = " + string(settings) + ";\n" + selectionCommandHost
 	if len(script) > MaxTextBytes {
-		return false
+		return ErrVSIXEntryTooLarge
 	}
 	pkg.Scripts["extension.js"] = script
-	return true
+	return nil
+}
+
+const vsxCompatibilityCommand = "editorx-compatibility-check"
+
+// CheckVSIXCommands activates the extension in the restricted worker with an
+// empty selection. It does not invoke a command or pass an editor document.
+func CheckVSIXCommands(ctx context.Context, pkg *Package) error {
+	output, err := Run(ctx, pkg.Scripts["extension.js"], Input{Command: vsxCompatibilityCommand})
+	if err != nil {
+		return err
+	}
+	var registered []string
+	if err := json.Unmarshal([]byte(output), &registered); err != nil {
+		return err
+	}
+	pkg.Manifest.Commands = slices.DeleteFunc(pkg.Manifest.Commands, func(command Command) bool {
+		return !slices.Contains(registered, command.ID)
+	})
+	if len(pkg.Manifest.Commands) == 0 {
+		return errors.New("extension did not register a supported selection command")
+	}
+	return nil
 }
 
 // The extension sees a document containing just the selection. It can edit
@@ -165,6 +200,9 @@ async function run(input) {
   };
   new Function("require", "module", "exports", source)(require, module, module.exports);
   await module.exports.activate({subscriptions:[]});
+  if (input.command === "` + vsxCompatibilityCommand + `") {
+    return JSON.stringify(Object.keys(commandNames).filter(id => typeof handlers.get(commandNames[id]) === "function"));
+  }
   const command = handlers.get(commandNames[input.command]);
   if (!command) throw new Error("Extension did not register this command");
   await command();

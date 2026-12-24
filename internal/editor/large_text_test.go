@@ -29,6 +29,7 @@ func TestLargeTextThresholdByFileType(t *testing.T) {
 		{"smaller.json", largeTextThreshold - 1, false},
 		{"large.json", largeTextThreshold, true},
 		{"sample.csv", largeTextThreshold, false},
+		{"heap.HPROF", largeTextThreshold, false},
 	} {
 		path := filepath.Join(dir, item.name)
 		file, err := os.Create(path)

@@ -22,7 +22,7 @@ import (
 )
 
 // Set by the release packer. The executable pins the complete archive digests.
-var documentComponentManifest, extensionHostManifest, ctoolComponentManifest string
+var documentComponentManifest, extensionHostManifest, ctoolComponentManifest, drawioComponentManifest, theiaComponentManifest string
 
 const documentComponentTagPrefix = "components-v"
 
@@ -33,7 +33,7 @@ type documentComponentSource struct {
 
 var documentComponents = sync.OnceValue(func() map[string]doccomponents.Spec {
 	specs := make(map[string]doccomponents.Spec)
-	for _, encoded := range []string{documentComponentManifest, extensionHostManifest, ctoolComponentManifest} {
+	for _, encoded := range []string{documentComponentManifest, extensionHostManifest, ctoolComponentManifest, drawioComponentManifest, theiaComponentManifest} {
 		raw, err := base64.RawURLEncoding.DecodeString(encoded)
 		var manifest map[string]doccomponents.Spec
 		if err == nil && json.Unmarshal(raw, &manifest) == nil {
@@ -47,6 +47,7 @@ var documentComponents = sync.OnceValue(func() map[string]doccomponents.Spec {
 
 type documentComponentRequest struct {
 	kind, label, problem string
+	localPackage         string
 	spec                 doccomponents.Spec
 	open                 bool
 	resume, dismiss      func()
@@ -64,6 +65,10 @@ func documentComponentLabel(kind string) string {
 		return uiText("Excalidraw 白板")
 	case doccomponents.Ctool:
 		return "Ctool"
+	case doccomponents.Drawio:
+		return "draw.io"
+	case doccomponents.TheiaWindows:
+		return uiText("Theia 扩展工作台（试用）")
 	case extensionHostKind:
 		return uiText("扩展运行环境")
 	default:
@@ -137,7 +142,11 @@ func (m *editorApp) requestDocumentComponent(kind string, problem error, resume,
 		return
 	}
 	spec := documentComponents()[kind]
-	if !spec.Valid() {
+	valid := spec.Valid()
+	if kind == doccomponents.TheiaWindows {
+		valid = spec.ValidSize(doccomponents.TheiaMaxBytes)
+	}
+	if !valid {
 		dismiss()
 		m.fail(problem)
 		return
@@ -145,6 +154,9 @@ func (m *editorApp) requestDocumentComponent(kind string, problem error, resume,
 	request := &documentComponentRequest{
 		kind: kind, label: documentComponentLabel(kind), spec: spec, open: true,
 		resume: resume, dismiss: dismiss,
+	}
+	if kind == doccomponents.TheiaWindows {
+		request.localPackage = bundledTheiaArchive(spec)
 	}
 	if !errors.Is(problem, fs.ErrNotExist) {
 		request.problem = uiText("本地组件无法读取，可重新下载。")
@@ -178,10 +190,18 @@ func downloadDocumentComponent(ctx context.Context, sources []documentComponentS
 	for index, source := range sources {
 		attempt := ctx
 		cancel := func() {}
-		if index < len(sources)-1 {
-			attempt, cancel = context.WithTimeout(ctx, time.Minute)
+		client := source.client
+		timeout := time.Minute
+		if spec.Bytes > 32<<20 {
+			largeDownload := *client
+			largeDownload.Timeout = 0
+			client = &largeDownload
+			timeout = 15 * time.Minute
 		}
-		err := downloadOfflineArchive(attempt, source.client, offlineArchive{URL: source.base + name, SHA256: spec.SHA256, Bytes: spec.Bytes}, path, progress)
+		if index < len(sources)-1 {
+			attempt, cancel = context.WithTimeout(ctx, timeout)
+		}
+		err := downloadOfflineArchive(attempt, client, offlineArchive{URL: source.base + name, SHA256: spec.SHA256, Bytes: spec.Bytes}, path, progress)
 		cancel()
 		if err == nil {
 			return nil
@@ -259,7 +279,9 @@ func (m *editorApp) updateDocumentComponent(c ui.C) {
 		return
 	}
 	m.documentComponentDownload = nil
-	m.cacheDocumentComponent(request.kind, archive)
+	if archive != nil {
+		m.cacheDocumentComponent(request.kind, archive)
+	}
 	resume := func() {
 		if m.windowClosed {
 			return
@@ -279,9 +301,16 @@ func (m *editorApp) documentComponentDialog(c ui.C) {
 	if request == nil {
 		return
 	}
+	message, action := "首次使用需要下载 %.2f MiB。下载后可离线使用。", "下载并继续"
+	if request.kind == doccomponents.TheiaWindows {
+		message = "首次使用需要下载 %.2f MiB。工作台和已安装的离线扩展可以断网使用。"
+		if request.localPackage != "" {
+			message, action = "已找到 %.2f MiB 的本地组件包。安装后可打开独立的 Theia 工作台。", "安装并打开"
+		}
+	}
 	ui.ModalWith(c, &request.open, request.label, ui.ModalSpec{Width: 405}, func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			ui.Wrap(c, fmt.Sprintf(uiText("首次使用需要下载 %.2f MiB。下载后可离线使用。"), float64(request.spec.Bytes)/(1<<20))).FillWidth()
+			ui.Wrap(c, fmt.Sprintf(uiText(message), float64(request.spec.Bytes)/(1<<20))).FillWidth()
 			if request.task != nil {
 				ui.Progress(c, min(1, float32(request.progress.received.Load())/float32(request.spec.Bytes))).FillWidth()
 			}
@@ -293,11 +322,16 @@ func (m *editorApp) documentComponentDialog(c ui.C) {
 		if ui.Button(c, uiText("取消")).Ghost().Clicked() {
 			request.open = false
 		}
-		if ui.Button(c, uiText("下载并继续")).Disabled(request.task != nil).Clicked() {
+		if ui.Button(c, uiText(action)).Disabled(request.task != nil).Clicked() {
 			request.problem = ""
 			request.progress = dictionaryProgress{invalidate: m.invalidator.Invalidate}
 			directory := m.dataDirectory
 			request.task = ui.NewEffect[*doccomponents.Archive, int](func(ctx context.Context) (*doccomponents.Archive, error) {
+				if request.kind == doccomponents.TheiaWindows {
+					ctx, cancel := context.WithTimeout(ctx, 35*time.Minute)
+					defer cancel()
+					return nil, installTheiaWorkbench(ctx, directory, request.spec, request.localPackage, &request.progress)
+				}
 				ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 				defer cancel()
 				return installDocumentComponent(ctx, directory, request.kind, request.spec, &request.progress)

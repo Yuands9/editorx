@@ -24,12 +24,16 @@ func main() {
 	switch {
 	case len(os.Args) == 4 && os.Args[1] == "--ctool":
 		err = packCtool(os.Args[2], os.Args[3])
+	case len(os.Args) == 4 && os.Args[1] == "--drawio":
+		err = packDrawio(os.Args[2], os.Args[3])
+	case len(os.Args) == 4 && os.Args[1] == "--theia":
+		err = packTheia(os.Args[2], os.Args[3])
 	case len(os.Args) == 3:
 		err = pack(os.Args[1], os.Args[2])
 	case len(os.Args) == 5 && os.Args[1] == "--runtime":
 		err = packRuntime(os.Args[2], os.Args[3], os.Args[4])
 	default:
-		fmt.Fprintln(os.Stderr, "usage: document-components <built web assets> <output> | --runtime <executable> <output> <platform> | --ctool <web assets> <output>")
+		fmt.Fprintln(os.Stderr, "usage: document-components <built web assets> <output> | --runtime <executable> <output> <platform> | --ctool <web assets> <output> | --drawio <draw.war> <output> | --theia <unpacked runtime> <output>")
 		os.Exit(2)
 	}
 	if err != nil {

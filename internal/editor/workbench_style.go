@@ -304,7 +304,7 @@ func (m *editorApp) classicWorkbenchToolbar(c ui.C, tab *editorTab, blocked bool
 		}{
 			{"新建", plusIcon, m.newDocument, false},
 			{"打开文件", fileIcon, m.open, false},
-			{"保存", saveIcon, func() { m.saveTab(tab, false) }, tab == nil || tab.readOnlyPreview()},
+			{"保存", saveIcon, func() { m.saveTab(tab, false) }, !tab.canSaveDocument()},
 			{"快速打开文件…", searchIcon, func() { m.openNavigationPalette(false) }, false},
 		} {
 			label := m.menuText(action.label)

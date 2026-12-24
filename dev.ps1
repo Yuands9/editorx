@@ -4,6 +4,7 @@ param(
     [switch]$RebuildAssets,
     [ValidateSet('amd64', 'arm64')][string]$Architecture,
     [string]$TestTimeout = '10m',
+    [string]$TheiaRuntimeDirectory,
     [switch]$PublicRelease,
     [string[]]$UpdateBaseDirectory
 )
@@ -70,6 +71,17 @@ try {
             $ctoolManifest = & $go run -mod=vendor ./tools/document-components --ctool $ctoolAssets $componentFolder
             if ($LASTEXITCODE -ne 0 -or $ctoolManifest -cnotmatch '^[A-Za-z0-9_-]+$') { throw 'Ctool component packaging failed.' }
             $linker += " -X github.com/Yuands9/editorx/internal/editor.ctoolComponentManifest=$ctoolManifest"
+            $drawioAssets = & node (Join-Path $PSScriptRoot 'tools/drawio-assets.mjs')
+            if ($LASTEXITCODE -ne 0) { throw 'draw.io web asset download failed.' }
+            $drawioManifest = & $go run -mod=vendor ./tools/document-components --drawio $drawioAssets $runtimeFolder
+            if ($LASTEXITCODE -ne 0 -or $drawioManifest -cnotmatch '^[A-Za-z0-9_-]+$') { throw 'draw.io component packaging failed.' }
+            $linker += " -X github.com/Yuands9/editorx/internal/editor.drawioComponentManifest=$drawioManifest"
+            if ($TheiaRuntimeDirectory) {
+                if ($Architecture -ne 'amd64') { throw 'Theia trial is available for Windows x64.' }
+                $theiaManifest = & $go run -mod=vendor ./tools/document-components --theia $TheiaRuntimeDirectory $runtimeFolder
+                if ($LASTEXITCODE -ne 0 -or $theiaManifest -cnotmatch '^[A-Za-z0-9_-]+$') { throw 'Theia component packaging failed.' }
+                $linker += " -X github.com/Yuands9/editorx/internal/editor.theiaComponentManifest=$theiaManifest"
+            }
             if ($PublicRelease) {
                 $manifest = & $go run -mod=vendor ./tools/document-components "internal/editor/assets/$officeAssetDirectory" $componentFolder
                 if ($LASTEXITCODE -ne 0 -or $manifest -cnotmatch '^[A-Za-z0-9_-]+$') { throw 'Document component packaging failed.' }

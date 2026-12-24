@@ -26,7 +26,7 @@ func (m *editorApp) mainMenu(c ui.C, t *editorTab, blocked bool) {
 			c.After(func() { m.openNavigationPalette(false) })
 		}
 		menu.Separator()
-		if m.shortcutMenu(menu.Item(m.menuText("保存")).Icon(saveIcon).Disabled(t == nil || t.readOnlyPreview()), shortcutSave).Clicked() {
+		if m.shortcutMenu(menu.Item(m.menuText("保存")).Icon(saveIcon).Disabled(!t.canSaveDocument()), shortcutSave).Clicked() {
 			c.After(func() { m.saveTab(t, false) })
 		}
 		if m.shortcutMenu(menu.Item(m.menuText("全部保存")).Icon(blankMenuIcon).Disabled(!m.navigationCommandEnabled(shortcutSaveAll)), shortcutSaveAll).Clicked() {
@@ -55,7 +55,7 @@ func (m *editorApp) mainMenu(c ui.C, t *editorTab, blocked bool) {
 				c.After(func() { m.runEditorShortcut(shortcutRecentFiles) })
 			}
 			items.Separator()
-			if m.shortcutMenu(items.Item(m.menuText("另存为…")).Icon(blankMenuIcon).Disabled(t == nil || t.readOnlyPreview()), shortcutSaveAs).Clicked() {
+			if m.shortcutMenu(items.Item(m.menuText("另存为…")).Icon(blankMenuIcon).Disabled(!t.canSaveDocument()), shortcutSaveAs).Clicked() {
 				c.After(func() { m.saveTab(t, true) })
 			}
 			if t != nil {

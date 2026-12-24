@@ -163,12 +163,16 @@ func downloadOfflineArchive(ctx context.Context, client *http.Client, archive of
 	if response.ContentLength > 0 && response.ContentLength != archive.Bytes {
 		return errors.New(uiText("下载大小与发布版本不符"))
 	}
+	return saveVerifiedOfflineArchive(response.Body, archive, path, progress)
+}
+
+func saveVerifiedOfflineArchive(reader io.Reader, archive offlineArchive, path string, progress *dictionaryProgress) error {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
 	digest := sha256.New()
-	count, copyErr := io.Copy(io.MultiWriter(file, digest, progress), io.LimitReader(response.Body, archive.Bytes+1))
+	count, copyErr := io.Copy(io.MultiWriter(file, digest, progress), io.LimitReader(reader, archive.Bytes+1))
 	closeErr := file.Close()
 	if copyErr != nil {
 		return copyErr
@@ -189,6 +193,10 @@ func unpackOfflineArchive(ctx context.Context, path, destination string, compone
 	}
 	defer archive.Close()
 	var total int64
+	fileLimit, archiveLimit := int64(200<<20), int64(400<<20)
+	if component.MaxUnpackedBytes > 0 {
+		fileLimit, archiveLimit = component.MaxUnpackedBytes, component.MaxUnpackedBytes
+	}
 	for _, entry := range archive.File {
 		if err := ctx.Err(); err != nil {
 			return 0, err
@@ -201,13 +209,13 @@ func unpackOfflineArchive(ctx context.Context, path, destination string, compone
 		if component.Prefix != "" && (!strings.HasPrefix(entry.Name, component.Prefix) || !slices.Contains(component.Required, name)) {
 			continue
 		}
-		if !filepath.IsLocal(name) || strings.ContainsAny(name, "\\:") || entry.Mode()&os.ModeSymlink != 0 || name == "installed.json" || name == "download.zip" {
+		if !filepath.IsLocal(name) || strings.ContainsAny(name, "\\:") || !entry.Mode().IsRegular() || name == "installed.json" || name == "download.zip" {
 			return 0, errors.New(uiText("离线组件包含无效路径"))
 		}
-		total += int64(entry.UncompressedSize64)
-		if entry.UncompressedSize64 > 200<<20 || total > 400<<20 {
+		if entry.UncompressedSize64 > uint64(fileLimit) || int64(entry.UncompressedSize64) > archiveLimit-total {
 			return 0, errors.New(uiText("离线组件解压超过大小限制"))
 		}
+		total += int64(entry.UncompressedSize64)
 		target := filepath.Join(destination, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 			return 0, err

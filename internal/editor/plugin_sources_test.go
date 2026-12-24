@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
+	"github.com/vivaui/viva/ui"
 )
 
 func TestPluginCenterExternalBrowsing(t *testing.T) {
@@ -82,6 +84,109 @@ func TestPluginCenterExternalBrowsing(t *testing.T) {
 	}
 	if out := os.Getenv("VIVA_PREVIEW_DIR"); out != "" {
 		check(s.Screenshot(filepath.Join(out, "plugin-center-extension-detail.png")))
+	}
+}
+
+func openVSXTestArchive(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var data bytes.Buffer
+	archive := zip.NewWriter(&data)
+	for name, body := range files {
+		file, err := archive.Create("extension/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(file, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return data.Bytes()
+}
+
+func TestPluginCenterOpenVSXCompatibilityGate(t *testing.T) {
+	for _, trial := range []struct {
+		name, contributions, message string
+		allowed                      bool
+	}{
+		{"custom editor", `"customEditors":[{"viewType":"example.preview"}]`, "此扩展需要 VS Code 的自定义编辑器接口", false},
+		{"snippets only", `"snippets":[{"path":"snippets.json"}],"customEditors":[{"viewType":"example.preview"}]`, "仅可导入代码片段", true},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			data := openVSXTestArchive(t, map[string]string{
+				"package.json":  `{"publisher":"example","name":"preview","version":"1.0.0","contributes":{` + trial.contributions + `}}`,
+				"snippets.json": `{"Greeting":{"body":"Hello"}}`,
+			})
+			entry := plugins.VSXEntry{Namespace: "example", Name: "preview", Version: "1.0.0"}
+			m := newTestEditorWithDocument()
+			m.dataDirectory = t.TempDir()
+			state := &m.plugins.external
+			state.requested = true
+			state.result = plugins.VSXPage{Total: 1, Extensions: []plugins.VSXEntry{entry}}
+			m.openPluginCenter()
+			m.showPluginCenterPage(pluginExternal)
+			s := openTestSession(t, m)
+			if _, err := s.Locate("button:查看兼容性"); err != nil {
+				t.Fatal(err)
+			}
+			if button, err := s.Locate("button:安装"); err == nil && button.Label == "安装" {
+				t.Fatal("the Open VSX list offered installation before checking compatibility")
+			}
+			m.openExternalPluginDetails(entry, nil)
+			detail := state.detail
+			detail.job = nil
+			gate := make(chan struct{})
+			detail.checkJob = ui.NewEffect[openVSXCompatibility, int](func(ctx context.Context) (openVSXCompatibility, error) {
+				select {
+				case <-ctx.Done():
+					return openVSXCompatibility{}, ctx.Err()
+				case <-gate:
+				}
+				edition, err := prepareOpenVSXPlugin(ctx, entry, data)
+				return openVSXCompatibility{edition: edition, problem: err}, nil
+			})
+			if err := s.Frame(); err != nil {
+				t.Fatal(err)
+			}
+			button, err := s.Locate("button:安装")
+			if err != nil || button.Label != "安装" || !button.Disabled || !s.HasText("正在检查 Open VSX 插件兼容性") {
+				t.Fatalf("installation was not blocked during the check: %v", err)
+			}
+			close(gate)
+			if err := s.WaitFor(func(app.Snapshot) bool { return detail.checkJob == nil }, 3*time.Second); err != nil {
+				t.Fatal(err)
+			}
+			button, err = s.Locate("button:安装")
+			if err != nil || button.Label != "安装" || button.Disabled == trial.allowed || !s.HasText(trial.message) {
+				t.Fatalf("wrong compatibility rendering: disabled=%t, %v, result=%+v", button.Disabled, err, detail.compatibility)
+			}
+			if trial.allowed {
+				if err := s.ClickLabel("button:安装"); err != nil {
+					t.Fatal(err)
+				}
+				if !m.plugins.reviewOpen || m.plugins.proposal != detail.compatibility.edition || m.plugins.load != nil {
+					t.Fatal("installation did not reuse the checked package for the permission review")
+				}
+			}
+		})
+	}
+}
+
+func TestOpenVSXPreflightChecksExtensionActivation(t *testing.T) {
+	entry := plugins.VSXEntry{Namespace: "example", Name: "commands", Version: "1.0.0"}
+	const manifest = `{"publisher":"example","name":"commands","version":"1.0.0","main":"./extension.js","contributes":{"commands":[{"command":"example.run","title":"Run"},{"command":"example.absent","title":"Absent"}]}}`
+	broken := openVSXTestArchive(t, map[string]string{"package.json": manifest,
+		"extension.js": `exports.activate = () => { require("./missing-module"); };`})
+	if _, err := prepareOpenVSXPlugin(context.Background(), entry, broken); !errors.Is(err, errOpenVSXActivation) {
+		t.Fatalf("a missing extension module passed compatibility: %v", err)
+	}
+	working := openVSXTestArchive(t, map[string]string{"package.json": manifest,
+		"extension.js": `exports.activate = () => { require("vscode").commands.registerCommand("example.run", () => { throw new Error("preflight invoked a command"); }); };`})
+	edition, err := prepareOpenVSXPlugin(context.Background(), entry, working)
+	if err != nil || !edition.Runtime || len(edition.Manifest.Commands) != 1 || edition.Manifest.Commands[0].Title != "Run" {
+		t.Fatalf("preflight did not retain only registered commands: %+v, %v", edition, err)
 	}
 }
 

@@ -760,7 +760,7 @@ func (m *editorApp) paintToolRail(c ui.C, edge string, blocked, floating bool) {
 			return
 		}
 		if m.ide == nil && !preferences.HideSave {
-			save := ui.Button(c, m.menuText("保存文件")).Icon(saveIcon).IconOnly().Ghost().Width(32).Height(34).Radius(11).Disabled(t == nil || t.readOnlyPreview() || blocked).Tooltip(m.shortcutHint(uiText("保存文件"), shortcutSave))
+			save := ui.Button(c, m.menuText("保存文件")).Icon(saveIcon).IconOnly().Ghost().Width(32).Height(34).Radius(11).Disabled(!t.canSaveDocument() || blocked).Tooltip(m.shortcutHint(uiText("保存文件"), shortcutSave))
 			if t != nil && t.modified() && !m.quietTextAutoSave(t) {
 				save.Secondary().ButtonRecipe(m.pinButtonRecipe)
 			}
@@ -1197,6 +1197,12 @@ func (m *editorApp) documentView(c ui.C, t *editorTab, blocked bool) {
 		m.protectedFileView(c.Part("protected"), t, blocked)
 		return
 	}
+	if t.preview != nil && t.preview.binary != nil {
+		ui.Column(c.KeyInt(t.id)).FillWidth().Grow(1).MinHeight(0).Gap(6).Children(func() {
+			m.binaryPreviewView(c.Part("binary"), t, blocked)
+		})
+		return
+	}
 	if t.largeText == nil {
 		m.updateBookmarkMarkers(t)
 		if m.ide != nil {
@@ -1240,7 +1246,7 @@ func (m *editorApp) documentView(c ui.C, t *editorTab, blocked bool) {
 			m.htmlView(c, t, blocked)
 		case "图片":
 			m.imageView(c, t, blocked)
-		case "PDF", "XMind", "Word":
+		case "PDF", "XMind", "Word", drawioPreviewKind:
 			m.documentPreviewView(c, t, blocked)
 		case "JSON":
 			m.jsonToolbar(c, t, blocked)
@@ -1338,7 +1344,11 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 	if t.preview != nil {
 		m.statusBarRow(c, m.wallpaperSurface(m.theme.Card)).Children(func() {
 			ui.Text(c, m.status).Color(secondary).FontSize(12).Grow(1).MinWidth(0).Ellipsis()
-			ui.Text(c, t.preview.kind+uiText(" · 只读预览")).Color(secondary).FontSize(12)
+			label := uiText(t.preview.kind)
+			if t.preview.drawio == nil {
+				label += uiText(" · 只读预览")
+			}
+			ui.Text(c, label).Color(secondary).FontSize(12)
 		})
 		return
 	}

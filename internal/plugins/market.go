@@ -156,6 +156,9 @@ func fetch(ctx context.Context, client *http.Client, address string, maxBytes in
 	if resp.StatusCode != http.StatusOK {
 		return nil, pluginHTTPStatus(resp.StatusCode)
 	}
+	if resp.ContentLength > maxBytes {
+		return nil, errPluginSizeLimit
+	}
 	return readLimited(resp.Body, maxBytes)
 }
 

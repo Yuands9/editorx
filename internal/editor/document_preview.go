@@ -22,6 +22,8 @@ import (
 
 type documentPreview struct {
 	kind, issue string
+	binary      *binaryPreview
+	drawio      *drawioPreview
 	mindMap     []mindMapSheet
 	view        *app.WebView
 	server      *http.Server
@@ -174,12 +176,18 @@ func previewFormat(path string) string {
 		return "PDF"
 	case ".xmind":
 		return "XMind"
+	case ".drawio", ".dio":
+		return drawioPreviewKind
 	}
 	return ""
 }
 
 func readDocumentPreview(path string) (*documentPreview, error) {
 	preview := &documentPreview{kind: previewFormat(path)}
+	if preview.kind == drawioPreviewKind {
+		preview.drawio = &drawioPreview{}
+		return preview, nil
+	}
 	if preview.kind == "Word" {
 		preview.issue = errUnsupportedWord.Error()
 		return preview, nil
@@ -335,6 +343,9 @@ func (preview *documentPreview) close() {
 		preview.view = nil
 	}
 	preview.ready = false
+	if preview.drawio != nil {
+		preview.drawio.close()
+	}
 	if preview.server != nil {
 		_ = preview.server.Close()
 		preview.server = nil
@@ -347,7 +358,14 @@ func (preview *documentPreview) close() {
 
 func (m *editorApp) openDocumentPreview(t *editorTab) {
 	preview := t.preview
-	if m.active != t || !m.webReady || preview == nil || preview.view != nil || preview.issue != "" {
+	if m.active != t || preview == nil || preview.binary != nil || preview.view != nil || preview.issue != "" {
+		return
+	}
+	if preview.drawio != nil {
+		m.openDrawioPreview(t)
+		return
+	}
+	if !m.webReady {
 		return
 	}
 	if preview.kind == "PDF" {
@@ -461,6 +479,10 @@ func (m *editorApp) writePreviewFile(content string) (string, error) {
 
 func (m *editorApp) documentPreviewView(c ui.C, t *editorTab, blocked bool) {
 	preview := t.preview
+	if preview.drawio != nil {
+		m.drawioPreviewView(c, t, blocked)
+		return
+	}
 	if preview.view != nil && !blocked {
 		ui.Slot(c).FillWidth().Grow(1).MinHeight(0).NativeView(preview.view.ID())
 		return

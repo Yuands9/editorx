@@ -166,5 +166,9 @@ func DownloadOpenVSX(ctx context.Context, entry VSXEntry) ([]byte, error) {
 		!strings.HasSuffix(address.Path, ".vsix") || !pluginID.MatchString(entry.ID()) {
 		return nil, errors.New("invalid Open VSX download URL")
 	}
-	return Fetch(ctx, address.String(), maxVSIXBytes)
+	data, err := Fetch(ctx, address.String(), maxVSIXBytes)
+	if errors.Is(err, errPluginSizeLimit) {
+		return nil, ErrVSIXPackageTooLarge
+	}
+	return data, err
 }

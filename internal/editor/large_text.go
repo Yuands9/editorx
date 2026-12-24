@@ -41,8 +41,8 @@ type largeTextPage struct {
 }
 
 func largeTextFile(path string) bool {
-	if path == "" || delimitedFileName(path) || previewFormat(path) != "" ||
-		officeKind(path) != "" || isImageFile(path) || strings.HasSuffix(strings.ToLower(path), ".xls") {
+	if path == "" || binaryPreviewFile(path) || delimitedFileName(path) || previewFormat(path) != "" ||
+		officeKind(path) != "" || isImageFile(path) {
 		return false
 	}
 	info, err := os.Stat(path)
@@ -181,6 +181,9 @@ func readLargeTextPage(path string, index, match int64, query string, requested 
 }
 
 func readLargeTextPageWithCache(path string, index, match int64, query string, requested textEncoding, known largeTextPage) (largeTextPage, error) {
+	if javaHeapDumpFile(path) {
+		return largeTextPage{}, javaHeapDumpError{}
+	}
 	file, err := openSharedTextFile(path)
 	if err != nil {
 		return largeTextPage{}, err

@@ -871,6 +871,8 @@ func (m *editorApp) pluginInstallPreview(c ui.C, edition *pluginEdition) {
 				ui.Wrap(c.Part("permissions"), pluginPermissions(manifest)).FillWidth()
 				if edition.Runtime {
 					ui.Wrap(c.Part("runtime"), uiText("首次运行选区命令时下载扩展运行环境。仅支持部分 VS Code 扩展 API。")).FillWidth().Muted()
+				} else if edition.Source == "Open VSX" {
+					ui.Wrap(c.Part("resources"), openVSXCompatibilityMessage(openVSXCompatibility{edition: edition})).FillWidth().Muted()
 				}
 				if addsWrite {
 					ui.Wrap(c.Part("new-permission"), uiText("新增权限：经确认替换当前选区")).FillWidth().Color(m.theme.Ring)

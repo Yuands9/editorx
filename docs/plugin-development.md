@@ -20,11 +20,19 @@
 
 在「插件中心 → 扩展来源」默认加载 [Open VSX](https://open-vsx.org/) 的首批 12 个扩展。浏览和搜索结果可以翻页，列表显示图标、发布者和评分，点插件可查看开发者、版本和下载次数。也可切换到 [Boop](https://github.com/IvanMathy/Boop)，查看并安装四个选区处理脚本。Boop 下载按上游提交和校验值固定。插件安装后可以离线使用。
 
+打开 Open VSX 插件详情后，EditorX 检查该版本的 VSIX 并显示可导入内容。检查期间和不兼容时不可安装。如果只找到代码片段，详情和安装确认都会标明只导入片段。选区命令的检查在隔离运行环境中启动扩展并核对命令注册，使用空选区，期间不会调用扩展命令。
+
 在「已安装」可启用 Open VSX 主题的界面配色和 SVG 文件图标。代码片段通过插件命令在光标处插入，保留简单占位符的默认值。每个扩展导入最多 12 条代码片段或选区命令。
 
 功能扩展支持单文件 CommonJS 入口中的选区命令，例如 [Sort Lines](https://open-vsx.org/extension/Tyriar/sort-lines) 的普通升序排序。运行环境在第一次执行命令时单独下载并校验。命令只读取和编辑选区对应的临时文档，修改应用前会显示预览。当前支持命令注册、行和选区读取、编辑及部分设置默认值，完整 VS Code 工作区、终端和调试 API 尚未接入。
 
 Windows 和 macOS 的发布构建会分别生成 `EditorX-component-extension-host-<系统>-<架构>-<校验值>.zip`。从 v0.56.10 起，运行组件与其他按需组件一起发布到 `components-v<版本号>`，程序按内置校验值下载和缓存组件。
+
+## Theia 扩展工作台试用
+
+从 v0.56.11 起，Windows x64 版可以从「插件中心 → 扩展来源 → Open VSX → Theia 扩展工作台（试用）」启动独立窗口。在该窗口打开项目，并通过扩展面板安装 Open VSX 扩展或本地 VSIX。Theia 的扩展、配置和会话保存到 EditorX 数据目录下的 theia/profile。已安装的离线扩展可以断网使用，插件自身需要的语言运行时和网络服务由插件决定。
+
+Windows x64 发布构建通过 `tools/theia-runtime.ps1` 从 Eclipse 获取并校验固定版本，再通过 `dev.ps1` 的 `TheiaRuntimeDirectory` 参数生成组件 ZIP。EXE 记录组件大小和 SHA-256，首次打开时从组件发布页下载。本地试用也可将组件 ZIP 放在 EXE 旁的 document-components 目录。
 
 ## 提交市场
 

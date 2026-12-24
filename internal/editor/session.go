@@ -46,6 +46,7 @@ type tabSession struct {
 	Encoding                   textEncoding `json:",omitempty"`
 	DiskHash                   [32]byte
 	Picture                    bool
+	BinaryPreviewOffset        *int64            `json:",omitempty"`
 	LargeTextPage              *int64            `json:",omitempty"`
 	LargeEdit                  *largeEditSession `json:",omitempty"`
 	Bookmarks                  []int             `json:",omitempty"`
@@ -374,6 +375,10 @@ func (m *editorApp) snapshotSession() windowSession {
 			state.Tabs = append(state.Tabs, item.protectedMetadata())
 			continue
 		}
+		if tab.preview != nil && tab.preview.binary != nil {
+			offset := tab.preview.binary.page.start
+			item.BinaryPreviewOffset = &offset
+		}
 		item.SearchQuery, item.SearchOptions = tab.search.query.CommittedString(), tab.search.options.findOptions()
 		item.SearchEscapes, item.SearchOpen = tab.search.options.mode == searchEscapes, tab.search.open
 		item.SearchWrap, item.SearchBounds = tab.search.wrap, tab.search.bounds
@@ -555,6 +560,26 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 			}
 			continue
 		}
+		if item.BinaryPreviewOffset != nil || javaHeapDumpFile(item.Path) && !item.FormatDirty && !item.LargeEdit.hasChanges() &&
+			(item.SavedMatchesSource || item.Source.Content == item.Saved) {
+			var offset int64
+			if item.BinaryPreviewOffset != nil {
+				offset = *item.BinaryPreviewOffset
+			}
+			tab := m.appendTab(document{path: item.Path}, item.Name)
+			tab.displayName, tab.pinned, tab.group = item.DisplayName, item.Pinned, groups[item.GroupID]
+			preview, err := readBinaryPreview(item.Path, offset)
+			if err != nil {
+				issues++
+				preview.issue = uiText("原文件暂时无法读取：") + err.Error()
+			}
+			tab.preview = preview
+			tab.source.readOnly, tab.source.view.Snapshot.ReadOnly = true, true
+			if restoredTab != nil {
+				restoredTab()
+			}
+			continue
+		}
 		if item.SavedMatchesSource {
 			item.Saved = item.Source.Content
 		}
@@ -594,8 +619,16 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 				continue
 			}
 		}
-		if pending == nil && item.Path != "" && previewKind == "" && !item.Picture && item.Office == nil && !item.FormatDirty && item.Source.Content == item.Saved {
-			if current, err := readDocumentAs(item.Path, item.Encoding); err == nil {
+		if pending == nil && item.Path != "" && (previewKind == "" || previewKind == drawioPreviewKind) &&
+			!item.Picture && item.Office == nil && !item.FormatDirty && item.Source.Content == item.Saved {
+			var current document
+			var err error
+			if previewKind == drawioPreviewKind {
+				current, err = readDrawioDocument(item.Path)
+			} else {
+				current, err = readDocumentAs(item.Path, item.Encoding)
+			}
+			if err == nil {
 				doc = current
 				item.Source.Content = current.saved
 			} else {

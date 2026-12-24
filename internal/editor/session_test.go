@@ -514,6 +514,20 @@ func TestSessionDefersCleanTextUntilNeeded(t *testing.T) {
 	}
 }
 
+func TestLegacyHeapDumpTabRestoresBinaryPreview(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "heap.hprof")
+	if err := os.WriteFile(path, []byte("JAVA PROFILE 1.0.2"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	page := int64(0)
+	m := newEditorApp()
+	m.restoreSession(windowSession{Tabs: []tabSession{{Name: filepath.Base(path), Path: path, LargeTextPage: &page}}})
+	if m.active.largeText != nil || m.active.preview == nil || m.active.preview.kind != heapDumpPreviewKind ||
+		!strings.Contains(m.active.preview.binary.page.value, "JAVA PROFILE 1.0") {
+		t.Fatal("restored heap dump did not use the binary viewer")
+	}
+}
+
 func TestLegacySessionRestoresImportedWindowsIntoTheMainWindow(t *testing.T) {
 	directory := t.TempDir()
 	path := filepath.Join(directory, "shared.txt")

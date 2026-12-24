@@ -74,7 +74,7 @@ func build(arch, executable, components, output string) error {
 		Program: program, Output: filepath.Join(output, installlayout.WindowsSetupName(arch)), Files: files, Icon: iconPath,
 		FileTypes: []winpkg.FileType{
 			{Name: "EditorX Document", Extensions: []string{"txt", "log", "md", "markdown", "json", "jsonl", "ndjson", "xml", "html", "htm", "yaml", "yml", "ini", "toml", "csv", "tsv"}},
-			{Name: "EditorX Drawing", Extensions: []string{"excalidraw"}},
+			{Name: "EditorX Drawing", Extensions: []string{"excalidraw", "drawio", "dio"}},
 			{Name: "EditorX Preview", Extensions: []string{"pdf", "xlsx", "xlsm", "xmind"}},
 		},
 	})

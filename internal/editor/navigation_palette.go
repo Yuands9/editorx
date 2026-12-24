@@ -331,7 +331,7 @@ func (m *editorApp) navigationCommandEnabled(action editorShortcut) bool {
 	case shortcutReplace:
 		return tab.canReplace()
 	case shortcutSave, shortcutSaveAs:
-		return !tab.readOnlyPreview()
+		return tab.canSaveDocument()
 	case shortcutSelectNext, shortcutSelectAllMatches, shortcutSplitSelection, shortcutCaretAbove, shortcutCaretBelow,
 		shortcutColumnUp, shortcutColumnDown, shortcutColumnLeft, shortcutColumnRight:
 		return (editableTextSource(tab) || tab.protection != nil && tab.protection.pane != nil) && tab.largeText == nil

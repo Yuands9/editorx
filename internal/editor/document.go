@@ -36,9 +36,22 @@ type documentVersionChanged struct {
 func (err *documentVersionChanged) Error() string { return errDocumentChanged.Error() }
 func (err *documentVersionChanged) Unwrap() error { return errDocumentChanged }
 
+type javaHeapDumpError struct{}
+
+func (javaHeapDumpError) Error() string {
+	return uiText("Java 堆转储使用二进制预览。")
+}
+
+func javaHeapDumpFile(path string) bool {
+	return strings.EqualFold(filepath.Ext(path), ".hprof")
+}
+
 func readDocument(path string) (document, error) { return readDocumentAs(path, "") }
 
 func readDocumentAs(path string, requested textEncoding) (document, error) {
+	if javaHeapDumpFile(path) {
+		return document{}, javaHeapDumpError{}
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return document{}, err
