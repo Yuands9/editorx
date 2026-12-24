@@ -165,8 +165,18 @@ func TestImageViewerReadonlyZoomAndMixedSearch(t *testing.T) {
 	bad := filepath.Join(t.TempDir(), "bad.png")
 	check(os.WriteFile(bad, []byte("broken"), 0600))
 	m.load(bad)
-	if !m.showError || m.active != textTab || textTab.source.text.String() != "needle 中文" {
-		t.Fatal("bad image lost current document")
+	fallback := m.active
+	if m.showError || fallback == nil || fallback == textTab || fallback.doc.path != bad ||
+		fallback.preview == nil || fallback.preview.binary == nil || !fallback.readOnlyPreview() {
+		t.Fatal("bad image did not open as a separate read-only binary preview")
+	}
+	if !strings.Contains(fallback.preview.binary.page.value, "|broken|") {
+		t.Fatal("binary preview did not show the damaged file's bytes")
+	}
+	check(s.Frame())
+	check(s.ClickLabel("关闭 " + fallback.title()))
+	if m.confirm || m.active != textTab || textTab.source.text.String() != "needle 中文" {
+		t.Fatal("closing the binary preview did not restore the previous document")
 	}
 }
 
