@@ -96,6 +96,12 @@ func TestGitWatchAndConflictResolution(t *testing.T) {
 	if m.active.source.text.String() != "theirs\n" {
 		t.Fatal(m.active.source.text.String())
 	}
+	if err := s.WaitFor(func(app.Snapshot) bool {
+		control, err := s.Locate("button:保存并标记已解决")
+		return err == nil && !control.Disabled
+	}, 10*time.Second); err != nil {
+		t.Fatal("Git did not finish refreshing before staging:", err)
+	}
 	if err := s.ClickLabel("button:保存并标记已解决"); err != nil {
 		t.Fatal(err)
 	}

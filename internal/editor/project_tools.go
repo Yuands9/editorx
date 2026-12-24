@@ -969,7 +969,7 @@ func (m *editorApp) gitPanel(c ui.C, blocked bool) {
 			m.gitConflictsButton(c.Part("conflict-list"), busy)
 		}
 		if git.mergeEditor == nil || m.active != git.conflict {
-			m.gitConflictToolbar(c.Part("conflicts"), busy)
+			m.gitConflictToolbar(c.Part("conflicts"), blocked)
 		}
 		if git.stashPage != "" {
 			m.gitStashesView(c.Part("stashes"), busy)

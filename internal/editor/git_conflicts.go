@@ -110,7 +110,7 @@ func gitConflictStep(blocks []gitConflictBlock, caret, step int) int {
 	return blocks[len(blocks)-1].start
 }
 
-func (m *editorApp) gitConflictToolbar(c ui.C, busy bool) {
+func (m *editorApp) gitConflictToolbar(c ui.C, blocked bool) {
 	git := &m.tools.git
 	tab := git.conflict
 	if tab == nil || m.tabAtPath(tab.doc.path) != tab {
@@ -129,7 +129,8 @@ func (m *editorApp) gitConflictToolbar(c ui.C, busy bool) {
 			current = i
 		}
 	}
-	busy = busy || tab.savingText != nil || tab.source.text.CompositionActive()
+	busy := blocked || tab.savingText != nil || tab.source.text.CompositionActive()
+	editingBlocked := busy || git.request != nil && git.requestAction != gitRefresh
 	ui.Flow(c).FillWidth().Gap(4).LineGap(4).Children(func() {
 		ui.Text(c, fmt.Sprintf(uiText("冲突处理 · 剩余 %d 块"), len(blocks))).FontSize(12).Muted()
 		ours, theirs := "采用当前分支", "采用传入分支"
@@ -137,7 +138,7 @@ func (m *editorApp) gitConflictToolbar(c ui.C, busy bool) {
 			ours, theirs = "采用变基目标", "采用正在重放的提交"
 		}
 		for _, choice := range []string{ours, theirs, "保留双方"} {
-			if ui.Button(c.Key(choice), uiText(choice)).Ghost().Height(27).Disabled(busy || len(blocks) == 0).Clicked() {
+			if ui.Button(c.Key(choice), uiText(choice)).Ghost().Height(27).Disabled(editingBlocked || len(blocks) == 0).Clicked() {
 				c.After(func() {
 					if tab.source.text.String() != value {
 						return
@@ -168,7 +169,7 @@ func (m *editorApp) gitConflictToolbar(c ui.C, busy bool) {
 		}{{"上一个冲突", historyUpIcon, -1}, {"下一个冲突", historyDownIcon, 1}} {
 			label := uiText(move.label)
 			if ui.Button(c.Key(move.label), label).Icon(move.icon).IconOnly().Ghost().Size(27, 27).
-				Tooltip(label).Disabled(len(blocks) == 0 || busy).Clicked() {
+				Tooltip(label).Disabled(len(blocks) == 0 || editingBlocked).Clicked() {
 				c.After(func() {
 					if tab.source.text.String() == value {
 						next := gitConflictStep(blocks, caret, move.step)
@@ -178,7 +179,7 @@ func (m *editorApp) gitConflictToolbar(c ui.C, busy bool) {
 				})
 			}
 		}
-		if ui.Button(c, uiText("保存并标记已解决")).Height(27).Disabled(busy || unresolvedGitMarkers(value)).Clicked() {
+		if ui.Button(c, uiText("保存并标记已解决")).Height(27).Disabled(busy || git.request != nil || unresolvedGitMarkers(value)).Clicked() {
 			c.After(func() { m.saveGitResolution(tab) })
 		}
 	})

@@ -123,7 +123,7 @@ func (m *editorApp) gitMergeEditorView(c ui.C, tab *editorTab, blocked bool) {
 			}
 			ui.Text(c, relative).FontSize(12).Muted().PadY(5).Ellipsis()
 		})
-		m.gitConflictToolbar(c.Part("choices"), busy)
+		m.gitConflictToolbar(c.Part("choices"), blocked)
 		tab.source.view.Snapshot.Language = tab.format()
 		ui.Row(c.Part("versions")).FillWidth().Grow(1).MinHeight(0).Gap(5).Children(func() {
 			m.gitMergeSideView(c.Part("current"), state, 0, uiText(ours))

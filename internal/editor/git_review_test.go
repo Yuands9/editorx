@@ -198,6 +198,11 @@ func TestGitReviewUIAndConflictUndo(t *testing.T) {
 	tab := m.active
 	tab.source.replace(conflict)
 	m.tools.git.conflict = tab
+	m.tools.git.requestAction = gitRefresh
+	m.tools.git.request = ui.NewEffect[gitResult, int](func(ctx context.Context) (gitResult, error) {
+		<-ctx.Done()
+		return gitResult{}, ctx.Err()
+	})
 	session.Frame()
 	if err := session.ClickLabel("button:保留双方"); err != nil {
 		t.Fatal(err)
