@@ -24,10 +24,13 @@ type javaIndexUsage struct {
 }
 
 type editorStorageScan struct {
-	usage      editorStorageUsage
-	indexes    []javaIndexUsage
-	components []componentStorageItem
-	cleared    int64
+	sessionBytes int64
+	programBytes int64
+	bundledBytes int64
+	usage        editorStorageUsage
+	indexes      []javaIndexUsage
+	components   []componentStorageItem
+	cleared      int64
 }
 
 func scanEditorStorageDirectory(ctx context.Context, directory string, clean bool, excludeData string) (editorStorageScan, error) {
@@ -124,6 +127,11 @@ func scanEditorStorageDirectory(ctx context.Context, directory string, clean boo
 				scan.usage.cache += info.Size()
 			}
 		}
+		switch strings.ToLower(top) {
+		case "session.json", "session.json.bak", "session.json" + sessionLayoutSuffix, "session.json" + sessionTextSuffix,
+			ideSessionFile, ideSessionFile + ".bak", ideSessionFile + sessionLayoutSuffix, ideSessionFile + sessionTextSuffix, largeDraftDirectory:
+			scan.sessionBytes += info.Size()
+		}
 		scan.usage.data += info.Size()
 		return nil
 	})
@@ -140,6 +148,9 @@ func scanEditorStorageDirectory(ctx context.Context, directory string, clean boo
 }
 
 type storageOverview struct {
+	sessionBytes     int64
+	programBytes     int64
+	bundledBytes     int64
 	usage            editorStorageUsage
 	indexes          []javaIndexUsage
 	components       []componentStorageItem
@@ -154,6 +165,9 @@ type storageOverview struct {
 
 func scanEditorStorage(ctx context.Context, directory string, clean bool) (editorStorageScan, error) {
 	scan, err := scanEditorStorageDirectory(ctx, directory, clean, "")
+	if exe, exeErr := os.Executable(); exeErr == nil && ctx.Err() == nil {
+		scan.includeInstallation(exe, directory)
+	}
 	cache := ideIndexCacheDirectory(directory)
 	if directory == "" || cache == "" || ctx.Err() != nil {
 		return scan, err
@@ -217,6 +231,7 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 		if scan, err, ready := state.request.Take(); ready {
 			state.usage, state.indexes, state.ready, state.request = scan.usage, scan.indexes, true, nil
 			state.components = scan.components
+			state.sessionBytes, state.programBytes, state.bundledBytes = scan.sessionBytes, scan.programBytes, scan.bundledBytes
 			if state.cleaning && (err == nil || scan.cleared > 0) {
 				label := "已清理 %s 缓存"
 				if state.indexCleanup {
@@ -273,9 +288,17 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 	m.workbenchFrame(ui.Column(c.Part("total")).FillWidth().Pad(14).Gap(9), 12).Background(m.theme.Background).Children(func() {
 		ui.Row(c.Part("heading")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, uiText("EditorX 总占用")).FontSize(13).Muted()
+				ui.Text(c, uiText("数据与缓存占用")).FontSize(13).Muted()
 				ui.Text(c, size(total)).FontSize(24).Bold()
 			})
+			if state.programBytes > 0 || state.bundledBytes > 0 {
+				ui.Column(c.Part("installed")).Gap(4).Children(func() {
+					if state.programBytes > 0 {
+						ui.Text(c, fmt.Sprintf(uiText("主程序 %s"), size(state.programBytes))).Muted().FontSize(12)
+					}
+					ui.Text(c, fmt.Sprintf(uiText("自带组件 %s"), size(state.bundledBytes))).Muted().FontSize(12)
+				})
+			}
 			if settingsAction(c.Part("refresh"), uiText("刷新占用")).Icon(refreshIcon).
 				Disabled(state.request != nil).Clicked() {
 				c.After(func() { state.ready = false })
@@ -319,6 +342,7 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 				c.After(func() { m.openExplorerFolder(m.dataDirectory) })
 			}
 		})
+		ui.Text(c, fmt.Sprintf(uiText("其中会话、草稿与备份 %s"), size(state.sessionBytes))).FontSize(12).Muted()
 		ui.Row(c.Part("cache-details")).FillWidth().Gap(12).Items(ui.Center).Children(func() {
 			ui.Text(c, uiText("可清理 ")+size(state.usage.cache)).FontSize(12).Muted().Shrink(0)
 			ui.Text(c, uiText("不可清理 ")+size(usage.data-usage.cache)).FontSize(12).Muted().Grow(1).MinWidth(0).Ellipsis()
@@ -340,8 +364,8 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 		}
 	})
 	m.dataLocationPending(c.Part("location"))
-	if usage.components > 0 {
-		m.applicationSetting(c.Part("component-cache"), uiText("按需组件"), uiText("查看并移除已下载的组件，使用时可重新获取。"), func() {
+	if len(state.components) > 0 {
+		m.applicationSetting(c.Part("component-cache"), uiText("按需组件"), uiText("可移除已下载或展开的组件，自带组件不计入可移除大小。"), func() {
 			ui.Text(c, size(usage.components)).FontSize(15).Bold().Shrink(0)
 			if settingsAction(c.Part("manage-components"), uiText("管理按需组件")).Icon(folderIcon).Disabled(state.cleaning).Clicked() {
 				c.After(func() { state.manageComponents = true })

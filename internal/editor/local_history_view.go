@@ -18,7 +18,11 @@ type localHistoryPage struct {
 	loaded, rulesReady bool
 	expanded           string
 	filter, days       ui.Field
-	versions           ui.Field
+	versions, budget   ui.Field
+	recentFirst        bool
+	preview            ui.ListState
+	pendingRules       *localHistoryPreferences
+	expired            map[string]localHistoryVersion
 	catalog            localHistoryCatalog
 	scan               *ui.EffectState[localHistoryCatalog, int]
 	action             *ui.EffectState[string, int]
@@ -99,6 +103,9 @@ func (state *localHistoryPage) update(c ui.C, store *localHistoryStore) {
 			return
 		}
 		state.catalog = catalog
+		if state.recentFirst {
+			state.catalog.sortFiles(true)
+		}
 		if len(state.selected) != 0 {
 			remaining := make(map[string]localHistoryVersion)
 			for _, file := range catalog.files {
@@ -120,6 +127,7 @@ func (m *editorApp) historyRetentionSettings(c ui.C, store *localHistoryStore, s
 		state.rulesReady = true
 		state.days.SetText(strconv.Itoa(max(0, days)))
 		state.versions.SetText(strconv.Itoa(max(0, versions)))
+		state.budget.SetText(strconv.Itoa(preferences.MaxMiB))
 	}
 	enabled := !preferences.Disabled
 	if m.applicationSettingSwitch(c.Part("record"), uiText("记录本地历史"),
@@ -128,7 +136,7 @@ func (m *editorApp) historyRetentionSettings(c ui.C, store *localHistoryStore, s
 		c.After(m.saveApplicationSettings)
 	}
 	m.applicationSetting(c.Part("rules"), uiText("保留规则"),
-		uiText("同时检查两项上限，满足任一清理条件的旧版本会自动移除。填 0 表示不限。"), func() {
+		uiText("填 0 表示不限。应用时和每小时检查总容量，超出时先清理最旧版本。"), func() {
 			ui.Row(c).Gap(6).Items(ui.Center).Children(func() {
 				ui.Column(c.Part("duration")).Gap(2).Children(func() {
 					ui.Text(c, uiText("保留天数")).FontSize(11).Muted()
@@ -138,8 +146,12 @@ func (m *editorApp) historyRetentionSettings(c ui.C, store *localHistoryStore, s
 					ui.Text(c, uiText("每文件版本数")).FontSize(11).Muted()
 					ui.TextField(c, &state.versions, uiText("每文件版本数"), "0").Width(86).Height(32)
 				})
-				changed := state.days.Text() != strconv.Itoa(max(0, days)) || state.versions.Text() != strconv.Itoa(max(0, versions))
-				if ui.Button(c.Part("apply"), uiText("应用")).Height(32).Disabled(!changed || state.action != nil).Clicked() {
+				ui.Column(c.Part("limit")).Gap(2).Children(func() {
+					ui.Text(c, uiText("总容量 MiB")).FontSize(11).Muted()
+					ui.TextField(c, &state.budget, uiText("总容量 MiB"), "0").Width(82).Height(32)
+				})
+				changed := state.days.Text() != strconv.Itoa(max(0, days)) || state.versions.Text() != strconv.Itoa(max(0, versions)) || state.budget.Text() != strconv.Itoa(preferences.MaxMiB)
+				if ui.Button(c.Part("apply"), uiText("应用")).Height(32).Disabled(!changed || state.action != nil || !state.loaded).Clicked() {
 					c.After(func() { m.applyHistoryRetention(store, state) })
 				}
 			})
@@ -149,6 +161,7 @@ func (m *editorApp) historyRetentionSettings(c ui.C, store *localHistoryStore, s
 func (m *editorApp) applyHistoryRetention(store *localHistoryStore, state *localHistoryPage) {
 	days, dayErr := strconv.Atoi(strings.TrimSpace(state.days.Text()))
 	versions, versionErr := strconv.Atoi(strings.TrimSpace(state.versions.Text()))
+	budget, budgetErr := strconv.Atoi(strings.TrimSpace(state.budget.Text()))
 	if dayErr != nil || days < 0 || days > maxHistoryDays {
 		state.problem = fmt.Sprintf(uiText("保留天数请输入 0 到 %d 的整数"), maxHistoryDays)
 		return
@@ -157,10 +170,15 @@ func (m *editorApp) applyHistoryRetention(store *localHistoryStore, state *local
 		state.problem = fmt.Sprintf(uiText("每文件版本数请输入 0 到 %d 的整数"), maxHistoryCount)
 		return
 	}
+	if budgetErr != nil || budget < 0 || budget > maxHistoryMiB {
+		state.problem = fmt.Sprintf(uiText("总容量请输入 0 到 %d 的整数"), maxHistoryMiB)
+		return
+	}
+	state.budget.SetText(strconv.Itoa(budget))
 	state.days.SetText(strconv.Itoa(days))
 	state.versions.SetText(strconv.Itoa(versions))
 	currentDays, currentCount := m.appSettings.draft.LocalHistory.limits()
-	if days == max(0, currentDays) && versions == max(0, currentCount) {
+	if days == max(0, currentDays) && versions == max(0, currentCount) && budget == m.appSettings.draft.LocalHistory.MaxMiB {
 		state.problem = ""
 		return
 	}
@@ -170,9 +188,34 @@ func (m *editorApp) applyHistoryRetention(store *localHistoryStore, state *local
 	if versions == 0 {
 		versions = -1
 	}
-	m.appSettings.draft.LocalHistory.Days, m.appSettings.draft.LocalHistory.Versions = days, versions
+	policy := m.appSettings.draft.LocalHistory
+	policy.Days, policy.Versions, policy.MaxMiB = days, versions, budget
+	now := time.Now()
+	var retained []localHistoryVersion
+	expired := make(map[string]localHistoryVersion)
+	for _, file := range state.catalog.files {
+		old := policy.expiredVersions(file.versions, now)
+		for _, version := range old {
+			expired[version.key()] = version
+		}
+		if budget > 0 {
+			retained = append(retained, file.versions[:len(file.versions)-len(old)]...)
+		}
+	}
+	for _, version := range policy.overBudget(retained) {
+		expired[version.key()] = version
+	}
+	if len(expired) > 0 {
+		state.confirm, state.clearAll, state.pendingRules, state.expired = true, false, &policy, expired
+		return
+	}
+	m.saveHistoryRetention(store, state, policy)
+}
+
+func (m *editorApp) saveHistoryRetention(store *localHistoryStore, state *localHistoryPage, policy localHistoryPreferences) {
+	m.appSettings.draft.LocalHistory = policy
 	m.saveApplicationSettings()
-	if m.appSettings.original.LocalHistory.Days != days || m.appSettings.original.LocalHistory.Versions != versions {
+	if m.appSettings.original.LocalHistory != policy {
 		return
 	}
 	state.notice, state.problem = "", ""
@@ -188,7 +231,18 @@ type localHistoryRow struct {
 }
 
 func (m *editorApp) historyRecords(c ui.C, state *localHistoryPage) {
-	ui.TextField(c.Part("file-filter"), &state.filter, uiText("筛选历史文件"), uiText("筛选文件名或路径")).FillWidth().Height(32)
+	ui.Row(c.Part("filters")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		ui.TextField(c.Part("file-filter"), &state.filter, uiText("筛选历史文件"), uiText("筛选文件名或路径")).Grow(1).MinWidth(0).Height(32)
+		if ui.Select(c.Part("sort"), &state.recentFirst, []bool{false, true}, func(recent bool) string {
+			if recent {
+				return uiText("最近更新")
+			}
+			return uiText("占用从大到小")
+		}).Label(uiText("历史排序")).Width(144).Changed() {
+			state.catalog.sortFiles(state.recentFirst)
+			state.list = ui.ListState{}
+		}
+	})
 	filter := strings.ToLower(strings.TrimSpace(state.filter.Text()))
 	var rows []localHistoryRow
 	for i := range state.catalog.files {
@@ -306,21 +360,56 @@ func (m *editorApp) historyCleanupDialog(c ui.C, store *localHistoryStore, state
 		return
 	}
 	title, action := uiText("清理所选历史记录？"), "确认清理"
-	count, bytes := len(state.selected), int64(0)
-	for _, version := range state.selected {
+	selected := state.selected
+	if state.pendingRules != nil {
+		title, action, selected = uiText("应用规则并清理历史？"), "应用并清理", state.expired
+	}
+	count, bytes := len(selected), int64(0)
+	for _, version := range selected {
 		bytes += version.bytes
 	}
 	if state.clearAll {
 		title, action = uiText("清空全部本地历史？"), "确认清空"
 		count, bytes = state.catalog.count, state.catalog.bytes
 	}
-	ui.ModalWith(c, &state.confirm, title, ui.ModalSpec{Width: 450}, func() {
+	var files []localHistoryFile
+	for _, file := range state.catalog.files {
+		if !state.clearAll {
+			var affected []localHistoryVersion
+			file.bytes = 0
+			for _, version := range file.versions {
+				if _, ok := selected[version.key()]; ok {
+					affected = append(affected, version)
+					file.bytes += version.bytes
+				}
+			}
+			if len(affected) == 0 {
+				continue
+			}
+			file.versions = affected
+		}
+		files = append(files, file)
+	}
+	ui.ModalWith(c, &state.confirm, title, ui.ModalSpec{Width: 480}, func() {
 		ui.Wrap(c, fmt.Sprintf(uiText("将永久删除 %d 个历史版本，释放约 %s。"), count, historySize(bytes))).FillWidth()
+		ui.List(c.Part("preview"), &state.preview, len(files), func(row ui.ListRow) {
+			file := files[row.Index]
+			row.Element.Height(34).Gap(8).Items(ui.Center).Tooltip(file.source).Children(func() {
+				ui.Text(row.C, filepath.Base(file.source)).Grow(1).MinWidth(0).Ellipsis()
+				ui.Text(row.C, fmt.Sprintf(uiText("%d 个版本 · %s"), len(file.versions), historySize(file.bytes))).Muted().FontSize(12)
+			})
+		}).FillWidth().Height(float32(34 * min(5, len(files))))
 	}, func() {
 		if ui.Button(c.Part("cancel"), uiText("取消")).Ghost().Clicked() {
 			state.confirm = false
 		}
-		if ui.Button(c.Part("confirm"), action).Clicked() {
+		if ui.Button(c.Part("confirm"), uiText(action)).Clicked() {
+			if state.pendingRules != nil {
+				policy := *state.pendingRules
+				state.confirm = false
+				c.After(func() { m.saveHistoryRetention(store, state, policy) })
+				return
+			}
 			c.After(func() {
 				all := state.clearAll
 				versions := make([]localHistoryVersion, 0, len(state.selected))
@@ -341,6 +430,9 @@ func (m *editorApp) historyCleanupDialog(c ui.C, store *localHistoryStore, state
 			})
 		}
 	})
+	if !state.confirm {
+		state.pendingRules, state.expired, state.preview = nil, nil, ui.ListState{}
+	}
 }
 
 func historySize(bytes int64) string {

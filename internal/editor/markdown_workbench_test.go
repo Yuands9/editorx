@@ -123,7 +123,7 @@ func TestMarkdownBacklinksSidebarFollowsActiveTab(t *testing.T) {
 func TestMarkdownImageAuditUsesDraftsAndCatalog(t *testing.T) {
 	root := t.TempDir()
 	image := putBacklinkFixture(t, root, "assets/已有 图片.png", "image bytes")
-	putBacklinkFixture(t, root, "assets/未使用.png", "image bytes")
+	putBacklinkFixture(t, root, "assets/未使用.png", "small")
 	doc := putBacklinkFixture(t, root, "docs/说明.md", "![旧](../assets/旧.png)")
 	linked := putBacklinkFixture(t, root, "其他.md", "[图片](assets/已有%20图片.png)\n")
 	draft := "<img src='../assets/已有%20图片.png'>\n\n![缺失][missing]\n\n[missing]: ../assets/缺失.png\n\n`![代码](../assets/代码.png)`\n"
@@ -161,6 +161,23 @@ func TestMarkdownImageAuditUsesDraftsAndCatalog(t *testing.T) {
 		panel := m.markdownImageAudit
 		return panel != nil && panel.request == nil && len(panel.result.rows) == 3
 	}, 4*time.Second))
+	check(s.ClickLabel("checkbox:大图优先"))
+	panel := m.markdownImageAudit
+	if len(panel.filtered) != 3 || panel.filtered[0].path != image || panel.filtered[0].bytes != 11 {
+		t.Fatal("wrong image size or ordering", panel.filtered)
+	}
+	panel.search.SetText("已有")
+	check(s.Frame())
+	if len(panel.filtered) != 1 {
+		t.Fatal("image name filter did not narrow the results")
+	}
+	check(s.ClickLabel("button:查看引用"))
+	if panel.references == nil || len(panel.references.documents) != 2 {
+		t.Fatal("not all referring documents were listed")
+	}
+	check(s.ClickLabel("button:返回图片列表"))
+	panel.search.SetText("")
+	check(s.Frame())
 	check(s.ClickLabel("assets/缺失.png"))
 	if m.markdownImageAudit != nil || m.active.doc.path != doc || m.active.source.text.CommittedString() != draft {
 		t.Fatal("opening the missing image did not return to its referring draft")

@@ -15,6 +15,9 @@
 | Markdown 图片和表格 | 在已保存 Markdown 中粘贴图片并预览，替换链接后检查状态刷新。在表格中用中文输入法编辑，检查键盘导航和撤销。 | `TestMarkdownClipboardImageAndLocalPreview`、`TestMarkdownPolishImageStatusFollowsTheCurrentSource`、`TestMarkdownRenderedTableCellIMEAndUndo`、`TestMarkdownPolishCellNavigationAndPDFOptions` |
 | Markdown 图表和导出 | 使用含标题、Mermaid、表格、代码块和本地图片的样例。检查大纲搜索与代码块复制，导出 HTML、PDF、DOCX 后打开结果，核对图片、中文、链接和页面选项。尝试导出到同一源文件，确认没有覆盖。 | `TestMarkdownMermaidAndExportMenu`、`TestMarkdownPolishExportReferences`、`TestMarkdownPolishCopyAndOutlineSearch` |
 | 面板和模式切换 | 在编辑器和 IDE 中最大化并还原面板，核对原编辑文档和面板状态。关闭另一种模式的入口后检查顶栏按钮，从设置重新开启。 | `TestWorkbenchPanelMaximizeAndRestore`、`TestCompanionModeSettingsControlLaunchEntrypoints` |
+| 文件格式识别 | 分别粘贴含网址的时分秒 Java 日志、单独网址、`[主页](https://example.test)` 和 JSON，第三项先提示，确认后才显示 Markdown，其余依次为日志、纯文本和 JSON。手输标题和 JSON、输入法上屏、撤销及拒绝提示后均保持纯文本。直接打开含 Markdown 形状注释的已知脚本，再粘贴同样的无 shebang 内容到新标签，确认打开保留脚本的原格式、粘贴保持纯文本。 | `TestUnsavedDetectionKeepsEditingAndUndo`、`TestUntitledMarkdownPasteCanStayPlain`、`TestUntitledPasteFormat`、`TestScriptFileAndClipboardFormats` |
+| 查找已打开文件 | 104 个同名标签，按分组和未保存条件筛选，按 Enter 定位折叠组内标签。 | `TestOpenTabsSearchThroughUI` |
+| Windows 单次授权保存 | 用隔离普通文件核对替换成功、目标变化及内容校验失败。模拟授权期间重复保存、取消及外部修改，确认不覆盖冲突内容。手工验收时使用专用受限测试目录，分别取消 UAC、取消路径确认和确认保存，检查草稿与原文件。 | `TestApprovedSaveOnlyReplacesMatchingFile`、`TestAdminSaveConsentAndConflict` |
 
 在当前工作树执行以下 Windows 专项命令。手工用例使用临时文件和隔离的数据目录。
 
@@ -32,6 +35,8 @@ $cases = '^(TestLargeUTF8.*|TestLargeEditWaitsForRunningUTF8Index|TestLargeEditR
 - 移除正文引用只修改文档。`TestMarkdownImageRecycleRechecksSavedReferences` 在确认时重查磁盘版本和打开草稿，保留仍被引用或等待确认时被替换的文件。用隔离图片和 `EDITORX_TEST_IMAGE_RECYCLE=1` 验证 Windows 实际回收。
 - `TestSessionLayoutWritesWithoutRewritingDraft` 检查光标和分栏变化只写布局文件，重启后恢复布局和草稿。过期、截断的布局文件不能影响新草稿。历史备份仍由完整会话更新。
 - `TestEditorStorageComponentRemoval` 检查取消和确认移除组件时的文件与配置。`TestMarkdownBackgroundReclaimsImagesAndLayout` 检查后台释放和重新激活。`TestCodeEditorChangedLineMatchesFullLayout` 比对大文本增量排版和完整排版的偏移、行宽、折行及制表符。
+- `TestLocalHistorySharedBudget` 验证不同文件共享容量，优先清理最旧版本。`TestSessionTextFilesBackupAndPurge` 验证原文件丢失、快照损坏回退及加密后清理。`TestMarkdownClosedPreviewNotRetained` 检查关闭后释放。`TestLargeTrackedMixedTextEdits` 覆盖中英文与表情的替换、撤销、重做。
+- `TestSessionMissingIndexAndInterruptedSnapshot` 和 `TestSessionSharedBaseRecovery` 验证主索引丢失、正文快照损坏和恢复时原文件发生变化。只有原文件摘要一致时才允许用它恢复缺失的保存基线。
 - `BenchmarkMarkdownSplitTyping` 和 `BenchmarkSessionPersistence` 使用与原版本相同的输入口径。另核对增量排版的表格、任务与链接位置。
 
 ## 跨平台专项回归
@@ -428,7 +433,7 @@ $env:VIVA_PREVIEW_DIR = Join-Path $PWD '.dev/workflow-qa'
 
 ## 首页布局
 
-- `TestTablessHomeThroughUI` 验证无标签页和新建空白文档的居中欢迎区、按钮从左到右“打开项目 → 打开文件 → 最近打开文件”、中英文按钮和无链接按钮。打开项目不会隐式创建文档。
+- `TestTablessHomeThroughUI` 验证无标签页和新建空白文档的居中欢迎区、主操作“打开项目 → 打开文件 → 更多”和下方最近打开入口、中英文按钮和无链接按钮。打开项目不会隐式创建文档。
 - `TestRecentHistoryOpenRemoveAndPersist` 验证最多三个最近文件、已有标签复用、中文输入法组合时隐藏欢迎区、首次文字输入及打开历史的移除和清空。
 - `TestEditorContextMenuEditing` 在欢迎区之外右击空白编辑区，验证剪切后撤销、重做和粘贴，避免把欢迎按钮覆盖编辑器中心误判为整个编辑区不可操作。
 - 设置 `VIVA_PREVIEW_DIR` 后运行上述首页和 Git 测试，可生成深浅色、中英文及小窗口截图。

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/text"
 )
 
 const groovyScript = "#!groovy\n@Library('pipeline') _\ndef config = \"\"\"\nitems:\n  - first\n  - second\n\"\"\""
@@ -15,7 +16,7 @@ func TestDBXDebugLogFormat(t *testing.T) {
 	const source = "DBX debug log\r\nExported: 2026-11-27T23:49:41+08:00\r\nPlatform: Win32\r\n\r\n" +
 		"[2026-11-27T19:37:39.486+08:00] [DEBUG] [DBX][api:success] request to https://example.test **operation**\r\n"
 	m := newTestEditorWithDocument()
-	m.active.source.replace(source)
+	m.active.source.replace(m.active.untitledPaste(source))
 	if got := m.active.format(); got != "日志" {
 		t.Fatalf("pasted DBX log detected as %s", got)
 	}
@@ -68,6 +69,14 @@ func TestUntitledPasteFormat(t *testing.T) {
 			if handled, err := session.Driver().ShortcutChord(gfx.ModifierControl, 'v'); err != nil || !handled {
 				t.Fatalf("paste failed: handled=%v, err=%v", handled, err)
 			}
+			if test.format == "Markdown" {
+				if m.active.format() != "纯文本" || !m.active.formatPromptOpen || m.active.suggestedFormat != "Markdown" {
+					t.Fatal("paste switched before confirmation or failed to ask")
+				}
+				if err := session.ClickLabel("以 Markdown 展示"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tab := m.active; tab.source.text.CommittedString() != test.text || tab.format() != test.format {
 				t.Fatalf("pasted text was changed or detected as %q, want %q", tab.format(), test.format)
 			}
@@ -75,13 +84,50 @@ func TestUntitledPasteFormat(t *testing.T) {
 	}
 }
 
+func TestLargeTrackedMixedTextEdits(t *testing.T) {
+	prefix := strings.Repeat("中文🙂\n", 13500)
+	suffix := strings.Repeat("測試\na", 11000)
+	original := prefix + "标题🎉" + suffix
+	editor := text.NewEditor(original)
+	editor.TrackEdits()
+	start := len([]rune(prefix))
+	editor.SetSelection(text.Range{Start: start, End: start + 3})
+	editor.Insert("a→界")
+	want := prefix + "a→界" + suffix
+	if editor.CommittedString() != want || !editor.Undo() || editor.String() != original || !editor.Redo() || editor.String() != want {
+		t.Fatal("large UTF-8 replacement failed to preserve the surrounding text or its undo history")
+	}
+}
+
+func TestUntitledMarkdownPasteCanStayPlain(t *testing.T) {
+	m := newTestEditorWithDocument()
+	s := openTestSession(t, m)
+	if err := s.Type("memo "); err != nil {
+		t.Fatal(err)
+	}
+	s.Driver().SetClipboard("**sample**")
+	if handled, err := s.Driver().ShortcutChord(testPrimary, 'v'); err != nil || !handled {
+		t.Fatal(err)
+	}
+	if err := s.ClickLabel("保留原格式"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Type("!"); err != nil {
+		t.Fatal(err)
+	}
+	if tab := m.active; tab.format() != "纯文本" || tab.formatPromptOpen || tab.source.text.String() != "memo **sample**!" {
+		t.Fatal("declining paste changed text, caret or language", tab.source.text.String())
+	}
+}
+
 func TestScriptReplacesDetectedJSON(t *testing.T) {
 	tab := newTestEditorWithDocument().active
-	tab.source.replace(`{"value": 1}`)
+	tab.source.replace(tab.untitledPaste(`{"value": 1}`))
 	if got := tab.format(); got != "JSON" {
 		t.Fatalf("detected %q before replacing JSON", got)
 	}
-	tab.source.replace("[float]$ratio = 0.25\nWrite-Output $ratio")
+	tab.source.text.SetSelection(text.Range{End: tab.source.text.RuneCount()})
+	tab.source.replace(tab.untitledPaste("[float]$ratio = 0.25\nWrite-Output $ratio"))
 	if got := tab.format(); got != "纯文本" {
 		t.Fatalf("replacement script detected as %q", got)
 	}

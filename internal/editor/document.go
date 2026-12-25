@@ -25,8 +25,9 @@ type document struct {
 }
 
 var (
-	errTextHasNUL      = errors.New("文件含有空字符，无法作为文本编辑")
-	errDocumentChanged = errors.New("磁盘文件已被其他程序修改，请另存为以保留两个版本")
+	errElevationCanceled = errors.New("已取消管理员保存")
+	errTextHasNUL        = errors.New("文件含有空字符，无法作为文本编辑")
+	errDocumentChanged   = errors.New("磁盘文件已被其他程序修改，请另存为以保留两个版本")
 )
 
 type documentVersionChanged struct {

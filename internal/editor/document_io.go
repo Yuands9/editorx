@@ -145,6 +145,10 @@ func (m *editorApp) saveTextSnapshot(t *editorTab, path, value string, overwrite
 		rules.applyLineEnding(&doc)
 		formatted := rules.saveValue(value)
 		if err := doc.save(path, formatted, history); err != nil {
+			if m.nativeWindow != nil && canElevateSave(doc, path, err) {
+				m.queueTextSave(t, path, value, doc, history, complete, false)
+				return false
+			}
 			m.reportSaveError(t, path, err)
 			if complete != nil {
 				complete(false)
@@ -169,6 +173,7 @@ func (m *editorApp) queueTextSave(t *editorTab, path, value string, doc document
 	job := &textSaveJob{path: path, doc: doc, complete: complete, automatic: automatic}
 	root := m.frontendFormatRoot(t, path, value)
 	data := m.dataDirectory
+	manual := !automatic && m.nativeWindow != nil
 	rules := t.configForSave(path)
 	if root != "" || rules.trimTrailing || rules.finalNewline {
 		job.editor, job.revision = t.source.text, t.source.text.TrackEdits()
@@ -191,6 +196,9 @@ func (m *editorApp) queueTextSave(t *editorTab, path, value string, doc document
 		result.formatted = snapshot != value
 		rules.applyLineEnding(&result.doc)
 		err := result.doc.saveWithHistory(ctx, path, snapshot, history, automatic)
+		if manual && canElevateSave(result.doc, path, err) && ctx.Err() == nil {
+			err = result.doc.saveElevated(ctx, snapshot, history)
+		}
 		return result, err
 	})
 	t.savingText = job
@@ -266,7 +274,9 @@ func (m *editorApp) updateTextIO(c ui.C) {
 			tab.savingText = nil
 			doc := result.doc
 			if err != nil {
-				if job.automatic {
+				if errors.Is(err, errElevationCanceled) {
+					m.status = uiText("已取消管理员保存，修改仍保留在编辑器中")
+				} else if job.automatic {
 					m.reportAutoSaveError(tab, job.path, err)
 				} else {
 					m.reportSaveError(tab, job.path, err)

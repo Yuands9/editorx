@@ -16,6 +16,58 @@ import (
 type componentStorageItem struct {
 	kind, path string
 	bytes      int64
+	bundled    bool
+}
+
+func (item componentStorageItem) storageLabel() string {
+	if item.bundled {
+		return uiText("安装自带 · 只读")
+	}
+	label := uiText("已展开")
+	version := filepath.Base(item.path)
+	if strings.HasSuffix(item.path, ".zip") {
+		label = uiText("已下载")
+		version = strings.TrimSuffix(version, ".zip")
+		version = version[strings.LastIndexByte(version, '-')+1:]
+	}
+	// 插件运行目录以解压后程序的摘要命名，不能用压缩包的摘要判断版本。
+	spec := documentComponents()[item.kind]
+	if len(version) == 16 && len(spec.SHA256) == 64 && version != spec.SHA256[:16] {
+		label += " · " + uiText("旧版本")
+	}
+	return label
+}
+
+func (scan *editorStorageScan) includeInstallation(exe, data string) {
+	if info, err := os.Stat(exe); err == nil && !gitPathWithin(data, exe) {
+		scan.programBytes = info.Size()
+	}
+	folder := bundledComponentDirectory(exe)
+	if gitPathWithin(data, folder) {
+		// 便携安装和数据共用目录时，组件已在首次扫描中计入。
+		if strings.EqualFold(folder, filepath.Join(data, doccomponents.Folder)) {
+			for i, item := range scan.components {
+				if strings.HasSuffix(item.path, ".zip") {
+					scan.components[i].bundled = true
+					scan.usage.components -= item.bytes
+					scan.bundledBytes += item.bytes
+				}
+			}
+		}
+		return
+	}
+	entries, _ := os.ReadDir(folder)
+	for _, entry := range entries {
+		item := storedComponent(doccomponents.Folder + "/" + entry.Name())
+		if item.path == "" || !entry.Type().IsRegular() {
+			continue
+		}
+		if info, err := entry.Info(); err == nil {
+			item.bytes, item.bundled = info.Size(), true
+			scan.bundledBytes += item.bytes
+			scan.components = append(scan.components, item)
+		}
+	}
 }
 
 func storedComponent(path string) componentStorageItem {
@@ -73,9 +125,12 @@ func (m *editorApp) componentStorage(c ui.C, state *storageOverview) {
 		ui.Text(c, uiText("没有已下载的按需组件")).Muted()
 	}
 	for _, item := range state.components {
-		part := c.Key(item.path)
-		m.applicationSetting(part, documentComponentLabel(item.kind), item.path, func() {
+		part := c.Key(fmt.Sprintf("%t/%s", item.bundled, item.path))
+		m.applicationSetting(part, documentComponentLabel(item.kind)+" · "+item.storageLabel(), item.path, func() {
 			ui.Text(part, historySize(item.bytes)).Shrink(0)
+			if item.bundled {
+				return
+			}
 			if state.removeComponent.path == item.path {
 				if ui.Button(part.Part("cancel"), uiText("取消")).Ghost().Disabled(state.cleaning).Clicked() {
 					c.After(func() { state.removeComponent = componentStorageItem{} })
@@ -93,6 +148,9 @@ func (m *editorApp) componentStorage(c ui.C, state *storageOverview) {
 
 func (m *editorApp) removeStoredComponent(state *storageOverview, item componentStorageItem) {
 	state.removeComponent = componentStorageItem{}
+	if item.bundled {
+		return
+	}
 	for _, window := range m.protectionWindows() {
 		if window.documentComponentDownload != nil {
 			state.problem = uiText("请等当前组件安装完成后再移除")

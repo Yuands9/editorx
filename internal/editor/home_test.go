@@ -71,8 +71,8 @@ func TestTablessHomeThroughUI(t *testing.T) {
 	check(err)
 	more, err := s.Locate("button:更多")
 	check(err)
-	if projectButton.Bounds.X >= fileButton.Bounds.X || fileButton.Bounds.X >= recentButton.Bounds.X || recentButton.Bounds.X >= more.Bounds.X {
-		t.Fatal("home actions must be ordered project, file, recent files, more")
+	if projectButton.Bounds.X >= fileButton.Bounds.X || fileButton.Bounds.X >= more.Bounds.X || recentButton.Bounds.Y <= fileButton.Bounds.Y {
+		t.Fatal("recent files should be next to quick open below the primary actions")
 	}
 	if _, err := s.Locate("menuitem:打开链接文件…"); err == nil {
 		t.Fatal("link action visible before opening More")

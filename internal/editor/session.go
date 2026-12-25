@@ -25,6 +25,7 @@ import (
 type recentPath struct {
 	Path      string
 	Directory bool
+	Pinned    bool `json:",omitempty"`
 	OpenedAt  time.Time
 }
 type paneSession struct {
@@ -39,9 +40,11 @@ type tabSession struct {
 	Protected                  bool `json:",omitempty"`
 	FormatDirty                bool `json:",omitempty"`
 	Name, Path, Saved, EOL     string
-	DisplayName                string `json:",omitempty"`
-	LanguageOverride           string `json:",omitempty"`
-	SavedMatchesSource         bool   `json:",omitempty"`
+	SourceText, SavedText      *sessionTextRef `json:",omitempty"`
+	DisplayName                string          `json:",omitempty"`
+	LanguageOverride           string          `json:",omitempty"`
+	DetectedFormat             string          `json:",omitempty"`
+	SavedMatchesSource         bool            `json:",omitempty"`
 	BOM                        bool
 	Encoding                   textEncoding `json:",omitempty"`
 	DiskHash                   [32]byte
@@ -126,6 +129,8 @@ type sessionStore struct {
 	mu                  sync.Mutex
 	lastHash            [32]byte
 	primaryInfo         os.FileInfo
+	textFiles           map[string]os.FileInfo
+	textRefs            map[string]*sessionTextRef
 	hasLast             bool
 	recovered           bool
 	lastSnapshot        savedSession
@@ -144,20 +149,27 @@ func openWindowSessionStore(ctx context.Context, directory, fileName string) (*s
 	store := &sessionStore{directory: directory, fileName: fileName}
 	path := filepath.Join(directory, fileName)
 	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return store, nil
-	}
-	if err != nil {
+	missing := errors.Is(err, os.ErrNotExist)
+	if err != nil && !missing {
 		return nil, err
 	}
-	saved, err := decodeEditorSession(data)
+	var saved savedSession
+	if !missing {
+		saved, err = store.decodeSession(path, data)
+	}
 	recovered := false
 	if err != nil {
 		backup, backupErr := os.ReadFile(path + ".bak")
+		if missing && errors.Is(backupErr, os.ErrNotExist) {
+			return store, nil
+		}
 		if backupErr == nil {
-			saved, backupErr = decodeEditorSession(backup)
+			saved, backupErr = store.decodeSession(path, backup)
 		}
 		if backupErr != nil {
+			if missing {
+				path, err = path+".bak", backupErr
+			}
 			return nil, fmt.Errorf(uiText("会话记录无法读取，原文件已保留：%s：%w"), path, err)
 		}
 		data, recovered = backup, true
@@ -169,7 +181,7 @@ func openWindowSessionStore(ctx context.Context, directory, fileName string) (*s
 	}
 	bindLargeEditDraftPaths(saved, directory)
 	store.lastSnapshot = saved
-	store.history = saved.History
+	store.history = slices.Clone(saved.History)
 	if fileName == ideSessionFile {
 		store.recentProjects = saved.RecentProjects
 		if store.recentProjects == nil {
@@ -237,7 +249,7 @@ func decodeEditorSession(data []byte) (savedSession, error) {
 }
 
 func (saved savedSession) validateVersion() error {
-	if saved.Version != editorSessionVersion {
+	if saved.Version != editorSessionVersion && saved.Version != sessionTextVersion {
 		return fmt.Errorf(uiText("不支持的会话版本：%d"), saved.Version)
 	}
 	return nil
@@ -360,7 +372,7 @@ func (m *editorApp) snapshotSession() windowSession {
 		if tab.format() == "JSON" && tab.resultReady {
 			tab.updateResult()
 		}
-		item := tabSession{RefreshSeconds: tab.refreshSeconds, FormatDirty: tab.doc.formatDirty, Name: tab.name, DisplayName: tab.displayName, LanguageOverride: tab.languageOverride, Path: tab.doc.path, Saved: tab.doc.saved, EOL: tab.doc.eol, BOM: tab.doc.bom, Encoding: tab.doc.encoding, DiskHash: tab.doc.diskHash,
+		item := tabSession{RefreshSeconds: tab.refreshSeconds, FormatDirty: tab.doc.formatDirty, Name: tab.name, DisplayName: tab.displayName, LanguageOverride: tab.languageOverride, DetectedFormat: tab.detectedFormat, Path: tab.doc.path, Saved: tab.doc.saved, EOL: tab.doc.eol, BOM: tab.doc.bom, Encoding: tab.doc.encoding, DiskHash: tab.doc.diskHash,
 			Picture: tab.picture != nil, Pinned: tab.pinned, Source: snapshotPane(tab.source), Comparison: snapshotPane(tab.comparison), Result: snapshotPane(tab.result),
 			SplitPos: tab.split.Pos, SplitRatio: tab.split.Ratio, JSONAction: tab.jsonAction, JSONCompare: tab.jsonCompare, JSONPane: tab.jsonPane, JSONDiffRatio: tab.diffSplit.Ratio,
 			MarkdownMode: tab.markdownMode, HTMLMode: tab.htmlMode, MarkdownEditingClosed: tab.markdownInput.editingClosed, MarkdownOffset: tab.markdown.Offset, HTMLScroll: tab.html.scroll, OutlineCollapsed: maps.Clone(tab.outlineCollapsed), SyncScroll: tab.scroll.enabled}
@@ -652,6 +664,9 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		if supportedSyntaxLanguage(item.LanguageOverride) {
 			tab.languageOverride = item.LanguageOverride
 		}
+		if item.Path == "" && supportedSyntaxLanguage(item.DetectedFormat) {
+			tab.detectedFormat = item.DetectedFormat
+		}
 		if slices.Contains(fileRefreshIntervals, item.RefreshSeconds) {
 			tab.refreshSeconds = item.RefreshSeconds
 		}
@@ -875,18 +890,20 @@ func (store *sessionStore) write(saved savedSession, generation uint64) error {
 			return errors.New(draft.patchError)
 		}
 	}
-	// 文本快照是不可变字符串；未变化时直接比较引用与布局，避免每五秒重新编码整份文档。
-	if store.hasLast && !store.recovered && reflect.DeepEqual(saved, store.lastSnapshot) {
-		store.written = generation
-		return nil
-	}
 	fileName := store.fileName
 	if fileName == "" {
 		fileName = "session.json"
 	}
 	path := filepath.Join(store.directory, fileName)
-	if store.hasLast && !store.recovered && store.primaryInfo != nil {
-		if layout, ok := changedSessionLayout(saved, store.lastSnapshot); ok && sessionFileUnchanged(path, store.primaryInfo) {
+	// An unchanged buffer still needs a full save if its recovery files disappeared.
+	intact := store.hasLast && !store.recovered && store.primaryInfo != nil &&
+		sessionFileUnchanged(path, store.primaryInfo) && store.sessionTextsIntact(path)
+	if intact {
+		if reflect.DeepEqual(saved, store.lastSnapshot) {
+			store.written = generation
+			return nil
+		}
+		if layout, ok := changedSessionLayout(saved, store.lastSnapshot); ok {
 			data, err := json.Marshal(sessionLayoutFile{Base: store.lastHash, Windows: layout})
 			if err != nil {
 				return err
@@ -900,7 +917,11 @@ func (store *sessionStore) write(saved savedSession, generation uint64) error {
 			}
 		}
 	}
-	data, err := json.Marshal(saved)
+	index, textFiles, err := store.stageSessionTexts(path, saved)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(index)
 	if err != nil {
 		return err
 	}
@@ -908,11 +929,13 @@ func (store *sessionStore) write(saved savedSession, generation uint64) error {
 	if store.hasLast && !store.recovered && digest == store.lastHash && store.primaryInfo != nil &&
 		sessionFileUnchanged(path, store.primaryInfo) {
 		_ = os.Remove(path + sessionLayoutSuffix)
-		store.lastSnapshot, store.written = saved, generation
+		store.lastSnapshot, store.written, store.textFiles = saved, generation, textFiles
 		return nil
 	}
-	if store.hasLast && !store.recovered {
-		if err = backupSessionFile(path, store.lastHash); err != nil {
+	backedUp := false
+	if intact {
+		backedUp, err = backupSessionFile(path, store.lastHash)
+		if err != nil {
 			return err
 		}
 	}
@@ -921,51 +944,56 @@ func (store *sessionStore) write(saved savedSession, generation uint64) error {
 	}
 	store.primaryInfo, _ = os.Stat(path)
 	_ = os.Remove(path + sessionLayoutSuffix)
-	previous, canPrune := store.lastSnapshot, !store.recovered
+	previous := store.lastSnapshot
+	if backedUp {
+		_ = pruneSessionTexts(path+sessionTextSuffix, textFiles, store.textFiles, "")
+	}
+	store.textFiles = textFiles
 	store.lastHash, store.hasLast, store.recovered = digest, true, false
 	store.lastSnapshot, store.written = saved, generation
-	if canPrune {
+	if backedUp {
 		pruneLargeEditDrafts(store.directory, saved, previous)
 	}
 	return nil
 }
 
 // 流式备份已验证的上一份会话，常驻内存中不再保留整份 JSON 副本。
-func backupSessionFile(path string, expected [32]byte) error {
+func backupSessionFile(path string, expected [32]byte) (bool, error) {
 	input, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer input.Close()
 	output, err := os.CreateTemp(filepath.Dir(path), ".viva-backup-*")
 	if err != nil {
-		return err
+		return false, err
 	}
 	temp := output.Name()
 	defer os.Remove(temp)
 	digest := sha256.New()
 	if _, err = io.Copy(io.MultiWriter(output, digest), input); err != nil {
 		output.Close()
-		return err
+		return false, err
 	}
 	var actual [32]byte
 	copy(actual[:], digest.Sum(nil))
 	if actual != expected {
 		output.Close()
 		// 保留上一份有效备份，用当前内存快照修复被外部修改的主记录。
-		return nil
+		return false, nil
 	}
 	if err = output.Sync(); err != nil {
 		output.Close()
-		return err
+		return false, err
 	}
 	if err = output.Close(); err != nil {
-		return err
+		return false, err
 	}
-	return os.Rename(temp, path+".bak")
+	err = os.Rename(temp, path+".bak")
+	return err == nil, err
 }
 
 func (store *sessionStore) save() error {
@@ -978,9 +1006,17 @@ func (m *editorApp) rememberPath(path string, directory bool) {
 		return
 	}
 	path = filepath.Clean(path)
-	m.store.history = slices.DeleteFunc(m.store.history, func(item recentPath) bool { return editorPathsEqual(item.Path, path) })
-	m.store.history = append([]recentPath{{Path: path, Directory: directory, OpenedAt: time.Now()}}, m.store.history...)
+	recent := recentPath{Path: path, Directory: directory, OpenedAt: time.Now()}
+	if index := slices.IndexFunc(m.store.history, func(item recentPath) bool { return editorPathsEqual(item.Path, path) }); index >= 0 {
+		recent.Pinned = m.store.history[index].Pinned && !directory
+		m.store.history = slices.Delete(m.store.history, index, index+1)
+	}
+	m.store.history = append([]recentPath{recent}, m.store.history...)
 	if len(m.store.history) > 30 {
-		m.store.history = m.store.history[:30]
+		index := len(m.store.history) - 1
+		for index > 0 && m.store.history[index].Pinned {
+			index--
+		}
+		m.store.history = slices.Delete(m.store.history, index, index+1)
 	}
 }

@@ -12,6 +12,142 @@ import (
 	"github.com/vivaui/viva/text"
 )
 
+func TestSessionMissingIndexAndInterruptedSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := openSessionStore(dir)
+	check(err)
+	m := newTestEditorWithDocument()
+	store.attach(m)
+	index := filepath.Join(dir, "session.json")
+	value := strings.Repeat("正文\n", 50000)
+	m.active.source.replace(value)
+	check(store.save())
+	m.active.source.replace(value + "2")
+	check(store.save())
+	for name := range store.textFiles {
+		check(os.Remove(filepath.Join(index+sessionTextSuffix, name)))
+	}
+	// A layout-only change must repair the missing file before publishing the layout.
+	m.filesSplit.Pos = 287
+	check(store.save())
+	reopened, err := openSessionStore(dir)
+	check(err)
+	if reopened.recovered || reopened.windows[0].active.source.text.String() != value+"2" {
+		t.Fatal("unchanged source was not repaired")
+	}
+	for name := range store.textFiles {
+		check(os.Remove(filepath.Join(index+sessionTextSuffix, name)))
+	}
+	m.active.source.replace(value + "3")
+	check(store.save())
+	check(os.Remove(index))
+	backup, err := openSessionStore(dir)
+	check(err)
+	if !backup.recovered || backup.windows[0].active.source.text.String() != value {
+		t.Fatal("a broken primary displaced the last valid backup")
+	}
+	check(backup.save())
+	again, err := openSessionStore(dir)
+	check(err)
+	if again.recovered || again.windows[0].active.source.text.String() != value {
+		t.Fatal("recovered session was not repaired on save")
+	}
+}
+
+func TestSessionSharedBaseRecovery(t *testing.T) {
+	dir := t.TempDir()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(dir, "shared.txt")
+	value := strings.Repeat("行\n", 70000)
+	check(os.WriteFile(path, []byte(value), 0600))
+	store, err := openSessionStore(dir)
+	check(err)
+	m := newEditorApp()
+	store.attach(m)
+	m.load(path)
+	m.active.source.replace("first")
+	check(store.save())
+	m.active.source.replace("second")
+	check(store.save())
+	for name := range store.textFiles {
+		check(os.Remove(filepath.Join(dir, "session.json"+sessionTextSuffix, name)))
+	}
+	restored, err := openSessionStore(dir)
+	check(err)
+	tab := restored.windows[0].active
+	if restored.recovered || tab.doc.saved != value || tab.source.text.String() != "second" || !tab.modified() {
+		t.Fatal("failed to reconstruct unchanged base or lost latest draft")
+	}
+	check(os.WriteFile(path, []byte("external"), 0600))
+	if _, err := openSessionStore(dir); err == nil {
+		t.Fatal("substituted external changes for missing base")
+	}
+	check(restored.save())
+	again, err := openSessionStore(dir)
+	check(err)
+	tab = again.windows[0].active
+	if tab.doc.saved != value || tab.source.text.String() != "second" || again.windows[0].saveTab(tab, false) {
+		t.Fatal("external changes were overwritten or draft not recovered")
+	}
+}
+
+func TestSessionTextFilesBackupAndPurge(t *testing.T) {
+	dir := t.TempDir()
+	store, err := openSessionStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newEditorApp()
+	store.attach(m)
+	path := filepath.Join(dir, "example.txt")
+	value := strings.Repeat("正文\n", 50000)
+	tab := m.addTab(document{path: path, eol: "LF"}, "example.txt")
+	save := func(content string) {
+		tab.source.replace(content)
+		if err := store.save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(value)
+	save(value + "1")
+	save(value + "2")
+	root := filepath.Join(dir, "session.json"+sessionTextSuffix)
+	files, err := os.ReadDir(root)
+	if err != nil || len(files) != 2 {
+		t.Fatal("expected only the current and backup texts", files, err)
+	}
+	reopened, err := openSessionStore(dir)
+	if err != nil || reopened.windows[0].active.source.text.CommittedString() != value+"2" {
+		t.Fatal("missing original lost draft", err)
+	}
+	for name := range store.textFiles {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("broken"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopened, err = openSessionStore(dir)
+	if err != nil || !reopened.recovered || reopened.windows[0].active.source.text.CommittedString() != value+"1" {
+		t.Fatal("backup not restored", err)
+	}
+	if err := purgeProtectedSessionFiles(dir, "session.json", path, store); err != nil {
+		t.Fatal(err)
+	}
+	if files, err = os.ReadDir(root); err != nil || len(files) != 0 {
+		t.Fatal("plaintext remained after protection", files, err)
+	}
+}
+
 func TestSessionRestartKeepsDraftsAndLayout(t *testing.T) {
 	directory := t.TempDir()
 	path := filepath.Join(directory, "配置.json")

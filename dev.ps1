@@ -6,10 +6,14 @@ param(
     [string]$TestTimeout = '10m',
     [string]$TheiaRuntimeDirectory,
     [switch]$PublicRelease,
+    [switch]$LightInstaller,
     [string[]]$UpdateBaseDirectory
 )
 
 $ErrorActionPreference = 'Stop'
+if ($LightInstaller -and (!$PublicRelease -or $Action -ne 'build')) {
+    throw 'Use -LightInstaller with -Action build -PublicRelease.'
+}
 $previousTemp = $env:TEMP
 $previousTmp = $env:TMP
 $previousGoTmp = $env:GOTMPDIR
@@ -146,6 +150,10 @@ try {
                 $env:NSIS_HOME = & (Join-Path $PSScriptRoot 'tools/nsis.ps1')
                 & $go run -mod=vendor ./tools/windows-installer $Architecture $exe $componentFolder $output
                 if ($LASTEXITCODE -ne 0) { throw 'Windows installer build failed.' }
+                if ($LightInstaller) {
+                    & $go run -mod=vendor ./tools/windows-installer -light $Architecture $exe $componentFolder $output
+                    if ($LASTEXITCODE -ne 0) { throw 'Light installer build failed.' }
+                }
                 foreach ($directory in $UpdateBaseDirectory) {
                     $base = Join-Path $directory $fileName
                     if (!(Test-Path -LiteralPath $base -PathType Leaf)) { throw "Previous executable missing: $base" }

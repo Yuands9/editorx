@@ -165,8 +165,12 @@ func purgeProtectedSessionFiles(directory, name, path string, store *sessionStor
 		}
 		if store != nil && filename == name {
 			store.lastHash = sha256.Sum256(data)
-			store.lastSnapshot = updated
+			store.lastSnapshot, err = store.decodeSession(target, data)
+			if err != nil {
+				return err
+			}
+			store.primaryInfo, _ = os.Stat(target)
 		}
 	}
-	return nil
+	return pruneSessionTexts(filepath.Join(directory, name+sessionTextSuffix), nil, nil, path)
 }

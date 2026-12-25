@@ -22,6 +22,7 @@ func writeDocumentBytes(path string, data []byte, original os.FileInfo, history 
 
 var documentWriteLocks [64]sync.Mutex
 var documentWriteSeed = maphash.MakeSeed()
+var pendingAdminSaves sync.Map
 
 func documentWriteLock(path string) *sync.Mutex {
 	key := maphash.String(documentWriteSeed, protectedPathID(path))
@@ -41,6 +42,9 @@ func writeDocumentWithHistory(ctx context.Context, path string, original os.File
 	lock := documentWriteLock(path)
 	lock.Lock()
 	defer lock.Unlock()
+	if _, busy := pendingAdminSaves.Load(protectedPathID(path)); busy {
+		return digest, errors.New(uiText("请等待当前输入或保存完成。"))
+	}
 	if err := ctx.Err(); err != nil {
 		return digest, err
 	}

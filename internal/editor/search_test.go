@@ -442,9 +442,7 @@ func TestUnsavedFormatDetection(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.value, func(t *testing.T) {
-			m := newTestEditorWithDocument()
-			m.active.source.replace(test.value)
-			if got := m.active.format(); got != test.kind {
+			if got := pastedFormat(test.value); got != test.kind {
 				t.Fatalf("format=%s want %s", got, test.kind)
 			}
 		})
@@ -486,22 +484,13 @@ func TestUnsavedDetectionKeepsEditingAndUndo(t *testing.T) {
 				t.Fatal(err)
 			}
 			expected := first + second
-			if tab.source.text.String() != expected || tab.format() != mode || tab.doc.path != "" {
-				t.Fatalf("auto mode lost typing: %q (%s)", tab.source.text.String(), tab.format())
-			}
-			if mode == "JSON" {
-				if tab.resultError != "" || !strings.Contains(tab.result.text.String(), "中文") {
-					t.Fatal("auto JSON result missing")
-				}
-			} else {
-				if len(tab.headings) != 1 || !strings.Contains(tab.markdown.Source, "中文标题") {
-					t.Fatal("auto Markdown preview missing")
-				}
+			if tab.source.text.String() != expected || tab.format() != "纯文本" || tab.doc.path != "" || tab.formatPromptOpen {
+				t.Fatalf("manual input changed the document type: %q (%s)", tab.source.text.String(), tab.format())
 			}
 			if err := s.Compose("ceshi"); err != nil {
 				t.Fatal(err)
 			}
-			if tab.format() != mode {
+			if tab.format() != "纯文本" {
 				t.Fatal("IME changed format")
 			}
 			if err := s.Type("测试"); err != nil {
@@ -581,36 +570,18 @@ func TestSearchScrollAndCompositionBoundaries(t *testing.T) {
 	}
 }
 
-func TestUnsavedFormatChangesAcrossKinds(t *testing.T) {
+func TestUnsavedFormatStaysPlainAcrossEdits(t *testing.T) {
 	m := newTestEditorWithDocument()
 	tab := m.active
 	s := openTestSession(t, m)
-	for _, sample := range []struct{ value, kind string }{
-		{`[1,`, "JSON"}, {"[链接](https://example.com)", "Markdown"},
-		{`{"x":1}`, "JSON"}, {"# 标题", "Markdown"}, {"ordinary text", "纯文本"}, {"# 再次编辑", "Markdown"},
-	} {
-		tab.source.replace(sample.value)
+	for _, sample := range []string{`[1,`, "[链接](https://example.com)", `{"x":1}`, "# 标题", "ordinary text", "# 再次编辑"} {
+		tab.source.replace(sample)
 		if err := s.Frame(); err != nil {
 			t.Fatal(err)
 		}
-		if tab.format() != sample.kind {
-			t.Fatalf("%q detected as %s", sample.value, tab.format())
+		if tab.format() != "纯文本" || tab.formatPromptOpen {
+			t.Fatalf("%q detected as %s", sample, tab.format())
 		}
-		if sample.kind == "Markdown" {
-			tab.markdownMode = "预览"
-		}
-	}
-	// 重新识别 Markdown 时应保留可以继续输入的源文件面板。
-	tab.source.replace("ordinary text")
-	if err := s.Frame(); err != nil {
-		t.Fatal(err)
-	}
-	tab.source.replace("# 继续")
-	if err := s.Frame(); err != nil {
-		t.Fatal(err)
-	}
-	if tab.markdownMode != "分屏" {
-		t.Fatal("auto detection hid editor")
 	}
 	if err := s.Type("新文字"); err != nil {
 		t.Fatal(err)

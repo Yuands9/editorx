@@ -52,7 +52,7 @@ type backgroundPreview struct {
 }
 
 func (tab *editorTab) hasMarkdownPreviewCache() bool {
-	return tab.markdownImages.bytes != 0 || len(tab.markdown.Source) >= markdownPreviewThrottleBytes && tab.markdown.Height() > 0
+	return tab.markdownImages.bytes != 0 || tab.markdown.Height() > 0
 }
 
 func (m *editorApp) trackBackgroundPreview(previous *editorTab) {
@@ -60,7 +60,7 @@ func (m *editorApp) trackBackgroundPreview(previous *editorTab) {
 		return item.tab == m.active
 	})
 	now := time.Now()
-	if previous != nil && (previous.html.view != nil || previous.preview != nil && previous.preview.view != nil ||
+	if previous != nil && m.hasTab(previous) && (previous.html.view != nil || previous.preview != nil && previous.preview.view != nil ||
 		previous.office != nil && previous.office.view != nil || previous.hasMarkdownPreviewCache()) {
 		m.backgroundPreviews = append(m.backgroundPreviews, backgroundPreview{previous, now.Add(backgroundPreviewIdle)})
 	}

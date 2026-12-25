@@ -188,6 +188,9 @@ func (m *editorApp) commitAIEdit(edit aiPreparedEdit) (aiAppliedFile, error) {
 		shift += len(patch.after) - len(patch.before)
 	}
 	if edit.draft {
+		if kind := pastedFormat(editor.CommittedString()); kind != "纯文本" {
+			tab.detectedFormat = kind
+		}
 		tab.htmlMode = "编辑"
 		m.status = uiText("已生成草稿")
 	} else {

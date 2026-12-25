@@ -12,6 +12,19 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
+func TestMarkdownClosedPreviewNotRetained(t *testing.T) {
+	m := newEditorApp()
+	tab := m.addTab(document{saved: strings.Repeat("**text**\n\n", 5000), eol: "LF"}, "small.md")
+	openTestSession(t, m)
+	if !tab.hasMarkdownPreviewCache() {
+		t.Fatal("small preview was not tracked")
+	}
+	m.closeTab(tab)
+	if len(m.backgroundPreviews) != 0 || tab.markdown.Height() != 0 {
+		t.Fatal("closed preview retained")
+	}
+}
+
 func TestMarkdownBackgroundReclaimsImagesAndLayout(t *testing.T) {
 	m := newEditorApp()
 	source := strings.Repeat("中文内容 **粗体**\n\n", 6200)
@@ -116,6 +129,9 @@ func TestRenderPreview(t *testing.T) {
 				jsonTab := m.active
 				m.togglePin(jsonTab)
 				m.load(filepath.Join(examplesDirectory, "使用指南.md"))
+				if sample.kind == "SearchResults" {
+					m.active.markdownMode = "编辑"
+				}
 				if strings.HasPrefix(sample.kind, "JSON") || sample.kind == "Compressed" {
 					m.activate(jsonTab)
 					m.jsonAction(jsonTab, "键排序")
@@ -172,7 +188,13 @@ func TestRenderPreview(t *testing.T) {
 				}
 				m.newDocument()
 				m.active.source.replace(source)
-				if sample.kind == "PlainSearch" {
+				switch sample.kind {
+				case "JSONSearch":
+					m.selectLanguage(m.active, "JSON")
+				case "MarkdownSearch":
+					m.selectLanguage(m.active, "Markdown")
+					m.active.markdownMode = "编辑"
+				case "PlainSearch":
 					m.active.name = "settings.txt"
 				}
 				m.showFiles, m.showOutline = false, false
@@ -181,7 +203,8 @@ func TestRenderPreview(t *testing.T) {
 				m.showFiles = false
 			}
 			page := ui.NewPage(ui.PageConfig{View: m.page, Theme: &m.theme})
-			session, err := headless.Open(ui.Configure(page, app.Config{Title: applicationName, Width: sample.width, Height: sample.height}), nil, headless.Options{Scale: 1})
+			session, err := headless.Open(ui.Configure(page, app.Config{Title: applicationName, Width: sample.width, Height: sample.height,
+				OnShortcut: m.windowShortcut, OnKey: m.functionShortcut}), nil, headless.Options{Scale: 1})
 			if err != nil {
 				t.Fatal(err)
 			}

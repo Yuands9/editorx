@@ -91,6 +91,7 @@ type editorTab struct {
 	markdownTextEdit  *markdownTextEdit
 	markdownMode      string
 	markdownPreviewAt time.Duration
+	previewUpdateCost time.Duration
 	markdownImages    markdownImageCache
 	markdownMenu      bool
 	headings          []heading
@@ -102,7 +103,6 @@ type editorTab struct {
 	search            documentSearch
 	bookmarks         textBookmarks
 	scroll            scrollSync
-	detectedSource    string
 	detectedFormat    string
 
 	documentTranslation *documentTranslationState
@@ -147,7 +147,10 @@ func (t *editorTab) format() string {
 	if t.jsonCompare {
 		return "JSON"
 	}
-	return t.detectFormat()
+	if t.detectedFormat != "" {
+		return t.detectedFormat
+	}
+	return "纯文本"
 }
 
 func (t *editorTab) comparingJSON() bool {
@@ -447,6 +450,7 @@ func (m *editorApp) initializeTab(t *editorTab, doc document, name string, id in
 		}
 		return value
 	}
+	t.source.input.TransformPaste = t.untitledPaste
 	t.result.input.TransformPaste = formatPaste
 	t.comparison.input.TransformPaste = formatPaste
 	t.initSearch(m)
@@ -758,6 +762,10 @@ func (m *editorApp) removeTab(t *editorTab) {
 		m.markdownImageNotice = nil
 	}
 	m.untrackBackgroundPreview(t)
+	if t.hasMarkdownPreviewCache() {
+		t.markdown.ReleaseLayout()
+		t.markdownImages = markdownImageCache{}
+	}
 	if t.protection != nil {
 		if t.protection.dirty() {
 			m.removeProtectedDraft(t)
@@ -1268,6 +1276,9 @@ func (m *editorApp) editorWindowConfig(application *app.Application) app.Config 
 
 // Run starts EditorX or forwards the requested paths to the running instance.
 func Run(paths []string) {
+	if len(paths) > 0 && paths[0] == "--editorx-save-elevated" {
+		os.Exit(runElevatedSave(paths[1:]))
+	}
 	paths, err := editorLaunchPaths(paths)
 	if err != nil {
 		app.ShowFatalError(applicationName, err.Error())

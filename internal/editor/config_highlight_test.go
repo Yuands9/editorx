@@ -647,7 +647,7 @@ func TestStatusLanguagePickerSwitchesJSONEditor(t *testing.T) {
 				m.load(path)
 			} else {
 				m.newDocument()
-				m.active.source.replace(source)
+				m.active.source.replace(m.active.untitledPaste(source))
 			}
 			tab := m.active
 			s := openTestSession(t, m)

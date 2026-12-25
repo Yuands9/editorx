@@ -3,6 +3,7 @@ package editor
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
@@ -40,6 +41,9 @@ func (m *editorApp) historyDialog(c ui.C) {
 									m.load(item.Path)
 								}
 							})
+						}
+						if !item.Directory {
+							m.recentPinButton(c.KeyInt(i).Part("pin"), i, false)
 						}
 						if ui.Button(c, uiText("移除历史 ")+item.Path).Icon(closeIcon).IconOnly().Ghost().Width(28).Tooltip(uiText("移除此记录")).Clicked() {
 							c.After(func() { m.store.history = slices.Delete(m.store.history, i, i+1) })
@@ -91,26 +95,32 @@ func (m *editorApp) openingPage(c ui.C, blocked bool) {
 					Height(40).PadX(16).Radius(10).Disabled(blocked).Clicked() {
 					c.After(m.open)
 				}
-				if ui.Button(c.Part("recent-files"), uiText("最近打开文件")).Icon(folderIcon).Ghost().
-					Height(40).PadX(16).Radius(10).Disabled(blocked || m.store == nil).Clicked() {
-					m.showHistory = true
-				}
 				more := ui.Button(c.Part("more"), uiText("更多")).Icon(chevronDownIcon).Ghost().
 					Height(40).PadX(12).Radius(10).Disabled(blocked)
 				if more.Clicked() {
 					m.openingMore = !m.openingMore
 				}
 				ui.Menu(c, more, &m.openingMore, func(menu *ui.MenuItems) {
+					if len(m.tabs) > 0 && m.shortcutMenu(menu.Item(uiText("已打开文件")).Icon(searchIcon), shortcutOpenTabs).Clicked() {
+						c.After(m.openTabPalette)
+					}
 					if m.shortcutMenu(menu.Item(uiText("打开链接文件…")).Icon(linkIcon), shortcutOpenLink).Clicked() {
 						c.After(m.openLinkedFileDialog)
 					}
 				})
 			})
 			if m.ide == nil {
-				label := m.shortcutHint(uiText("快速打开文件"), shortcutQuickOpen)
-				if ui.Button(c.Part("quick-open"), label).Icon(searchIcon).Ghost().Height(32).Disabled(blocked).Clicked() {
-					c.After(func() { m.openNavigationPalette(false) })
-				}
+				ui.Row(c.Part("recent-head")).FillWidth().PadX(8).Items(ui.Center).Children(func() {
+					label := m.shortcutHint(uiText("快速打开文件"), shortcutQuickOpen)
+					if ui.Button(c.Part("quick-open"), label).Icon(searchIcon).Ghost().Height(32).Disabled(blocked).Clicked() {
+						c.After(func() { m.openNavigationPalette(false) })
+					}
+					ui.Row(c).Grow(1)
+					if ui.Button(c.Part("recent-files"), uiText("最近打开文件")).Icon(chevronRightIcon).Ghost().
+						Height(32).Disabled(blocked || m.store == nil).Tooltip(m.shortcutHint(uiText("最近打开文件"), shortcutRecentFiles)).Clicked() {
+						m.showHistory = true
+					}
+				})
 				m.quickRecentFiles(c.Part("recent"), blocked)
 			} else if m.store != nil && len(m.store.recentProjects) > 0 {
 				m.ideRecentProjectsWelcome(c.Part("recent-projects"), blocked)
@@ -119,15 +129,49 @@ func (m *editorApp) openingPage(c ui.C, blocked bool) {
 	})
 }
 
+func (m *editorApp) recentPinButton(c ui.C, index int, blocked bool) {
+	item := m.store.history[index]
+	label := uiText("固定到首页")
+	if item.Pinned {
+		label = uiText("取消固定")
+	} else {
+		count := 0
+		for _, recent := range m.store.history {
+			if recent.Pinned {
+				count++
+			}
+		}
+		if count >= 3 {
+			label = uiText("首页已固定 3 个文件")
+			blocked = true
+		}
+	}
+	if ui.Button(c, label+" "+item.Path).Icon(pinStateIcon(item.Pinned)).IconOnly().Ghost().Size(28, 28).Tooltip(label).Disabled(blocked).Clicked() {
+		c.After(func() {
+			for i, entry := range m.store.history {
+				if entry.Path == item.Path {
+					m.store.history[i].Pinned = !item.Pinned
+					break
+				}
+			}
+		})
+	}
+}
+
 func (m *editorApp) quickRecentFiles(c ui.C, blocked bool) {
 	if m.store == nil {
 		return
 	}
-	count := 0
-	for _, item := range m.store.history {
-		if item.Directory {
-			continue
+	var recent []int
+	for _, pinned := range []bool{true, false} {
+		for index, item := range m.store.history {
+			if !item.Directory && item.Pinned == pinned && len(recent) < 3 {
+				recent = append(recent, index)
+			}
 		}
+	}
+	for count, index := range recent {
+		item := m.store.history[index]
 		place := c.KeyInt(count)
 		row := ui.Row(place).FillWidth().Height(52).PadX(12).Gap(12).Items(ui.Center).Radius(12)
 		row.HitWith(ui.ID(place), uiText("最近文件 ")+item.Path, gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked}).Tooltip(item.Path).
@@ -137,16 +181,16 @@ func (m *editorApp) quickRecentFiles(c ui.C, blocked bool) {
 			ui.Icon(place, icon).Size(18, 18).Color(color).Shrink(0)
 			ui.Column(place).Grow(1).MinWidth(0).Gap(3).Children(func() {
 				ui.Text(place, filepath.Base(item.Path)).FontSize(14).FillWidth().Ellipsis()
-				ui.Text(place, filepath.Dir(item.Path)).FontSize(11).Muted().Ellipsis().FillWidth()
+				dir := filepath.Dir(item.Path)
+				if chars := []rune(dir); len(chars) > 48 {
+					dir = "…" + strings.TrimLeft(string(chars[len(chars)-45:]), " ")
+				}
+				ui.Text(place, dir).FontSize(11).Muted().Ellipsis().FillWidth()
 			})
-			ui.Icon(place, chevronRightIcon).Size(14, 14).Color(m.theme.MutedForeground).Shrink(0)
+			m.recentPinButton(place.Part("pin"), index, blocked)
 		})
 		if row.Clicked() && !blocked {
 			c.After(func() { m.load(item.Path) })
-		}
-		count++
-		if count == 3 {
-			break
 		}
 	}
 }

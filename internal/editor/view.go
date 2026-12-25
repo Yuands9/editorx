@@ -1049,6 +1049,13 @@ func (m *editorApp) tabBar(c ui.C, blocked bool) {
 			}
 		})
 		m.tabBarActions(c.Part("tab-actions"), compact, showIDE, blocked)
+		if len(m.tabs) > 1 {
+			label := uiText("已打开文件")
+			if ui.Button(c.Part("open-tabs"), fmt.Sprint(len(m.tabs))).Icon(searchIcon).Ghost().Height(tabActionSize).
+				FontSize(12).PadX(8).Radius(8).Shrink(0).Disabled(blocked).Tooltip(m.shortcutHint(label, shortcutOpenTabs)).Clicked() {
+				c.After(m.openTabPalette)
+			}
+		}
 	})
 }
 

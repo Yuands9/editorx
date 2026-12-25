@@ -108,6 +108,34 @@ func TestLocalHistorySnapshotSizeLimit(t *testing.T) {
 	}
 }
 
+func TestLocalHistorySharedBudget(t *testing.T) {
+	directory := t.TempDir()
+	store := &localHistoryStore{directory: filepath.Join(directory, localHistoryDirectory)}
+	now := time.Now()
+	a, b := filepath.Join(directory, "a.txt"), filepath.Join(directory, "b.txt")
+	recordHistoryFixture(t, store, a, "first", now.Add(-time.Hour))
+	recordHistoryFixture(t, store, b, "second", now)
+	catalog, err := store.catalog()
+	if err != nil || catalog.count != 2 {
+		t.Fatal(catalog, err)
+	}
+	for _, file := range catalog.files {
+		if err := os.Truncate(filepath.Join(store.directory, file.versions[0].key()), 600<<10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if removed, err := store.clean(now, false); err != nil || removed != 0 {
+		t.Fatal("budget should be off by default", removed, err)
+	}
+	store.setPolicy(localHistoryPreferences{MaxMiB: 1})
+	if removed, err := store.clean(now, false); err != nil || removed != 1 {
+		t.Fatal("wrong number of removals", removed, err)
+	}
+	if catalog, err := store.catalog(); err != nil || catalog.count != 1 || catalog.files[0].source != b {
+		t.Fatal("shared budget did not keep newest version", catalog, err)
+	}
+}
+
 func TestLocalHistoryRetentionAndClear(t *testing.T) {
 	directory := t.TempDir()
 	first, second := filepath.Join(directory, "a.txt"), filepath.Join(directory, "b.txt")
@@ -234,16 +262,20 @@ func TestLocalHistoryThroughStorageSettings(t *testing.T) {
 	}
 	check(session.ClickLabel("checkbox:" + oldest.Local().Format(time.DateTime)))
 	check(session.ClickLabel("button:清理所选 (1)"))
+	if !session.HasText("版本.txt") {
+		t.Fatal("cleanup did not list the affected file")
+	}
 	check(session.ClickLabel("button:确认清理"))
 	waitForCount(2)
 	state.days.SetText("0")
 	state.versions.SetText("2")
+	state.budget.SetText("64")
 	check(session.Frame())
 	check(session.ClickLabel("button:应用"))
 	waitForCount(2)
 	preferences, err := readApplicationPreferences(m.dataDirectory)
 	check(err)
-	if days, versions := preferences.LocalHistory.limits(); days != -1 || versions != 2 {
+	if days, versions := preferences.LocalHistory.limits(); days != -1 || versions != 2 || preferences.LocalHistory.MaxMiB != 64 {
 		t.Fatalf("retention did not persist: %d days, %d versions", days, versions)
 	}
 	if directory := os.Getenv("VIVA_PREVIEW_DIR"); directory != "" {

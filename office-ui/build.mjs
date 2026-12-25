@@ -114,8 +114,10 @@ if (publicRelease) {
     }
   }
   for (const file of Array.from(files).sort()) {
-    const noticePath = file.startsWith(output) ? basename(file) : file;
-    notices.push("\n## " + noticePath.replaceAll("\\", "/") + "\n" + await readFile(file, "utf8"));
+    const noticePath = (file.startsWith(output) ? basename(file) : file).replaceAll("\\", "/");
+    const text = await readFile(file, "utf8");
+    // A Windows checkout can contain CRLF in repository notices. Keep the component digest stable.
+    notices.push("\n## " + noticePath + "\n" + (noticePath.startsWith("../") ? text.replaceAll("\r\n", "\n") : text));
   }
 }
 await writeFile(join(output, "THIRD-PARTY-NOTICES.txt"), notices.join("\n"));

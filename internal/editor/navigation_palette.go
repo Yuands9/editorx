@@ -25,6 +25,7 @@ type navigationItem struct {
 	lowerLabel                           string
 	javaRank                             int
 	tabID                                int
+	unsaved                              bool
 	action                               editorShortcut
 	disabled                             bool
 	javaLocation                         lspLocation
@@ -50,6 +51,7 @@ type paletteProjectResult struct {
 
 type navigationPalette struct {
 	open, commands, focus, all bool
+	openTabs, dirtyOnly        bool
 	query                      ui.Field
 	items, matches             []navigationItem
 	lastQuery                  string
@@ -94,6 +96,35 @@ func (m *editorApp) addNavigationCommands(state *navigationPalette) {
 		label := m.menuText(spec.label)
 		state.items = append(state.items, navigationItem{label: label, detail: m.keyBindings.chord(action).Label(),
 			search: strings.ToLower(label + " " + spec.label + " " + spec.id), action: action, disabled: !m.navigationCommandEnabled(action)})
+	}
+}
+
+func (m *editorApp) openTabPalette() {
+	state := &navigationPalette{open: true, openTabs: true, focus: true, dirty: true}
+	m.palette, m.fileMenu = state, false
+	for _, tab := range m.tabs {
+		var details []string
+		if tab == m.active {
+			details = append(details, uiText("当前"))
+		}
+		dirty := tab.modified()
+		if dirty {
+			details = append(details, uiText("未保存"))
+		}
+		if tab.isPinned() {
+			details = append(details, uiText("已固定"))
+		}
+		if tab.group != nil {
+			details = append(details, tab.group.Name)
+		}
+		if tab.doc.path != "" {
+			details = append(details, tab.doc.path)
+		} else {
+			details = append(details, tab.format())
+		}
+		label, detail := tab.tabTitle(), strings.Join(details, " · ")
+		state.items = append(state.items, navigationItem{tabID: tab.id, label: label, detail: detail,
+			path: tab.doc.path, unsaved: dirty, search: strings.ToLower(label + " " + detail)})
 	}
 }
 
@@ -513,6 +544,24 @@ func (state *navigationPalette) filter() {
 	if !changed {
 		return
 	}
+	if state.openTabs {
+		// Keep distinct tabs and do not truncate to the project search limit.
+		var buckets [5][]navigationItem
+		for _, item := range state.items {
+			if state.dirtyOnly && !item.unsaved {
+				continue
+			}
+			if rank := paletteMatch(item, query); rank >= 0 {
+				buckets[rank] = append(buckets[rank], item)
+			}
+		}
+		results := state.matches[:0]
+		for _, bucket := range buckets {
+			results = append(results, bucket...)
+		}
+		state.setMatches(results, selected)
+		return
+	}
 	project := ""
 	if state.currentOnly {
 		project = state.currentProject
@@ -524,7 +573,7 @@ func (state *navigationPalette) updateFilter(c ui.C) {
 	// Opening the palette and short lists stay immediate. The costly typed
 	// searches use the immutable project slices with the latest input only.
 	const backgroundFilterLimit = 50000
-	if len(state.items) < backgroundFilterLimit || strings.TrimSpace(state.query.Text()) == "" {
+	if state.openTabs || len(state.items) < backgroundFilterLimit || strings.TrimSpace(state.query.Text()) == "" {
 		if state.matchJob != nil {
 			state.matchJob, state.dirty = nil, true
 		}
@@ -597,7 +646,9 @@ func (m *editorApp) chooseNavigationItem(index int) {
 			return
 		}
 	}
-	m.load(item.path)
+	if !state.openTabs {
+		m.load(item.path)
+	}
 }
 
 func (m *editorApp) navigationPaletteDialog(c ui.C) {
@@ -605,7 +656,7 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 	if state == nil {
 		return
 	}
-	if state.all || state.java == nil && !state.commands {
+	if state.all || state.java == nil && !state.commands && !state.openTabs {
 		m.updatePaletteProjectSources(state)
 	}
 	if state.all {
@@ -644,7 +695,9 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 		state.updateFilter(c)
 	}
 	title, placeholder := uiText("快速打开文件"), uiText("输入文件名或路径片段")
-	if state.all {
+	if state.openTabs {
+		title, placeholder = uiText("已打开文件"), uiText("搜索文件名、路径或分组")
+	} else if state.all {
 		title, placeholder = uiText("全局搜索"), uiText("搜索文件、Java 符号或命令")
 	} else if state.commands {
 		title, placeholder = uiText("命令面板"), uiText("搜索命令，例如：保存、替换、settings")
@@ -681,6 +734,12 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 		if input.Submitted() {
 			c.After(func() { m.chooseNavigationItem(state.list.Selected()) })
 		}
+		if state.openTabs {
+			if ui.Checkbox(c.Part("dirty-only"), &state.dirtyOnly, uiText("仅看未保存")).Changed() {
+				state.dirty, state.focus = true, true
+				state.filter()
+			}
+		}
 		if len(state.projects) > 1 {
 			label := uiText("全部项目")
 			if state.currentOnly {
@@ -692,9 +751,16 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 			}
 		}
 		state.list.Label = func(index int) string { return state.matches[index].label }
+		rows := len(state.matches)
+		if state.openTabs {
+			rows = len(state.items)
+		}
 		ui.List(c.Part("results"), &state.list, len(state.matches), func(row ui.ListRow) {
 			item := state.matches[row.Index]
 			box := row.Element.Height(44).PadX(8).Gap(8).Items(ui.Center).Radius(6)
+			if state.openTabs {
+				box.Tooltip(item.detail)
+			}
 			if row.Selected() {
 				box.Background(m.theme.Selection)
 			}
@@ -723,7 +789,7 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 			if box.Clicked() {
 				c.After(func() { m.chooseNavigationItem(row.Index) })
 			}
-		}).FillWidth().Height(min(352, max(44, float32(len(state.matches)*44)), max(88, c.Bounds().Height-200)))
+		}).FillWidth().Height(min(352, max(44, float32(rows*44)), max(88, c.Bounds().Height-200)))
 		if index, submitted := state.list.Submitted(); submitted {
 			c.After(func() { m.chooseNavigationItem(index) })
 		}

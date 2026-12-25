@@ -87,6 +87,14 @@ func readDocumentComponent(path string, spec doccomponents.Spec) (*doccomponents
 	return doccomponents.Read(file, spec)
 }
 
+func bundledComponentDirectory(exe string) string {
+	folder := filepath.Dir(exe)
+	if runtime.GOOS == "darwin" {
+		folder = filepath.Join(folder, "..", "Resources")
+	}
+	return filepath.Join(folder, doccomponents.Folder)
+}
+
 func (m *editorApp) documentComponent(kind string) (*doccomponents.Archive, error) {
 	if archive := m.documentResources[kind]; archive != nil {
 		if m.documentResourceUsed != nil {
@@ -102,11 +110,7 @@ func (m *editorApp) documentComponent(kind string) (*doccomponents.Archive, erro
 	archive, localErr := readDocumentComponent(filepath.Join(m.dataDirectory, doccomponents.Folder, name), spec)
 	if archive == nil {
 		if exe, err := os.Executable(); err == nil {
-			folder := filepath.Dir(exe)
-			if runtime.GOOS == "darwin" {
-				folder = filepath.Join(folder, "..", "Resources")
-			}
-			if bundled, err := readDocumentComponent(filepath.Join(folder, doccomponents.Folder, name), spec); err == nil {
+			if bundled, err := readDocumentComponent(filepath.Join(bundledComponentDirectory(exe), name), spec); err == nil {
 				archive = bundled
 			} else if !errors.Is(err, fs.ErrNotExist) {
 				localErr = err

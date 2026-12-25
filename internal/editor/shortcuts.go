@@ -80,6 +80,7 @@ const (
 	shortcutGitFetch
 	shortcutGitOperations
 	shortcutJavaImplementation
+	shortcutOpenTabs
 	editorShortcutCount
 )
 
@@ -124,6 +125,7 @@ var editorShortcutSpecs = [editorShortcutCount]struct {
 	shortcutNextTab:            {"nextTab", "下一个标签", keymap.Chord{Modifiers: ui.Ctrl, Key: gfx.KeyTab}},
 	shortcutPreviousTab:        {"previousTab", "上一个标签", keymap.Chord{Modifiers: ui.Ctrl | ui.Shift, Key: gfx.KeyTab}},
 	shortcutQuickOpen:          {"quickOpen", "快速打开文件", keymap.Chord{Modifiers: keymap.Primary, Char: 'p'}},
+	shortcutOpenTabs:           {"openTabs", "已打开文件", keymap.Chord{Modifiers: keymap.Primary | ui.Alt, Char: 'p'}},
 	shortcutCommandPalette:     {"commandPalette", "命令面板", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 'p'}},
 	shortcutReopenTab:          {"reopenTab", "恢复关闭标签", keymap.Chord{Modifiers: keymap.Primary | ui.Shift, Char: 't'}},
 	shortcutSaveAll:            {"saveAll", "全部保存", keymap.Chord{Modifiers: keymap.Primary | ui.Alt, Char: 's'}},
@@ -453,6 +455,8 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) (handled bool) {
 			return false
 		}
 		m.openJavaSymbols()
+	case shortcutOpenTabs:
+		m.openTabPalette()
 	case shortcutQuickOpen, shortcutCommandPalette:
 		m.openNavigationPalette(action == shortcutCommandPalette)
 	case shortcutRecentFiles:

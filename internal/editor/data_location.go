@@ -107,6 +107,8 @@ func defaultEditorDataLocation(path string) (editorDataLocation, error) {
 
 func isEditorDataEntry(name string) bool {
 	switch strings.ToLower(name) {
+	case "session.json" + sessionTextSuffix, ideSessionFile + sessionTextSuffix, "session.json" + sessionLayoutSuffix, ideSessionFile + sessionLayoutSuffix:
+		return true
 	case "session.json", "session.json.bak", ideSessionFile, ideSessionFile + ".bak", ideJavaSettingsFile, idePythonSettingsFile,
 		applicationSettingsFile, templateLibraryFile, workflowSettingsFile, "ai-settings.json", passwordVaultName,
 		passwordVaultArchives, translationLibraryFile, localHistoryDirectory, offlineTranslationDirectory, dictionaryDirectory:

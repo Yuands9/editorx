@@ -1,0 +1,29 @@
+diff --git a/vendor/github.com/vivaui/viva/text/editor.go b/vendor/github.com/vivaui/viva/text/editor.go
+index 9e422e1..a19f13f 100644
+--- a/vendor/github.com/vivaui/viva/text/editor.go
++++ b/vendor/github.com/vivaui/viva/text/editor.go
+@@ -107,7 +107,7 @@ type Editor struct {
+ 	lastReplaceStart int
+ 
+ 	// text caches String's conversion so a paint that reads the value every
+-	// frame does not allocate; every mutation of runes clears textValid.
++	// frame does not allocate. Mutations either splice or invalidate it.
+ 	text      string
+ 	textValid bool
+ 
+@@ -636,7 +636,14 @@ func (editor *Editor) replaceRunes(target Range, replacement []rune, overwrite b
+ 	if lines != nil && lines.labels != nil {
+ 		lines.labels.ops.replace(lines.labels, context.line, change.removed, replacement)
+ 	}
+-	editor.textValid = false
++	// A tracked edit already has exact byte offsets. For a small change to
++	// a large valid snapshot, reuse the UTF-8 prefix and suffix verbatim.
++	if editor.textValid && len(editor.text) >= 96<<10 && editor.journal != nil &&
++		editor.journal.tracking && !editor.composing && edit.Inserted+edit.Removed <= 4096 {
++		editor.text = editor.text[:edit.Start] + string(replacement) + editor.text[edit.Start+edit.Removed:]
++	} else {
++		editor.textValid = false
++	}
+ 	editor.offsets.trim(target.Start)
+ 	delta := len(replacement) - removed
+ 	if delta > 0 {

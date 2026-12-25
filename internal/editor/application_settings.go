@@ -231,6 +231,9 @@ func (m *editorApp) saveApplicationSettings() {
 	if settings.draft.LocalHistory.Versions != settings.original.LocalHistory.Versions {
 		preferences.LocalHistory.Versions = settings.draft.LocalHistory.Versions
 	}
+	if settings.draft.LocalHistory.MaxMiB != settings.original.LocalHistory.MaxMiB {
+		preferences.LocalHistory.MaxMiB = settings.draft.LocalHistory.MaxMiB
+	}
 	if settings.draft.ProjectWindow != settings.original.ProjectWindow {
 		preferences.ProjectWindow = settings.draft.ProjectWindow
 	}

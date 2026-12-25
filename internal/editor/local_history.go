@@ -29,12 +29,14 @@ const (
 	defaultHistoryCount       = 20
 	maxHistoryDays            = 36500
 	maxHistoryCount           = 100000
+	maxHistoryMiB             = 1 << 20
 )
 
 type localHistoryPreferences struct {
 	Disabled bool `json:"disabled,omitempty"`
 	Days     int  `json:"days,omitempty"`
 	Versions int  `json:"versions,omitempty"`
+	MaxMiB   int  `json:"maxMiB,omitempty"`
 }
 
 func (p localHistoryPreferences) limits() (days, versions int) {
@@ -281,7 +283,7 @@ func (s *localHistoryStore) commit(draft *localHistoryDraft) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.removeVersions(root, s.expiredVersions(versions, draft.version.at))
+	_, err = s.removeVersions(root, s.policy.expiredVersions(versions, draft.version.at))
 	return err
 }
 
@@ -422,25 +424,60 @@ func (s *localHistoryStore) catalog() (localHistoryCatalog, error) {
 		catalog.bytes += file.bytes
 		catalog.count += len(versions)
 	}
+	catalog.sortFiles(false)
+	return catalog, nil
+}
+
+func (catalog *localHistoryCatalog) sortFiles(recent bool) {
 	slices.SortFunc(catalog.files, func(a, b localHistoryFile) int {
+		if recent {
+			if order := b.versions[0].at.Compare(a.versions[0].at); order != 0 {
+				return order
+			}
+		}
 		if order := cmp.Compare(b.bytes, a.bytes); order != 0 {
 			return order
 		}
 		return cmp.Compare(a.source, b.source)
 	})
-	return catalog, nil
 }
 
-func (s *localHistoryStore) expiredVersions(versions []localHistoryVersion, now time.Time) []localHistoryVersion {
-	days, count := s.policy.limits()
-	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
-	var expired []localHistoryVersion
-	for index, version := range versions {
-		if (days > 0 && version.at.Before(cutoff)) || (count > 0 && index >= count) {
-			expired = append(expired, version)
+// Apply the shared budget during maintenance, after each file's retention rules.
+func (p localHistoryPreferences) overBudget(versions []localHistoryVersion) []localHistoryVersion {
+	if p.MaxMiB <= 0 || p.MaxMiB > maxHistoryMiB {
+		return nil
+	}
+	remaining := int64(p.MaxMiB) << 20
+	for _, version := range versions {
+		remaining -= version.bytes
+	}
+	if remaining >= 0 {
+		return nil
+	}
+	slices.SortFunc(versions, func(a, b localHistoryVersion) int {
+		if order := a.at.Compare(b.at); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.fileID, b.fileID)
+	})
+	for i, version := range versions {
+		remaining += version.bytes
+		if remaining >= 0 {
+			return versions[:i+1]
 		}
 	}
-	return expired
+	return nil
+}
+
+func (p localHistoryPreferences) expiredVersions(versions []localHistoryVersion, now time.Time) []localHistoryVersion {
+	days, count := p.limits()
+	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
+	for index, version := range versions {
+		if (days > 0 && version.at.Before(cutoff)) || (count > 0 && index >= count) {
+			return versions[index:]
+		}
+	}
+	return nil
 }
 
 func (s *localHistoryStore) clean(now time.Time, all bool) (int, error) {
@@ -463,6 +500,7 @@ func (s *localHistoryStore) clean(now time.Time, all bool) (int, error) {
 	}
 	removed := 0
 	var problem error
+	var retained []localHistoryVersion
 	for _, entry := range entries {
 		id := entry.Name()
 		if _, valid := historyDigest(id); !valid || !entry.IsDir() {
@@ -479,9 +517,18 @@ func (s *localHistoryStore) clean(now time.Time, all bool) (int, error) {
 			continue
 		}
 		if !all {
-			versions = s.expiredVersions(versions, now)
+			expired := s.policy.expiredVersions(versions, now)
+			if s.policy.MaxMiB > 0 {
+				retained = append(retained, versions[:len(versions)-len(expired)]...)
+			}
+			versions = expired
 		}
 		count, err := s.removeVersions(root, versions)
+		removed += count
+		problem = errors.Join(problem, err)
+	}
+	if excess := s.policy.overBudget(retained); len(excess) > 0 {
+		count, err := s.removeVersions(root, excess)
 		removed += count
 		problem = errors.Join(problem, err)
 	}

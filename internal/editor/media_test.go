@@ -184,7 +184,6 @@ func TestHTMLSaveOpenAndCancel(t *testing.T) {
 	m := newTestEditorWithDocument()
 	tab := m.active
 	source := `<!doctype html><html lang="zh"><body><img src="图.png"><script>document.title="中文";</script>你好</body></html>`
-	tab.source.replace(source)
 	s := openTestSession(t, m)
 	check := func(err error) {
 		t.Helper()
@@ -192,8 +191,12 @@ func TestHTMLSaveOpenAndCancel(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if tab.format() != "HTML" {
-		t.Fatal("unsaved HTML not detected")
+	s.Driver().SetClipboard(source)
+	if handled, err := s.Driver().ShortcutChord(testPrimary, 'v'); err != nil || !handled {
+		t.Fatalf("paste failed: handled=%v, err=%v", handled, err)
+	}
+	if tab.format() != "HTML" || tab.source.text.CommittedString() != source {
+		t.Fatal("pasted HTML not detected or changed")
 	}
 	check(s.Driver().QueueSaveFile("", app.ErrCanceled))
 	check(s.ClickLabel("保存并在浏览器打开"))

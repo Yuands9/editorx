@@ -2,6 +2,7 @@ package editor
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 
 type markdownImageAsset struct {
 	path, label string
+	bytes       int64
 	documents   []string
 	missing     bool
 }
@@ -33,20 +35,25 @@ type markdownImageAudit struct {
 }
 
 type markdownImageAuditPanel struct {
-	root        string
-	open        bool
-	filter      string
-	lastFilter  string
-	filtered    []markdownImageAsset
-	list        ui.ListState
-	result      markdownImageAudit
-	problem     string
-	warning     string
-	request     *ui.EffectState[markdownImageAudit, int]
-	verify      *ui.EffectState[bool, int]
-	recycle     string
-	recycleInfo os.FileInfo
-	drafts      []markdownAssetDraft
+	root               string
+	open               bool
+	filter             string
+	lastFilter         string
+	search             ui.Field
+	lastSearch         string
+	bySize, lastBySize bool
+	references         *markdownImageAsset
+	referenceList      ui.ListState
+	filtered           []markdownImageAsset
+	list               ui.ListState
+	result             markdownImageAudit
+	problem            string
+	warning            string
+	request            *ui.EffectState[markdownImageAudit, int]
+	verify             *ui.EffectState[bool, int]
+	recycle            string
+	recycleInfo        os.FileInfo
+	drafts             []markdownAssetDraft
 }
 
 type markdownAssetDraft struct{ path, source string }
@@ -76,7 +83,12 @@ func auditMarkdownImages(ctx context.Context, root string, catalog *projectFileC
 		if err != nil {
 			continue
 		}
-		assets[strings.ToLower(path)] = markdownImageAsset{path: path, label: filepath.ToSlash(relative)}
+		info, err := folder.Stat(relative)
+		if err != nil || !info.Mode().IsRegular() {
+			result.skipped++
+			continue
+		}
+		assets[strings.ToLower(path)] = markdownImageAsset{path: path, label: filepath.ToSlash(relative), bytes: info.Size()}
 	}
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
@@ -113,7 +125,7 @@ func auditMarkdownImages(ctx context.Context, root string, catalog *projectFileC
 			}
 			seen[key] = true
 			asset, known := assets[key]
-			if !known || len(asset.documents) == 0 {
+			if !known {
 				info, err := folder.Stat(relative)
 				if err != nil && !os.IsNotExist(err) {
 					result.skipped++
@@ -121,6 +133,9 @@ func auditMarkdownImages(ctx context.Context, root string, catalog *projectFileC
 				}
 				asset = markdownImageAsset{path: imagePath, label: filepath.ToSlash(relative),
 					missing: err != nil || !info.Mode().IsRegular()}
+				if !asset.missing {
+					asset.bytes = info.Size()
+				}
 			}
 			asset.documents = append(asset.documents, path)
 			assets[key] = asset
@@ -249,6 +264,7 @@ func (m *editorApp) refreshMarkdownImageAudit(panel *markdownImageAuditPanel) {
 	})
 	panel.problem, panel.warning, panel.list = "", "", ui.ListState{}
 	panel.lastFilter, panel.filtered = "", nil
+	panel.references = nil
 	m.invalidator.Invalidate()
 }
 
@@ -302,6 +318,20 @@ func (m *editorApp) markdownImageAuditDialog(c ui.C) {
 		}
 	}
 	ui.ModalWith(c, &panel.open, uiText("项目图片资产"), ui.ModalSpec{Width: 675}, func() {
+		if asset := panel.references; asset != nil {
+			ui.Wrap(c, asset.label).Bold().FillWidth()
+			ui.List(c.Part("references"), &panel.referenceList, len(asset.documents), func(row ui.ListRow) {
+				path := asset.documents[row.Index]
+				label, _ := filepath.Rel(panel.root, path)
+				row.Element.Height(36).PadX(8).Tooltip(path).Children(func() {
+					ui.Text(row.C, label).FillWidth().Ellipsis()
+				})
+				if row.Element.Clicked() {
+					c.After(func() { m.markdownImageAudit = nil; m.loadTextFile(path, "", nil) })
+				}
+			}).FillWidth().Height(min(320, float32(36*len(asset.documents))))
+			return
+		}
 		if panel.recycle != "" {
 			ui.Wrap(c, panel.recycle)
 			label := "确认后将重新检查扫描范围内的 Markdown 和 HTML 文件及其打开的草稿。请确认其他位置没有使用这张图片。"
@@ -323,26 +353,38 @@ func (m *editorApp) markdownImageAuditDialog(c ui.C) {
 		if panel.warning != "" {
 			ui.Wrap(c, panel.warning).Color(m.theme.Danger)
 		}
-		ui.Select(c, &panel.filter, []string{"all", "referenced", "missing", "unused"}, markdownImageAuditCategory).
-			Label(uiText("图片状态")).FillWidth()
+		ui.Row(c.Part("options")).FillWidth().Gap(10).Items(ui.Center).Children(func() {
+			ui.TextField(c.Part("search"), &panel.search, uiText("筛选图片"), uiText("搜索文件名或路径")).Grow(1).MinWidth(0).Height(32)
+			ui.Select(c, &panel.filter, []string{"all", "referenced", "missing", "unused"}, markdownImageAuditCategory).
+				Label(uiText("图片状态")).Width(146)
+			ui.Checkbox(c.Part("size"), &panel.bySize, uiText("大图优先"))
+		})
 		if panel.result.skipped > 0 {
 			ui.Wrap(c, fmt.Sprintf(uiText("有 %d 处无法扫描，部分引用可能未列出"), panel.result.skipped)).Muted()
 		}
-		if panel.lastFilter != panel.filter {
+		search := strings.ToLower(strings.TrimSpace(panel.search.Text()))
+		if panel.lastFilter != panel.filter || panel.lastSearch != search || panel.lastBySize != panel.bySize {
+			panel.lastSearch, panel.lastBySize = search, panel.bySize
 			panel.lastFilter, panel.list = panel.filter, ui.ListState{}
 			panel.filtered = panel.result.rows
-			if panel.filter != "all" {
+			if panel.filter != "all" || search != "" || panel.bySize {
 				panel.filtered = nil
 				for _, asset := range panel.result.rows {
+					if search != "" && !strings.Contains(strings.ToLower(asset.label), search) {
+						continue
+					}
 					category := "referenced"
 					if asset.missing {
 						category = "missing"
 					} else if len(asset.documents) == 0 {
 						category = "unused"
 					}
-					if panel.filter == category {
+					if panel.filter == "all" || panel.filter == category {
 						panel.filtered = append(panel.filtered, asset)
 					}
+				}
+				if panel.bySize {
+					slices.SortStableFunc(panel.filtered, func(a, b markdownImageAsset) int { return cmp.Compare(b.bytes, a.bytes) })
 				}
 			}
 		}
@@ -354,12 +396,12 @@ func (m *editorApp) markdownImageAuditDialog(c ui.C) {
 		panel.list.Label = func(index int) string { return rows[index].label }
 		ui.List(c.Part("images"), &panel.list, len(rows), func(row ui.ListRow) {
 			asset := rows[row.Index]
-			names := make([]string, 0, len(asset.documents))
-			for _, path := range asset.documents {
+			var names []string
+			for _, path := range asset.documents[:min(3, len(asset.documents))] {
 				name, _ := filepath.Rel(panel.root, path)
 				names = append(names, filepath.ToSlash(name))
 			}
-			row.Element.Height(50).PadX(6).Tooltip(strings.Join(names, "\n")).Children(func() {
+			row.Element.Height(50).PadX(6).Tooltip(asset.path).Children(func() {
 				ui.Row(row.C).Fill().Items(ui.Center).Gap(6).Children(func() {
 					ui.Column(row.C).Grow(1).MinWidth(0).Gap(3).Children(func() {
 						ui.Text(row.C, asset.label).FillWidth().Ellipsis()
@@ -372,6 +414,15 @@ func (m *editorApp) markdownImageAuditDialog(c ui.C) {
 						}
 						ui.Text(row.C, detail).FillWidth().Ellipsis().Muted().FontSize(11)
 					})
+					if !asset.missing {
+						ui.Text(row.C, historySize(asset.bytes)).FontSize(12).Muted().Shrink(0)
+						if ui.Button(row.C.Part("folder"), uiText("打开图片所在目录")).Icon(folderOpenIcon).IconOnly().Ghost().Size(28, 28).Tooltip(uiText("打开图片所在目录")).Clicked() {
+							c.After(func() { m.openExplorerFolder(filepath.Dir(asset.path)) })
+						}
+					}
+					if len(asset.documents) > 0 && ui.Button(row.C.Part("refs"), uiText("查看引用")).Ghost().Height(28).Clicked() {
+						c.After(func() { panel.references = &asset; panel.referenceList = ui.ListState{} })
+					}
 					if !asset.missing && len(asset.documents) == 0 &&
 						ui.Button(row.C.Part("recycle"), uiText("移到回收站…")).Ghost().Height(28).
 							Disabled(panel.result.skipped != 0).Clicked() {
@@ -394,6 +445,12 @@ func (m *editorApp) markdownImageAuditDialog(c ui.C) {
 			c.After(func() { m.openAuditedMarkdownImage(panel, rows[index]) })
 		}
 	}, func() {
+		if panel.references != nil {
+			if ui.Button(c, uiText("返回图片列表")).Ghost().Clicked() {
+				panel.references = nil
+			}
+			return
+		}
 		if panel.recycle != "" {
 			if ui.Button(c.Part("cancel-recycle"), uiText("取消")).Ghost().Disabled(panel.verify != nil).Clicked() {
 				panel.recycle, panel.recycleInfo = "", nil

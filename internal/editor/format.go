@@ -22,9 +22,6 @@ func supportedSyntaxLanguage(name string) bool {
 
 func (m *editorApp) selectLanguage(t *editorTab, language string) {
 	previous := t.format()
-	if language == "" && t.languageOverride != "" {
-		t.detectedSource, t.detectedFormat = "", ""
-	}
 	t.languageOverride = language
 	current := t.format()
 	if previous == "Markdown" && current != "Markdown" && t.markdownInput.editingClosed {
@@ -212,6 +209,10 @@ func (m *editorApp) fileFormatDialog(c ui.C) {
 		m.focusActiveSource()
 	}
 	description := "「" + tab.title() + uiText("」的内容看起来是 ") + format + uiText("。请选择显示格式。")
+	paste := tab.doc.path == "" && format == "Markdown"
+	if paste {
+		description = uiText("粘贴的内容看起来像 Markdown。要切换到 Markdown 分屏编辑吗？原文会保留。")
+	}
 	if ui.ModalWith(c, &tab.formatPromptOpen, uiText("检测到文件格式"), ui.ModalSpec{Description: description, Width: 470}, nil, func() {
 		if ui.Button(c, uiText("保留原格式")).Outline().Clicked() {
 			c.After(closePrompt)
@@ -219,6 +220,9 @@ func (m *editorApp) fileFormatDialog(c ui.C) {
 		if ui.Button(c, uiText("以 ")+format+uiText(" 展示")).Clicked() {
 			c.After(func() {
 				tab.formatPromptOpen, tab.suggestedFormat = false, ""
+				if paste {
+					tab.markdownMode = "分屏"
+				}
 				m.selectLanguage(tab, format)
 			})
 		}
@@ -258,18 +262,32 @@ func untitledLooksLikeJSON(value string) bool {
 	return errors.Is(err, io.ErrUnexpectedEOF)
 }
 
-// 自动识别只对没有后缀的未保存文档推断正文类型。
-func (t *editorTab) detectFormat() string {
-	if _, composing := t.source.text.Composition(); composing {
-		if t.detectedFormat != "" {
-			return t.detectedFormat
+// Only paste events may suggest a format. Keystrokes, composition, undo and
+// session restoration never reclassify an untitled document.
+func (t *editorTab) untitledPaste(source string) string {
+	if t.doc.path != "" || filepath.Ext(t.name) != "" || t.languageOverride != "" || t.jsonCompare ||
+		t.source.text.CompositionActive() || source == "" {
+		return source
+	}
+	sel := t.source.text.Selection()
+	whole := sel.Start == 0 && sel.End == t.source.text.RuneCount()
+	if !whole && t.detectedFormat != "" {
+		return source
+	}
+	kind := pastedFormat(source)
+	if kind == "Markdown" {
+		t.suggestedFormat, t.formatPromptOpen = kind, true
+	} else if whole {
+		if kind == "纯文本" {
+			kind = ""
 		}
-		return "纯文本"
+		t.detectedFormat = kind
+		t.source.focus = true
 	}
-	source := t.source.text.String()
-	if t.detectedFormat != "" && source == t.detectedSource {
-		return t.detectedFormat
-	}
+	return source
+}
+
+func pastedFormat(source string) string {
 	kind := "纯文本"
 	value := strings.TrimSpace(source)
 	script := looksLikeScript(source)
@@ -299,17 +317,5 @@ func (t *editorTab) detectFormat() string {
 			}
 		}
 	}
-	// 未命名 JSON 暂时不完整时保留双栏，清空左侧仍可回到起始页。
-	if kind == "纯文本" && !script && t.detectedFormat == "JSON" && (value != "" || t.result.focused) {
-		kind = "JSON"
-	}
-	if t.detectedFormat != "" && kind != t.detectedFormat {
-		// 类型切换改变面板层级，重新把原生输入挂回同一份文本模型。
-		t.source.focus = true
-		if kind == "Markdown" && t.markdownMode == "预览" {
-			t.markdownMode = "分屏"
-		}
-	}
-	t.detectedSource, t.detectedFormat = source, kind
 	return kind
 }

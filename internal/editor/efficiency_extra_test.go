@@ -12,6 +12,51 @@ import (
 	"github.com/vivaui/viva/text"
 )
 
+func TestOpenTabsSearchThroughUI(t *testing.T) {
+	m := newEditorApp()
+	for index := 0; index < 104; index++ {
+		m.addTab(document{path: filepath.Join("project", fmt.Sprint(index), "config.txt")}, "config.txt")
+	}
+	want := m.tabs[102]
+	want.source.replace("draft")
+	want.group = &tabGroup{Name: "配置", ID: 1, Collapsed: true}
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(s.Frame()) // The crowded tab bar folds its trailing actions after layout.
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		check(s.Screenshot(filepath.Join(preview, "tabs-before.png")))
+	}
+	check(s.ClickLabel("button:104"))
+	if m.palette == nil {
+		t.Fatal("open tabs button did not open the palette")
+	}
+	if len(m.palette.matches) != 104 || m.palette.scan != nil {
+		t.Fatalf("opened tabs: %d items, %d matches, scanning=%t", len(m.palette.items), len(m.palette.matches), m.palette.scan != nil)
+	}
+	check(s.ClickLabel("仅看未保存"))
+	if len(m.palette.matches) != 1 || m.palette.matches[0].tabID != want.id {
+		t.Fatal("wrong draft")
+	}
+	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
+		check(s.Screenshot(filepath.Join(preview, "open-tabs.png")))
+	}
+	check(s.Keys("Enter"))
+	if m.active != want || want.group.Collapsed || m.palette != nil {
+		t.Fatal("did not reveal collapsed tab")
+	}
+	check(s.Keys(testPrimaryKeys("Ctrl+Alt+P")))
+	check(s.Type("配置"))
+	if m.palette == nil || len(m.palette.matches) != 1 {
+		t.Fatal("group search failed")
+	}
+	check(s.Keys("Escape"))
+}
+
 func TestEfficiencyPresetUIAndPersistence(t *testing.T) {
 	store, err := openSessionStore(t.TempDir())
 	if err != nil {

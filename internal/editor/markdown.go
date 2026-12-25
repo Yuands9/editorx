@@ -27,7 +27,7 @@ type heading struct {
 }
 
 const (
-	markdownPreviewThrottleBytes = 128 << 10
+	markdownPreviewThrottleBytes = 96 << 10
 	markdownPreviewFrameInterval = 80 * time.Millisecond
 )
 
@@ -103,7 +103,11 @@ func (t *editorTab) updateMarkdownPresentation(canvas *gfx.Canvas) {
 		len(value) >= markdownPreviewThrottleBytes && t.markdown.Source != "" {
 		now := canvas.Now()
 		if t.markdownPreviewAt == 0 {
-			t.markdownPreviewAt = now + markdownPreviewFrameInterval
+			interval := markdownPreviewFrameInterval
+			if t.previewUpdateCost > 0 {
+				interval = max(48*time.Millisecond, min(96*time.Millisecond, 5*t.previewUpdateCost))
+			}
+			t.markdownPreviewAt = now + interval
 		}
 		if delay := t.markdownPreviewAt - now; delay > 0 {
 			canvas.RequestFrameIn(delay)
@@ -112,6 +116,7 @@ func (t *editorTab) updateMarkdownPresentation(canvas *gfx.Canvas) {
 	}
 	t.markdownPreviewAt = 0
 	if t.markdownMode == "分屏" && len(value) >= markdownPreviewThrottleBytes && !t.source.text.CompositionActive() {
+		started := time.Now()
 		before := t.markdown.Source
 		start := 0
 		for start < min(len(before), len(value)) && before[start] == value[start] {
@@ -130,6 +135,11 @@ func (t *editorTab) updateMarkdownPresentation(canvas *gfx.Canvas) {
 			nextEnd++
 		}
 		t.markdown.ReplacePlain(before, value, start, end, nextEnd-start)
+		if t.markdown.Source == value {
+			t.previewUpdateCost = time.Since(started)
+		} else {
+			t.previewUpdateCost = 0
+		}
 	}
 	t.markdown.Source = value
 }
