@@ -17,13 +17,14 @@ const platforms = {
   "macos-arm64": ["EditorX-macos-arm64.zip"],
 };
 
-async function stageAssets(directory) {
+async function stageAssets(directory, windowsOnly) {
   const application = new Map();
   const components = new Map();
   for (const [platform, packages] of Object.entries(platforms)) {
+    const windows = platform.startsWith("windows-");
+    if (windowsOnly && !windows) continue;
     const folder = join(directory, "editorx-" + platform);
     const names = (await readdir(folder)).sort();
-    const windows = platform.startsWith("windows-");
     const runtime = "extension-host-" + platform.replace(/^macos-/, "darwin-");
     const kinds = ["ctool", "drawio", runtime];
     if (windows) kinds.push("excalidraw", "excel", "pdf-font", "pdf-preview");
@@ -251,10 +252,13 @@ function isOlder(left, right) {
   return difference !== -1 && leftParts[difference] < rightParts[difference];
 }
 
-const [directory, tag, commit, notesFile] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const windowsOnly = args.at(-1) === "--windows-only";
+if (windowsOnly) args.pop();
+const [directory, tag, commit, notesFile] = args;
 const stableTag = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 if (!directory || !stableTag.test(tag) || !isOlder("v0.56.9", tag)) throw new Error("Expected a release tag newer than v0.56.9");
-const { application, components } = await stageAssets(directory);
+const { application, components } = await stageAssets(directory, windowsOnly);
 if (commit === "--check") {
   for (const [label, assets] of [[tag, application], ["components-" + tag, components]]) {
     console.log(`${label} (${assets.size})\n${[...assets.keys()].sort().join("\n")}`);

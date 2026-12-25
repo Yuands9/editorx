@@ -3,8 +3,15 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Successful Desktop release verification run ID
+        description: Desktop release verification run ID
         required: true
+      scope:
+        description: Platforms to publish
+        type: choice
+        default: all
+        options:
+          - all
+          - windows
       notes:
         description: Release notes in Markdown
         required: true
@@ -29,26 +36,48 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - name: Collect the four verified release builds
+      - name: Collect the verified release builds
         id: stage
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.run_id }}
+          RELEASE_SCOPE: ${{ inputs.scope }}
           NOTES: ${{ inputs.notes }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
-          commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -er '
-            select(.path == ".github/workflows/desktop-release.yml" and .conclusion == "success") | .head_sha')
+          workflow_run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
+          commit=$(jq -er '
+            select(.path == ".github/workflows/desktop-release.yml" and .status == "completed") | .head_sha
+          ' <<< "$workflow_run")
+          platforms=(editorx-windows-amd64 editorx-windows-arm64)
+          publication_args=()
+          case "$RELEASE_SCOPE" in
+            all)
+              jq -e '.conclusion == "success"' <<< "$workflow_run" > /dev/null
+              platforms+=(editorx-macos-amd64 editorx-macos-arm64)
+              ;;
+            windows)
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=50" | jq -e '
+                .jobs as $jobs |
+                ["windows-2025", "windows-11-arm"] |
+                all(. as $runner |
+                    [$jobs[] | select(.labels | index($runner))] |
+                    length == 1 and .[0].conclusion == "success")
+              ' > /dev/null
+              publication_args+=(--windows-only)
+              ;;
+            *) exit 2 ;;
+          esac
           [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
           git merge-base --is-ancestor "$commit" HEAD
           number=$(git show "$commit:internal/version/version.go" | sed -n 's/^const Number = "\([0-9.]*\)"$/\1/p')
           tag="v$number"
-          for platform in editorx-{windows,macos}-{amd64,arm64}; do
+          for platform in "${platforms[@]}"; do
             gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$platform" --dir "$RUNNER_TEMP/editorx-release/$platform"
           done
-          node tools/publish-desktop.mjs "$RUNNER_TEMP/editorx-release" "$tag" --check
+          node tools/publish-desktop.mjs "$RUNNER_TEMP/editorx-release" "$tag" --check "${publication_args[@]}"
           printf '%s\n' "$NOTES" > "$RUNNER_TEMP/editorx-notes.md"
           printf 'tag=%s\ncommit=%s\n' "$tag" "$commit" >> "$GITHUB_OUTPUT"
       - name: Synchronize tags and publish components before the app
@@ -57,6 +86,7 @@ jobs:
           CNB_RELEASE_TOKEN: ${{ secrets.CNB_RELEASE_TOKEN }}
           TAG: ${{ steps.stage.outputs.tag }}
           TARGET_COMMIT: ${{ steps.stage.outputs.commit }}
+          RELEASE_SCOPE: ${{ inputs.scope }}
         shell: bash
         run: |
           set -euo pipefail
@@ -77,4 +107,8 @@ jobs:
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$cnb_remote.extraHeader" \
             GIT_CONFIG_VALUE_0="Authorization: Basic $cnb_auth" \
             git push "$cnb_remote" "HEAD:refs/heads/main" "${refs[@]}"
-          node tools/publish-desktop.mjs "$RUNNER_TEMP/editorx-release" "$TAG" "$TARGET_COMMIT" "$RUNNER_TEMP/editorx-notes.md"
+          publication_args=()
+          if [[ "$RELEASE_SCOPE" == windows ]]; then
+            publication_args+=(--windows-only)
+          fi
+          node tools/publish-desktop.mjs "$RUNNER_TEMP/editorx-release" "$TAG" "$TARGET_COMMIT" "$RUNNER_TEMP/editorx-notes.md" "${publication_args[@]}"
