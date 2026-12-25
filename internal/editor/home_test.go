@@ -84,15 +84,20 @@ func TestTablessHomeThroughUI(t *testing.T) {
 	}
 	check(s.ClickLabel("button:取消"))
 	expectHome()
-	sidebarProject, err := s.Locate("button:添加项目")
-	check(err)
-	for _, button := range []gfx.Rect{sidebarProject.Bounds, projectButton.Bounds} {
-		check(s.Move(button.X+button.Width/2, button.Y+button.Height/2))
-		check(s.Driver().Advance(time.Second))
-		for _, text := range s.Snapshot().Texts {
-			if text.Layer == gfx.TooltipLayer {
-				t.Fatalf("unexpected tooltip on a labeled action: %+v", text)
-			}
+	if m.projectPanelVisible() {
+		t.Fatal("empty home left the project panel expanded")
+	}
+	check(s.ClickLabel("button:" + m.shortcutHint(uiText("快速打开文件"), shortcutQuickOpen)))
+	if _, err := s.Locate("快速打开文件搜索"); err != nil {
+		t.Fatal("quick open did not show its search input")
+	}
+	check(s.Keys("escape"))
+	button := projectButton.Bounds
+	check(s.Move(button.X+button.Width/2, button.Y+button.Height/2))
+	check(s.Driver().Advance(time.Second))
+	for _, text := range s.Snapshot().Texts {
+		if text.Layer == gfx.TooltipLayer {
+			t.Fatalf("unexpected tooltip on a labeled action: %+v", text)
 		}
 	}
 	if s.HasText("打开的文件会显示在这里") || s.HasText(testPrimaryKeys("打开已有文件或新建文件 · Ctrl+N")) {

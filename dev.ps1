@@ -56,16 +56,15 @@ try {
             $buildOptions = @($goOptions)
             $stage = Join-Path $env:GOTMPDIR ('document-release-' + [Guid]::NewGuid().ToString('N'))
             $runtimeFolder = if ($PublicRelease) { $output } else { Join-Path $output 'document-components' }
-            New-Item -ItemType Directory -Path $stage, $runtimeFolder -Force | Out-Null
+            $componentFolder = if ($PublicRelease) { Join-Path $stage 'document-components' } else { $runtimeFolder }
+            New-Item -ItemType Directory -Path $stage, $runtimeFolder, $componentFolder -Force | Out-Null
             $extensionHost = Join-Path $stage 'extension-host.exe'
             & $go build -mod=vendor -buildvcs=false -trimpath -ldflags '-s -w' -o $extensionHost ./cmd/editorx-extension-host
             if ($LASTEXITCODE -ne 0) { throw 'Extension host build failed.' }
             $env:GOARCH = $hostArchitecture
-            $runtimeManifest = & $go run -mod=vendor ./tools/document-components --runtime $extensionHost $runtimeFolder "windows-$Architecture"
+            $runtimeManifest = & $go run -mod=vendor ./tools/document-components --runtime $extensionHost $componentFolder "windows-$Architecture"
             if ($LASTEXITCODE -ne 0 -or $runtimeManifest -cnotmatch '^[A-Za-z0-9_-]+$') { throw 'Extension host packaging failed.' }
             $linker += " -X github.com/Yuands9/editorx/internal/editor.extensionHostManifest=$runtimeManifest"
-            $componentFolder = if ($PublicRelease) { Join-Path $stage 'document-components' } else { $runtimeFolder }
-            New-Item -ItemType Directory -Path $componentFolder -Force | Out-Null
             $ctoolAssets = & node (Join-Path $PSScriptRoot 'tools/ctool-assets.mjs')
             if ($LASTEXITCODE -ne 0) { throw 'Ctool web build failed.' }
             $ctoolManifest = & $go run -mod=vendor ./tools/document-components --ctool $ctoolAssets $componentFolder

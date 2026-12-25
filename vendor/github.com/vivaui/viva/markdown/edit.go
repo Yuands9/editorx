@@ -5,15 +5,15 @@ import (
 	"strings"
 )
 
-// ReplacePlain updates a single unstyled paragraph after a source edit.
-// Editing punctuation, line breaks or a structured span uses the normal parser.
+// ReplacePlain updates a text run within a paragraph after a source edit.
+// Editing delimiters, line breaks or inline objects uses the normal parser.
 func (d *Document) ReplacePlain(before, after string, start, end, inserted int) (int, bool) {
 	index := sort.Search(len(d.Blocks), func(i int) bool { return d.Blocks[i].End >= end })
 	if index == len(d.Blocks) {
 		return 0, false
 	}
 	block := &d.Blocks[index]
-	if block.Kind != Paragraph || block.Quote != 0 || block.Level != 0 || start < block.Start || block.hi-block.lo != 1 {
+	if block.Kind != Paragraph || block.Quote != 0 || block.Level != 0 || start < block.Start {
 		return 0, false
 	}
 	for i := index + 1; i < len(d.Blocks); i++ {
@@ -21,10 +21,29 @@ func (d *Document) ReplacePlain(before, after string, start, end, inserted int) 
 			return 0, false
 		}
 	}
-	span := &d.spans[block.lo]
-	if span.Source != int32(block.Start+1) || span.Style != 0 || span.LinkSource != 0 || span.ImageSource != 0 ||
-		span.Text != before[block.Start:block.End] || strings.ContainsAny(span.Text, "\r\n<>&[]!|*_~`#=:+-.\\") ||
-		strings.ContainsAny(after[start:start+inserted], "\r\n<>&[]!|*_~`#=:+-.\\") {
+	const delimiters = "\r\n<>&[]!|*_~`#=:+-.\\"
+	if strings.ContainsAny(after[start:start+inserted], delimiters) {
+		return 0, false
+	}
+	run := -1
+	for i := int(block.lo); i < int(block.hi); i++ {
+		span := &d.spans[i]
+		at := int(span.Source) - 1
+		limit := at + len(span.Text)
+		if at < block.Start || limit > block.End || span.Text != before[at:limit] ||
+			span.Link != "" || span.Image != "" || span.LinkSource != 0 || span.ImageSource != 0 ||
+			span.Style&Mono != 0 || strings.ContainsAny(span.Text, "\r\n") {
+			return 0, false
+		}
+		// Keep the characters next to inline delimiters untouched. They
+		// determine whether the delimiter can open or close a styled span.
+		wholeParagraph := block.hi-block.lo == 1 && span.Style == 0 && at == block.Start && limit == block.End
+		if (wholeParagraph && start >= at && end <= limit || start > at && end < limit) &&
+			!strings.ContainsAny(span.Text, delimiters) {
+			run = i
+		}
+	}
+	if run < 0 {
 		return 0, false
 	}
 	delta := len(after) - len(before)
@@ -33,13 +52,12 @@ func (d *Document) ReplacePlain(before, after string, start, end, inserted int) 
 		return 0, false
 	}
 	next := after[block.Start:newEnd]
-	if strings.TrimSpace(next) != next {
+	if _, _, item := listItem(next); item || strings.TrimSpace(next) != next {
 		return 0, false
 	}
 
 	oldEnd := block.End
 	block.End = newEnd
-	span.Text = next
 	for i := index + 1; i < len(d.Blocks); i++ {
 		b := &d.Blocks[i]
 		b.Start, b.End = b.Start+delta, b.End+delta
@@ -61,7 +79,10 @@ func (d *Document) ReplacePlain(before, after string, start, end, inserted int) 
 		}
 	}
 	for i := range d.spans {
-		if i == int(block.lo) {
+		if i == run {
+			part := &d.spans[i]
+			at := int(part.Source) - 1
+			part.Text = after[at : at+len(part.Text)+delta]
 			continue
 		}
 		part := &d.spans[i]
@@ -69,12 +90,12 @@ func (d *Document) ReplacePlain(before, after string, start, end, inserted int) 
 			at := int(part.Source) - 1
 			limit := at + len(part.Text)
 			if limit <= len(before) && before[at:limit] == part.Text {
-				if at > oldEnd {
+				if at >= end {
 					at += delta
 				}
 				part.Text = after[at : at+len(part.Text)]
 			}
-			if part.Source > int32(oldEnd+1) {
+			if int(part.Source)-1 >= end {
 				part.Source += int32(delta)
 			}
 		}

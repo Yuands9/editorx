@@ -254,10 +254,15 @@ func TestWorkbenchStyleColorsAndNativeMaterial(t *testing.T) {
 		for _, palette := range workbenchPaletteIDs {
 			theme := styledWorkbenchTheme("", palette, "", light)
 			closed := dropdownRecipe(theme, gfx.State{}, false)
-			opened := dropdownRecipe(theme, gfx.State{Open: true}, false)
-			if closed.Surface.Fill.Alpha != 1 || workbenchContrast(closed.Surface.Border, closed.Surface.Fill) < 3 ||
-				workbenchContrast(closed.Chevron, closed.Surface.Fill) < 4.5 || opened.Surface.Border != theme.Ring {
-				t.Fatalf("weak dropdown affordance, palette=%q light=%t", palette, light)
+			hover := dropdownRecipe(theme, gfx.State{Hovered: true}, false)
+			opened := dropdownRecipe(theme, gfx.State{Open: true, Hovered: true}, false)
+			focused := dropdownRecipe(theme, gfx.State{FocusVisible: true}, false)
+			borderContrast := workbenchContrast(closed.Surface.Border, closed.Surface.Fill)
+			if closed.Surface.Fill.Alpha != 1 || borderContrast < 1.4 || borderContrast >= 2.5 ||
+				workbenchContrast(hover.Surface.Border, hover.Surface.Fill) <= borderContrast ||
+				workbenchContrast(closed.Chevron, closed.Surface.Fill) < 4.5 ||
+				opened.Surface.Border != theme.Ring || focused.Surface.Border != theme.Ring {
+				t.Fatalf("unexpected dropdown contrast %.2f, palette=%q light=%t", borderContrast, palette, light)
 			}
 		}
 	}

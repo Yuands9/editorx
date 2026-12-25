@@ -51,13 +51,17 @@ type backgroundPreview struct {
 	expires time.Time
 }
 
+func (tab *editorTab) hasMarkdownPreviewCache() bool {
+	return tab.markdownImages.bytes != 0 || len(tab.markdown.Source) >= markdownPreviewThrottleBytes && tab.markdown.Height() > 0
+}
+
 func (m *editorApp) trackBackgroundPreview(previous *editorTab) {
 	m.backgroundPreviews = slices.DeleteFunc(m.backgroundPreviews, func(item backgroundPreview) bool {
 		return item.tab == m.active
 	})
 	now := time.Now()
 	if previous != nil && (previous.html.view != nil || previous.preview != nil && previous.preview.view != nil ||
-		previous.office != nil && previous.office.view != nil || previous.markdownImages.bytes != 0) {
+		previous.office != nil && previous.office.view != nil || previous.hasMarkdownPreviewCache()) {
 		m.backgroundPreviews = append(m.backgroundPreviews, backgroundPreview{previous, now.Add(backgroundPreviewIdle)})
 	}
 	m.reclaimBackgroundPreviews(now)
@@ -84,6 +88,7 @@ func (m *editorApp) stopPreviewReclaim() {
 func (m *editorApp) reclaimBackgroundPreviews(now time.Time) {
 	m.stopPreviewReclaim()
 	count := 0
+	freedMarkdown := false
 	var deferred []backgroundPreview
 	for _, item := range m.backgroundPreviews {
 		if len(m.backgroundPreviews)-count <= backgroundPreviewKeep && item.expires.After(now) {
@@ -93,11 +98,20 @@ func (m *editorApp) reclaimBackgroundPreviews(now time.Time) {
 		if item.tab != m.active {
 			item.tab.html.close()
 			item.tab.preview.close()
-			item.tab.reclaimMarkdownImages()
+			if item.tab.hasMarkdownPreviewCache() {
+				if item.tab.markdownImages.bytes != 0 {
+					item.tab.refreshMarkdownImages()
+				}
+				item.tab.markdown.ReleaseLayout()
+				freedMarkdown = true
+			}
 			if !m.reclaimOfficeView(item.tab) {
 				deferred = append(deferred, backgroundPreview{item.tab, now.Add(10 * time.Second)})
 			}
 		}
+	}
+	if freedMarkdown && m.nativeWindow != nil {
+		releaseUnusedEditorMemory()
 	}
 	m.backgroundPreviews = append(slices.Delete(m.backgroundPreviews, 0, count), deferred...)
 	slices.SortStableFunc(m.backgroundPreviews, func(left, right backgroundPreview) int { return left.expires.Compare(right.expires) })

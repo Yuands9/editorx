@@ -9,13 +9,14 @@ import (
 	"time"
 
 	"github.com/Yuands9/editorx/internal/plugins"
+	"github.com/Yuands9/editorx/internal/pluginworker"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/text"
 )
 
 func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[1] == plugins.WorkerArgument {
-		plugins.Worker(os.Stdin, os.Stdout)
+		pluginworker.Run(os.Stdin, os.Stdout)
 		return
 	}
 	os.Exit(m.Run())

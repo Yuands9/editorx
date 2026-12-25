@@ -107,6 +107,10 @@ func (m *editorApp) openingPage(c ui.C, blocked bool) {
 				})
 			})
 			if m.ide == nil {
+				label := m.shortcutHint(uiText("快速打开文件"), shortcutQuickOpen)
+				if ui.Button(c.Part("quick-open"), label).Icon(searchIcon).Ghost().Height(32).Disabled(blocked).Clicked() {
+					c.After(func() { m.openNavigationPalette(false) })
+				}
 				m.quickRecentFiles(c.Part("recent"), blocked)
 			} else if m.store != nil && len(m.store.recentProjects) > 0 {
 				m.ideRecentProjectsWelcome(c.Part("recent-projects"), blocked)

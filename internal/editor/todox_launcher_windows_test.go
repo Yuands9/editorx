@@ -166,7 +166,7 @@ func TestTodoXLaunchAndRestoreFromTray(t *testing.T) {
 	t.Cleanup(func() {
 		for _, entry := range ideTestProcesses(t) {
 			if strings.EqualFold(filepath.Base(syscall.UTF16ToString(entry.ExeFile[:])), "TodoX.exe") &&
-				strings.EqualFold(todoXProcessPath(entry.ProcessID), binary) {
+				strings.EqualFold(windowsProcessPath(entry.ProcessID), binary) {
 				process, err := os.FindProcess(int(entry.ProcessID))
 				if err == nil {
 					_ = process.Kill()
@@ -202,7 +202,7 @@ func TestTodoXLaunchAndRestoreFromTray(t *testing.T) {
 				}
 				var pid uint32
 				getWindowProcess.Call(window, uintptr(unsafe.Pointer(&pid)))
-				if strings.EqualFold(todoXProcessPath(pid), binary) {
+				if strings.EqualFold(windowsProcessPath(pid), binary) {
 					return window, pid
 				}
 			}

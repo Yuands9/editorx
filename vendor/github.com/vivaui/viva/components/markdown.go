@@ -274,10 +274,24 @@ type MarkdownView struct {
 	face          gfx.MonoFace
 	height        float32
 	lineCount     int
+	blockAnchors  int
 }
 
 // Height is the height of the laid-out document.
 func (v *MarkdownView) Height() float32 { return v.height }
+
+// ImageSourceAt returns the Markdown byte offset of the image under a window point.
+func (v *MarkdownView) ImageSourceAt(point gfx.Point) (int, bool) {
+	if v.painted {
+		x, y := point.X-v.paintX, point.Y-v.paintY
+		for _, image := range v.images {
+			if image.source > 0 && x >= image.x && x < image.x+image.w && y >= image.y && y < image.y+image.h {
+				return int(image.source) - 1, true
+			}
+		}
+	}
+	return 0, false
+}
 
 // TableCellAt maps a window point to the cell at the last paint position.
 func (v *MarkdownView) TableCellAt(point gfx.Point) (MarkdownTableCell, bool) {
@@ -796,6 +810,7 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
 		y = anchor.Bottom
 		prev = b
 	}
+	v.blockAnchors = len(v.anchors)
 	if style.Live {
 		y = l.trailingEditableLines(prev, y, 0, len(v.liveSource), 0, &v.anchors)
 	}
@@ -926,6 +941,7 @@ func (l *mdLayout) trailingEditableLines(last *markdown.Block, y float32, start,
 		*anchors = append(*anchors, MarkdownAnchor{
 			Start: first, End: end, Top: y, Bottom: bottom, editStart: lineStart, editX: x,
 			plainStart: len(v.plain), plainEnd: len(v.plain),
+			pieceStart: len(v.pieces), pieceEnd: len(v.pieces),
 		})
 		y = bottom
 		l.lines++

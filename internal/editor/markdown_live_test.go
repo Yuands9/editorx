@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/keymap"
@@ -407,8 +408,18 @@ func TestMarkdownLiveReflowMatchesFullLayout(t *testing.T) {
 	if err := s.Frame(); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(anchors, tab.markdown.View.Anchors()) || !slices.Equal(tasks, tab.markdown.View.Tasks()) {
-		t.Fatal("local layout changed source mappings or geometry compared to a full layout")
+	sameAnchor := func(local, full components.MarkdownAnchor) bool {
+		// Reflow translates the cached blocks by the added line height.
+		// A full layout adds that same height earlier in the float32 sum.
+		if abs := max(local.Top-full.Top, full.Top-local.Top, local.Bottom-full.Bottom, full.Bottom-local.Bottom); abs > .01 {
+			return false
+		}
+		local.Top, local.Bottom = full.Top, full.Bottom
+		return local == full
+	}
+	if !slices.EqualFunc(anchors, tab.markdown.View.Anchors(), sameAnchor) || !slices.Equal(tasks, tab.markdown.View.Tasks()) {
+		t.Fatalf("local layout changed source mappings or geometry\nlocal anchors: %+v\nfull anchors: %+v\nlocal tasks: %+v\nfull tasks: %+v",
+			anchors, tab.markdown.View.Anchors(), tasks, tab.markdown.View.Tasks())
 	}
 	offset := strings.Index(tab.source.text.CommittedString(), "链接")
 	markdownLiveClick(t, s, tab, offset)

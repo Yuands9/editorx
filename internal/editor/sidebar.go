@@ -7,9 +7,21 @@ import (
 
 func (m *editorApp) toggleFiles() {
 	m.revealWorkbenchPanel(panelProject)
-	m.showFiles = !m.showFiles
+	m.showFiles = !m.projectPanelVisible()
+	m.filesVisibilityChosen = true
 	m.fileMenu = false
 	m.focusActiveSource()
+}
+
+func (m *editorApp) projectPanelVisible() bool {
+	if !m.showFiles {
+		return false
+	}
+	if m.ide != nil || m.workspace != nil || m.filesVisibilityChosen {
+		return true
+	}
+	tab := m.active
+	return tab != nil && (tab.doc.path != "" || tab.source.text.RuneCount() != 0 || tab.source.text.CompositionActive())
 }
 
 func (m *editorApp) textEditorSidebar(c ui.C, t *editorTab, blocked bool) {

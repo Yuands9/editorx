@@ -52,6 +52,8 @@ type Archive struct {
 	files map[string]*zip.File
 }
 
+func (a *Archive) Size() int64 { return int64(len(a.data)) }
+
 func Read(reader io.Reader, spec Spec) (*Archive, error) {
 	if !spec.Valid() {
 		return nil, errors.New("invalid document component manifest")

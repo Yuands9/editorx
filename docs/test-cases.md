@@ -25,6 +25,15 @@ $cases = '^(TestLargeUTF8.*|TestLargeEditWaitsForRunningUTF8Index|TestLargeEditR
 & $go test -mod=vendor -tags editorx_public -count=1 -timeout 6m -v ./internal/editor -run $cases
 ```
 
+### Markdown 图片与资源专项回归
+
+- 在预览和分屏源码粘贴截图，核对路径提示及目录入口。更改位置到带空格的目录，检查引用、文件内容和一次撤销。预览中右键图片可再次打开位置操作。
+- `TestMarkdownImageNoticeTracksEditsInColumn` 覆盖分栏、同一图片多次出现、在图片前插入中文和撤销。`TestMarkdownImageAuditLocalURLs` 检查网址参数、片段、编码路径、文件地址、HTML 链接和 `srcset`。
+- 移除正文引用只修改文档。`TestMarkdownImageRecycleRechecksSavedReferences` 在确认时重查磁盘版本和打开草稿，保留仍被引用或等待确认时被替换的文件。用隔离图片和 `EDITORX_TEST_IMAGE_RECYCLE=1` 验证 Windows 实际回收。
+- `TestSessionLayoutWritesWithoutRewritingDraft` 检查光标和分栏变化只写布局文件，重启后恢复布局和草稿。过期、截断的布局文件不能影响新草稿。历史备份仍由完整会话更新。
+- `TestEditorStorageComponentRemoval` 检查取消和确认移除组件时的文件与配置。`TestMarkdownBackgroundReclaimsImagesAndLayout` 检查后台释放和重新激活。`TestCodeEditorChangedLineMatchesFullLayout` 比对大文本增量排版和完整排版的偏移、行宽、折行及制表符。
+- `BenchmarkMarkdownSplitTyping` 和 `BenchmarkSessionPersistence` 使用与原版本相同的输入口径。另核对增量排版的表格、任务与链接位置。
+
 ## 跨平台专项回归
 
 | 场景 | 验收标准 | 自动化入口 |

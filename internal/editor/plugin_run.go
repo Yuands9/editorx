@@ -174,7 +174,7 @@ func (m *editorApp) runPluginCommand(id, commandID string) {
 	}
 	input := plugins.Input{Selection: strings.Clone(editor.CommittedString()[a:b]), Settings: settings}
 	var archive *doccomponents.Archive
-	if item.Active.Runtime {
+	if item.Active.Runtime || externalDocumentComponents {
 		archive, err = m.documentComponent(extensionHostKind)
 		if err != nil {
 			revision := editor.TrackEdits()
@@ -187,6 +187,8 @@ func (m *editorApp) runPluginCommand(id, commandID string) {
 			}, func() {})
 			return
 		}
+	}
+	if item.Active.Runtime {
 		input.Command = cmd.ID
 	}
 	script := pkg.Scripts[cmd.Script]

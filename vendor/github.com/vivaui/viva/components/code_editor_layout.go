@@ -128,8 +128,14 @@ func (editor *CodeEditor) fitWithFolds(value string, cols int, wrap bool, tabWid
 }
 
 func (editor *CodeEditor) fitWithRepresentations(value string, cols int, wrap bool, tabWidth int, folds []CodeEditorFoldRange, reps []CodeRepresentation) {
-	if editor.fitted && editor.cols == cols && editor.wrap == wrap && editor.tabWidth == tabWidth && editor.text == value && slices.Equal(editor.foldInput, folds) && slices.Equal(editor.reps, reps) {
-		return
+	if editor.fitted && editor.cols == cols && editor.wrap == wrap && editor.tabWidth == tabWidth &&
+		slices.Equal(editor.foldInput, folds) && slices.Equal(editor.reps, reps) {
+		if editor.text == value {
+			return
+		}
+		if len(value) >= 128<<10 && len(value) <= 1<<30 && len(folds) == 0 && len(reps) == 0 && editor.refitChangedLine(value) {
+			return
+		}
 	}
 	editor.fitted, editor.cols, editor.wrap, editor.tabWidth, editor.text = true, cols, wrap, tabWidth, value
 	editor.foldInput = append(editor.foldInput[:0], folds...)
@@ -197,6 +203,60 @@ func (editor *CodeEditor) fitWithRepresentations(value string, cols int, wrap bo
 	}
 	editor.lineCount = line + 1
 	editor.runLine = -1
+}
+
+// Rewrap a single logical line when both surrounding byte ranges are unchanged.
+// Fold summaries, expanded tabs and line break changes use the full layout.
+func (editor *CodeEditor) refitChangedLine(value string) bool {
+	before := editor.text
+	at, limit := 0, min(len(before), len(value))
+	for at+4096 <= limit && before[at:at+4096] == value[at:at+4096] {
+		at += 4096
+	}
+	for at < limit && before[at] == value[at] {
+		at++
+	}
+	first := editor.rowOf(at)
+	for !editor.firstOfLine(first) {
+		first--
+	}
+	last := first
+	for editor.softWrapped(last) {
+		last++
+	}
+	start, end := int(editor.rows[first].start), int(editor.rows[last].end)
+	delta := len(value) - len(before)
+	nextEnd := end + delta
+	if at > end || nextEnd < at || nextEnd-start > 32<<10 || before[end:] != value[nextEnd:] ||
+		strings.ContainsAny(value[start:nextEnd], "\r\n\t") || strings.ContainsRune(before[start:end], '\t') {
+		return false
+	}
+	changed := CodeEditor{cols: editor.cols, wrap: editor.wrap, tabWidth: editor.tabWidth}
+	changed.appendLine(value, start, nextEnd, int(editor.rows[first].line))
+	recalculate := false
+	for _, row := range editor.rows[first : last+1] {
+		if int(row.cells) == editor.widest && changed.widest < editor.widest {
+			recalculate = true
+		}
+	}
+	editor.rows = slices.Replace(editor.rows, first, last+1, changed.rows...)
+	if delta != 0 {
+		for i := first + len(changed.rows); i < len(editor.rows); i++ {
+			row := &editor.rows[i]
+			row.start += int32(delta)
+			row.end += int32(delta)
+			row.lineStart += int32(delta)
+		}
+	}
+	editor.widest = max(editor.widest, changed.widest)
+	if recalculate {
+		editor.widest = 0
+		for _, row := range editor.rows {
+			editor.widest = max(editor.widest, int(row.cells))
+		}
+	}
+	editor.text, editor.indents, editor.runLine = value, nil, -1
+	return true
 }
 
 // SoftWrapOffsets returns byte offsets where the last painted editor would

@@ -15,7 +15,7 @@ import (
 )
 
 type editorStorageUsage struct {
-	data, history, cache, indexes, ideCache int64
+	data, history, cache, indexes, ideCache, components int64
 }
 
 type javaIndexUsage struct {
@@ -24,13 +24,15 @@ type javaIndexUsage struct {
 }
 
 type editorStorageScan struct {
-	usage   editorStorageUsage
-	indexes []javaIndexUsage
-	cleared int64
+	usage      editorStorageUsage
+	indexes    []javaIndexUsage
+	components []componentStorageItem
+	cleared    int64
 }
 
 func scanEditorStorageDirectory(ctx context.Context, directory string, clean bool, excludeData string) (editorStorageScan, error) {
 	var scan editorStorageScan
+	components := make(map[string]componentStorageItem)
 	root, err := os.OpenRoot(directory)
 	if errors.Is(err, os.ErrNotExist) {
 		return scan, nil
@@ -96,6 +98,12 @@ func scanEditorStorageDirectory(ctx context.Context, directory string, clean boo
 			scan.usage.ideCache += info.Size()
 			return nil
 		}
+		if item := storedComponent(path); item.path != "" {
+			item.bytes = components[item.path].bytes + info.Size()
+			components[item.path] = item
+			scan.usage.components += info.Size()
+			return nil
+		}
 		if owner := editorCacheOwner(path); owner != "" {
 			key := editorCacheKey(filepath.Join(directory, filepath.FromSlash(owner)))
 			activeEditorCache.Lock()
@@ -122,17 +130,26 @@ func scanEditorStorageDirectory(ctx context.Context, directory string, clean boo
 	slices.SortFunc(scan.indexes, func(a, b javaIndexUsage) int {
 		return strings.Compare(strings.ToLower(a.root), strings.ToLower(b.root))
 	})
+	for _, item := range components {
+		scan.components = append(scan.components, item)
+	}
+	slices.SortFunc(scan.components, func(a, b componentStorageItem) int {
+		return strings.Compare(a.path, b.path)
+	})
 	return scan, errors.Join(firstError, err)
 }
 
 type storageOverview struct {
-	usage           editorStorageUsage
-	indexes         []javaIndexUsage
-	indexCleanup    bool
-	manageIndexes   bool
-	request         *ui.EffectState[editorStorageScan, int]
-	ready, cleaning bool
-	notice, problem string
+	usage            editorStorageUsage
+	indexes          []javaIndexUsage
+	components       []componentStorageItem
+	manageComponents bool
+	removeComponent  componentStorageItem
+	indexCleanup     bool
+	manageIndexes    bool
+	request          *ui.EffectState[editorStorageScan, int]
+	ready, cleaning  bool
+	notice, problem  string
 }
 
 func scanEditorStorage(ctx context.Context, directory string, clean bool) (editorStorageScan, error) {
@@ -199,6 +216,7 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 		ui.Effect(c.Part("scan"), state.request, 0)
 		if scan, err, ready := state.request.Take(); ready {
 			state.usage, state.indexes, state.ready, state.request = scan.usage, scan.indexes, true, nil
+			state.components = scan.components
 			if state.cleaning && (err == nil || scan.cleared > 0) {
 				label := "已清理 %s 缓存"
 				if state.indexCleanup {
@@ -220,8 +238,12 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 		m.javaIndexStorage(c, state)
 		return
 	}
+	if state.manageComponents {
+		m.componentStorage(c.Part("components"), state)
+		return
+	}
 	usage := state.usage
-	total := usage.data + usage.history + usage.indexes + usage.ideCache
+	total := usage.data + usage.history + usage.indexes + usage.ideCache + usage.components
 	showIndexes := m.ide != nil || usage.indexes > 0
 	type storageSegment struct {
 		label string
@@ -229,6 +251,9 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 		color gfx.Color
 	}
 	segments := []storageSegment{{"应用数据", usage.data, m.theme.Ring}, {"历史版本", usage.history, m.theme.Success}}
+	if usage.components > 0 {
+		segments = append(segments, storageSegment{"按需组件", usage.components, m.theme.Chart[1]})
+	}
 	if showIndexes {
 		indexColor := gfx.RGB(177, 146, 222)
 		if m.light {
@@ -315,6 +340,14 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 		}
 	})
 	m.dataLocationPending(c.Part("location"))
+	if usage.components > 0 {
+		m.applicationSetting(c.Part("component-cache"), uiText("按需组件"), uiText("查看并移除已下载的组件，使用时可重新获取。"), func() {
+			ui.Text(c, size(usage.components)).FontSize(15).Bold().Shrink(0)
+			if settingsAction(c.Part("manage-components"), uiText("管理按需组件")).Icon(folderIcon).Disabled(state.cleaning).Clicked() {
+				c.After(func() { state.manageComponents = true })
+			}
+		})
+	}
 	if showIndexes {
 		m.applicationSetting(c.Part("java-indexes"), uiText("Java 项目索引"),
 			uiText("查看各项目的索引占用，按项目清理。"), func() {

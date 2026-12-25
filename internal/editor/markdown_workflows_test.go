@@ -75,6 +75,43 @@ func testMarkdownClipboardImage(t *testing.T, mode string) {
 		bitmap, ok := tab.markdownImages.entries[link]
 		return ok && bitmap.Width == 18 && bitmap.Height == 12
 	}, 3*time.Second))
+	if !s.HasText("图片已保存到 " + link) {
+		t.Fatal("pasted image location is missing")
+	}
+	if _, err := s.Locate("button:打开图片所在目录"); err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(root, "新 目录")
+	check(os.Mkdir(destination, 0700))
+	check(s.Driver().QueueOpenDirectory(destination, nil))
+	check(s.ClickLabel("button:更改图片位置…"))
+	movedPath := filepath.Join(destination, filepath.Base(link))
+	for _, file := range []string{movedPath, filepath.Join(root, filepath.FromSlash(link))} {
+		data, err := os.ReadFile(file)
+		check(err)
+		if !bytes.Equal(data, raw.Bytes()) {
+			t.Fatalf("image changed at %s", file)
+		}
+	}
+	if !strings.Contains(tab.source.text.CommittedString(), "%20") ||
+		!tab.source.text.Undo() || tab.source.text.CommittedString() != value {
+		t.Fatal("copied image reference did not undo in one step")
+	}
+	check(s.WaitFor(func(app.Snapshot) bool {
+		anchors := tab.markdown.View.Anchors()
+		if len(anchors) < 2 || tab.markdown.Source != value {
+			return false
+		}
+		point := gfx.Point{X: tab.markdownInput.bounds.X + 7, Y: tab.markdownInput.bounds.Y + anchors[1].Top + 6}
+		_, ok := tab.markdown.View.ImageSourceAt(point)
+		return ok
+	}, 3*time.Second))
+	anchor := tab.markdown.View.Anchors()[1]
+	check(s.RightClick(tab.markdownInput.bounds.X+7, tab.markdownInput.bounds.Y+anchor.Top+6))
+	if _, err := s.Locate("menuitem:更改图片位置…"); err != nil {
+		t.Fatal(err)
+	}
+	check(s.Keys("escape"))
 	windowsPath := `.` + strings.ReplaceAll("/"+link, "/", `\`)
 	windowsImage, err := readMarkdownImage(path, root, windowsPath)
 	check(err)
@@ -95,6 +132,42 @@ func testMarkdownClipboardImage(t *testing.T, mode string) {
 	check(err)
 	if value := tab.source.text.CommittedString(); value != doc.saved+"普通文本" {
 		t.Fatalf("text paste changed with Markdown image support: %q", value)
+	}
+}
+
+func TestMarkdownImageNoticeTracksEditsInColumn(t *testing.T) {
+	root := t.TempDir()
+	const link = "![图片](assets/a.png \"说明\")"
+	path := putBacklinkFixture(t, root, "test.md", markdownColumnsPrefix+link+markdownColumnsSuffix)
+	putBacklinkFixture(t, root, "assets/a.png", "image")
+	directory := filepath.Join(root, "other")
+	if err := os.Mkdir(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := newEditorApp()
+	m.load(path)
+	tab := m.active
+	s := openTestSession(t, m)
+	m.setMarkdownImageNotice(tab, "assets/a.png", len(markdownColumnsPrefix), len(markdownColumnsPrefix+link))
+	tab.source.text.ReplaceRange(text.Range{}, "前言\n\n"+link+"\n\n")
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Driver().QueueOpenDirectory(directory, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClickLabel("button:更改图片位置…"); err != nil {
+		t.Fatal(err)
+	}
+	want := "前言\n\n" + link + "\n\n" + markdownColumnsPrefix + "![图片](other/a.png \"说明\")" + markdownColumnsSuffix
+	if got := tab.source.text.CommittedString(); got != want {
+		t.Fatalf("wrong image or title after change: %s", got)
+	}
+	if !tab.source.text.Undo() {
+		t.Fatal("could not undo image change")
+	}
+	if err := s.Frame(); err != nil || m.markdownImageNotice != nil {
+		t.Fatal("undo left a stale image location", err)
 	}
 }
 

@@ -177,6 +177,15 @@ func (m *State) Relayout() {
 	m.plainEdit = 0
 }
 
+// ReleaseLayout frees an inactive preview's geometry and parsed document.
+// The next paint uses the same source and reading position.
+func (m *State) ReleaseLayout() {
+	m.View = components.MarkdownView{}
+	m.doc = markdown.Document{}
+	m.parsed, m.laidOut, m.dirty = false, false, false
+	m.parsedSource, m.plainEdit = "", 0
+}
+
 // Height is the height of the document as last laid out, which may be larger
 // than the control; use it to clamp Offset.
 func (m *State) Height() float32 { return m.View.Height() }
@@ -310,6 +319,11 @@ func (m *State) draw(d *ui.DrawContext) {
 // the same input does no parse, no measurement and no allocation.
 func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
 	m.ParsedDocument()
+	// Splitter layout can round the same width differently between frames.
+	// Keep measurements stable through changes smaller than a hundredth of a DIP.
+	if m.laidOut && width-m.layout.width < .01 && m.layout.width-width < .01 {
+		width = m.layout.width
+	}
 	key := layoutKey{
 		width: width, size: m.Style.Size, line: m.Style.LineHeight,
 		inset: m.Style.CodeInset, header: m.Style.CodeHeader, face: m.Style.MonoFace,

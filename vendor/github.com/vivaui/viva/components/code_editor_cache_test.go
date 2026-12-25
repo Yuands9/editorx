@@ -2,9 +2,30 @@
 package components
 
 import (
-	"github.com/vivaui/viva/gfx"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/vivaui/viva/gfx"
 )
+
+func TestCodeEditorChangedLineMatchesFullLayout(t *testing.T) {
+	padding := strings.Repeat("中文 text\r\n", 6300)
+	for _, wrap := range []bool{true, false} {
+		var cached CodeEditor
+		for _, middle := range []string{"短", strings.Repeat("中 abc ", 16), "短", "段落🦊", "段落🐇",
+			"组合e\u0301", "", "下一行\n新行", "含\t制表", "换行\r", "普通"} {
+			value := "\t前缀\n" + padding + middle + "\r\n" + padding + "结尾\t"
+			cached.fit(value, 13, wrap, 4)
+			var full CodeEditor
+			full.fit(value, 13, wrap, 4)
+			if !slices.Equal(cached.rows, full.rows) || !slices.Equal(cached.shown, full.shown) ||
+				cached.widest != full.widest || cached.lineCount != full.lineCount || cached.text != value {
+				t.Fatalf("changed line %q differs from fresh layout, wrap=%v", middle, wrap)
+			}
+		}
+	}
+}
 
 func TestBracketCacheFollowsTextAndCaret(t *testing.T) {
 	var editor CodeEditor

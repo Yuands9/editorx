@@ -86,6 +86,7 @@ type windowSession struct {
 	TabGroups                     []tabGroup `json:",omitempty"`
 	Active                        int
 	Light, ShowFiles, ShowOutline bool
+	FilesVisibilityChosen         bool `json:",omitempty"`
 	FilesWidth                    float32
 	OutlineRatio                  float32                   // 保存编辑区所占比例，兼容右侧大纲的旧版会话。
 	AIEditorRatio                 float32                   `json:",omitempty"`
@@ -124,6 +125,7 @@ type sessionStore struct {
 	recentProjects      []ideRecentProject
 	mu                  sync.Mutex
 	lastHash            [32]byte
+	primaryInfo         os.FileInfo
 	hasLast             bool
 	recovered           bool
 	lastSnapshot        savedSession
@@ -161,6 +163,10 @@ func openWindowSessionStore(ctx context.Context, directory, fileName string) (*s
 		data, recovered = backup, true
 	}
 	store.lastHash, store.hasLast, store.recovered = sha256.Sum256(data), true, recovered
+	if !recovered {
+		store.primaryInfo, _ = os.Stat(path)
+		restoreSessionLayout(path, store.lastHash, &saved)
+	}
 	bindLargeEditDraftPaths(saved, directory)
 	store.lastSnapshot = saved
 	store.history = saved.History
@@ -316,7 +322,8 @@ func (m *editorApp) snapshotSession() windowSession {
 		tabs = slices.DeleteFunc(slices.Clone(tabs), (*editorTab).isTemporaryLink)
 	}
 	state := windowSession{Active: slices.Index(tabs, m.active), Light: m.light, ShowFiles: m.showFiles, ShowOutline: m.showOutline,
-		FilesWidth: m.filesSplit.Pos, OutlineRatio: 1 - m.outlineSplit.Ratio,
+		FilesVisibilityChosen: m.filesVisibilityChosen,
+		FilesWidth:            m.filesSplit.Pos, OutlineRatio: 1 - m.outlineSplit.Ratio,
 		AIEditorRatio: m.aiEditorSplit.Ratio, AIPromptRatio: m.aiPromptSplit.Ratio, Frame: m.windowFrame, Maximized: m.maximized}
 	if m.sidebarPrefs.Position == "left" {
 		state.AIEditorRatio = 1 - state.AIEditorRatio
@@ -513,6 +520,7 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 	}
 	m.setLightMode(state.Light)
 	m.showFiles, m.showOutline = state.ShowFiles, state.ShowOutline
+	m.filesVisibilityChosen = state.FilesVisibilityChosen
 	m.filesSplit.Pos = state.FilesWidth
 	if m.filesSplit.Pos < 210 {
 		m.filesSplit.Pos = 252
@@ -872,20 +880,37 @@ func (store *sessionStore) write(saved savedSession, generation uint64) error {
 		store.written = generation
 		return nil
 	}
-	data, err := json.Marshal(saved)
-	if err != nil {
-		return err
-	}
-	digest := sha256.Sum256(data)
-	if store.hasLast && !store.recovered && digest == store.lastHash {
-		store.lastSnapshot, store.written = saved, generation
-		return nil
-	}
 	fileName := store.fileName
 	if fileName == "" {
 		fileName = "session.json"
 	}
 	path := filepath.Join(store.directory, fileName)
+	if store.hasLast && !store.recovered && store.primaryInfo != nil {
+		if layout, ok := changedSessionLayout(saved, store.lastSnapshot); ok && sessionFileUnchanged(path, store.primaryInfo) {
+			data, err := json.Marshal(sessionLayoutFile{Base: store.lastHash, Windows: layout})
+			if err != nil {
+				return err
+			}
+			if len(data) <= maxSessionLayoutBytes {
+				if err := writeFile(path+sessionLayoutSuffix, data); err != nil {
+					return err
+				}
+				store.lastSnapshot, store.written = saved, generation
+				return nil
+			}
+		}
+	}
+	data, err := json.Marshal(saved)
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256(data)
+	if store.hasLast && !store.recovered && digest == store.lastHash && store.primaryInfo != nil &&
+		sessionFileUnchanged(path, store.primaryInfo) {
+		_ = os.Remove(path + sessionLayoutSuffix)
+		store.lastSnapshot, store.written = saved, generation
+		return nil
+	}
 	if store.hasLast && !store.recovered {
 		if err = backupSessionFile(path, store.lastHash); err != nil {
 			return err
@@ -894,6 +919,8 @@ func (store *sessionStore) write(saved savedSession, generation uint64) error {
 	if err = writeFile(path, data); err != nil {
 		return err
 	}
+	store.primaryInfo, _ = os.Stat(path)
+	_ = os.Remove(path + sessionLayoutSuffix)
 	previous, canPrune := store.lastSnapshot, !store.recovered
 	store.lastHash, store.hasLast, store.recovered = digest, true, false
 	store.lastSnapshot, store.written = saved, generation

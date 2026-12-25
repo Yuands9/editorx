@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/vivaui/viva/gfx"
@@ -93,6 +94,16 @@ func (m *editorApp) page(c ui.C) {
 	m.updateTextIO(c.Part("document-io"))
 	m.updateMarkdownWikiOpen(c.Part("markdown-wiki-open"))
 	m.updateDocumentComponent(c.Part("document-component-download"))
+	if len(m.documentResources) != 0 {
+		before := len(m.documentResources)
+		next := m.reclaimDocumentResources(time.Now())
+		if before > len(m.documentResources) && m.nativeWindow != nil {
+			releaseUnusedEditorMemory()
+		}
+		if canvas := c.Canvas(); canvas != nil && !next.IsZero() {
+			canvas.RequestFrameIn(max(time.Millisecond, time.Until(next)))
+		}
+	}
 	m.updateMarkdownExport(c.Part("markdown-export"))
 	m.updateMarkdownRichCopy(c.Part("markdown-copy"))
 	m.updateFileWatches(c.Part("file-watch"))
@@ -378,7 +389,7 @@ func (m *editorApp) declareEditorWorkArea(c ui.C, upper ui.Box, t *editorTab, bl
 		project := func(box ui.Box) {
 			box.PadBottom(6).Children(func() { m.sidebar(c, t, blocked) })
 		}
-		showProjects := m.showFiles
+		showProjects := m.projectPanelVisible()
 		if m.todoPanel != nil && m.todoPanel.preferences != nil && c.Bounds().Width < 840 {
 			showProjects = false
 		}
@@ -992,7 +1003,7 @@ func (m *editorApp) tabBar(c ui.C, blocked bool) {
 		bar.Height(tabStripHeight + 4)
 	}
 	bar.Children(func() {
-		if !m.showFiles && m.ide == nil {
+		if !m.projectPanelVisible() && m.ide == nil {
 			m.mainMenu(c, m.active, blocked)
 			if ui.Button(c, m.menuText("展开文件栏")).Icon(leftPanelIcon).IconOnly().Ghost().Width(32).Height(32).Tooltip(m.shortcutHint(uiText("展开文件栏"), shortcutFiles)).Disabled(blocked).Clicked() {
 				c.After(m.toggleFiles)
@@ -1252,6 +1263,7 @@ func (m *editorApp) documentView(c ui.C, t *editorTab, blocked bool) {
 			m.jsonToolbar(c, t, blocked)
 			m.jsonView(c, t, blocked)
 		case "Markdown":
+			m.markdownImageLocationNotice(c.Part("markdown-image-location"), t, blocked)
 			ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				if t.markdownMode != "预览" {
 					column := ui.Column(c).FillHeight().MinWidth(0)

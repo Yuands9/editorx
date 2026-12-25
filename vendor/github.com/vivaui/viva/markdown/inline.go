@@ -374,6 +374,21 @@ type InlineLink struct {
 	Angle                  bool
 }
 
+// InlineImageTarget returns the destination range of a source-backed inline image.
+func InlineImageTarget(source string, object InlineObject) (start, end int, destination string, ok bool) {
+	if !object.Image || object.Start < 0 || object.End > len(source) || object.End-object.Start < 5 ||
+		source[object.Start:object.Start+2] != "![" {
+		return 0, 0, "", false
+	}
+	syntax := source[object.Start:object.End]
+	parser := Document{work: 32*len(syntax) + 4096}
+	link := parser.findLink(syntax, 1)
+	if link.End != len(syntax) {
+		return 0, 0, "", false
+	}
+	return object.Start + link.TargetStart, object.Start + link.TargetEnd, link.Destination(syntax), true
+}
+
 func (d *Document) findLink(s string, i int) InlineLink {
 	depth := 0
 	j := i

@@ -12,7 +12,8 @@ import (
 // ReflowPlain updates the geometry of one plain paragraph. Cached geometry
 // after it only moves when the paragraph gains or loses a wrapped line.
 func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc *markdown.Document, width float32, index int) bool {
-	if index >= len(v.anchors) || len(v.anchors) != len(doc.Blocks) || style.Reveal.End != 0 {
+	if index >= v.blockAnchors || style.Reveal.End != 0 ||
+		v.lineCount >= markdownMaxLines && index+1 == v.blockAnchors {
 		return false
 	}
 	old := v.anchors[index]
@@ -28,9 +29,9 @@ func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc 
 	spans := doc.Spans(block)
 	layout.appendSpans(spans)
 	font := mdFont{size: style.Size, line: style.LineHeight, weight: gfx.WeightRegular, color: mdColText}
-	bottom := layout.inline(spans, 0, max(width, 40), old.Top, font, markdown.AlignLeft)
-	lineCount := v.lineCount - int((old.Bottom-old.Top)/style.LineHeight) + layout.lines
-	if lineCount >= markdownMaxLines {
+	bottom := layout.inline(spans, 0, max(width, 40), old.Top, font, block.Align)
+	lineCount := v.lineCount - int((old.Bottom-old.Top)/style.LineHeight+.5) + layout.lines
+	if (lineCount >= markdownMaxLines || v.lineCount >= markdownMaxLines) && lineCount != v.lineCount {
 		return false
 	}
 	v.lineCount = lineCount
@@ -41,6 +42,11 @@ func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc 
 
 	for i := range changed.pieces {
 		p := &changed.pieces[i]
+		// A substring in each edited paragraph would otherwise keep a distinct
+		// full document revision alive until the next complete layout.
+		if len(style.Source) >= 128<<10 {
+			p.text = strings.Clone(p.text)
+		}
 		p.plainLo += int32(old.plainStart)
 		p.plainHi += int32(old.plainStart)
 	}

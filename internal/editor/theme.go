@@ -130,8 +130,8 @@ var editorControlStyles = ui.Styles{
 }
 
 func dropdownRecipe(theme gfx.Theme, state gfx.State, placeholder bool) components.SelectLook {
-	fill := theme.Muted.Mix(theme.CardElevated, .5)
-	border := theme.Border.Mix(theme.MutedForeground, .75)
+	fill := theme.Muted.Mix(theme.CardElevated, .35)
+	border := theme.Border.Mix(theme.MutedForeground, .24)
 	foreground, chevron := theme.Foreground, theme.Foreground
 	if placeholder {
 		foreground = theme.MutedForeground
@@ -142,6 +142,7 @@ func dropdownRecipe(theme gfx.Theme, state gfx.State, placeholder bool) componen
 	} else {
 		if state.Hovered || state.Open {
 			fill = theme.Hover
+			border = theme.Border.Mix(theme.MutedForeground, .5)
 		}
 		if state.Focused || state.FocusVisible || state.Open {
 			border = theme.Ring
@@ -158,8 +159,9 @@ func dropdownRecipe(theme gfx.Theme, state gfx.State, placeholder bool) componen
 
 func (m *editorApp) dropdownFrame(box ui.Box, open, disabled bool) ui.Box {
 	look := dropdownRecipe(m.theme, gfx.State{Open: open, Disabled: disabled}, false).Surface
+	hover := dropdownRecipe(m.theme, gfx.State{Hovered: true, Open: open, Disabled: disabled}, false).Surface
 	return box.Background(look.Fill).Border(look.BorderWidth, look.Border).
-		Hover(ui.Look{}.Background(m.theme.Hover)).Focus(ui.Look{}.Border(m.theme.Ring))
+		Hover(ui.Look{}.Background(hover.Fill).Border(hover.Border)).Focus(ui.Look{}.Border(m.theme.Ring))
 }
 
 func dropdownIcon(open bool) gfx.Icon {

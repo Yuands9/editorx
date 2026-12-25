@@ -3,6 +3,7 @@ package editor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -32,14 +33,23 @@ type markdownImageAudit struct {
 }
 
 type markdownImageAuditPanel struct {
-	root    string
-	open    bool
-	filter  string
-	list    ui.ListState
-	result  markdownImageAudit
-	problem string
-	request *ui.EffectState[markdownImageAudit, int]
+	root        string
+	open        bool
+	filter      string
+	lastFilter  string
+	filtered    []markdownImageAsset
+	list        ui.ListState
+	result      markdownImageAudit
+	problem     string
+	warning     string
+	request     *ui.EffectState[markdownImageAudit, int]
+	verify      *ui.EffectState[bool, int]
+	recycle     string
+	recycleInfo os.FileInfo
+	drafts      []markdownAssetDraft
 }
+
+type markdownAssetDraft struct{ path, source string }
 
 var markdownGFMParser = goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser()
 
@@ -66,16 +76,13 @@ func auditMarkdownImages(ctx context.Context, root string, catalog *projectFileC
 		if err != nil {
 			continue
 		}
-		directory := strings.Split(filepath.ToSlash(filepath.Dir(relative)), "/")
-		if slices.ContainsFunc(directory, func(name string) bool { return strings.EqualFold(name, "assets") }) {
-			assets[strings.ToLower(path)] = markdownImageAsset{path: path, label: filepath.ToSlash(relative)}
-		}
+		assets[strings.ToLower(path)] = markdownImageAsset{path: path, label: filepath.ToSlash(relative)}
 	}
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		if documentFormat(path) != "Markdown" {
+		if format := documentFormat(path); format != "Markdown" && format != "HTML" {
 			continue
 		}
 		value, open := buffers[strings.ToLower(path)]
@@ -95,12 +102,7 @@ func auditMarkdownImages(ctx context.Context, root string, catalog *projectFileC
 			continue
 		}
 		seen := make(map[string]bool)
-		record := func(destination string, image bool) {
-			local, valid := markdownsyntax.LocalImagePath(destination)
-			if !valid || !image && !isImageFile(local) {
-				return
-			}
-			imagePath := filepath.Join(filepath.Dir(path), filepath.FromSlash(local))
+		record := func(imagePath string) {
 			relative, err := filepath.Rel(root, imagePath)
 			if err != nil || !filepath.IsLocal(relative) {
 				return
@@ -123,13 +125,14 @@ func auditMarkdownImages(ctx context.Context, root string, catalog *projectFileC
 			asset.documents = append(asset.documents, path)
 			assets[key] = asset
 		}
-		if err := walkMarkdownImageReferences(ctx, []byte(value), record); err != nil {
+		if err := walkMarkdownImageReferences(ctx, path, value, record); err != nil {
 			return result, err
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
+	result.rows = make([]markdownImageAsset, 0, len(assets))
 	for _, asset := range assets {
 		result.rows = append(result.rows, asset)
 	}
@@ -145,7 +148,30 @@ func auditMarkdownImages(ctx context.Context, root string, catalog *projectFileC
 	return result, nil
 }
 
-func walkMarkdownImageReferences(ctx context.Context, source []byte, record func(string, bool)) error {
+func walkMarkdownImageReferences(ctx context.Context, document, value string, visit func(string)) error {
+	directory := filepath.Dir(document)
+	record := func(destination string, image bool) {
+		// Strip URL suffixes before decoding so a literal %23 remains part of the filename.
+		destination = strings.TrimSpace(destination)
+		if i := strings.IndexAny(destination, "?#"); i >= 0 {
+			destination = destination[:i]
+		}
+		var path string
+		if local, ok := markdownsyntax.LocalImagePath(destination); ok {
+			path = filepath.Join(directory, filepath.FromSlash(local))
+		} else if filepath.IsAbs(destination) {
+			path = filepath.Clean(destination)
+		} else {
+			path = lspURIPath(destination)
+		}
+		if path != "" && (image || isImageFile(path)) {
+			visit(path)
+		}
+	}
+	if documentFormat(document) == "HTML" {
+		return walkHTMLImageReferences(ctx, strings.NewReader(value), record)
+	}
+	source := []byte(value)
 	doc := markdownGFMParser.Parse(goldmarktext.NewReader(source))
 	return ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if err := ctx.Err(); err != nil {
@@ -166,24 +192,7 @@ func walkMarkdownImageReferences(ctx context.Context, source []byte, record func
 			segments = ref.Lines()
 		}
 		if segments != nil {
-			lexer := htmlnode.NewTokenizer(bytes.NewReader(segments.Value(source)))
-			for token := lexer.Next(); token != htmlnode.ErrorToken; token = lexer.Next() {
-				if token != htmlnode.StartTagToken && token != htmlnode.SelfClosingTagToken {
-					continue
-				}
-				tag, attr := lexer.TagName()
-				if string(tag) != "img" {
-					continue
-				}
-				for attr {
-					key, value, more := lexer.TagAttr()
-					if string(key) == "src" {
-						record(string(value), true)
-					}
-					attr = more
-				}
-			}
-			if err := lexer.Err(); err != nil && err != io.EOF {
+			if err := walkHTMLImageReferences(ctx, bytes.NewReader(segments.Value(source)), record); err != nil {
 				return ast.WalkStop, err
 			}
 		}
@@ -191,11 +200,42 @@ func walkMarkdownImageReferences(ctx context.Context, source []byte, record func
 	})
 }
 
+func walkHTMLImageReferences(ctx context.Context, source io.Reader, record func(string, bool)) error {
+	lexer := htmlnode.NewTokenizer(source)
+	for token := lexer.Next(); token != htmlnode.ErrorToken; token = lexer.Next() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if token != htmlnode.StartTagToken && token != htmlnode.SelfClosingTagToken {
+			continue
+		}
+		tag, attr := lexer.TagName()
+		for attr {
+			key, value, more := lexer.TagAttr()
+			switch string(key) {
+			case "src", "href", "poster":
+				record(string(value), string(tag) == "img" && string(key) == "src")
+			case "srcset":
+				for candidate := range strings.SplitSeq(string(value), ",") {
+					if fields := strings.Fields(candidate); len(fields) > 0 {
+						record(fields[0], false)
+					}
+				}
+			}
+			attr = more
+		}
+	}
+	if err := lexer.Err(); err != io.EOF {
+		return err
+	}
+	return nil
+}
+
 func (m *editorApp) openMarkdownImageAudit(tab *editorTab) {
-	root := m.projectRoot(tab.doc.path)
-	if root == "" || tab != m.active || m.interactionBlocked() {
+	if tab.doc.path == "" || tab != m.active || m.interactionBlocked() {
 		return
 	}
+	root := m.markdownImageScope(tab)
 	panel := &markdownImageAuditPanel{root: root, open: true, filter: "all"}
 	m.markdownImageAudit = panel
 	m.refreshMarkdownImageAudit(panel)
@@ -207,7 +247,8 @@ func (m *editorApp) refreshMarkdownImageAudit(panel *markdownImageAuditPanel) {
 	panel.request = ui.NewEffect[markdownImageAudit, int](func(ctx context.Context) (markdownImageAudit, error) {
 		return auditMarkdownImages(ctx, root, catalog, buffers)
 	})
-	panel.problem, panel.list = "", ui.ListState{}
+	panel.problem, panel.warning, panel.list = "", "", ui.ListState{}
+	panel.lastFilter, panel.filtered = "", nil
 	m.invalidator.Invalidate()
 }
 
@@ -238,7 +279,39 @@ func (m *editorApp) markdownImageAuditDialog(c ui.C) {
 			}
 		}
 	}
+	if panel.verify != nil {
+		ui.Effect(c, panel.verify, 0)
+		if safe, err, done := panel.verify.Take(); done {
+			panel.verify = nil
+			path, info := panel.recycle, panel.recycleInfo
+			drafts := panel.drafts
+			panel.recycle, panel.recycleInfo, panel.drafts = "", nil, nil
+			switch {
+			case err != nil:
+				panel.warning = fmt.Sprintf(uiText("无法移到回收站：%s"), err.Error())
+			case !safe || !slices.Equal(drafts, m.markdownAssetDrafts(panel.root)):
+				panel.warning = uiText("图片仍有引用、文档已变化或扫描未完成，已保留文件")
+			default:
+				if err := recycleMarkdownAsset(panel.root, path, info); err != nil {
+					panel.warning = fmt.Sprintf(uiText("无法移到回收站：%s"), err.Error())
+				} else {
+					m.status = fmt.Sprintf(uiText("已移到回收站：%s"), filepath.Base(path))
+					m.refreshMarkdownImageAudit(panel)
+				}
+			}
+		}
+	}
 	ui.ModalWith(c, &panel.open, uiText("项目图片资产"), ui.ModalSpec{Width: 675}, func() {
+		if panel.recycle != "" {
+			ui.Wrap(c, panel.recycle)
+			label := "确认后将重新检查扫描范围内的 Markdown 和 HTML 文件及其打开的草稿。请确认其他位置没有使用这张图片。"
+			if panel.verify != nil {
+				label = "正在重新检查图片引用…"
+			}
+			ui.Wrap(c, uiText(label)).Muted()
+			ui.Wrap(c, fmt.Sprintf(uiText("扫描目录：%s"), panel.root)).Muted()
+			return
+		}
 		if panel.request != nil {
 			ui.Text(c, uiText("正在检查项目图片引用…")).Muted()
 			return
@@ -247,23 +320,33 @@ func (m *editorApp) markdownImageAuditDialog(c ui.C) {
 			ui.Wrap(c, panel.problem).Color(m.theme.Danger)
 			return
 		}
+		if panel.warning != "" {
+			ui.Wrap(c, panel.warning).Color(m.theme.Danger)
+		}
 		ui.Select(c, &panel.filter, []string{"all", "referenced", "missing", "unused"}, markdownImageAuditCategory).
 			Label(uiText("图片状态")).FillWidth()
 		if panel.result.skipped > 0 {
 			ui.Wrap(c, fmt.Sprintf(uiText("有 %d 处无法扫描，部分引用可能未列出"), panel.result.skipped)).Muted()
 		}
-		var rows []markdownImageAsset
-		for _, asset := range panel.result.rows {
-			category := "referenced"
-			if asset.missing {
-				category = "missing"
-			} else if len(asset.documents) == 0 {
-				category = "unused"
-			}
-			if panel.filter == "all" || panel.filter == category {
-				rows = append(rows, asset)
+		if panel.lastFilter != panel.filter {
+			panel.lastFilter, panel.list = panel.filter, ui.ListState{}
+			panel.filtered = panel.result.rows
+			if panel.filter != "all" {
+				panel.filtered = nil
+				for _, asset := range panel.result.rows {
+					category := "referenced"
+					if asset.missing {
+						category = "missing"
+					} else if len(asset.documents) == 0 {
+						category = "unused"
+					}
+					if panel.filter == category {
+						panel.filtered = append(panel.filtered, asset)
+					}
+				}
 			}
 		}
+		rows := panel.filtered
 		if len(rows) == 0 {
 			ui.Text(c, uiText("没有匹配的图片")).Muted()
 			return
@@ -277,16 +360,30 @@ func (m *editorApp) markdownImageAuditDialog(c ui.C) {
 				names = append(names, filepath.ToSlash(name))
 			}
 			row.Element.Height(50).PadX(6).Tooltip(strings.Join(names, "\n")).Children(func() {
-				ui.Column(row.C).Fill().Gap(3).Children(func() {
-					ui.Text(row.C, asset.label).FillWidth().Ellipsis()
-					detail := markdownImageAuditCategory("unused")
-					if len(asset.documents) > 0 {
-						detail = fmt.Sprintf(uiText("%d 份文档引用 · %s"), len(asset.documents), strings.Join(names[:min(3, len(names))], "、"))
+				ui.Row(row.C).Fill().Items(ui.Center).Gap(6).Children(func() {
+					ui.Column(row.C).Grow(1).MinWidth(0).Gap(3).Children(func() {
+						ui.Text(row.C, asset.label).FillWidth().Ellipsis()
+						detail := markdownImageAuditCategory("unused")
+						if len(asset.documents) > 0 {
+							detail = fmt.Sprintf(uiText("%d 份文档引用 · %s"), len(asset.documents), strings.Join(names[:min(3, len(names))], "、"))
+						}
+						if asset.missing {
+							detail = uiText("缺失图片") + " · " + detail
+						}
+						ui.Text(row.C, detail).FillWidth().Ellipsis().Muted().FontSize(11)
+					})
+					if !asset.missing && len(asset.documents) == 0 &&
+						ui.Button(row.C.Part("recycle"), uiText("移到回收站…")).Ghost().Height(28).
+							Disabled(panel.result.skipped != 0).Clicked() {
+						c.After(func() {
+							info, err := os.Lstat(asset.path)
+							if err != nil || !info.Mode().IsRegular() {
+								panel.warning = uiText("原图片已变化，请重新扫描")
+								return
+							}
+							panel.recycle, panel.recycleInfo, panel.warning = asset.path, info, ""
+						})
 					}
-					if asset.missing {
-						detail = uiText("缺失图片") + " · " + detail
-					}
-					ui.Text(row.C, detail).FillWidth().Ellipsis().Muted().FontSize(11)
 				})
 			})
 			if row.Element.Clicked() {
@@ -297,6 +394,15 @@ func (m *editorApp) markdownImageAuditDialog(c ui.C) {
 			c.After(func() { m.openAuditedMarkdownImage(panel, rows[index]) })
 		}
 	}, func() {
+		if panel.recycle != "" {
+			if ui.Button(c.Part("cancel-recycle"), uiText("取消")).Ghost().Disabled(panel.verify != nil).Clicked() {
+				panel.recycle, panel.recycleInfo = "", nil
+			}
+			if ui.Button(c.Part("confirm-recycle"), uiText("确认移到回收站")).Destructive().Disabled(panel.verify != nil).Clicked() {
+				c.After(func() { m.verifyMarkdownAssetRecycle(panel) })
+			}
+			return
+		}
 		if ui.Button(c, uiText("重新扫描")).Ghost().Disabled(panel.request != nil).Clicked() {
 			c.After(func() { m.refreshMarkdownImageAudit(panel) })
 		}
@@ -307,6 +413,78 @@ func (m *editorApp) markdownImageAuditDialog(c ui.C) {
 	if !panel.open {
 		m.markdownImageAudit = nil
 	}
+}
+
+func (m *editorApp) markdownAssetDrafts(root string) []markdownAssetDraft {
+	var drafts []markdownAssetDraft
+	for _, window := range m.protectionWindows() {
+		for _, tab := range window.tabs {
+			format := documentFormat(tab.doc.path)
+			if format != "Markdown" && format != "HTML" || !gitPathWithin(root, tab.doc.path) ||
+				tab.pendingText != nil || !historyEditableTab(tab) {
+				continue
+			}
+			if source := tab.source.text.CommittedString(); source != tab.doc.saved {
+				drafts = append(drafts, markdownAssetDraft{tab.doc.path, source})
+			}
+		}
+	}
+	return drafts
+}
+
+func (m *editorApp) verifyMarkdownAssetRecycle(panel *markdownImageAuditPanel) {
+	panel.drafts = m.markdownAssetDrafts(panel.root)
+	path, root, drafts := panel.recycle, panel.root, panel.drafts
+	panel.verify = ui.NewEffect[bool, int](func(ctx context.Context) (bool, error) {
+		result, err := auditMarkdownImages(ctx, root, nil, nil)
+		if err != nil || result.skipped != 0 {
+			return false, err
+		}
+		asset := slices.IndexFunc(result.rows, func(row markdownImageAsset) bool {
+			return editorPathsEqual(path, row.path)
+		})
+		if asset < 0 || result.rows[asset].missing || len(result.rows[asset].documents) > 0 {
+			return false, nil
+		}
+		for _, draft := range drafts {
+			if len(draft.source) > directorySearchFileLimit {
+				return false, nil
+			}
+			found := false
+			err := walkMarkdownImageReferences(ctx, draft.path, draft.source, func(imagePath string) {
+				found = found || editorPathsEqual(path, imagePath)
+			})
+			if err != nil || found {
+				return false, err
+			}
+		}
+		return true, nil
+	})
+}
+
+func recycleMarkdownAsset(root, path string, before os.FileInfo) error {
+	relative, err := filepath.Rel(root, path)
+	if err != nil || !filepath.IsLocal(relative) || !isImageFile(path) {
+		return os.ErrInvalid
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	current, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if editorPathKey(resolved) != editorPathKey(filepath.Join(resolvedRoot, relative)) ||
+		!current.Mode().IsRegular() || !os.SameFile(before, current) ||
+		before.ModTime() != current.ModTime() || before.Size() != current.Size() {
+		return errors.New(uiText("原图片已变化，请重新扫描"))
+	}
+	return recycleProjectEntry(resolved)
 }
 
 func (m *editorApp) openAuditedMarkdownImage(panel *markdownImageAuditPanel, asset markdownImageAsset) {

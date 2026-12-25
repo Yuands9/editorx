@@ -194,6 +194,62 @@ func TestSessionWriteFailureAndGeneration(t *testing.T) {
 	}
 }
 
+func TestSessionLayoutWritesWithoutRewritingDraft(t *testing.T) {
+	store, err := openSessionStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newTestEditorWithDocument()
+	store.attach(m)
+	const draft = "草稿内容"
+	m.active.source.replace(draft)
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(store.directory, "session.json")
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.active.source.text.MoveTo(2, false)
+	m.filesSplit.Pos = 314
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	if !sessionFileUnchanged(path, before) {
+		t.Fatal("layout change rewrote the complete session")
+	}
+	reopened, err := openSessionStore(store.directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab := reopened.windows[0].active
+	if tab.source.text.CommittedString() != draft || tab.source.text.Caret() != 2 || reopened.windows[0].filesSplit.Pos != 314 {
+		t.Fatal("layout or draft did not survive a restart")
+	}
+	layout, err := os.ReadFile(path + sessionLayoutSuffix)
+	if err != nil || bytes.Contains(layout, []byte(draft)) {
+		t.Fatal("layout should only contain positions", err)
+	}
+	m.active.source.replace("新的草稿")
+	m.filesSplit.Pos = 350
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path + sessionLayoutSuffix); !os.IsNotExist(err) {
+		t.Fatal("obsolete layout survived the complete session write", err)
+	}
+	for _, stale := range [][]byte{layout, layout[:len(layout)/2]} {
+		if err := os.WriteFile(path+sessionLayoutSuffix, stale, 0600); err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := openSessionStore(store.directory)
+		if err != nil || reopened.windows[0].filesSplit.Pos != 350 || reopened.windows[0].active.source.text.CommittedString() != "新的草稿" {
+			t.Fatal("stale or truncated layout affected the new session", err)
+		}
+	}
+}
+
 func TestSessionIMEAndExplicitClose(t *testing.T) {
 	store, _ := openSessionStore(t.TempDir())
 	m := newTestEditorWithDocument()

@@ -53,6 +53,7 @@ type markdownPreviewInput struct {
 	menuAt        gfx.Point
 	menuCell      components.MarkdownTableCell
 	hasMenuCell   bool
+	menuImage     markdown.InlineObject
 	editCell      func(components.MarkdownTableCell)
 	copyCode      func(string)
 	copyRich      func(string, string)
@@ -110,6 +111,26 @@ func (t *editorTab) updateMarkdownPresentation(canvas *gfx.Canvas) {
 		}
 	}
 	t.markdownPreviewAt = 0
+	if t.markdownMode == "分屏" && len(value) >= markdownPreviewThrottleBytes && !t.source.text.CompositionActive() {
+		before := t.markdown.Source
+		start := 0
+		for start < min(len(before), len(value)) && before[start] == value[start] {
+			start++
+		}
+		for start > 0 && start < len(before) && !utf8.RuneStart(before[start]) {
+			start--
+		}
+		end, nextEnd := len(before), len(value)
+		for end > start && nextEnd > start && before[end-1] == value[nextEnd-1] {
+			end--
+			nextEnd--
+		}
+		for end < len(before) && !utf8.RuneStart(before[end]) {
+			end++
+			nextEnd++
+		}
+		t.markdown.ReplacePlain(before, value, start, end, nextEnd-start)
+	}
 	t.markdown.Source = value
 }
 
@@ -259,6 +280,10 @@ func (input *markdownPreviewInput) pointer(event gfx.PointerEvent) gfx.EventResu
 	if event.Button == gfx.PointerButtonSecondary {
 		if event.Kind == gfx.PointerDown {
 			input.hasMenuCell = false
+			input.menuImage = markdown.InlineObject{}
+			if at, ok := input.preview.View.ImageSourceAt(point); ok {
+				input.menuImage = markdownContentDocument(input.preview.ParsedDocument(), at).InlineObjectAt(at)
+			}
 			input.menuBlock = input.textBlockAt(point)
 			input.menuSource = -1
 			if input.live.enabled && input.bounds.X <= point.X && point.X < input.bounds.Right() {
@@ -374,6 +399,19 @@ func (m *editorApp) selectableMarkdown(c ui.C, label string, state *uimarkdown.S
 		c.After(copySelection)
 	}
 	ui.ContextMenuAt(c, box, &input.menu, input.menuAt, func(menu *ui.MenuItems) {
+		if tab := input.live.tab; tab != nil && input.menuImage.Image {
+			image, source := input.menuImage, input.source
+			_, _, destination, inline := markdown.InlineImageTarget(source, image)
+			if path, _, err := m.markdownLocalImagePath(tab, destination); err == nil {
+				if menu.Item(uiText("打开图片所在目录")).Icon(folderOpenIcon).Clicked() {
+					c.After(func() { m.openExplorerFolder(filepath.Dir(path)) })
+				}
+				if input.live.enabled && inline && menu.Item(uiText("更改图片位置…")).Icon(folderIcon).Clicked() {
+					c.After(func() { m.changeMarkdownImageLocation(tab, source, image) })
+				}
+				menu.Separator()
+			}
+		}
 		if at := input.menuSource; input.live.enabled && at >= 0 && menu.Item(uiText("在 Markdown 源码中定位")).Clicked() {
 			c.After(func() { input.live.jumpSource(at) })
 		}
@@ -639,7 +677,7 @@ func (m *editorApp) markdownMoreMenu(c ui.C, tab *editorTab, blocked, showTransl
 				}
 			})
 		}
-		if menu.Item(uiText("图片资产")).Disabled(root == "").Clicked() {
+		if menu.Item(uiText("图片资产")).Disabled(tab.doc.path == "").Clicked() {
 			c.After(func() { m.openMarkdownImageAudit(tab) })
 		}
 		if !showTranslation {

@@ -12,6 +12,28 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
+func TestMarkdownBackgroundReclaimsImagesAndLayout(t *testing.T) {
+	m := newEditorApp()
+	source := strings.Repeat("中文内容 **粗体**\n\n", 6200)
+	tab := m.addTab(document{saved: source, eol: "LF"}, "large.md")
+	s := openTestSession(t, m)
+	doc := tab.markdown.ParsedDocument()
+	count, height := len(doc.Blocks), tab.markdown.Height()
+	if count == 0 || height == 0 || len(source) < markdownPreviewThrottleBytes {
+		t.Fatal("expected a large rendered preview")
+	}
+	tab.markdownImages.bytes = 1024
+	m.addTab(document{}, "next.txt")
+	m.reclaimBackgroundPreviews(time.Now().Add(2 * backgroundPreviewIdle))
+	if tab.markdownImages.bytes != 0 || len(doc.Blocks) != 0 || tab.markdown.Height() != 0 {
+		t.Fatal("inactive image and Markdown caches were not released together")
+	}
+	m.activate(tab)
+	if err := s.Frame(); err != nil || len(tab.markdown.ParsedDocument().Blocks) != count || tab.markdown.Height() != height {
+		t.Fatal("reactivating the document did not restore its layout", err)
+	}
+}
+
 func TestBackgroundPreviewReclaimsOldestCache(t *testing.T) {
 	m := newEditorApp()
 	now := time.Now()

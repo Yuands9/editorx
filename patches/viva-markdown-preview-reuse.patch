@@ -1,0 +1,242 @@
+diff --git a/vendor/github.com/vivaui/viva/components/markdown.go b/vendor/github.com/vivaui/viva/components/markdown.go
+index db11f45..11699f2 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown.go
++++ b/vendor/github.com/vivaui/viva/components/markdown.go
+@@ -274,11 +274,25 @@ type MarkdownView struct {
+ 	face          gfx.MonoFace
+ 	height        float32
+ 	lineCount     int
++	blockAnchors  int
+ }
+ 
+ // Height is the height of the laid-out document.
+ func (v *MarkdownView) Height() float32 { return v.height }
+ 
++// ImageSourceAt returns the Markdown byte offset of the image under a window point.
++func (v *MarkdownView) ImageSourceAt(point gfx.Point) (int, bool) {
++	if v.painted {
++		x, y := point.X-v.paintX, point.Y-v.paintY
++		for _, image := range v.images {
++			if image.source > 0 && x >= image.x && x < image.x+image.w && y >= image.y && y < image.y+image.h {
++				return int(image.source) - 1, true
++			}
++		}
++	}
++	return 0, false
++}
++
+ // TableCellAt maps a window point to the cell at the last paint position.
+ func (v *MarkdownView) TableCellAt(point gfx.Point) (MarkdownTableCell, bool) {
+ 	if v.painted {
+@@ -796,6 +810,7 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 		y = anchor.Bottom
+ 		prev = b
+ 	}
++	v.blockAnchors = len(v.anchors)
+ 	if style.Live {
+ 		y = l.trailingEditableLines(prev, y, 0, len(v.liveSource), 0, &v.anchors)
+ 	}
+@@ -926,6 +941,7 @@ func (l *mdLayout) trailingEditableLines(last *markdown.Block, y float32, start,
+ 		*anchors = append(*anchors, MarkdownAnchor{
+ 			Start: first, End: end, Top: y, Bottom: bottom, editStart: lineStart, editX: x,
+ 			plainStart: len(v.plain), plainEnd: len(v.plain),
++			pieceStart: len(v.pieces), pieceEnd: len(v.pieces),
+ 		})
+ 		y = bottom
+ 		l.lines++
+diff --git a/vendor/github.com/vivaui/viva/components/markdown_edit.go b/vendor/github.com/vivaui/viva/components/markdown_edit.go
+index 989fd25..c7183bb 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown_edit.go
++++ b/vendor/github.com/vivaui/viva/components/markdown_edit.go
+@@ -12,7 +12,8 @@ import (
+ // ReflowPlain updates the geometry of one plain paragraph. Cached geometry
+ // after it only moves when the paragraph gains or loses a wrapped line.
+ func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc *markdown.Document, width float32, index int) bool {
+-	if index >= len(v.anchors) || len(v.anchors) != len(doc.Blocks) || style.Reveal.End != 0 {
++	if index >= v.blockAnchors || style.Reveal.End != 0 ||
++		v.lineCount >= markdownMaxLines && index+1 == v.blockAnchors {
+ 		return false
+ 	}
+ 	old := v.anchors[index]
+@@ -28,9 +29,9 @@ func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc
+ 	spans := doc.Spans(block)
+ 	layout.appendSpans(spans)
+ 	font := mdFont{size: style.Size, line: style.LineHeight, weight: gfx.WeightRegular, color: mdColText}
+-	bottom := layout.inline(spans, 0, max(width, 40), old.Top, font, markdown.AlignLeft)
+-	lineCount := v.lineCount - int((old.Bottom-old.Top)/style.LineHeight) + layout.lines
+-	if lineCount >= markdownMaxLines {
++	bottom := layout.inline(spans, 0, max(width, 40), old.Top, font, block.Align)
++	lineCount := v.lineCount - int((old.Bottom-old.Top)/style.LineHeight+.5) + layout.lines
++	if (lineCount >= markdownMaxLines || v.lineCount >= markdownMaxLines) && lineCount != v.lineCount {
+ 		return false
+ 	}
+ 	v.lineCount = lineCount
+@@ -41,6 +42,11 @@ func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc
+ 
+ 	for i := range changed.pieces {
+ 		p := &changed.pieces[i]
++		// A substring in each edited paragraph would otherwise keep a distinct
++		// full document revision alive until the next complete layout.
++		if len(style.Source) >= 128<<10 {
++			p.text = strings.Clone(p.text)
++		}
+ 		p.plainLo += int32(old.plainStart)
+ 		p.plainHi += int32(old.plainStart)
+ 	}
+diff --git a/vendor/github.com/vivaui/viva/markdown/edit.go b/vendor/github.com/vivaui/viva/markdown/edit.go
+index bb64642..a9e269b 100644
+--- a/vendor/github.com/vivaui/viva/markdown/edit.go
++++ b/vendor/github.com/vivaui/viva/markdown/edit.go
+@@ -5,15 +5,15 @@ import (
+ 	"strings"
+ )
+ 
+-// ReplacePlain updates a single unstyled paragraph after a source edit.
+-// Editing punctuation, line breaks or a structured span uses the normal parser.
++// ReplacePlain updates a text run within a paragraph after a source edit.
++// Editing delimiters, line breaks or inline objects uses the normal parser.
+ func (d *Document) ReplacePlain(before, after string, start, end, inserted int) (int, bool) {
+ 	index := sort.Search(len(d.Blocks), func(i int) bool { return d.Blocks[i].End >= end })
+ 	if index == len(d.Blocks) {
+ 		return 0, false
+ 	}
+ 	block := &d.Blocks[index]
+-	if block.Kind != Paragraph || block.Quote != 0 || block.Level != 0 || start < block.Start || block.hi-block.lo != 1 {
++	if block.Kind != Paragraph || block.Quote != 0 || block.Level != 0 || start < block.Start {
+ 		return 0, false
+ 	}
+ 	for i := index + 1; i < len(d.Blocks); i++ {
+@@ -21,10 +21,29 @@ func (d *Document) ReplacePlain(before, after string, start, end, inserted int)
+ 			return 0, false
+ 		}
+ 	}
+-	span := &d.spans[block.lo]
+-	if span.Source != int32(block.Start+1) || span.Style != 0 || span.LinkSource != 0 || span.ImageSource != 0 ||
+-		span.Text != before[block.Start:block.End] || strings.ContainsAny(span.Text, "\r\n<>&[]!|*_~`#=:+-.\\") ||
+-		strings.ContainsAny(after[start:start+inserted], "\r\n<>&[]!|*_~`#=:+-.\\") {
++	const delimiters = "\r\n<>&[]!|*_~`#=:+-.\\"
++	if strings.ContainsAny(after[start:start+inserted], delimiters) {
++		return 0, false
++	}
++	run := -1
++	for i := int(block.lo); i < int(block.hi); i++ {
++		span := &d.spans[i]
++		at := int(span.Source) - 1
++		limit := at + len(span.Text)
++		if at < block.Start || limit > block.End || span.Text != before[at:limit] ||
++			span.Link != "" || span.Image != "" || span.LinkSource != 0 || span.ImageSource != 0 ||
++			span.Style&Mono != 0 || strings.ContainsAny(span.Text, "\r\n") {
++			return 0, false
++		}
++		// Keep the characters next to inline delimiters untouched. They
++		// determine whether the delimiter can open or close a styled span.
++		wholeParagraph := block.hi-block.lo == 1 && span.Style == 0 && at == block.Start && limit == block.End
++		if (wholeParagraph && start >= at && end <= limit || start > at && end < limit) &&
++			!strings.ContainsAny(span.Text, delimiters) {
++			run = i
++		}
++	}
++	if run < 0 {
+ 		return 0, false
+ 	}
+ 	delta := len(after) - len(before)
+@@ -33,13 +52,12 @@ func (d *Document) ReplacePlain(before, after string, start, end, inserted int)
+ 		return 0, false
+ 	}
+ 	next := after[block.Start:newEnd]
+-	if strings.TrimSpace(next) != next {
++	if _, _, item := listItem(next); item || strings.TrimSpace(next) != next {
+ 		return 0, false
+ 	}
+ 
+ 	oldEnd := block.End
+ 	block.End = newEnd
+-	span.Text = next
+ 	for i := index + 1; i < len(d.Blocks); i++ {
+ 		b := &d.Blocks[i]
+ 		b.Start, b.End = b.Start+delta, b.End+delta
+@@ -61,7 +79,10 @@ func (d *Document) ReplacePlain(before, after string, start, end, inserted int)
+ 		}
+ 	}
+ 	for i := range d.spans {
+-		if i == int(block.lo) {
++		if i == run {
++			part := &d.spans[i]
++			at := int(part.Source) - 1
++			part.Text = after[at : at+len(part.Text)+delta]
+ 			continue
+ 		}
+ 		part := &d.spans[i]
+@@ -69,12 +90,12 @@ func (d *Document) ReplacePlain(before, after string, start, end, inserted int)
+ 			at := int(part.Source) - 1
+ 			limit := at + len(part.Text)
+ 			if limit <= len(before) && before[at:limit] == part.Text {
+-				if at > oldEnd {
++				if at >= end {
+ 					at += delta
+ 				}
+ 				part.Text = after[at : at+len(part.Text)]
+ 			}
+-			if part.Source > int32(oldEnd+1) {
++			if int(part.Source)-1 >= end {
+ 				part.Source += int32(delta)
+ 			}
+ 		}
+diff --git a/vendor/github.com/vivaui/viva/markdown/inline.go b/vendor/github.com/vivaui/viva/markdown/inline.go
+index 9da8a7d..1cb0d59 100644
+--- a/vendor/github.com/vivaui/viva/markdown/inline.go
++++ b/vendor/github.com/vivaui/viva/markdown/inline.go
+@@ -374,6 +374,21 @@ type InlineLink struct {
+ 	Angle                  bool
+ }
+ 
++// InlineImageTarget returns the destination range of a source-backed inline image.
++func InlineImageTarget(source string, object InlineObject) (start, end int, destination string, ok bool) {
++	if !object.Image || object.Start < 0 || object.End > len(source) || object.End-object.Start < 5 ||
++		source[object.Start:object.Start+2] != "![" {
++		return 0, 0, "", false
++	}
++	syntax := source[object.Start:object.End]
++	parser := Document{work: 32*len(syntax) + 4096}
++	link := parser.findLink(syntax, 1)
++	if link.End != len(syntax) {
++		return 0, 0, "", false
++	}
++	return object.Start + link.TargetStart, object.Start + link.TargetEnd, link.Destination(syntax), true
++}
++
+ func (d *Document) findLink(s string, i int) InlineLink {
+ 	depth := 0
+ 	j := i
+diff --git a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+index 55f46ce..29b6f02 100644
+--- a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
++++ b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+@@ -177,6 +177,15 @@ func (m *State) Relayout() {
+ 	m.plainEdit = 0
+ }
+ 
++// ReleaseLayout frees an inactive preview's geometry and parsed document.
++// The next paint uses the same source and reading position.
++func (m *State) ReleaseLayout() {
++	m.View = components.MarkdownView{}
++	m.doc = markdown.Document{}
++	m.parsed, m.laidOut, m.dirty = false, false, false
++	m.parsedSource, m.plainEdit = "", 0
++}
++
+ // Height is the height of the document as last laid out, which may be larger
+ // than the control; use it to clamp Offset.
+ func (m *State) Height() float32 { return m.View.Height() }
+@@ -310,6 +319,11 @@ func (m *State) draw(d *ui.DrawContext) {
+ // the same input does no parse, no measurement and no allocation.
+ func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
+ 	m.ParsedDocument()
++	// Splitter layout can round the same width differently between frames.
++	// Keep measurements stable through changes smaller than a hundredth of a DIP.
++	if m.laidOut && width-m.layout.width < .01 && m.layout.width-width < .01 {
++		width = m.layout.width
++	}
+ 	key := layoutKey{
+ 		width: width, size: m.Style.Size, line: m.Style.LineHeight,
+ 		inset: m.Style.CodeInset, header: m.Style.CodeHeader, face: m.Style.MonoFace,

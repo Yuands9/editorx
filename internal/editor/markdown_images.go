@@ -22,7 +22,6 @@ import (
 
 	"github.com/Yuands9/editorx/internal/markdownoutput/markdownsyntax"
 	"github.com/vivaui/viva/app"
-	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/markdown"
 	"github.com/vivaui/viva/ui"
@@ -185,14 +184,6 @@ func (tab *editorTab) refreshMarkdownImages() {
 	tab.markdown.Relayout()
 }
 
-func (tab *editorTab) reclaimMarkdownImages() {
-	if tab.markdownImages.bytes == 0 {
-		return
-	}
-	tab.refreshMarkdownImages()
-	tab.markdown.View = components.MarkdownView{}
-}
-
 func readMarkdownRemoteImage(ctx context.Context, client *http.Client, address *url.URL) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -274,10 +265,6 @@ func (m *editorApp) pasteMarkdownImage(tab *editorTab, preview bool) bool {
 	if preview && !live.available() || !preview && !editableTextSource(tab) {
 		return false
 	}
-	if tab.doc.path == "" {
-		m.fail(errors.New(uiText("请先保存 Markdown 文件，再粘贴图片")))
-		return true
-	}
 	target, err := capturePaneTextTarget(tab, false, maxMarkdownImageBytes)
 	if err != nil {
 		m.fail(err)
@@ -288,23 +275,38 @@ func (m *editorApp) pasteMarkdownImage(tab *editorTab, preview bool) bool {
 		m.fail(err)
 		return true
 	}
-	if err := insertMarkdownImage(tab, target, raw, preview); err != nil {
-		m.fail(fmt.Errorf(uiText("无法粘贴 Markdown 图片：%w"), err))
+	insert := func() {
+		if m.active != tab {
+			return
+		}
+		relative, start, err := insertMarkdownImage(tab, target, raw, preview)
+		if err != nil {
+			m.fail(fmt.Errorf(uiText("无法粘贴 Markdown 图片：%w"), err))
+			return
+		}
+		tab.refreshMarkdownImages()
+		m.setMarkdownImageNotice(tab, relative, start, tab.source.text.ByteOffset(tab.source.text.Caret()))
+		m.invalidator.Invalidate()
+	}
+	if tab.doc.path == "" {
+		m.saveTextTabWithCallback(tab, true, func(saved bool) {
+			if saved {
+				insert()
+			}
+		})
 		return true
 	}
-	tab.refreshMarkdownImages()
-	m.status = uiText("已插入 Markdown 图片")
-	m.invalidator.Invalidate()
+	insert()
 	return true
 }
 
-func insertMarkdownImage(tab *editorTab, target textEditTarget, raw []byte, preview bool) error {
+func insertMarkdownImage(tab *editorTab, target textEditTarget, raw []byte, preview bool) (string, int, error) {
 	if tab.doc.path == "" || len(raw) > maxMarkdownImageBytes {
-		return os.ErrInvalid
+		return "", 0, os.ErrInvalid
 	}
 	source, start, end, err := target.currentPane(tab)
 	if err != nil {
-		return err
+		return "", 0, err
 	}
 	digest := sha256.Sum256(raw)
 	relative := fmt.Sprintf("assets/image-%x.png", digest[:12])
@@ -313,21 +315,33 @@ func insertMarkdownImage(tab *editorTab, target textEditTarget, raw []byte, prev
 		live := &tab.markdownInput.live
 		block := markdownLiveBlock(live.document(), start)
 		if block != nil && block.Kind == markdown.Code || !live.canReplace(source, start, end, link) {
-			return errors.New(uiText("请在正文中选择图片的插入位置"))
+			return "", 0, errors.New(uiText("请在正文中选择图片的插入位置"))
 		}
 	}
 	config, err := png.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 24_000_000 {
-		return os.ErrInvalid
+		return "", 0, os.ErrInvalid
 	}
 	root, err := os.OpenRoot(filepath.Dir(tab.doc.path))
 	if err != nil {
-		return err
+		return "", 0, err
 	}
 	defer root.Close()
 	if err := root.Mkdir("assets", 0755); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
+		return "", 0, err
 	}
+	if err := writeMarkdownImage(root, relative, raw); err != nil {
+		return "", 0, err
+	}
+	tab.source.text.BreakUndoGroup()
+	tab.source.text.ReplaceRange(target.span, link)
+	tab.source.text.BreakUndoGroup()
+	return relative, start, nil
+}
+
+// writeMarkdownImage reuses an identical file and protects a different file
+// at the selected path from being overwritten.
+func writeMarkdownImage(root *os.Root, relative string, raw []byte) error {
 	file, err := root.OpenFile(relative, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if errors.Is(err, os.ErrExist) {
 		existing, err := readMarkdownAsset(root, relative)
@@ -347,8 +361,5 @@ func insertMarkdownImage(tab *editorTab, target textEditTarget, raw []byte, prev
 			return errors.Join(err, root.Remove(relative))
 		}
 	}
-	tab.source.text.BreakUndoGroup()
-	tab.source.text.ReplaceRange(target.span, link)
-	tab.source.text.BreakUndoGroup()
 	return nil
 }

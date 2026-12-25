@@ -206,7 +206,7 @@ func findTodoXWindow(titles ...string) (uintptr, uint32) {
 		if window != 0 {
 			var pid uint32
 			getWindowProcess.Call(window, uintptr(unsafe.Pointer(&pid)))
-			if isTodoXExecutable(todoXProcessPath(pid)) {
+			if isTodoXExecutable(windowsProcessPath(pid)) {
 				return window, pid
 			}
 		}
@@ -235,7 +235,7 @@ func activateLegacyTodoXTray(pid uint32) bool {
 	}
 }
 
-func todoXProcessPath(pid uint32) string {
+func windowsProcessPath(pid uint32) string {
 	const queryLimitedInformation = 0x1000
 	process, err := syscall.OpenProcess(queryLimitedInformation, false, pid)
 	if err != nil {

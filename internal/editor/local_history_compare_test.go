@@ -378,6 +378,43 @@ func TestHistoryComparisonBoundsAndUndo(t *testing.T) {
 	}
 }
 
+func TestEditorStorageComponentRemoval(t *testing.T) {
+	m := newEditorApp()
+	m.dataDirectory = t.TempDir()
+	t.Setenv("EDITORX_INDEX_CACHE", t.TempDir())
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtimeFile := filepath.Join(m.dataDirectory, "theia", "0123456789abcdef", "resources", "app.asar")
+	profile := filepath.Join(m.dataDirectory, "theia", "profile", "settings.json")
+	for _, path := range []string{runtimeFile, profile} {
+		check(os.MkdirAll(filepath.Dir(path), 0700))
+		check(os.WriteFile(path, []byte("fixture"), 0600))
+	}
+	s := openTestSession(t, m)
+	m.showSettings(settingsStorage)
+	state := &m.appSettings.history.overview
+	check(s.WaitFor(func(app.Snapshot) bool { return state.ready }, 3*time.Second))
+	check(s.ClickLabel("button:管理按需组件"))
+	check(s.ClickLabel("button:移除…"))
+	check(s.ClickLabel("button:取消"))
+	if _, err := os.Stat(runtimeFile); err != nil {
+		t.Fatal("cancel removed a runtime", err)
+	}
+	check(s.ClickLabel("button:移除…"))
+	check(s.ClickLabel("button:确认移除"))
+	check(s.WaitFor(func(app.Snapshot) bool { return state.request == nil }, 3*time.Second))
+	if _, err := os.Stat(runtimeFile); !os.IsNotExist(err) || state.problem != "" || state.usage.components != 0 {
+		t.Fatal("confirmed removal failed", err, state.problem)
+	}
+	if data, err := os.ReadFile(profile); err != nil || string(data) != "fixture" {
+		t.Fatal("component removal affected the user profile", err)
+	}
+}
+
 func TestEditorStorageCountsAndClearsCache(t *testing.T) {
 	directory := t.TempDir()
 	t.Setenv("EDITORX_INDEX_CACHE", t.TempDir())
@@ -399,6 +436,9 @@ func TestEditorStorageCountsAndClearsCache(t *testing.T) {
 	preview := write(editorPreviewCacheDirectory+"/page-1234.html", 23)
 	rewrite := write(editorPreviewCacheDirectory+"/.viva-preview-4567", 7)
 	cli := write(editorCLICacheDirectory+"/reply-1234/nested/reply.txt", 34)
+	archive := write("document-components/EditorX-component-excel-0123456789abcdef.zip", 120)
+	theia := write("theia/0123456789abcdef/resources/app.asar", 218)
+	profile := write("theia/profile/settings.json", 11)
 	m := &editorApp{dataDirectory: directory}
 	activePreview, err := m.writePreviewFile("active preview")
 	if err != nil {
@@ -414,17 +454,18 @@ func TestEditorStorageCountsAndClearsCache(t *testing.T) {
 	if err := os.WriteFile(activeCLI, []byte("active CLI"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	retained := int64(120 + 15 + 12 + len("active preview") + len("active CLI"))
+	retained := int64(120 + 15 + 12 + 11 + len("active preview") + len("active CLI"))
 	const available = 23 + 7 + 34
 	scan, err := scanEditorStorage(context.Background(), directory, false)
-	if err != nil || scan.usage != (editorStorageUsage{data: retained + available, history: 53, cache: available}) {
+	if err != nil || scan.usage != (editorStorageUsage{data: retained + available, history: 53, cache: available, components: 338}) ||
+		len(scan.components) != 2 {
 		t.Fatalf("unexpected storage totals: %+v, %v", scan, err)
 	}
 	scan, err = scanEditorStorage(context.Background(), directory, true)
-	if err != nil || scan.cleared != available || scan.usage != (editorStorageUsage{data: retained, history: 53}) {
+	if err != nil || scan.cleared != available || scan.usage != (editorStorageUsage{data: retained, history: 53, components: 338}) {
 		t.Fatalf("unexpected storage after cleanup: %+v, %v", scan, err)
 	}
-	for _, path := range []string{settings, version, legacyDownload, unknownPreview, activePreview, activeCLI} {
+	for _, path := range []string{settings, version, legacyDownload, unknownPreview, activePreview, activeCLI, archive, theia, profile} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatal(err)
 		}

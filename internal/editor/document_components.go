@@ -25,6 +25,8 @@ import (
 var documentComponentManifest, extensionHostManifest, ctoolComponentManifest, drawioComponentManifest, theiaComponentManifest string
 
 const documentComponentTagPrefix = "components-v"
+const documentResourceKeepBytes = 24 << 20
+const documentResourceIdle = 45 * time.Second
 
 type documentComponentSource struct {
 	base   string
@@ -87,6 +89,9 @@ func readDocumentComponent(path string, spec doccomponents.Spec) (*doccomponents
 
 func (m *editorApp) documentComponent(kind string) (*doccomponents.Archive, error) {
 	if archive := m.documentResources[kind]; archive != nil {
+		if m.documentResourceUsed != nil {
+			m.documentResourceUsed[kind] = time.Now()
+		}
 		return archive, nil
 	}
 	spec := documentComponents()[kind]
@@ -119,7 +124,42 @@ func (m *editorApp) cacheDocumentComponent(kind string, archive *doccomponents.A
 	if m.documentResources == nil {
 		m.documentResources = make(map[string]*doccomponents.Archive)
 	}
+	if m.documentResourceUsed == nil {
+		m.documentResourceUsed = make(map[string]time.Time)
+	}
 	m.documentResources[kind] = archive
+	m.documentResourceUsed[kind] = time.Now()
+	m.reclaimDocumentResources(time.Now())
+}
+
+func (m *editorApp) reclaimDocumentResources(now time.Time) time.Time {
+	var retained int64
+	for kind, archive := range m.documentResources {
+		if used := m.documentResourceUsed[kind]; !used.IsZero() && now.Sub(used) >= documentResourceIdle {
+			delete(m.documentResources, kind)
+			delete(m.documentResourceUsed, kind)
+		} else {
+			retained += archive.Size()
+		}
+	}
+	for {
+		var oldest time.Time
+		var first string
+		for kind := range m.documentResources {
+			if used := m.documentResourceUsed[kind]; first == "" || used.Before(oldest) {
+				first, oldest = kind, used
+			}
+		}
+		if retained <= documentResourceKeepBytes || len(m.documentResources) <= 1 {
+			if first == "" || oldest.IsZero() {
+				return time.Time{}
+			}
+			return oldest.Add(documentResourceIdle)
+		}
+		retained -= m.documentResources[first].Size()
+		delete(m.documentResources, first)
+		delete(m.documentResourceUsed, first)
+	}
 }
 
 func (m *editorApp) viewerAssets(kind string) (fs.FS, error) {

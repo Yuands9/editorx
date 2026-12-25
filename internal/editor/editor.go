@@ -238,6 +238,7 @@ func (t *editorTab) modified() bool {
 }
 
 type editorApp struct {
+	markdownImageNotice  *markdownImageNotice
 	mcp                  mcpWindowState
 	markdownCell         *markdownCellEdit
 	markdownTablePrompt  *markdownTablePrompt
@@ -253,6 +254,7 @@ type editorApp struct {
 	markdownExport       *ui.EffectState[string, int]
 
 	documentResources         map[string]*doccomponents.Archive
+	documentResourceUsed      map[string]time.Time
 	documentComponentDownload *documentComponentRequest
 
 	todoX              todoXLauncher
@@ -320,6 +322,7 @@ type editorApp struct {
 	pending                 func()
 	workspace               *folderTree
 	showFiles               bool
+	filesVisibilityChosen   bool
 	showOutline             bool
 	outlinePopup            bool
 	filesSplit              ui.SplitterState
@@ -751,6 +754,9 @@ func (m *editorApp) removeTab(t *editorTab) {
 		}
 	}
 	m.rememberClosedTab(t)
+	if m.markdownImageNotice != nil && m.markdownImageNotice.tab == t {
+		m.markdownImageNotice = nil
+	}
 	m.untrackBackgroundPreview(t)
 	if t.protection != nil {
 		if t.protection.dirty() {
@@ -1592,6 +1598,8 @@ func (m *editorApp) releaseWindowState() {
 	m.backgroundPreviews = nil
 	m.workbenchBackground = workbenchBackground{}
 	m.documentComponentDownload, m.documentResources = nil, nil
+	m.documentResourceUsed = nil
+	m.markdownImageNotice = nil
 	m.debug = editorDebugLog{}
 	m.closeFileWatches()
 	m.closeProjectWatches()

@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -163,6 +164,86 @@ func TestMarkdownImageAuditUsesDraftsAndCatalog(t *testing.T) {
 	check(s.ClickLabel("assets/缺失.png"))
 	if m.markdownImageAudit != nil || m.active.doc.path != doc || m.active.source.text.CommittedString() != draft {
 		t.Fatal("opening the missing image did not return to its referring draft")
+	}
+}
+
+func TestMarkdownImageAuditLocalURLs(t *testing.T) {
+	root := t.TempDir()
+	image := putBacklinkFixture(t, root, "assets/图 #1.png", "image")
+	const target = "assets/图%20%231.png"
+	putBacklinkFixture(t, root, "note.md", "![图]("+target+"?v=2#preview)")
+	putBacklinkFixture(t, root, "page.html", "<img src='"+target+"#photo'>")
+	putBacklinkFixture(t, root, "orig.md", "[原图]("+fileURL(image)+")")
+	putBacklinkFixture(t, root, "large.htm", "<picture><source srcset='remote.png 1x, "+target+" 2x'></picture>")
+	putBacklinkFixture(t, root, "link.html", "<a href='"+target+"'>下载</a>")
+	putBacklinkFixture(t, root, "other.md", "![外部](https://example.test/"+target+")")
+	result, err := auditMarkdownImages(t.Context(), root, nil, nil)
+	if err != nil || result.skipped != 0 {
+		t.Fatal(err, result.skipped)
+	}
+	for _, row := range result.rows {
+		if row.path == image && !row.missing && len(row.documents) == 5 {
+			return
+		}
+	}
+	t.Fatalf("expected five local references, got %+v", result.rows)
+}
+
+func TestMarkdownImageRecycleRechecksSavedReferences(t *testing.T) {
+	root := t.TempDir()
+	image := putBacklinkFixture(t, root, "assets/shared.png", "test image")
+	doc := putBacklinkFixture(t, root, "note.md", "![shared](assets/shared.png)")
+	m := newEditorApp()
+	m.load(doc)
+	m.active.source.replace("Temporary draft removed the image.")
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(s.ClickLabel("button:更多"))
+	check(s.ClickLabel("menuitem:图片资产"))
+	check(s.WaitFor(func(app.Snapshot) bool {
+		return m.markdownImageAudit != nil && m.markdownImageAudit.request == nil
+	}, 3*time.Second))
+	check(s.ClickLabel("button:移到回收站…"))
+	if _, err := os.Stat(image); err != nil {
+		t.Fatal("opening confirmation changed the file", err)
+	}
+	check(s.ClickLabel("button:确认移到回收站"))
+	check(s.WaitFor(func(app.Snapshot) bool { return m.markdownImageAudit.warning != "" }, 3*time.Second))
+	if _, err := os.Stat(image); err != nil {
+		t.Fatal("recycling removed an image referenced by the saved document", err)
+	}
+	if os.Getenv("EDITORX_TEST_IMAGE_RECYCLE") != "1" {
+		return
+	}
+	check(os.WriteFile(doc, []byte("Image was removed and the document was saved."), 0600))
+	check(s.ClickLabel("button:移到回收站…"))
+	check(os.WriteFile(image, []byte("replacement while confirmation was open"), 0600))
+	check(s.ClickLabel("button:确认移到回收站"))
+	check(s.WaitFor(func(app.Snapshot) bool { return m.markdownImageAudit.warning != "" }, 3*time.Second))
+	if _, err := os.Stat(image); err != nil {
+		t.Fatal("recycled a file replaced while awaiting confirmation", err)
+	}
+	m.active.source.replace("![草稿](assets/shared.png?v=1)")
+	check(s.ClickLabel("button:移到回收站…"))
+	check(s.ClickLabel("button:确认移到回收站"))
+	check(s.WaitFor(func(app.Snapshot) bool { return m.markdownImageAudit.warning != "" }, 3*time.Second))
+	if _, err := os.Stat(image); err != nil {
+		t.Fatal("recycled a file referenced by an unsaved draft", err)
+	}
+	m.active.source.replace("No more references.")
+	check(s.ClickLabel("button:移到回收站…"))
+	check(s.ClickLabel("button:确认移到回收站"))
+	check(s.WaitFor(func(app.Snapshot) bool {
+		_, err := os.Stat(image)
+		return os.IsNotExist(err) || m.markdownImageAudit.warning != ""
+	}, 3*time.Second))
+	if m.markdownImageAudit.warning != "" {
+		t.Fatal(m.markdownImageAudit.warning)
 	}
 }
 

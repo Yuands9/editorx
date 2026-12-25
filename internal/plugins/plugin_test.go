@@ -12,18 +12,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"testing"
 )
-
-func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && os.Args[1] == WorkerArgument {
-		Worker(os.Stdin, os.Stdout)
-		return
-	}
-	os.Exit(m.Run())
-}
 
 func TestPluginPackageAndWorker(t *testing.T) {
 	pkg, err := ReadDirectory(filepath.Join("..", "..", "plugins", "examples", "selection-prefix"))
