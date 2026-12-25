@@ -19,12 +19,12 @@ func (input *markdownPreviewInput) selectionFocused(id gfx.ID) bool {
 	return !id.IsZero() && (id == input.id || slices.Contains(input.selectionActions[:], id) || slices.Contains(input.toolbarActions, id))
 }
 
-func (input *markdownPreviewInput) placeSelectionToolbar(d *ui.DrawContext) {
+func (input *markdownPreviewInput) placeSelectionToolbar(d *ui.DrawContext, inTable bool) {
 	bounds := gfx.Rect{}
 	live := &input.live
 	editor := live.tab.source.text
 	selection := editor.Selection()
-	if live.enabled && !live.dragging && !input.menu && !input.formattingMenuOpen() && !input.blockControls.open && !input.blockControls.groupOpen && !input.blockControls.drag.started &&
+	if live.enabled && !inTable && !live.dragging && !input.menu && !input.formattingMenuOpen() && !input.blockControls.open && !input.blockControls.groupOpen && !input.blockControls.drag.started &&
 		selection.Start != selection.End && !editor.CompositionActive() &&
 		input.selectionFocused(d.Canvas.Focused()) && input.source == editor.String() {
 		start, end := min(selection.Start, selection.End), max(selection.Start, selection.End)

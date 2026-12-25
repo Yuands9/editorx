@@ -48,6 +48,7 @@ type markdownInsertPicker struct {
 
 func (input *markdownPreviewInput) openInsertPicker() {
 	clear(input.toolbarMenus[:])
+	input.tablePicker.open = false
 	state := &input.insertPicker
 	state.open, state.focus = true, true
 	state.query.SetText("")

@@ -634,7 +634,7 @@ func tableSeparator(rest string) int {
 			ok = false
 		}
 	})
-	if !ok || columns == 0 || columns > maxColumns {
+	if !ok || columns == 0 || columns > MaxTableColumns {
 		return 0
 	}
 	return columns
@@ -664,7 +664,7 @@ func eachCell(row string, fn func(cell string, start int)) {
 // table reads the table whose header is header and whose separator line starts
 // at pos, and returns where the text after it begins.
 func (d *Document) table(header, src string, headerStart, pos, quote, columns int) int {
-	var aligns [maxColumns]Align
+	var aligns [MaxTableColumns]Align
 	count := 0
 	sepEnd := strings.IndexByte(src[pos:], '\n')
 	if sepEnd < 0 {
@@ -674,7 +674,7 @@ func (d *Document) table(header, src string, headerStart, pos, quote, columns in
 	eachCell(sep, func(cell string, _ int) {
 		cell = strings.TrimSpace(cell)
 		left, right := strings.HasPrefix(cell, ":"), strings.HasSuffix(cell, ":")
-		if count >= maxColumns {
+		if count >= MaxTableColumns {
 			return
 		}
 		switch {

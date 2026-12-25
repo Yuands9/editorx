@@ -39,12 +39,16 @@ func markdownTableBlock(source string, offset int) (*markdown.Document, *markdow
 
 func simpleMarkdownTable(source string, offset int) ([]markdownTableRow, int) {
 	_, block := markdownTableBlock(source, offset)
+	return markdownTableRows(source, block)
+}
+
+func markdownTableRows(source string, block *markdown.Block) ([]markdownTableRow, int) {
 	if block == nil {
 		return nil, 0
 	}
 	var rows []markdownTableRow
 	position := block.Start
-	for line := range strings.SplitSeq(source[block.Start:block.End], "\n") {
+	for line := range strings.SplitSeq(source[block.Start:block.TableContentEnd()], "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		quote := markdown.QuotePrefixUpTo(line, block.Quote)
 		columns := markdownTableColumns(line[quote:])

@@ -43,7 +43,9 @@ func changeMarkdownTable(source string, cell components.MarkdownTableCell, actio
 		return source[:start] + source[end:], components.MarkdownTableCell{SourceStart: start, Row: -1}, true
 	}
 
-	rows, width := simpleMarkdownTable(source, cell.SourceStart)
+	_, block := markdownTableBlock(source, cell.SourceStart)
+	rows, width := markdownTableRows(source, block)
+	original := cell
 	row := cell.Row
 	if row > 0 {
 		row++
@@ -156,6 +158,11 @@ func changeMarkdownTable(source string, cell components.MarkdownTableCell, actio
 		}
 	default:
 		return "", cell, false
+	}
+	if block.TableLayout != nil {
+		layout := markdownTableLayoutAfterStructure(block, original, action, amount)
+		delta := len(next) - len(source)
+		next = next[:end+delta] + markdownTableTrailer(source, block, layout) + next[block.End+delta:]
 	}
 	if _, _, _, ok := markdownTableCellRange(next, cell); !ok {
 		cell.Column = 0 // A short Markdown row can have implied cells at its end.

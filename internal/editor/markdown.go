@@ -65,6 +65,13 @@ type markdownPreviewInput struct {
 	toolbarBounds    gfx.Rect
 	toolbarMenus     [markdownToolbarMenuCount]bool
 	insertPicker     markdownInsertPicker
+	tablePicker      markdownTablePicker
+	tableStyleOpen   bool
+	tableMenuOpen    bool
+	tableToolbar     gfx.Rect
+	tableToolbarAt   int
+	tableBorders     []markdownTableBorder
+	tableDrag        markdownTableDrag
 	customColorOpen  bool
 	customColorHex   ui.Field
 	lineSpacing      float32
@@ -184,6 +191,10 @@ func (input *markdownPreviewInput) actionKey(event gfx.KeyEvent) gfx.EventResult
 	if input.blocked || event.Release {
 		return gfx.EventResult{}
 	}
+	if event.Key == gfx.KeyEscape && !input.tableDrag.border.id.IsZero() {
+		input.cancelTableDrag()
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
 	if event.Modifiers != 0 || event.Key != gfx.KeyEnter && event.Key != gfx.KeySpace {
 		return input.live.key(event)
 	}
@@ -199,6 +210,9 @@ func (input *markdownPreviewInput) pointer(event gfx.PointerEvent) gfx.EventResu
 		return gfx.EventResult{}
 	}
 	if result := input.columnDividerPointer(event); result.Handled {
+		return result
+	}
+	if result := input.tableBorderPointer(event); result.Handled {
 		return result
 	}
 	if result := input.scrollbarPointer(event); result.Handled {
@@ -657,6 +671,7 @@ func (m *editorApp) markdownPreview(c ui.C, t *editorTab, blocked bool) {
 	t.markdown.Style.CodeHeader = markdownCodeHeader
 	t.markdown.Style.TableCells = !t.source.readOnly
 	t.markdown.Style.ColumnWidth = t.markdownInput.previewColumnWidth
+	t.markdown.Style.TableLayout = t.markdownInput.previewTableLayout
 	if t.markdown.Style.DetailsCollapsed == nil {
 		t.markdown.Style.DetailsCollapsed = func(start int) bool { return t.markdownInput.collapsedDetails[start] }
 	}
@@ -691,6 +706,7 @@ func (m *editorApp) markdownPreview(c ui.C, t *editorTab, blocked bool) {
 			t.markdownInput.toggleTask = func(task components.MarkdownTask) { m.toggleMarkdownTask(t, task) }
 		}
 	}
+	t.markdownInput.toolbarActions = t.markdownInput.toolbarActions[:0]
 	ui.Column(c).FillHeight().Grow(1).MinWidth(0).PadX(24).Children(func() {
 		if t.source.readOnly {
 			ui.Row(c).FillWidth().Height(28).Items(ui.Center).Gap(5).Children(func() {
@@ -713,13 +729,18 @@ func (m *editorApp) markdownPreview(c ui.C, t *editorTab, blocked bool) {
 		if count := len(t.markdownImages.missing); count > 0 {
 			ui.Text(c, fmt.Sprintf(uiText("%d 张图片不可用"), count)).Muted().FontSize(12).Ellipsis()
 		}
+		table, cell, wholeTable := t.markdownInput.currentMarkdownTableSelection()
 		box := m.selectableMarkdown(c.Part("preview"), "Markdown 预览", &t.markdown, &t.markdownInput, blocked).
 			FillWidth().Grow(1).DrawOver(func(d *ui.DrawContext) {
 			t.markdownInput.drawCodeActions(d)
 			t.markdownInput.drawTaskActions(d)
 			t.markdownInput.drawMarkdownDetails(d)
 			t.markdownInput.drawMarkdownColumns(d)
+			if live.enabled && table != nil {
+				t.markdownInput.drawMarkdownTableSelection(d, cell, wholeTable)
+			}
 			live.draw(d)
+			t.markdownInput.drawMarkdownTableBorders(d, table, cell)
 			if t.markdownInput.bounds != d.Rect && t.markdownTextEdit != nil {
 				d.Canvas.RequestFrame()
 			}
@@ -740,10 +761,14 @@ func (m *editorApp) markdownPreview(c ui.C, t *editorTab, blocked bool) {
 				d.Canvas.RequestFrame()
 			}
 			t.markdownInput.drawScrollbar(d)
-			t.markdownInput.placeSelectionToolbar(d)
+			t.markdownInput.placeSelectionToolbar(d, table != nil)
+			t.markdownInput.placeTableToolbar(d, table, cell)
 			t.markdownInput.drawMarkdownBlockControls(d)
 		})
 		if live.enabled {
+			if table != nil && box.Shortcut(keymap.Primary, "enter") {
+				c.After(func() { live.continueAfterTable(table.Start) })
+			}
 			for level := range 7 {
 				if box.Shortcut(ui.Ctrl|ui.Alt, strconv.Itoa(level)) {
 					c.After(func() { live.formatMarkdownSelection(level) })
@@ -791,6 +816,7 @@ func (m *editorApp) markdownPreview(c ui.C, t *editorTab, blocked bool) {
 			if live.enabled {
 				m.markdownSelectionToolbar(c, &t.markdownInput)
 				m.markdownBlockHandle(c, &t.markdownInput)
+				m.markdownTableTools(c.Part("table-tools"), t, table, cell, wholeTable)
 			}
 			m.markdownTextEditor(c, t)
 		}

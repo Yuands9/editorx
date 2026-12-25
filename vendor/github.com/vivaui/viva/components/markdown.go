@@ -17,6 +17,7 @@ import (
 type MarkdownStyle struct {
 	ColumnWidth      func(int, int) int
 	DetailsCollapsed func(int) bool
+	TableLayout      func(int, *markdown.TableLayout) *markdown.TableLayout
 	// Size is the body text size. Headings are scaled from it, inline code and
 	// code blocks are a point smaller.
 	Size float32
@@ -187,6 +188,7 @@ type MarkdownTableCell struct {
 	SourceStart, Row, Column int
 	TextStart, TextEnd       int
 	bounds                   gfx.Rect
+	availableWidth           float32
 }
 
 type markdownCodePreview struct {
@@ -290,6 +292,33 @@ func (v *MarkdownView) TableCellAt(point gfx.Point) (MarkdownTableCell, bool) {
 		}
 	}
 	return MarkdownTableCell{}, false
+}
+
+// TableCellBounds returns the cell rectangle at the last paint position.
+func (v *MarkdownView) TableCellBounds(cell MarkdownTableCell) (gfx.Rect, bool) {
+	if !v.painted {
+		return gfx.Rect{}, false
+	}
+	index := sort.Search(len(v.tableCells), func(i int) bool {
+		target := v.tableCells[i]
+		if target.SourceStart != cell.SourceStart {
+			return target.SourceStart > cell.SourceStart
+		}
+		if target.Row != cell.Row {
+			return target.Row > cell.Row
+		}
+		return target.Column >= cell.Column
+	})
+	if index == len(v.tableCells) {
+		return gfx.Rect{}, false
+	}
+	target := v.tableCells[index]
+	if target.SourceStart != cell.SourceStart || target.Row != cell.Row || target.Column != cell.Column {
+		return gfx.Rect{}, false
+	}
+	bounds := target.bounds
+	bounds.X, bounds.Y = bounds.X+v.paintX, bounds.Y+v.paintY
+	return bounds, true
 }
 
 // TextForSourceSelection returns the rendered portion of a source selection.
@@ -680,6 +709,7 @@ const (
 
 type mdBox struct {
 	kind       mdBoxKind
+	accent     uint8
 	x, y, w, h float32
 }
 
@@ -1304,29 +1334,63 @@ func (l *mdLayout) table(b *markdown.Block, x, width, y float32, t mdFont) float
 		return y
 	}
 	rows := len(cells) / columns
-	var natural, widths [24]float32
+	layout := b.TableLayout
+	if l.style.TableLayout != nil {
+		layout = l.style.TableLayout(b.Start, layout)
+	}
+	var format markdown.TableLayout
+	if layout != nil {
+		format = *layout
+	}
+	var natural, widths [markdown.MaxTableColumns]float32
+	minimum := float32(2 * markdownCellPadX)
+	if l.style.Live {
+		minimum = max(minimum, min(88, width/float32(columns)))
+	}
 	for c := 0; c < columns; c++ {
-		natural[c] = 2 * markdownCellPadX
+		natural[c] = minimum
 	}
 	head := t
 	head.weight = gfx.WeightSemibold
 	for i, cell := range cells[:rows*columns] {
 		style := t
-		if i < columns {
+		if i < columns && !format.PlainHeader || format.HeaderCol && i%columns == 0 {
 			style = head
 		}
 		c := i % columns
 		natural[c] = max(natural[c], l.natural(l.editableSpans(doc.CellSpans(cell)), style)+2*markdownCellPadX)
 	}
+	manual := false
 	var total float32
 	for c := 0; c < columns; c++ {
+		if c < len(format.Widths) && format.Widths[c] > 0 {
+			natural[c] = float32(min(4096, max(32, format.Widths[c])))
+			manual = true
+		}
 		total += natural[c]
+	}
+	if manual {
+		for c := range columns {
+			total += max(0, 32-natural[c])
+			natural[c] = max(32, natural[c])
+		}
 	}
 	if total <= width {
 		widths = natural
+		if format.Fit {
+			for c := range columns {
+				widths[c] += (width - total) / float32(columns)
+			}
+		}
+	} else if manual {
+		floor := min(float32(32), width/float32(columns))
+		extra := width - floor*float32(columns)
+		for c := range columns {
+			widths[c] = floor + (natural[c]-floor)*extra/(total-floor*float32(columns))
+		}
 	} else {
 		remaining, free := width, columns
-		var fixed [24]bool
+		var fixed [markdown.MaxTableColumns]bool
 		for free > 0 {
 			share := remaining / float32(free)
 			changed := false
@@ -1352,6 +1416,7 @@ func (l *mdLayout) table(b *markdown.Block, x, width, y float32, t mdFont) float
 	for c := 0; c < columns; c++ {
 		tableW += widths[c]
 	}
+	tableTop := y
 	for r := 0; r < rows; r++ {
 		if l.lines >= markdownMaxLines {
 			rows = r
@@ -1361,12 +1426,12 @@ func (l *mdLayout) table(b *markdown.Block, x, width, y float32, t mdFont) float
 			v.plain = append(v.plain, '\n')
 		}
 		rowTop := y
-		rowBottom := y + 2*markdownCellPadY + t.line
+		rowBottom := y + max(2*markdownCellPadY+t.line, float32(min(format.Heights[r], 1000)))
 		cx := x
 		for c := 0; c < columns; c++ {
 			cell := cells[r*columns+c]
 			style := t
-			if r == 0 {
+			if r == 0 && !format.PlainHeader || format.HeaderCol && c == 0 {
 				style = head
 			}
 			if c > 0 {
@@ -1384,16 +1449,29 @@ func (l *mdLayout) table(b *markdown.Block, x, width, y float32, t mdFont) float
 				v.tableCells = append(v.tableCells, MarkdownTableCell{
 					SourceStart: b.Start, Row: r, Column: c,
 					TextStart: cells[r*columns+c].Start, TextEnd: cells[r*columns+c].End,
-					bounds: gfx.Rect{X: cx, Y: rowTop, Width: widths[c], Height: rowBottom - rowTop},
+					bounds:         gfx.Rect{X: cx, Y: rowTop, Width: widths[c], Height: rowBottom - rowTop},
+					availableWidth: width,
 				})
 				cx += widths[c]
 			}
 		}
 		y = rowBottom
-		if r == 0 {
-			v.boxes = append(v.boxes, mdBox{kind: mdBoxHead, x: x, y: rowTop, w: tableW, h: rowBottom - rowTop})
+		if r == 0 && !format.PlainHeader {
+			v.boxes = append(v.boxes, mdBox{kind: mdBoxHead, accent: format.Accent, x: x, y: rowTop, w: tableW, h: rowBottom - rowTop})
+		} else if format.HeaderCol {
+			v.boxes = append(v.boxes, mdBox{kind: mdBoxHead, accent: format.Accent, x: x, y: rowTop, w: widths[0], h: rowBottom - rowTop})
 		}
-		v.boxes = append(v.boxes, mdBox{kind: mdBoxLine, x: x, y: y - 1, w: tableW, h: 1})
+		v.boxes = append(v.boxes, mdBox{kind: mdBoxLine, accent: format.Accent, x: x, y: y - 1, w: tableW, h: 1})
+	}
+	if l.style.Live && y > tableTop {
+		v.boxes = append(v.boxes, mdBox{kind: mdBoxLine, accent: format.Accent, x: x, y: tableTop, w: tableW, h: 1})
+		boundary := x
+		for column := 0; column <= columns; column++ {
+			v.boxes = append(v.boxes, mdBox{kind: mdBoxLine, accent: format.Accent, x: min(boundary, x+tableW-1), y: tableTop, w: 1, h: y - tableTop})
+			if column < columns {
+				boundary += widths[column]
+			}
+		}
 	}
 	return y
 }
@@ -2081,9 +2159,19 @@ func (v *MarkdownView) Paint(canvas *gfx.Canvas, p MarkdownPaint) {
 		case mdBoxBar:
 			canvas.Rounded(rect, 1.5, look.Line)
 		case mdBoxLine:
-			canvas.Fill(rect, look.Line)
+			line := look.Line
+			if accent := markdownTableAccent(box.accent); accent.Alpha > 0 {
+				line = accent
+				line.Alpha = .55
+			}
+			canvas.Fill(rect, line)
 		case mdBoxHead:
-			canvas.Rounded(rect, 4, look.InlineCodeFill)
+			fill := look.InlineCodeFill
+			if accent := markdownTableAccent(box.accent); accent.Alpha > 0 {
+				fill = accent
+				fill.Alpha = .21
+			}
+			canvas.Rounded(rect, 4, fill)
 		case mdBoxCallout:
 			canvas.Rounded(rect, look.Radius, look.Callout)
 		case mdBoxDetails:

@@ -141,6 +141,7 @@ type Block struct {
 	// Columns is the number of columns of a Table.
 	Columns     int
 	ColumnGroup *ColumnGroup
+	TableLayout *TableLayout
 	// Start and End are the byte range of the block in the text given to
 	// Document.Parse: from the first byte of its first line to the end of its
 	// last line, not counting that line's break. Both lie on line boundaries,
@@ -198,10 +199,12 @@ func (d *Document) CellSpans(c Cell) []Span { return d.spans[c.lo:c.hi] }
 const (
 	maxQuote   = 8
 	maxLevel   = 16
-	maxColumns = 24
 	maxLink    = 2048
 	maxNesting = 6
 )
+
+// MaxTableColumns is the largest number of columns supported by a pipe table.
+const MaxTableColumns = 24
 
 // Parse replaces the content of d with the blocks of src.
 func (d *Document) Parse(src string) {
@@ -399,6 +402,7 @@ func (d *Document) Parse(src string) {
 				if table.End > lineStart && src[table.End-1] == '\r' {
 					table.End--
 				}
+				pos = table.readTableLayout(src, pos)
 				d.stack = d.stack[:0]
 				open = -1
 				continue

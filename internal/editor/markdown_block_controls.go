@@ -84,7 +84,7 @@ func (input *markdownPreviewInput) markdownBlockBounds() (blockVisual, groupVisu
 	controls := &input.blockControls
 	preview := input.preview
 	if preview == nil || !input.live.enabled || input.live.dragging || input.live.tab.source.text.CompositionActive() ||
-		input.scrollDragging || !input.columnDrag.id.IsZero() || controls.drag.started {
+		input.scrollDragging || !input.columnDrag.id.IsZero() || !input.tableDrag.border.id.IsZero() || controls.drag.started {
 		return
 	}
 	bounds, point := input.bounds, controls.point
@@ -124,7 +124,7 @@ func (input *markdownPreviewInput) markdownBlockBounds() (blockVisual, groupVisu
 			if anchor, ok := markdownHoverAnchor(anchors, fixed, controls.start, y); ok &&
 				markdownBlockAtStart(markdownContentDocument(doc, anchor.Start), anchor.Start) != nil {
 				rect := gfx.Rect{X: column.Bounds.X + 2, Y: anchor.Top, Width: max(0, column.Bounds.Width-4), Height: anchor.Bottom - anchor.Top}
-				blockVisual = input.makeMarkdownBlockVisual(anchor.Start, rect, bounds.X+column.Bounds.X+2)
+				blockVisual = input.makeMarkdownContentVisual(anchor.Start, rect, bounds.X+column.Bounds.X+2, fixed)
 			}
 			return
 		}
@@ -137,7 +137,7 @@ func (input *markdownPreviewInput) markdownBlockBounds() (blockVisual, groupVisu
 		return
 	}
 	rect := gfx.Rect{Y: anchor.Top, Width: max(0, bounds.Width-9), Height: anchor.Bottom - anchor.Top}
-	return input.makeMarkdownBlockVisual(anchor.Start, rect, gripX), groupVisual
+	return input.makeMarkdownContentVisual(anchor.Start, rect, gripX, fixed), groupVisual
 }
 
 func markdownHoverAnchor(anchors []components.MarkdownAnchor, fixed bool, start int, y float32) (components.MarkdownAnchor, bool) {
@@ -153,6 +153,18 @@ func markdownHoverAnchor(anchors []components.MarkdownAnchor, fixed bool, start 
 		}
 	}
 	return components.MarkdownAnchor{}, false
+}
+
+func (input *markdownPreviewInput) makeMarkdownContentVisual(start int, rect gfx.Rect, gripX float32, fixed bool) markdownBlockVisual {
+	if table, ok := input.preview.View.TableBounds(start); ok {
+		gripX = max(gripX, table.X-markdownBlockGripSize-markdownBlockGripGap)
+		point := input.blockControls.point
+		if !fixed && (point.X < gripX || point.X >= table.Right() || point.Y < table.Y || point.Y >= table.Bottom()) {
+			return markdownBlockVisual{}
+		}
+		rect = table.Offset(-input.bounds.X, input.paintedOffset-input.bounds.Y)
+	}
+	return input.makeMarkdownBlockVisual(start, rect, gripX)
 }
 
 func (input *markdownPreviewInput) makeMarkdownBlockVisual(start int, rect gfx.Rect, handleX float32) markdownBlockVisual {
@@ -207,8 +219,11 @@ func (m *editorApp) markdownBlockHandle(c ui.C, input *markdownPreviewInput) {
 	if controls.group.handle.Width > 0 && !controls.open {
 		m.markdownBlockMenu(c, input, controls.group, &controls.groupOpen, true)
 	}
-	if controls.handle.Width > 0 && !controls.groupOpen && input.selectionToolbar.Width == 0 {
-		m.markdownBlockMenu(c, input, controls.markdownBlockVisual, &controls.open, false)
+	if controls.handle.Width > 0 && !controls.groupOpen {
+		_, table := input.preview.View.TableBounds(controls.start)
+		if input.selectionToolbar.Width == 0 || table {
+			m.markdownBlockMenu(c, input, controls.markdownBlockVisual, &controls.open, false)
+		}
 	}
 }
 
@@ -221,12 +236,15 @@ func (m *editorApp) markdownBlockMenu(c ui.C, input *markdownPreviewInput, visua
 		return
 	}
 	style := markdownStyleAt(block)
+	selectTable := block.Kind == markdown.Table
 	convert := block.Kind != markdown.Columns && block.Kind != markdown.Table && block.Kind != markdown.Rule && (block.Kind != markdown.Code || block.FenceClose >= 0)
 	insideColumn := markdownBlockEditScope(doc, start, len(input.source)).side >= 0
 	indent, outdent := input.live.canIndentBlock(block)
 	id, label, icon := "markdown-block-controls", "块操作", markdownBlockGripIcon
 	if group {
 		id, label, icon = "markdown-columns-controls", "分栏操作", markdownColumnsGripIcon
+	} else if selectTable {
+		label = "选中整张表格"
 	}
 	ui.Overlay(c.Part(id), ui.OverlaySpec{Band: ui.LayerPaneChrome, Bounds: visual.handle}).Children(func() {
 		ui.Row(c).Fill().Children(func() {
@@ -234,7 +252,16 @@ func (m *editorApp) markdownBlockMenu(c ui.C, input *markdownPreviewInput, visua
 				Width(visual.handle.Width).Height(visual.handle.Height).MinWidth(0).PadX(0)
 			if !group && markdownBlockDraggable(block) {
 				controls.handleID = anchor.N().ID
-				anchor.Tooltip(uiText("单击打开块操作，拖动可移动块"))
+				if !selectTable {
+					anchor.Tooltip(uiText("单击打开块操作，拖动可移动块"))
+				}
+			}
+			if selectTable {
+				anchor.Tooltip(uiText("单击选中整张表格，拖动可移动表格"))
+				if anchor.Clicked() {
+					c.After(func() { input.live.selectMarkdownTable(start) })
+				}
+				return
 			}
 			if anchor.Clicked() {
 				*open = !*open

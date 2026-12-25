@@ -497,7 +497,10 @@ func rawHTML(root ast.Node, source []byte) []string {
 			if typed.HasClosure() {
 				lines = append(lines, string(typed.ClosureLine.Value(source)))
 			}
-			raw = append(raw, strings.Join(lines, "\n"))
+			markup := strings.Join(lines, "\n")
+			if !markdown.IsTableLayoutComment(markup) {
+				raw = append(raw, markup)
+			}
 		}
 		for child := node.FirstChild(); child != nil; child = child.NextSibling() {
 			visit(child)

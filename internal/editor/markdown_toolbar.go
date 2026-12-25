@@ -134,7 +134,6 @@ func markdownFormatButton(c ui.C, label, symbol string, icon gfx.Icon, active, d
 
 func (m *editorApp) markdownFormatting(c ui.C, tab *editorTab, disabled bool) {
 	input, editor := &tab.markdownInput, tab.source.text
-	input.toolbarActions = input.toolbarActions[:0]
 	live := &input.live
 	doc := tab.markdown.ParsedDocument()
 	at := editor.ByteOffset(editor.Caret())
@@ -147,18 +146,15 @@ func (m *editorApp) markdownFormatting(c ui.C, tab *editorTab, disabled bool) {
 	if style >= 0 {
 		styleLabel = uiText(markdownBlockStyles[style].label)
 	}
-	tableCell, inTable := components.MarkdownTableCell{}, false
-	if len(blocks) < 2 && block != nil && block.Kind == markdown.Table {
-		if _, index, ok := markdownLiveCell(content, block, at); ok {
-			tableCell = components.MarkdownTableCell{SourceStart: block.Start, Row: index / block.Columns, Column: index % block.Columns}
-			inTable = true
-		}
-	}
 	align, alignable := markdown.AlignLeft, false
 	if block != nil {
 		align, alignable = block.Align, block.Quote == 0 && (block.Kind == markdown.Paragraph || block.Kind == markdown.Heading)
 	}
-	width := input.toolbarBounds.Width
+	tableButtonWidth := float32(28)
+	if input.toolbarBounds.Width >= 1020 {
+		tableButtonWidth = 105
+	}
+	width := input.toolbarBounds.Width - tableButtonWidth - 3
 	// Keep everyday controls in place as the editor or a split pane narrows.
 	inlineCount := 0
 	if width >= 250 {
@@ -190,6 +186,7 @@ func (m *editorApp) markdownFormatting(c ui.C, tab *editorTab, disabled bool) {
 			wasOpen := *open
 			clear(input.toolbarMenus[:])
 			input.insertPicker.open = false
+			input.tablePicker.open = false
 			*open = !wasOpen
 		}
 		if unavailable {
@@ -242,6 +239,7 @@ func (m *editorApp) markdownFormatting(c ui.C, tab *editorTab, disabled bool) {
 	}
 	ui.Row(c).Fill().Clip().Items(ui.Center).Gap(3).Children(func() {
 		m.markdownInsertPickerButton(c, input, editDisabled)
+		m.markdownTablePickerButton(c.Part("table-insert"), input, tableButtonWidth, editDisabled)
 		if historyButtons {
 			button("撤销", "↶", gfx.Icon{}, false, editDisabled || !editor.CanUndo(), func() { live.undo(true) })
 			button("重做", "↷", gfx.Icon{}, false, editDisabled || !editor.CanRedo(), func() { live.undo(false) })
@@ -253,11 +251,7 @@ func (m *editorApp) markdownFormatting(c ui.C, tab *editorTab, disabled bool) {
 		if historyButtons {
 			separator()
 		}
-		if styleButton && inTable {
-			menuButton(markdownToolbarStyles, "表格操作", uiText("表格"), chevronDownIcon, editDisabled, func(menu *ui.MenuItems) {
-				m.markdownTableMenu(c, menu, tab, tableCell)
-			})
-		} else if styleButton {
+		if styleButton {
 			menuButton(markdownToolbarStyles, "格式", styleLabel, chevronDownIcon, editDisabled, func(menu *ui.MenuItems) {
 				markdownHeadingMenu(c, menu, style, false, markdownBlockEditScope(doc, at, len(tab.markdown.Source)).side >= 0, format)
 				menu.Separator()
@@ -335,11 +329,7 @@ func (m *editorApp) markdownFormatting(c ui.C, tab *editorTab, disabled bool) {
 				}
 				menu.Separator()
 			}
-			if !styleButton && inTable {
-				menu.Sub(uiText("表格操作"), func(next *ui.MenuItems) {
-					m.markdownTableMenu(c, next, tab, tableCell)
-				}).Disabled(editDisabled)
-			} else if !styleButton {
+			if !styleButton {
 				menu.Sub(uiText("格式"), func(next *ui.MenuItems) {
 					markdownHeadingMenu(c, next, style, editDisabled, markdownBlockEditScope(doc, at, len(tab.markdown.Source)).side >= 0, format)
 				})
@@ -457,7 +447,7 @@ func markdownSpacingMenu(c ui.C, menu *ui.MenuItems, tab *editorTab) {
 }
 
 func (input *markdownPreviewInput) formattingMenuOpen() bool {
-	if input.insertPicker.open {
+	if input.insertPicker.open || input.tablePicker.open || input.tableStyleOpen || input.tableMenuOpen {
 		return true
 	}
 	for _, open := range input.toolbarMenus {

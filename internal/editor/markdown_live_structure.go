@@ -236,6 +236,14 @@ func (live *markdownLiveInput) insert(event window.TextEvent, source string, sta
 	if block != nil {
 		switch {
 		case block.Kind == markdown.Table:
+			if event.Kind == window.TextPaste && strings.ContainsRune(value, '\t') {
+				if target, index, ok := markdownLiveCell(doc, block, start); ok && end <= target.RawEnd {
+					cell := components.MarkdownTableCell{SourceStart: block.Start, Row: index / block.Columns, Column: index % block.Columns}
+					if live.pasteMarkdownTableCells(source, cell, value) {
+						return
+					}
+				}
+			}
 			value = markdownLiveTableText(value)
 		case block.Kind == markdown.Code:
 			value = strings.ReplaceAll(value, "\n", "\n"+markdownLiveCodePrefix(source, block))

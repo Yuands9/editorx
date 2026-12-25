@@ -20,6 +20,8 @@ func (tab *editorTab) setMarkdownEditingClosed(closed bool) {
 	tab.markdownInput.blockControls = markdownBlockControls{}
 	tab.markdownInput.formatBrush = 0
 	tab.markdownInput.columnDrag = markdownColumnDrag{}
+	tab.markdownInput.tableDrag = markdownTableDrag{}
+	tab.markdownInput.tableStyleOpen = false
 	tab.markdown.Relayout()
 	if closed {
 		tab.markdownMode = "预览"
@@ -258,9 +260,13 @@ func (live *markdownLiveInput) insertTable() {
 }
 
 func (live *markdownLiveInput) insertTableAfter(at int) {
-	first, second := uiText("名称"), uiText("状态")
-	value := "| " + first + " | " + second + " |\n| --- | --- |\n|   |   |"
-	live.insertBlockBelow(at, value, 2, 2+len(first))
+	if !live.available() || live.tab.source.text.CompositionActive() {
+		return
+	}
+	input := &live.tab.markdownInput
+	clear(input.toolbarMenus[:])
+	input.insertPicker.open = false
+	input.tablePicker = markdownTablePicker{open: true, focus: true, after: at, rows: 2, columns: 2}
 }
 
 type markdownLinkForm struct {

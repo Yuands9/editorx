@@ -92,6 +92,7 @@ func TestMarkdownDefaultsToEditablePreviewAndCanBeLocked(t *testing.T) {
 	}
 	check(s.ClickLabel("button:格式"))
 	check(s.ClickLabel("menuitem:插入表格"))
+	check(s.ClickLabel("button:2 行 × 2 列"))
 	if !strings.Contains(editor.CommittedString(), "| 名称 | 状态 |\n| --- | --- |") {
 		t.Fatalf("table source = %q", editor.CommittedString())
 	}

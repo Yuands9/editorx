@@ -298,6 +298,16 @@ var tableViewIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: 
 	gfx.MoveTo(10, 5), gfx.LineTo(10, 19),
 }}
 
+var markdownAddTableRowIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound, Commands: []gfx.PathCommand{
+	gfx.MoveTo(3, 4), gfx.LineTo(21, 4), gfx.LineTo(21, 12), gfx.LineTo(3, 12), gfx.ClosePath(),
+	gfx.MoveTo(12, 4), gfx.LineTo(12, 12), gfx.MoveTo(9, 18), gfx.LineTo(15, 18), gfx.MoveTo(12, 15), gfx.LineTo(12, 21),
+}}
+
+var markdownAddTableColumnIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound, Commands: []gfx.PathCommand{
+	gfx.MoveTo(4, 3), gfx.LineTo(12, 3), gfx.LineTo(12, 21), gfx.LineTo(4, 21), gfx.ClosePath(),
+	gfx.MoveTo(4, 12), gfx.LineTo(12, 12), gfx.MoveTo(15, 12), gfx.LineTo(21, 12), gfx.MoveTo(18, 9), gfx.LineTo(18, 15),
+}}
+
 var codeIcon = gfx.Icon{ViewBox: 24, Stroke: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound,
 	Commands: []gfx.PathCommand{gfx.MoveTo(8, 7), gfx.LineTo(3, 12), gfx.LineTo(8, 17), gfx.MoveTo(16, 7), gfx.LineTo(21, 12), gfx.LineTo(16, 17), gfx.MoveTo(14, 4), gfx.LineTo(10, 20)},
 }
