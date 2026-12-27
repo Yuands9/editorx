@@ -2,40 +2,116 @@ package editor
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/Yuands9/editorx/internal/doccomponents"
+	"github.com/Yuands9/editorx/internal/installlayout"
 	"github.com/vivaui/viva/ui"
 )
 
 type componentStorageItem struct {
-	kind, path string
-	bytes      int64
-	bundled    bool
+	kind, path         string
+	bytes              int64
+	bundled, duplicate bool
+	leftoverDigest     string
 }
 
 func (item componentStorageItem) storageLabel() string {
+	if item.leftoverDigest != "" {
+		return uiText("旧安装残留")
+	}
+	if item.duplicate {
+		return uiText("与安装包重复")
+	}
 	if item.bundled {
 		return uiText("安装自带 · 只读")
 	}
 	label := uiText("已展开")
-	version := filepath.Base(item.path)
 	if strings.HasSuffix(item.path, ".zip") {
 		label = uiText("已下载")
-		version = strings.TrimSuffix(version, ".zip")
-		version = version[strings.LastIndexByte(version, '-')+1:]
 	}
-	// 插件运行目录以解压后程序的摘要命名，不能用压缩包的摘要判断版本。
-	spec := documentComponents()[item.kind]
-	if len(version) == 16 && len(spec.SHA256) == 64 && version != spec.SHA256[:16] {
+	if item.oldVersion() {
 		label += " · " + uiText("旧版本")
 	}
 	return label
+}
+
+func (item componentStorageItem) oldVersion() bool {
+	version := strings.TrimSuffix(filepath.Base(item.path), ".zip")
+	version = version[strings.LastIndexByte(version, '-')+1:]
+	spec := documentComponents()[item.kind]
+	return len(version) == 16 && len(spec.SHA256) == 64 && version != spec.SHA256[:16]
+}
+
+func (item componentStorageItem) removableLeftover(directory string) bool {
+	installed := installedArchives(directory)
+	return item.bundled && item.leftoverDigest != "" && installed != nil && !installed[filepath.Base(item.path)] &&
+		storedComponent(item.path).path == item.path && strings.HasSuffix(item.path, ".zip") && componentFileDigest(directory, item) == item.leftoverDigest
+}
+
+// Only installers with a complete inventory can distinguish bundled files
+// from an older installation. Older markers and portable folders stay read-only.
+func installedArchives(directory string) map[string]bool {
+	file, err := os.Open(filepath.Join(directory, installlayout.Marker))
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, 8193))
+	if err != nil || len(raw) > 8192 || !strings.HasSuffix(string(raw), "\n") {
+		return nil
+	}
+	list, ok := strings.CutPrefix(string(raw), installlayout.MarkerHeader)
+	if !ok {
+		return nil
+	}
+	files := map[string]bool{}
+	host := false
+	for name := range strings.Lines(list) {
+		name = strings.TrimSuffix(name, "\n")
+		item := storedComponent(doccomponents.Folder + "/" + name)
+		if item.path == "" || files[name] {
+			return nil
+		}
+		host = host || item.kind == extensionHostKind
+		files[name] = true
+	}
+	if !host {
+		return nil
+	}
+	return files
+}
+
+func componentFileDigest(directory string, item componentStorageItem) string {
+	if item.bytes <= 0 || item.bytes > doccomponents.TheiaMaxBytes {
+		return ""
+	}
+	path := filepath.Join(directory, filepath.FromSlash(item.path))
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != item.bytes {
+		return ""
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if n, err := io.Copy(hash, io.LimitReader(file, item.bytes+1)); err != nil || n != item.bytes {
+		return ""
+	}
+	digest := hex.EncodeToString(hash.Sum(nil))
+	if !strings.HasSuffix(item.path, "-"+digest[:16]+".zip") {
+		return ""
+	}
+	return digest
 }
 
 func (scan *editorStorageScan) includeInstallation(exe, data string) {
@@ -56,6 +132,9 @@ func (scan *editorStorageScan) includeInstallation(exe, data string) {
 		}
 		return
 	}
+	directory := filepath.Dir(folder)
+	installed := installedArchives(directory)
+	downloads := len(scan.components)
 	entries, _ := os.ReadDir(folder)
 	for _, entry := range entries {
 		item := storedComponent(doccomponents.Folder + "/" + entry.Name())
@@ -64,7 +143,23 @@ func (scan *editorStorageScan) includeInstallation(exe, data string) {
 		}
 		if info, err := entry.Info(); err == nil {
 			item.bytes, item.bundled = info.Size(), true
-			scan.bundledBytes += item.bytes
+			if installed != nil && !installed[entry.Name()] {
+				item.leftoverDigest = componentFileDigest(directory, item)
+			}
+			if item.leftoverDigest == "" {
+				for i := 0; i < downloads; i++ {
+					local := &scan.components[i]
+					if local.path == item.path && local.bytes == item.bytes {
+						digest := componentFileDigest(directory, item)
+						local.duplicate = digest != "" && digest == componentFileDigest(data, *local)
+					}
+				}
+			}
+			if item.leftoverDigest != "" {
+				scan.leftoverBytes += item.bytes
+			} else {
+				scan.bundledBytes += item.bytes
+			}
 			scan.components = append(scan.components, item)
 		}
 	}
@@ -124,14 +219,26 @@ func (m *editorApp) componentStorage(c ui.C, state *storageOverview) {
 	if len(state.components) == 0 {
 		ui.Text(c, uiText("没有已下载的按需组件")).Muted()
 	}
+	var old, duplicates, optional int64
+	for _, item := range state.components {
+		switch {
+		case item.duplicate:
+			duplicates += item.bytes
+		case item.leftoverDigest != "" || !item.bundled && item.oldVersion():
+			old += item.bytes
+		case !item.bundled:
+			optional += item.bytes
+		}
+	}
+	ui.Wrap(c.Part("sizes"), fmt.Sprintf(uiText("可选组件 %s · 旧版本及残留 %s · 重复组件 %s"), historySize(optional), historySize(old), historySize(duplicates))).Muted().FontSize(12)
 	for _, item := range state.components {
 		part := c.Key(fmt.Sprintf("%t/%s", item.bundled, item.path))
 		m.applicationSetting(part, documentComponentLabel(item.kind)+" · "+item.storageLabel(), item.path, func() {
 			ui.Text(part, historySize(item.bytes)).Shrink(0)
-			if item.bundled {
+			if item.bundled && item.leftoverDigest == "" {
 				return
 			}
-			if state.removeComponent.path == item.path {
+			if state.removeComponent == item {
 				if ui.Button(part.Part("cancel"), uiText("取消")).Ghost().Disabled(state.cleaning).Clicked() {
 					c.After(func() { state.removeComponent = componentStorageItem{} })
 				}
@@ -148,7 +255,7 @@ func (m *editorApp) componentStorage(c ui.C, state *storageOverview) {
 
 func (m *editorApp) removeStoredComponent(state *storageOverview, item componentStorageItem) {
 	state.removeComponent = componentStorageItem{}
-	if item.bundled {
+	if item.bundled && item.leftoverDigest == "" {
 		return
 	}
 	for _, window := range m.protectionWindows() {
@@ -156,21 +263,36 @@ func (m *editorApp) removeStoredComponent(state *storageOverview, item component
 			state.problem = uiText("请等当前组件安装完成后再移除")
 			return
 		}
+		if window.pluginBoard != nil && item.kind == doccomponents.Excalidraw {
+			state.problem = uiText("请先关闭白板再移除组件")
+			return
+		}
 		if strings.HasPrefix(item.path, "plugins/runtime/") && window.plugins.run != nil {
 			state.problem = uiText("请等当前插件命令结束后再移除运行环境")
 			return
 		}
+	}
+	for _, window := range m.protectionWindows() {
 		delete(window.documentResources, item.kind)
 		delete(window.documentResourceUsed, item.kind)
 	}
 	directory := m.dataDirectory
-	state.problem, state.notice, state.cleaning = "", "", true
+	state.problem, state.notice, state.cleaning, state.componentCleanup = "", "", true, true
 	state.request = ui.NewEffect[editorStorageScan, int](func(ctx context.Context) (editorStorageScan, error) {
 		if directory == "" || storedComponent(item.path).path != item.path {
 			scan, err := scanEditorStorage(ctx, directory, false)
 			return scan, errors.Join(os.ErrInvalid, err)
 		}
-		root, removeErr := os.OpenRoot(directory)
+		targetRoot := directory
+		if item.bundled {
+			exe, err := os.Executable()
+			targetRoot = filepath.Dir(exe)
+			if err != nil || !item.removableLeftover(targetRoot) {
+				scan, scanErr := scanEditorStorage(ctx, directory, false)
+				return scan, errors.Join(errors.New(uiText("组件已变化，请刷新占用后重试")), scanErr)
+			}
+		}
+		root, removeErr := os.OpenRoot(targetRoot)
 		if removeErr == nil {
 			if !strings.HasPrefix(item.path, doccomponents.Folder+"/") {
 				target := filepath.Join(directory, filepath.FromSlash(item.path))

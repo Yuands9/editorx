@@ -57,15 +57,17 @@ type githubEditorRelease struct {
 }
 
 type editorRelease struct {
-	Version    string            `json:"version"`
-	Page       string            `json:"page"`
-	Notes      string            `json:"notes"`
-	Download   string            `json:"download,omitempty"`
-	Size       int64             `json:"size,omitempty"`
-	Checksum   [sha256.Size]byte `json:"checksum"`
-	PageOnly   bool              `json:"pageOnly,omitempty"`
-	CNB        bool              `json:"cnb,omitempty"`
-	comparison int
+	Version        string            `json:"version"`
+	Page           string            `json:"page"`
+	Notes          string            `json:"notes"`
+	Download       string            `json:"download,omitempty"`
+	Size           int64             `json:"size,omitempty"`
+	Checksum       [sha256.Size]byte `json:"checksum"`
+	PageOnly       bool              `json:"pageOnly,omitempty"`
+	Pending        bool              `json:"pending,omitempty"`
+	pendingVersion string
+	CNB            bool `json:"cnb,omitempty"`
+	comparison     int
 }
 
 var editorUpdateHTTP = func() *http.Client {
@@ -152,6 +154,35 @@ func githubUpdateRetry(header http.Header, now time.Time) time.Time {
 }
 
 func checkEditorRelease(ctx context.Context, client, mirror *http.Client, api, page, current string, cache *editorUpdateCache) (editorRelease, error) {
+	latest, err := fetchLatestEditorRelease(ctx, client, mirror, api, page, current, cache)
+	previous := cache.Release
+	if err != nil || !latest.Pending || previous.comparison <= 0 || previous.Version == cache.SkippedVersion {
+		return latest, err
+	}
+	if newer, parseErr := editorReleaseForTag(latest.pendingVersion, previous.Version); parseErr != nil || newer.comparison <= 0 {
+		return latest, nil
+	}
+	// A different platform can publish first. Recheck the previous public
+	// attachment rather than trusting a potentially withdrawn cached release.
+	cache.ETag = ""
+	verified := previous
+	verified.Pending = false
+	attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if previous.CNB {
+		verified, err = fetchCNBEditorRelease(attempt, mirror, current, verified)
+	} else {
+		err = fetchEditorReleaseDigest(attempt, client, page, current, &verified)
+	}
+	if err != nil || verified.Pending || verified.Version != previous.Version ||
+		!manualPlatformUpdates && (previous.PageOnly || verified.Checksum != previous.Checksum) {
+		return latest, nil
+	}
+	previous.Pending = true
+	return previous, nil
+}
+
+func fetchLatestEditorRelease(ctx context.Context, client, mirror *http.Client, api, page, current string, cache *editorUpdateCache) (editorRelease, error) {
 	var apiErr error
 	if !time.Now().Before(cache.APIRetryAfter) {
 		attempt, cancel := context.WithTimeout(ctx, 6*time.Second)
@@ -173,13 +204,13 @@ func checkEditorRelease(ctx context.Context, client, mirror *http.Client, api, p
 
 	attempt, cancel := context.WithTimeout(ctx, 8*time.Second)
 	release, pageErr := fetchEditorReleasePage(attempt, client, page, current)
-	if pageErr == nil && release.Version == cache.Release.Version && (!cache.Release.PageOnly || manualPlatformUpdates) {
+	if pageErr == nil && !cache.Release.Pending && release.Version == cache.Release.Version && (!cache.Release.PageOnly || manualPlatformUpdates) {
 		cancel()
 		return cache.Release, nil
 	}
 	cache.ETag = ""
 	var assetErr error
-	if pageErr == nil && release.comparison > 0 && !manualPlatformUpdates {
+	if pageErr == nil && release.comparison > 0 {
 		assetErr = fetchEditorReleaseDigest(attempt, client, page, current, &release)
 	}
 	cancel()
@@ -264,6 +295,10 @@ func fetchEditorRelease(ctx context.Context, client *http.Client, endpoint, curr
 	if err != nil {
 		return editorRelease{}, err
 	}
+	if release.comparison > 0 && editorPlatformPending(record.Body, runtime.GOOS, runtime.GOARCH) {
+		cache.ETag = ""
+		return editorRelease{Pending: true, pendingVersion: release.Version}, nil
+	}
 	release.Notes = editorReleaseNotes(record.Body)
 	if manualPlatformUpdates {
 		cache.ETag = response.Header.Get("ETag")
@@ -299,6 +334,22 @@ func (release *editorRelease) setDownload(digest string, size int64) bool {
 	release.Download = editorRepositoryURL + "/releases/download/" + tag + "/" + updateExecutable
 	release.Size, release.Checksum, release.PageOnly = size, [sha256.Size]byte(checksum), false
 	return true
+}
+
+// Older releases have no platform list. For a staged release, wait for the
+// publisher to finish the whole platform, including its component archives.
+func editorPlatformPending(body, platform, arch string) bool {
+	const marker = "<!-- editorx-platforms:"
+	line := strings.TrimSpace(body)
+	start := strings.LastIndex(line, marker)
+	if start < 0 || !strings.HasSuffix(line, " -->") {
+		return false
+	}
+	if platform == "darwin" {
+		platform = "macos"
+	}
+	available := line[start+len(marker) : len(line)-len(" -->")]
+	return !slices.Contains(strings.Split(available, ","), platform+"-"+arch)
 }
 
 func editorReleaseNotes(body string) string {

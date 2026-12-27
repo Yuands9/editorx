@@ -1,0 +1,201 @@
+diff --git a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+index 8a3434d..f949a56 100644
+--- a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
++++ b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+@@ -349,19 +349,20 @@ func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
+ 
+ // ReplacePlain keeps the parse and layout of unaffected blocks during a
+ // confirmed source edit. Structural edits are handled by the normal refresh.
+-func (m *State) ReplacePlain(before, after string, start, end, inserted int) {
++func (m *State) ReplacePlain(before, after string, start, end, inserted int) bool {
+ 	if !m.parsed || before != m.parsedSource || !m.Style.Live {
+-		return
++		return false
+ 	}
+ 	block, ok := m.doc.ReplacePlain(before, after, start, end, inserted)
+ 	if !ok {
+-		return
++		return false
+ 	}
+ 	m.plainEdit, m.splitEdit = 0, false
+ 	if m.laidOut && !m.dirty {
+ 		m.plainEdit = block + 1
+ 	}
+ 	m.Source, m.parsedSource, m.dirty = after, after, true
++	return true
+ }
+ 
+ // SplitParagraph keeps the existing geometry only when the parser confirms
+diff --git a/vendor/github.com/vivaui/viva/components/markdown_search.go b/vendor/github.com/vivaui/viva/components/markdown_search.go
+index 77b79ab..628d34a 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown_search.go
++++ b/vendor/github.com/vivaui/viva/components/markdown_search.go
+@@ -10,10 +10,61 @@ import (
+ // MarkdownSearchView projects the full document to the same plain text and
+ // source runs as Layout, without measuring lines, drawing or loading images.
+ func MarkdownSearchView(doc *markdown.Document, style MarkdownStyle) *MarkdownView {
+-	view := &MarkdownView{liveSource: style.Source}
++	view := &MarkdownView{}
++	view.ResetSearch(doc, style)
++	return view
++}
++
++// ResetSearch reuses only the buffers of a search projection, never a painted view.
++func (view *MarkdownView) ResetSearch(doc *markdown.Document, style MarkdownStyle) {
++	view.liveSource = style.Source
++	view.plain = view.plain[:0]
++	view.sourceText = view.sourceText[:0]
++	if cap(view.plain) < len(style.Source) || cap(view.plain) > max(4*len(style.Source), 1<<20) {
++		view.plain = make([]byte, 0, len(style.Source))
++	}
++	if cap(view.sourceText) < len(doc.Blocks) || cap(view.sourceText) > max(4*len(doc.Blocks), 16384) {
++		view.sourceText = make([]markdownSourceText, 0, len(doc.Blocks))
++	}
+ 	layout := mdLayout{v: view, style: style}
+ 	layout.searchBlocks(doc)
+-	return view
++}
++
++// ReplaceSearchPlain mirrors an edit already accepted by Document.ReplacePlain.
++// Both source and display offsets after the run shift by the same byte count.
++func (v *MarkdownView) ReplaceSearchPlain(before, after string, start, end, inserted int) bool {
++	if v.liveSource != before {
++		return false
++	}
++	i := sort.Search(len(v.sourceText), func(i int) bool {
++		run := v.sourceText[i]
++		return run.end+run.shift >= end
++	})
++	if i == len(v.sourceText) {
++		return false
++	}
++	run := &v.sourceText[i]
++	from, to := start-run.shift, end-run.shift
++	if from < run.start || to > run.end || string(v.plain[run.start:run.end]) != before[run.start+run.shift:run.end+run.shift] {
++		return false
++	}
++	delta := inserted - (end - start)
++	old := len(v.plain)
++	if delta > 0 {
++		v.plain = append(v.plain, make([]byte, delta)...)
++	}
++	copy(v.plain[from+inserted:], v.plain[to:old])
++	v.plain = v.plain[:old+delta]
++	copy(v.plain[from:], after[start:start+inserted])
++	run.end += delta
++	if delta != 0 {
++		for j := i + 1; j < len(v.sourceText); j++ {
++			v.sourceText[j].start += delta
++			v.sourceText[j].end += delta
++		}
++	}
++	v.liveSource = after
++	return true
+ }
+ 
+ func (l *mdLayout) searchBlocks(doc *markdown.Document) {
+diff --git a/vendor/github.com/vivaui/viva/text/find/find.go b/vendor/github.com/vivaui/viva/text/find/find.go
+index a977701..8a99e5c 100644
+--- a/vendor/github.com/vivaui/viva/text/find/find.go
++++ b/vendor/github.com/vivaui/viva/text/find/find.go
+@@ -9,6 +9,7 @@
+ package find
+ 
+ import (
++	"iter"
+ 	"regexp"
+ 	"strings"
+ 	"unicode"
+@@ -95,27 +96,58 @@ func (query *Query) Matches(dst []Match, value string, limit int) (matches []Mat
+ 	if limit <= 0 {
+ 		limit = DefaultLimit
+ 	}
+-	if query.options.Regexp {
+-		return query.regexpMatches(dst, value, limit)
++	count := -1
++	if query.options.Regexp && !query.options.WholeWord && limit <= len(value) {
++		count = max(1, limit-len(dst)+1)
+ 	}
+-	for from := 0; from <= len(value); {
+-		start, end, ok := query.literal(value, from)
+-		if !ok {
+-			break
+-		}
+-		if query.options.WholeWord && !wholeWord(value, start, end) {
+-			from = start + runeLength(value, start) // a longer match may start inside this one
+-			continue
+-		}
++	for match := range query.iterate(value, count) {
+ 		if len(dst) >= limit {
+ 			return dst, true
+ 		}
+-		dst = append(dst, Match{Start: start, End: end})
+-		from = end
++		dst = append(dst, match)
+ 	}
+ 	return dst, false
+ }
+ 
++// All iterates matches in the original input, preserving whole-word and
++// regexp boundary semantics when the caller pages through a long result.
++func (query *Query) All(value string) iter.Seq[Match] {
++	return query.iterate(value, -1)
++}
++
++func (query *Query) iterate(value string, count int) iter.Seq[Match] {
++	return func(yield func(Match) bool) {
++		if query.Empty() {
++			return
++		}
++		if query.options.Regexp {
++			for _, span := range query.re.FindAllStringIndex(value, count) {
++				if query.options.WholeWord && !wholeWord(value, span[0], span[1]) {
++					continue
++				}
++				if !yield(Match{Start: span[0], End: span[1]}) {
++					return
++				}
++			}
++			return
++		}
++		for from := 0; from <= len(value); {
++			start, end, ok := query.literal(value, from)
++			if !ok {
++				return
++			}
++			if query.options.WholeWord && !wholeWord(value, start, end) {
++				from = start + runeLength(value, start)
++				continue
++			}
++			if !yield(Match{Start: start, End: end}) {
++				return
++			}
++			from = end
++		}
++	}
++}
++
+ func runeLength(value string, at int) int {
+ 	if at >= len(value) {
+ 		return 1
+@@ -142,20 +174,6 @@ func (query *Query) literal(value string, from int) (start, end int, ok bool) {
+ 	return from + found[0], from + found[1], true
+ }
+ 
+-func (query *Query) regexpMatches(dst []Match, value string, limit int) ([]Match, bool) {
+-	found := query.re.FindAllStringIndex(value, -1)
+-	for _, span := range found {
+-		if query.options.WholeWord && !wholeWord(value, span[0], span[1]) {
+-			continue
+-		}
+-		if len(dst) >= limit {
+-			return dst, true
+-		}
+-		dst = append(dst, Match{Start: span[0], End: span[1]})
+-	}
+-	return dst, false
+-}
+-
+ // Replacement is the text that replaces match when the query is applied with
+ // template. For a regular expression the template may refer to groups as $1 or
+ // ${name}, and $$ is a dollar; for plain text it is used as it is.

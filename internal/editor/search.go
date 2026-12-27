@@ -67,19 +67,17 @@ type documentSearch struct {
 	message               string
 	target                *editorPane
 	options               searchOptions
-	matches               []text.Span
-	current               int
-	truncated             bool
-	errorText             string
-	ready                 bool
-	source, pattern       string
-	lastOptions           searchOptions
-	selectionOnly         bool
-	scopeMenuOpen         bool
-	scope                 documentSearchScope
-	largeScope            *largeEditRevision
-	largeSpan             text.Span
-	markdown              markdownPreviewFind
+	searchPage
+	errorText       string
+	ready           bool
+	source, pattern string
+	lastOptions     searchOptions
+	selectionOnly   bool
+	scopeMenuOpen   bool
+	scope           documentSearchScope
+	largeScope      *largeEditRevision
+	largeSpan       text.Span
+	markdown        markdownPreviewFind
 }
 
 type documentSearchScope struct {
@@ -474,7 +472,8 @@ func (s *documentSearch) refresh() {
 		s.message = ""
 	}
 	s.source, s.pattern, s.lastOptions, s.ready = source, pattern, s.options, true
-	s.matches, s.errorText, s.truncated, s.current = s.matches[:0], "", false, -1
+	s.reset()
+	s.errorText = ""
 	query, err := s.options.compile(pattern)
 	s.compiled = query
 	if err != nil {
@@ -484,9 +483,8 @@ func (s *documentSearch) refresh() {
 		if !valid {
 			s.errorText = uiText("选区范围已失效，请重新选择")
 		} else {
-			s.matches, s.truncated = searchMatchesIn(query, s.matches, source, bounds, find.DefaultLimit)
 			selection := s.target.text.Selection()
-			s.current = find.Next(s.matches, s.target.text.ByteOffset(selection.Start))
+			s.load(query, source, bounds, s.target.text.ByteOffset(selection.Start), 0)
 		}
 	}
 	s.target.view.Snapshot.Marks = s.matches
@@ -505,13 +503,13 @@ func (s *documentSearch) step(direction int) {
 	if len(s.matches) == 0 {
 		return
 	}
-	next := s.current + direction
-	if !s.wrap && (next < 0 || next >= len(s.matches)) {
+	bounds, valid := s.searchRange(s.target.text, len(s.source))
+	if !valid || !s.move(s.compiled, s.source, bounds, direction, s.wrap) {
 		s.message = uiText("已到达文档边界")
 		return
 	}
 	s.message = ""
-	s.current = (next + len(s.matches)) % len(s.matches)
+	s.target.view.Snapshot.Marks = s.matches
 	s.reveal()
 }
 
@@ -535,6 +533,10 @@ func (m *editorApp) searchView(c ui.C, t *editorTab, blocked bool) {
 		return
 	}
 	s := &t.search
+	if !t.usesMarkdownPreviewSearch() && s.markdown.layout != 0 {
+		t.clearMarkdownSearchJump()
+		s.markdown = markdownPreviewFind{}
+	}
 	if t.protection != nil {
 		if s.open && t.protection.pane != nil {
 			if s.pattern != s.query.String() {

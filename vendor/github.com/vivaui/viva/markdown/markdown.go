@@ -195,6 +195,22 @@ func (d *Document) Cells(b *Block) []Cell {
 // CellSpans returns the inline content of a table cell.
 func (d *Document) CellSpans(c Cell) []Span { return d.spans[c.lo:c.hi] }
 
+// VisitImages includes inline images in tables and nested column documents.
+func (d *Document) VisitImages(visit func(Span)) {
+	for i := range d.spans {
+		if d.spans[i].Image != "" {
+			visit(d.spans[i])
+		}
+	}
+	for i := range d.Blocks {
+		if group := d.Blocks[i].ColumnGroup; group != nil {
+			for j := range group.Contents {
+				group.Contents[j].Document.VisitImages(visit)
+			}
+		}
+	}
+}
+
 // Limits that keep a hostile text from costing more than a linear amount of work.
 const (
 	maxQuote   = 8

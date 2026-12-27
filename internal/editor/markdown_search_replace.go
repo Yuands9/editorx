@@ -14,20 +14,29 @@ import (
 func (m *editorApp) replaceMarkdownPreview(tab *editorTab, all bool) {
 	s, live := &tab.search, &tab.markdownInput.live
 	p, editor := &s.markdown, tab.source.text
+	tab.flushPreviewSearch()
 	if !s.open || !s.replacing || !live.available() || s.composing() || editor.CompositionActive() ||
-		p.current < 0 || p.current >= len(p.matches) || p.pattern != s.query.String() || p.options != s.options {
+		len(p.matches) == 0 || !all && p.current < 0 || p.current >= len(p.matches) || p.pattern != s.query.String() || p.options != s.options {
 		return
 	}
 	source := editor.CommittedString()
 	if p.source != source {
 		return
 	}
-	query, err := s.options.compile(p.pattern)
-	if err != nil {
+	query := p.compiled
+	if query == nil {
 		return
 	}
 	template := s.replacementTextFor(query)
-	current := p.matches[p.current]
+	var current text.Span
+	if !all {
+		current = p.matches[p.current]
+	}
+	if !all && (p.blocked || current.End > tab.markdown.View.TextLen()) {
+		p.reveal = true
+		p.message = uiText("请先定位到匹配位置再替换")
+		return
+	}
 	var replacements []find.Edit
 	if all {
 		replacements = query.Replacements(nil, p.text, template)
@@ -39,7 +48,11 @@ func (m *editorApp) replaceMarkdownPreview(tab *editorTab, all bool) {
 	for index, edit := range replacements {
 		matches[index] = text.Span{Start: edit.Start, End: edit.End}
 	}
-	ranges := tab.markdown.View.SourceRunsForText(matches)
+	view := &tab.markdown.View
+	if p.full != nil {
+		view = p.full
+	}
+	ranges := view.SourceRunsForText(matches)
 	doc := live.document()
 	edits := make([]find.Edit, 0, len(replacements))
 	skipped, tooShort := 0, 0
@@ -57,7 +70,7 @@ func (m *editorApp) replaceMarkdownPreview(tab *editorTab, all bool) {
 			tooShort++
 		}
 		if !ok || len(edits) > 0 && (edit.Start < edits[len(edits)-1].End || edit.Start == edits[len(edits)-1].Start) ||
-			!live.canReplace(source, edit.Start, edit.End, edit.Text) {
+			!live.validSourceEdit(source, edit.Start, edit.End, edit.Text) {
 			skipped++
 			continue
 		}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +12,25 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 )
+
+func TestQuickOpenAfterEmptyResults(t *testing.T) {
+	m := newEditorApp()
+	target := m.addTab(document{path: "alpha.txt", eol: "LF"}, "alpha.txt")
+	m.addTab(document{path: "beta.txt", eol: "LF"}, "beta.txt")
+	s := openTestSession(t, m)
+	if err := s.Keys(testPrimaryKeys("Ctrl+P")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Type("alphaq"); err != nil || len(m.palette.matches) != 0 {
+		t.Fatal(err)
+	}
+	if err := s.Driver().Key(gfx.KeyBackspace, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Keys("Enter"); err != nil || m.active != target {
+		t.Fatal("enter failed after correcting query", err)
+	}
+}
 
 func TestOpenTabsSearchThroughUI(t *testing.T) {
 	m := newEditorApp()
@@ -55,6 +75,67 @@ func TestOpenTabsSearchThroughUI(t *testing.T) {
 		t.Fatal("group search failed")
 	}
 	check(s.Keys("Escape"))
+}
+
+func TestOpenTabsKeyboardAndLongDraft(t *testing.T) {
+	m := newEditorApp()
+	for i := range 15 {
+		m.newDocument()
+		m.active.source.replace(strings.Repeat("季度业务报表", 12) + fmt.Sprintf("TC%03d", i))
+	}
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(s.Keys(testPrimaryKeys("Ctrl+Alt+P")))
+	check(s.Frame())
+	if m.palette.list.Selected() != 14 {
+		t.Fatal("current tab was not selected")
+	}
+	check(s.Keys("Down"))
+	check(s.Keys("Enter"))
+	if m.active != m.tabs[0] {
+		t.Fatal("first item skipped")
+	}
+	check(s.Keys(testPrimaryKeys("Ctrl+Alt+P")))
+	check(s.Type("TC006"))
+	if len(m.palette.matches) != 1 || !strings.Contains(draftExcerpt(m.palette.matches[0].draft, "tc006"), "TC006") {
+		t.Fatal("missing draft identifier")
+	}
+	check(s.Keys("Enter"))
+	if m.active != m.tabs[6] {
+		t.Fatal("wrong draft")
+	}
+}
+
+func TestOpenTabsDistinguishesFoldersAndDrafts(t *testing.T) {
+	m := newEditorApp()
+	for _, env := range []string{"本地", "预发", "生产"} {
+		m.addTab(document{path: filepath.Join("项目", env, "配置", "app.yml")}, "app.yml")
+	}
+	m.newDocument()
+	m.active.source.replace("\n  报表草稿\n正文不参与检索")
+	draft := m.active
+	m.newDocument()
+	s := openTestSession(t, m)
+	if err := s.Keys(testPrimaryKeys("Ctrl+Alt+P")); err != nil {
+		t.Fatal(err)
+	}
+	if m.palette.items[2].folder != filepath.Join("生产", "配置") {
+		t.Fatal("missing distinct parent", m.palette.items[2])
+	}
+	if err := s.Type("报表"); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.palette.matches) != 1 || m.palette.matches[0].tabID != draft.id || draft.format() != "纯文本" {
+		t.Fatal("wrong draft search result")
+	}
+	if err := s.Keys("Enter"); err != nil || m.active != draft {
+		t.Fatal("could not open the matching draft", err)
+	}
 }
 
 func TestEfficiencyPresetUIAndPersistence(t *testing.T) {

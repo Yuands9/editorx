@@ -121,7 +121,11 @@ func (r *searchResults) heading(row searchResultRow) (label string, collapsed bo
 		return run.summary(), run.collapsed, 6
 	}
 	group := &run.groups[row.group]
-	return group.name() + "  (" + searchResultCount(group.count()) + uiText(" 处匹配") + ")", group.collapsed, 22
+	count := searchResultCount(group.count())
+	if group.truncated {
+		count += "+"
+	}
+	return group.name() + "  (" + count + uiText(" 处匹配") + ")", group.collapsed, 22
 }
 
 type searchResultRowText struct {

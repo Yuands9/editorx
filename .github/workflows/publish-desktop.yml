@@ -1,34 +1,81 @@
 name: Publish verified EditorX desktop release
 on:
+  workflow_call:
+    inputs:
+      run_id: {type: string, required: true}
+      scope: {type: string, required: true}
+      notes: {type: string, required: true}
+    secrets:
+      CNB_RELEASE_TOKEN: {required: true}
   workflow_dispatch:
     inputs:
       run_id:
         description: Desktop release verification run ID
+        type: string
         required: true
       scope:
-        description: Platforms to publish
+        description: Publish successful builds from this run
         type: choice
-        default: all
-        options:
-          - all
-          - windows
+        default: ready
+        options: [ready, all, windows, windows-amd64, windows-arm64, macos-amd64, macos-arm64]
       notes:
-        description: Release notes in Markdown
+        description: Original release notes in Markdown
+        type: string
         required: true
 
 permissions:
   actions: read
-  contents: write
-
-concurrency:
-  group: editorx-desktop-publication
-  cancel-in-progress: false
+  contents: read
 
 jobs:
+  select:
+    if: github.repository == 'Yuands9/editorx' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      builds: ${{ steps.plan.outputs.builds }}
+      commit: ${{ steps.plan.outputs.commit }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Select only successfully verified artifacts
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          SCOPE: ${{ inputs.scope }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ && "$NOTES" =~ [^[:space:]] ]]
+          node --test tools/publish-desktop.test.mjs
+          node tools/release-platforms.mjs >> "$GITHUB_OUTPUT"
+
   publish:
-    if: github.repository == 'Yuands9/editorx' && github.ref_name == github.event.repository.default_branch
+    needs: select
+    strategy:
+      fail-fast: false
+      matrix:
+        build: ${{ fromJSON(needs.select.outputs.builds) }}
+    # All platforms edit the same pair of releases. Keep every waiting writer.
+    concurrency:
+      group: editorx-desktop-publication
+      queue: max
+    permissions:
+      actions: read
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      TAG: ${{ needs.select.outputs.tag }}
+      TARGET_COMMIT: ${{ needs.select.outputs.commit }}
+      PLATFORM: ${{ matrix.build.platform }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -36,58 +83,25 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - name: Collect the verified release builds
-        id: stage
+      - name: Verify the selected archive and its contents
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ inputs.run_id }}
-          RELEASE_SCOPE: ${{ inputs.scope }}
+          ARTIFACT_ID: ${{ matrix.build.id }}
+          SHA256: ${{ matrix.build.sha256 }}
           NOTES: ${{ inputs.notes }}
-        shell: bash
         run: |
           set -euo pipefail
-          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
-          workflow_run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
-          commit=$(jq -er '
-            select(.path == ".github/workflows/desktop-release.yml" and .status == "completed") | .head_sha
-          ' <<< "$workflow_run")
-          platforms=(editorx-windows-amd64 editorx-windows-arm64)
-          publication_args=()
-          case "$RELEASE_SCOPE" in
-            all)
-              jq -e '.conclusion == "success"' <<< "$workflow_run" > /dev/null
-              platforms+=(editorx-macos-amd64 editorx-macos-arm64)
-              ;;
-            windows)
-              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=50" | jq -e '
-                .jobs as $jobs |
-                ["windows-2025", "windows-11-arm"] |
-                all(. as $runner |
-                    [$jobs[] | select(.labels | index($runner))] |
-                    length == 1 and .[0].conclusion == "success")
-              ' > /dev/null
-              publication_args+=(--windows-only)
-              ;;
-            *) exit 2 ;;
-          esac
-          [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
-          git merge-base --is-ancestor "$commit" HEAD
-          number=$(git show "$commit:internal/version/version.go" | sed -n 's/^const Number = "\([0-9.]*\)"$/\1/p')
-          tag="v$number"
-          for platform in "${platforms[@]}"; do
-            gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$platform" --dir "$RUNNER_TEMP/editorx-release/$platform"
-          done
-          node tools/publish-desktop.mjs "$RUNNER_TEMP/editorx-release" "$tag" --check "${publication_args[@]}"
+          archive="$RUNNER_TEMP/editorx.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$archive"
+          printf '%s  %s\n' "$SHA256" "$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/editorx-release"
+          unzip -q "$archive" -d "$RUNNER_TEMP/editorx-release/editorx-$PLATFORM"
+          node tools/publish-desktop.mjs "$RUNNER_TEMP/editorx-release" "$TAG" --check --platform="$PLATFORM"
           printf '%s\n' "$NOTES" > "$RUNNER_TEMP/editorx-notes.md"
-          printf 'tag=%s\ncommit=%s\n' "$tag" "$commit" >> "$GITHUB_OUTPUT"
-      - name: Synchronize tags and publish components before the app
+      - name: Synchronize tags and publish the verified platform on both mirrors
         env:
           GH_TOKEN: ${{ github.token }}
           CNB_RELEASE_TOKEN: ${{ secrets.CNB_RELEASE_TOKEN }}
-          TAG: ${{ steps.stage.outputs.tag }}
-          TARGET_COMMIT: ${{ steps.stage.outputs.commit }}
-          RELEASE_SCOPE: ${{ inputs.scope }}
-        shell: bash
         run: |
           set -euo pipefail
           : "${CNB_RELEASE_TOKEN:?Configure CNB_RELEASE_TOKEN for the EditorX release}"
@@ -95,11 +109,10 @@ jobs:
           refs=()
           for tag in "$TAG" "components-$TAG"; do
             ref="refs/tags/$tag"
-            if ! git show-ref --verify --quiet "$ref"; then
-              git tag "$tag" "$TARGET_COMMIT"
+            if git show-ref --verify --quiet "$ref"; then
+              test "$(git rev-parse "$ref^{commit}")" = "$TARGET_COMMIT"
             fi
-            test "$(git rev-parse "$ref^{commit}")" = "$TARGET_COMMIT"
-            refs+=("$ref:$ref")
+            refs+=("$TARGET_COMMIT:$ref")
           done
           git push origin "${refs[@]}"
           cnb_auth=$(printf 'cnb:%s' "$CNB_RELEASE_TOKEN" | base64 -w0)
@@ -107,8 +120,4 @@ jobs:
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$cnb_remote.extraHeader" \
             GIT_CONFIG_VALUE_0="Authorization: Basic $cnb_auth" \
             git push "$cnb_remote" "HEAD:refs/heads/main" "${refs[@]}"
-          publication_args=()
-          if [[ "$RELEASE_SCOPE" == windows ]]; then
-            publication_args+=(--windows-only)
-          fi
-          node tools/publish-desktop.mjs "$RUNNER_TEMP/editorx-release" "$TAG" "$TARGET_COMMIT" "$RUNNER_TEMP/editorx-notes.md" "${publication_args[@]}"
+          node tools/publish-desktop.mjs "$RUNNER_TEMP/editorx-release" "$TAG" "$TARGET_COMMIT" "$RUNNER_TEMP/editorx-notes.md" --platform="$PLATFORM"

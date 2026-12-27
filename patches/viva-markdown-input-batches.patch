@@ -1,0 +1,233 @@
+diff --git a/vendor/github.com/vivaui/viva/text/editor.go b/vendor/github.com/vivaui/viva/text/editor.go
+index 2d5054e..17b8a56 100644
+--- a/vendor/github.com/vivaui/viva/text/editor.go
++++ b/vendor/github.com/vivaui/viva/text/editor.go
+@@ -109,9 +109,11 @@ type Editor struct {
+ 
+ 	// text caches String's conversion so a paint that reads the value every
+ 	// frame does not allocate. Mutations either splice or invalidate it.
+-	text       string
+-	textValid  bool
+-	appendText *strings.Builder
++	text          string
++	textValid     bool
++	appendText    *strings.Builder
++	pending       Insertion
++	deferSnapshot bool
+ 
+ 	// offsets remembers the last rune/byte pair ByteOffset and RuneIndex
+ 	// resolved, so a caret that moves or types a little is found by walking from
+@@ -156,6 +158,11 @@ func (editor *Editor) String() string {
+ 		editor.compositionBase = ""
+ 		editor.compositionBaseValid = false
+ 	}
++	if editor.pending.Text != "" {
++		editor.text = editor.pending.Join(editor.text)
++		editor.pending = Insertion{}
++		editor.textValid = true
++	}
+ 	if !editor.textValid {
+ 		editor.text = string(editor.runes)
+ 		editor.textValid = true
+@@ -163,6 +170,34 @@ func (editor *Editor) String() string {
+ 	return editor.text
+ }
+ 
++// Insertion describes adjacent typing in an immutable UTF-8 snapshot.
++type Insertion struct {
++	At      int // byte offset in the original snapshot
++	Text    string
++	endRune int
++}
++
++func (i Insertion) Join(base string) string {
++	if i.Text == "" {
++		return base
++	}
++	return base[:i.At] + i.Text + base[i.At:]
++}
++
++// PendingInsertion lets a live preview coalesce adjacent inserts. String
++// and CommittedString always expose the entire current document.
++func (editor *Editor) PendingInsertion() (string, Insertion) {
++	return editor.text, editor.pending
++}
++
++// TypeDeferred behaves like Type but allows the preview to read a pending
++// insertion until it needs a complete UTF-8 snapshot.
++func (editor *Editor) TypeDeferred(value string) {
++	editor.deferSnapshot = true
++	defer func() { editor.deferSnapshot = false }()
++	editor.Type(value)
++}
++
+ // CommittedString returns the text before marked input until the IME commits it.
+ // Like String, it populates a cache and is not safe for concurrent use.
+ func (editor *Editor) CommittedString() string {
+@@ -640,7 +675,11 @@ func (editor *Editor) replaceRunes(target Range, replacement []rune, overwrite b
+ 	}
+ 	// Snapshots already handed to the renderer and session writer must remain
+ 	// immutable. Only extend unused space after the last published byte.
+-	if editor.textValid && len(editor.text) >= 96<<10 && !editor.composing && removed+len(replacement) <= 4096 {
++	if editor.deferSnapshot && editor.pending.Text != "" && !editor.composing && removed == 0 && target.Start == editor.pending.endRune &&
++		len(editor.pending.Text)+len(replacement)*utf8.UTFMax <= 4096 {
++		editor.pending.Text += string(replacement)
++		editor.pending.endRune += len(replacement)
++	} else if editor.textValid && len(editor.text) >= 96<<10 && !editor.composing && removed+len(replacement) <= 4096 {
+ 		inserted := string(replacement)
+ 		if target.Start == len(editor.runes) {
+ 			buf := editor.appendText
+@@ -660,9 +699,15 @@ func (editor *Editor) replaceRunes(target Range, replacement []rune, overwrite b
+ 				edit.Start = editor.ByteOffset(target.Start)
+ 				edit.Removed = editor.ByteOffset(target.End) - edit.Start
+ 			}
+-			editor.text = editor.text[:edit.Start] + inserted + editor.text[edit.Start+edit.Removed:]
++			if editor.deferSnapshot && removed == 0 && inserted != "" {
++				editor.pending = Insertion{At: edit.Start, Text: inserted, endRune: target.Start + len(replacement)}
++				editor.textValid = false
++			} else {
++				editor.text = editor.text[:edit.Start] + inserted + editor.text[edit.Start+edit.Removed:]
++			}
+ 		}
+ 	} else {
++		editor.pending = Insertion{}
+ 		editor.appendText = nil
+ 		editor.textValid = false
+ 	}
+@@ -1057,6 +1102,7 @@ func (editor *Editor) replaceExact(start, removed int, replacement []rune) {
+ 	}
+ 	copy(editor.runes[start:], replacement)
+ 	editor.lastReplaceStart = start
++	editor.pending = Insertion{}
+ 	editor.appendText = nil
+ 	editor.textValid = false
+ 	editor.offsets.trim(start)
+diff --git a/vendor/github.com/vivaui/viva/text/offsets.go b/vendor/github.com/vivaui/viva/text/offsets.go
+index cbee80b..9e193af 100644
+--- a/vendor/github.com/vivaui/viva/text/offsets.go
++++ b/vendor/github.com/vivaui/viva/text/offsets.go
+@@ -24,6 +24,9 @@ func (memo *offsetMemo) trim(start int) {
+ // text is.
+ func (editor *Editor) ByteOffset(index int) int {
+ 	index = clamp(index, 0, len(editor.runes))
++	if p := editor.pending; p.Text != "" && index == p.endRune {
++		return p.At + len(p.Text)
++	}
+ 	value := editor.String()
+ 	at, offset := editor.offsets.index, editor.offsets.offset
+ 	if index < at {
+diff --git a/vendor/github.com/vivaui/viva/window/text_input.go b/vendor/github.com/vivaui/viva/window/text_input.go
+index 991f1ea..0fb0625 100644
+--- a/vendor/github.com/vivaui/viva/window/text_input.go
++++ b/vendor/github.com/vivaui/viva/window/text_input.go
+@@ -18,6 +18,7 @@ type TextState struct {
+ 	// SelectionReversed preserves the moving end of a backwards selection.
+ 	SelectionReversed bool
+ 	Value             string
++	Insertion         text.Insertion
+ 	Selection         TextRange
+ 	Composition       TextRange
+ 	Composing         bool
+diff --git a/vendor/github.com/vivaui/viva/app/text_input.go b/vendor/github.com/vivaui/viva/app/text_input.go
+index 979f0d2..91f9e31 100644
+--- a/vendor/github.com/vivaui/viva/app/text_input.go
++++ b/vendor/github.com/vivaui/viva/app/text_input.go
+@@ -36,6 +36,7 @@ func platformTextState(state TextState) platform.TextState {
+ 	}
+ 	return platform.TextState{
+ 		Value:                state.Value,
++		Insertion:            state.Insertion,
+ 		Selection:            platformTextRange(state.Selection),
+ 		SelectionReversed:    state.SelectionReversed,
+ 		Composition:          platformTextRange(state.Composition),
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/contract.go b/vendor/github.com/vivaui/viva/internal/platform/contract.go
+index f7fda1c..8ba21ad 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/contract.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/contract.go
+@@ -966,6 +966,7 @@ type TextState struct {
+ 	// SelectionReversed preserves the moving end of a backwards selection.
+ 	SelectionReversed bool
+ 	Value             string
++	Insertion         text.Insertion
+ 	Selection         text.Range
+ 	Composition       text.Range
+ 	Composing         bool
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/ime_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/ime_windows.go
+index b004606..b7e84f8 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/ime_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/ime_windows.go
+@@ -71,7 +71,10 @@ func validateTextInput(input *platform.TextInput) error {
+ }
+ 
+ func validateTextState(state platform.TextState) error {
+-	runeCount := utf8.RuneCountInString(state.Value)
++	if state.Insertion.At < 0 || state.Insertion.At > len(state.Value) {
++		return fmt.Errorf("windows: invalid insertion offset")
++	}
++	runeCount := utf8.RuneCountInString(state.Value) + utf8.RuneCountInString(state.Insertion.Text)
+ 	if !validTextRange(state.Selection, runeCount) {
+ 		return fmt.Errorf("windows: invalid text selection %+v for %d runes", state.Selection, runeCount)
+ 	}
+@@ -236,7 +239,7 @@ func (state *windowState) textDisplayValue() string {
+ 		}
+ 		return state.textMask
+ 	}
+-	return state.textState.Value
++	return state.textState.Insertion.Join(state.textState.Value)
+ }
+ 
+ func (state *windowState) textCaretIndex() int {
+@@ -260,6 +263,17 @@ type textLine struct {
+ 
+ // layoutLine is the line of the display value that the caret is on.
+ func (state *windowState) layoutLine() textLine {
++	// The preview batches single-line inserts at the caret. Shape only the
++	// current line, preserving the full text for explicit IME requests.
++	if edit := state.textState.Insertion; edit.Text != "" && !state.textInput.Secure {
++		base := state.textState.Value
++		caret := state.textCaretIndex() - utf8.RuneCountInString(edit.Text)
++		start, end, first := platform.TextLine(base, caret)
++		if start <= edit.At && edit.At <= end {
++			line := base[start:edit.At] + edit.Text + base[edit.At:end]
++			return textLine{value: line, first: first, runes: utf8.RuneCountInString(line)}
++		}
++	}
+ 	value := state.textDisplayValue()
+ 	start, end, first := platform.TextLine(value, state.textCaretIndex())
+ 	return textLine{value: value[start:end], first: first, runes: utf8.RuneCountInString(value[start:end])}
+@@ -362,9 +376,10 @@ func (state *windowState) textPointerEvent(event platform.PointerEvent) (platfor
+ 				state.textDragAnchor = state.textState.Selection.End
+ 			}
+ 		} else if event.ClickCount >= 2 {
+-			selection := text.WordRange(state.textState.Value, index)
++			value := state.textState.Insertion.Join(state.textState.Value)
++			selection := text.WordRange(value, index)
+ 			if event.ClickCount >= 3 || state.textInput.Secure {
+-				selection = text.Range{End: utf8.RuneCountInString(state.textState.Value)}
++				selection = text.Range{End: utf8.RuneCountInString(value)}
+ 			}
+ 			state.textDragAnchor = selection.Start
+ 			return platform.TextEvent{Kind: platform.TextSetSelection, Selection: selection}, true, nil
+diff --git a/vendor/github.com/vivaui/viva/internal/platform/windows/ime_request_windows.go b/vendor/github.com/vivaui/viva/internal/platform/windows/ime_request_windows.go
+index 3c1bc35..96503e8 100644
+--- a/vendor/github.com/vivaui/viva/internal/platform/windows/ime_request_windows.go
++++ b/vendor/github.com/vivaui/viva/internal/platform/windows/ime_request_windows.go
+@@ -64,7 +64,7 @@ func (state *windowState) reconvert(parameter uintptr) uintptr {
+ 	if selection.Start > selection.End {
+ 		selection.Start, selection.End = selection.End, selection.Start
+ 	}
+-	units, start, length, ok := platform.ReconvertContext(state.textState.Value, selection, reconvertLimit)
++	units, start, length, ok := platform.ReconvertContext(state.textState.Insertion.Join(state.textState.Value), selection, reconvertLimit)
+ 	if !ok {
+ 		return 0
+ 	}
+@@ -96,7 +96,7 @@ func (state *windowState) queryCharacterPosition(parameter uintptr) uintptr {
+ 		return 0
+ 	}
+ 	input := &state.textInput
+-	runes := []rune(state.textState.Value)
++	runes := []rune(state.textState.Insertion.Join(state.textState.Value))
+ 	anchor := state.textState.Selection.End
+ 	composition := state.textState.Composition
+ 	index := anchor
+

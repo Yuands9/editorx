@@ -255,7 +255,12 @@ func (editor *CodeEditor) refitChangedLine(value string) bool {
 			editor.widest = max(editor.widest, int(row.cells))
 		}
 	}
-	editor.text, editor.indents, editor.runLine = value, nil, -1
+	// A shared non-space prefix preserves this line's indentation and the
+	// guides inherited by adjacent blank lines. Tabs took the full path above.
+	if strings.TrimLeft(value[start:at], " ") == "" {
+		editor.indents = nil
+	}
+	editor.text, editor.runLine = value, -1
 	return true
 }
 

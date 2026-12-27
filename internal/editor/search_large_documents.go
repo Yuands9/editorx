@@ -139,13 +139,12 @@ func (m *editorApp) startLargeDocumentSearch(t *editorTab, allOpen, replacing bo
 				file.largeEdit = result
 			} else {
 				group := &file.group
+				limit := max(1, left-(len(files)-i-1))
 				if file.revision == nil {
-					matches, truncated := query.Matches(nil, group.source, max(1, left))
-					group.matches = matches[:min(left, len(matches))]
-					group.truncated = truncated || left == 0 && len(matches) > 0
+					group.matches, group.truncated = query.Matches(nil, group.source, limit)
 					group.collectLines()
 				} else {
-					result, err := collectLargeEditResults(ctx, file.revision, stream, left)
+					result, err := collectLargeEditResults(ctx, file.revision, stream, limit)
 					if err != nil {
 						return nil, fmt.Errorf(uiText("无法查找 %s：%w"), file.title, err)
 					}

@@ -303,7 +303,7 @@ func (m *editorApp) markdownFormatting(c ui.C, tab *editorTab, disabled bool) {
 			})
 			button("查找", "", searchIcon, false, disabled, tab.openSearch)
 			button("整篇翻译", "", translationIcon, false, disabled, func() { m.openDocumentTranslation(tab) })
-			button("目录导航", "", leftPanelIcon, m.showOutline, disabled, m.toggleMarkdownOutline)
+			button("目录导航", "", leftPanelIcon, m.markdownOutlineVisible(m.active), disabled, m.toggleMarkdownOutline)
 		}
 		hasOverflow := !historyButtons || !brushButtons || !styleButton || inlineCount < len(inline) ||
 			!scriptButton || !linkButton || !taskButton || !colorButtons || !listButtons || !dividerButton || !toolButtons

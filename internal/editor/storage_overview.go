@@ -24,13 +24,15 @@ type javaIndexUsage struct {
 }
 
 type editorStorageScan struct {
-	sessionBytes int64
-	programBytes int64
-	bundledBytes int64
-	usage        editorStorageUsage
-	indexes      []javaIndexUsage
-	components   []componentStorageItem
-	cleared      int64
+	recoveries    []recoveryRecord
+	sessionBytes  int64
+	programBytes  int64
+	bundledBytes  int64
+	leftoverBytes int64
+	usage         editorStorageUsage
+	indexes       []javaIndexUsage
+	components    []componentStorageItem
+	cleared       int64
 }
 
 func scanEditorStorageDirectory(ctx context.Context, directory string, clean bool, excludeData string) (editorStorageScan, error) {
@@ -131,6 +133,11 @@ func scanEditorStorageDirectory(ctx context.Context, directory string, clean boo
 		case "session.json", "session.json.bak", "session.json" + sessionLayoutSuffix, "session.json" + sessionTextSuffix,
 			ideSessionFile, ideSessionFile + ".bak", ideSessionFile + sessionLayoutSuffix, ideSessionFile + sessionTextSuffix, largeDraftDirectory:
 			scan.sessionBytes += info.Size()
+			if (top == "session.json"+sessionTextSuffix || top == ideSessionFile+sessionTextSuffix) && !strings.Contains(relative, "/") {
+				if record, ok := inspectRecoveryRecord(directory, top, relative, info); ok {
+					scan.recoveries = append(scan.recoveries, record)
+				}
+			}
 		}
 		scan.usage.data += info.Size()
 		return nil
@@ -151,12 +158,17 @@ type storageOverview struct {
 	sessionBytes     int64
 	programBytes     int64
 	bundledBytes     int64
+	leftoverBytes    int64
 	usage            editorStorageUsage
 	indexes          []javaIndexUsage
 	components       []componentStorageItem
+	recoveries       []recoveryRecord
+	manageRecoveries bool
+	removeRecovery   string
 	manageComponents bool
 	removeComponent  componentStorageItem
 	indexCleanup     bool
+	componentCleanup bool
 	manageIndexes    bool
 	request          *ui.EffectState[editorStorageScan, int]
 	ready, cleaning  bool
@@ -231,26 +243,39 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 		if scan, err, ready := state.request.Take(); ready {
 			state.usage, state.indexes, state.ready, state.request = scan.usage, scan.indexes, true, nil
 			state.components = scan.components
+			state.recoveries, state.removeRecovery = scan.recoveries, ""
 			state.sessionBytes, state.programBytes, state.bundledBytes = scan.sessionBytes, scan.programBytes, scan.bundledBytes
+			state.leftoverBytes = scan.leftoverBytes
 			if state.cleaning && (err == nil || scan.cleared > 0) {
 				label := "已清理 %s 缓存"
 				if state.indexCleanup {
 					label = "已清理 %s 项目索引"
+				} else if state.componentCleanup {
+					label = "已移除组件，释放 %s"
 				}
 				state.notice = fmt.Sprintf(uiText(label), historySize(scan.cleared))
 			}
 			if err != nil {
 				label := "存储统计不完整"
-				if state.cleaning {
+				if state.componentCleanup {
+					label = "组件移除失败"
+					if scan.cleared > 0 {
+						label = "存储统计不完整"
+					}
+				} else if state.cleaning {
 					label = "部分缓存无法清理"
 				}
 				state.problem = fmt.Sprintf(uiText("%s：%s"), uiText(label), err.Error())
 			}
-			state.cleaning, state.indexCleanup = false, false
+			state.cleaning, state.indexCleanup, state.componentCleanup = false, false, false
 		}
 	}
 	if state.manageIndexes {
 		m.javaIndexStorage(c, state)
+		return
+	}
+	if state.manageRecoveries {
+		m.recoveryStorage(c.Part("recoveries"), state)
 		return
 	}
 	if state.manageComponents {
@@ -288,15 +313,22 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 	m.workbenchFrame(ui.Column(c.Part("total")).FillWidth().Pad(14).Gap(9), 12).Background(m.theme.Background).Children(func() {
 		ui.Row(c.Part("heading")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, uiText("数据与缓存占用")).FontSize(13).Muted()
-				ui.Text(c, size(total)).FontSize(24).Bold()
+				ui.Text(c, uiText("总占用")).FontSize(13).Muted()
+				ui.Text(c, size(total+state.programBytes+state.bundledBytes+state.leftoverBytes)).FontSize(22).Bold()
 			})
-			if state.programBytes > 0 || state.bundledBytes > 0 {
+			ui.Column(c.Part("reclaimable")).Grow(1).MinWidth(0).Gap(4).Children(func() {
+				ui.Text(c, uiText("可释放缓存")).FontSize(13).Muted()
+				ui.Text(c, size(usage.cache)).FontSize(22).Bold()
+			})
+			if state.programBytes > 0 || state.bundledBytes > 0 || state.leftoverBytes > 0 {
 				ui.Column(c.Part("installed")).Gap(4).Children(func() {
 					if state.programBytes > 0 {
 						ui.Text(c, fmt.Sprintf(uiText("主程序 %s"), size(state.programBytes))).Muted().FontSize(12)
 					}
 					ui.Text(c, fmt.Sprintf(uiText("自带组件 %s"), size(state.bundledBytes))).Muted().FontSize(12)
+					if state.leftoverBytes > 0 {
+						ui.Text(c, fmt.Sprintf(uiText("旧安装残留 %s"), size(state.leftoverBytes))).Muted().FontSize(12)
+					}
 				})
 			}
 			if settingsAction(c.Part("refresh"), uiText("刷新占用")).Icon(refreshIcon).
@@ -304,6 +336,7 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 				c.After(func() { state.ready = false })
 			}
 		})
+		ui.Text(c, uiText("数据与缓存占用")+"  "+size(total)).Muted().FontSize(12)
 		ui.Row(c.Part("distribution")).FillWidth().Height(8).Radius(4).Background(m.theme.Muted).Clip().Draw(func(d *ui.DrawContext) {
 			if total == 0 {
 				return
@@ -320,7 +353,7 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 				left = right
 			}
 		})
-		ui.Row(c.Part("legend")).FillWidth().Gap(15).Items(ui.Center).Children(func() {
+		ui.Flow(c.Part("legend")).FillWidth().Gap(15).LineGap(5).Children(func() {
 			for _, entry := range segments {
 				ui.Row(c.Key(entry.label)).Gap(5).Items(ui.Center).Children(func() {
 					ui.Slot(c).Size(8, 8).Radius(4).Background(entry.color)
@@ -343,6 +376,17 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 			}
 		})
 		ui.Text(c, fmt.Sprintf(uiText("其中会话、草稿与备份 %s"), size(state.sessionBytes))).FontSize(12).Muted()
+		if len(state.recoveries) > 0 {
+			var bytes int64
+			for _, record := range state.recoveries {
+				bytes += record.info.Size()
+			}
+			m.applicationSetting(c.Part("recovery"), uiText("异常恢复记录"), fmt.Sprintf(uiText("%d 份索引，共 %s，已计入会话。可能含未保存的正文。"), len(state.recoveries), size(bytes)), func() {
+				if settingsAction(c.Part("manage-recovery"), uiText("管理恢复记录")).Disabled(state.request != nil).Clicked() {
+					c.After(func() { state.manageRecoveries = true })
+				}
+			})
+		}
 		ui.Row(c.Part("cache-details")).FillWidth().Gap(12).Items(ui.Center).Children(func() {
 			ui.Text(c, uiText("可清理 ")+size(state.usage.cache)).FontSize(12).Muted().Shrink(0)
 			ui.Text(c, uiText("不可清理 ")+size(usage.data-usage.cache)).FontSize(12).Muted().Grow(1).MinWidth(0).Ellipsis()
@@ -355,7 +399,7 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 				label = "正在清理…"
 			}
 			if settingsAction(c.Part("clean"), uiText(label)).Icon(storageClearIcon).
-				Tooltip(uiText("清理残留的 HTML 预览和 AI CLI 临时文件")).Disabled(state.request != nil || state.usage.cache == 0).Clicked() {
+				Tooltip(uiText("清理残留的 HTML 预览和 AI CLI 临时文件") + " · " + uiText("预计释放 ") + size(usage.cache)).Disabled(state.request != nil || state.usage.cache == 0).Clicked() {
 				c.After(func() { state.startScan(m.dataDirectory, true) })
 			}
 		})
@@ -365,8 +409,9 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 	})
 	m.dataLocationPending(c.Part("location"))
 	if len(state.components) > 0 {
-		m.applicationSetting(c.Part("component-cache"), uiText("按需组件"), uiText("可移除已下载或展开的组件，自带组件不计入可移除大小。"), func() {
-			ui.Text(c, size(usage.components)).FontSize(15).Bold().Shrink(0)
+		removable := usage.components + state.leftoverBytes
+		m.applicationSetting(c.Part("component-cache"), uiText("按需组件"), uiText("可选组件和安装残留需单独确认移除，清理缓存不会删除它们。"), func() {
+			ui.Text(c, size(removable)).FontSize(15).Bold().Shrink(0)
 			if settingsAction(c.Part("manage-components"), uiText("管理按需组件")).Icon(folderIcon).Disabled(state.cleaning).Clicked() {
 				c.After(func() { state.manageComponents = true })
 			}

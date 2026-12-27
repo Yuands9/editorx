@@ -24,6 +24,9 @@ func (memo *offsetMemo) trim(start int) {
 // text is.
 func (editor *Editor) ByteOffset(index int) int {
 	index = clamp(index, 0, len(editor.runes))
+	if p := editor.pending; p.Text != "" && index == p.endRune {
+		return p.At + len(p.Text)
+	}
 	value := editor.String()
 	at, offset := editor.offsets.index, editor.offsets.offset
 	if index < at {

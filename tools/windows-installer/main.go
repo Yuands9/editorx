@@ -43,9 +43,7 @@ func build(arch, executable, components, output string, light bool) error {
 	}
 	defer os.RemoveAll(stage)
 	marker := filepath.Join(stage, installlayout.Marker)
-	if err := os.WriteFile(marker, []byte("EditorX Windows installation\n"), 0644); err != nil {
-		return err
-	}
+	manifest := installlayout.MarkerHeader
 	files := []winpkg.ExtraFile{{Source: marker, Destination: installlayout.Marker}}
 	for _, name := range []string{"THIRD-PARTY-NOTICES.txt", "AI-PROVIDER-LICENSE.txt", "DBX-ICON-LICENSE.txt",
 		"XTERM-LICENSE.txt", "XTERM-ADDON-FIT-LICENSE.txt", "TODOX-THIRD-PARTY-NOTICES.txt", "MARKDOWN-THIRD-PARTY-NOTICES.txt", "register-open-with.ps1"} {
@@ -66,7 +64,11 @@ func build(arch, executable, components, output string, light bool) error {
 		return fmt.Errorf("no document component archives found in %s", components)
 	}
 	for _, archive := range archives {
+		manifest += filepath.Base(archive) + "\n"
 		files = append(files, winpkg.ExtraFile{Source: archive, Destination: "document-components/" + filepath.Base(archive)})
+	}
+	if err := os.WriteFile(marker, []byte(manifest), 0644); err != nil {
+		return err
 	}
 	icon, _, err := winpkg.LoadIcon("internal/editor/assets/icon.png")
 	if err != nil {

@@ -12,6 +12,64 @@ import (
 	"github.com/vivaui/viva/text"
 )
 
+func TestSessionRecoverOnlyDamagedDraft(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		dir := t.TempDir()
+		check := func(err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		store, err := openSessionStore(dir)
+		check(err)
+		m := newEditorApp()
+		store.attach(m)
+		m.newDocument()
+		a := m.active
+		value := strings.Repeat("原文", 50000)
+		a.source.replace(value)
+		m.newDocument()
+		m.active.source.replace("旧版本")
+		check(store.save())
+		if !shared {
+			a.source.replace(value + "新")
+		}
+		m.active.source.replace("保留最新版")
+		check(store.save())
+		root := filepath.Join(dir, "session.json"+sessionTextSuffix)
+		for name := range store.textFiles {
+			check(os.WriteFile(filepath.Join(root, name), []byte("broken"), 0600))
+		}
+		restored, err := openSessionStore(dir)
+		check(err)
+		window := restored.windows[0]
+		if !restored.recovered || len(window.tabs) != 2 || window.active.source.text.String() != "保留最新版" {
+			t.Fatal("unrelated tab reverted")
+		}
+		current := window.tabs[0]
+		if shared && (!strings.HasPrefix(current.displayName, "未恢复") || current.doc.path != "") {
+			t.Fatal("missing recovery notice")
+		}
+		if !shared && current.source.text.String() != value {
+			t.Fatal("backup did not follow the same draft")
+		}
+		check(restored.save())
+		window.active.source.text.Insert("!")
+		check(restored.save())
+		files, err := filepath.Glob(filepath.Join(root, "*.recovery.json"))
+		check(err)
+		if len(files) != 1 {
+			t.Fatal("original record not retained")
+		}
+		again, err := openSessionStore(dir)
+		check(err)
+		if again.recovered || again.windows[0].active.source.text.String() != window.active.source.text.String() {
+			t.Fatal("repaired session did not persist")
+		}
+	}
+}
+
 func TestSessionMissingIndexAndInterruptedSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	check := func(err error) {
@@ -90,8 +148,11 @@ func TestSessionSharedBaseRecovery(t *testing.T) {
 		t.Fatal("failed to reconstruct unchanged base or lost latest draft")
 	}
 	check(os.WriteFile(path, []byte("external"), 0600))
-	if _, err := openSessionStore(dir); err == nil {
-		t.Fatal("substituted external changes for missing base")
+	detached, err := openSessionStore(dir)
+	check(err)
+	draft := detached.windows[0].active
+	if !detached.recovered || draft.doc.path != "" || draft.source.text.String() != "second" || !draft.modified() {
+		t.Fatal("the latest draft must remain available without a writable path")
 	}
 	check(restored.save())
 	again, err := openSessionStore(dir)
@@ -99,6 +160,74 @@ func TestSessionSharedBaseRecovery(t *testing.T) {
 	tab = again.windows[0].active
 	if tab.doc.saved != value || tab.source.text.String() != "second" || again.windows[0].saveTab(tab, false) {
 		t.Fatal("external changes were overwritten or draft not recovered")
+	}
+}
+
+func TestSessionSmallDraftsStaySplitAcrossBudget(t *testing.T) {
+	dir := t.TempDir()
+	store, err := openSessionStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newEditorApp()
+	store.attach(m)
+	for i := range 16 {
+		m.newDocument()
+		m.active.source.replace(strings.Repeat(string(rune('a'+i)), 128<<10))
+	}
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	m.active.source.replace(strings.Repeat("小", 37000))
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.textFiles) != 16 {
+		t.Fatalf("repacked %d snapshots at the budget boundary", len(store.textFiles))
+	}
+	loaded, err := openSessionStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.windows[0].active.source.text.CommittedString() != m.active.source.text.CommittedString() {
+		t.Fatal("smaller draft changed on restart")
+	}
+}
+
+func TestSessionMediumDraftsRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	store, err := openSessionStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newEditorApp()
+	store.attach(m)
+	const count = 12
+	for i := range count {
+		m.newDocument()
+		m.active.source.replace(strings.Repeat(string(rune('a'+i)), 192<<10))
+	}
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.textFiles) != count {
+		t.Fatalf("got %d snapshots", len(store.textFiles))
+	}
+	m.active.source.text.Insert("修改")
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := openSessionStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(restored.windows) != 1 || len(restored.windows[0].tabs) != count {
+		t.Fatal("missing drafts")
+	}
+	for i, tab := range restored.windows[0].tabs {
+		if tab.source.text.CommittedString() != m.tabs[i].source.text.CommittedString() {
+			t.Fatalf("draft %d changed", i)
+		}
 	}
 }
 

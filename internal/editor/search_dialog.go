@@ -133,7 +133,14 @@ func (m *editorApp) searchDialog(c ui.C, t *editorTab) {
 									t.countLargeEditMatches()
 								} else {
 									s.refresh()
-									s.message = fmt.Sprintf(uiText("当前范围共有 %d 个匹配"), len(s.matches))
+									count := s.base + len(s.matches)
+									if bounds, ok := s.searchRange(s.target.text, len(s.source)); ok && s.truncated && s.compiled != nil {
+										count = 0
+										for range s.compiled.All(s.source[bounds.Start:bounds.End]) {
+											count++
+										}
+									}
+									s.message = fmt.Sprintf(uiText("当前范围共有 %d 个匹配"), count)
 								}
 							})
 						}
@@ -152,9 +159,9 @@ func (m *editorApp) searchDialog(c ui.C, t *editorTab) {
 			}
 			color := m.theme.MutedForeground
 			if !large && s.pattern != "" {
-				status = fmt.Sprintf("%d / %d", s.current+1, len(s.matches))
+				status = fmt.Sprintf("%d / %d", s.base+s.current+1, s.base+len(s.matches))
 				if s.truncated {
-					status += uiText(" · 仅显示前 10,000 个匹配")
+					status += "+"
 				}
 			}
 			if s.errorText != "" {

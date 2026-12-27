@@ -1,6 +1,7 @@
 package installlayout
 
 const Marker = "editorx-installed.txt"
+const MarkerHeader = "EditorX Windows installation\n"
 const Data = "data"
 
 func WindowsSetupName(arch string) string {

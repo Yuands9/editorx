@@ -7,18 +7,52 @@ import (
 	"testing"
 
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/markdown"
 )
+
+func TestMarkdownImageLayoutReleasesRemovedBitmaps(t *testing.T) {
+	var view MarkdownView
+	var canvas gfx.Canvas
+	var doc markdown.Document
+	style := MarkdownStyle{Image: func(string) (gfx.Bitmap, bool) {
+		return gfx.Bitmap{Width: 1, Height: 1, Stride: 4, Pix: []byte{1, 2, 3, 255}}, true
+	}}
+	doc.Parse("![a](first.png) ![b](second.png)")
+	view.Layout(&canvas, style, &doc, 300)
+	if len(view.images) != 2 {
+		t.Fatal("expected two images")
+	}
+	doc.Parse("")
+	view.Layout(&canvas, style, &doc, 300)
+	for _, atom := range view.atoms[:cap(view.atoms)] {
+		if atom.bitmap.Pix != nil {
+			t.Fatal("layout scratch retained removed pixels")
+		}
+	}
+	for _, item := range view.images[:cap(view.images)] {
+		if item.bitmap.Pix != nil {
+			t.Fatal("paint cache retained removed pixels")
+		}
+	}
+}
 
 func TestCodeEditorChangedLineMatchesFullLayout(t *testing.T) {
 	padding := strings.Repeat("中文 text\r\n", 6300)
 	for _, wrap := range []bool{true, false} {
 		var cached CodeEditor
-		for _, middle := range []string{"短", strings.Repeat("中 abc ", 16), "短", "段落🦊", "段落🐇",
+		for _, middle := range []string{"短", strings.Repeat("中 abc ", 16), "短", "段落🦊", "段落🐇", "    abc", "    abcd", "  abcd", "   ",
 			"组合e\u0301", "", "下一行\n新行", "含\t制表", "换行\r", "普通"} {
 			value := "\t前缀\n" + padding + middle + "\r\n" + padding + "结尾\t"
 			cached.fit(value, 13, wrap, 4)
 			var full CodeEditor
 			full.fit(value, 13, wrap, 4)
+			full.indents = indentationLevels(value, 4, nil)
+			if cached.indents == nil {
+				cached.indents = indentationLevels(value, 4, nil)
+			}
+			if !slices.Equal(cached.indents, full.indents) {
+				t.Fatalf("indentation differs for %q", middle)
+			}
 			if !slices.Equal(cached.rows, full.rows) || !slices.Equal(cached.shown, full.shown) ||
 				cached.widest != full.widest || cached.lineCount != full.lineCount || cached.text != value {
 				t.Fatalf("changed line %q differs from fresh layout, wrap=%v", middle, wrap)

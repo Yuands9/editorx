@@ -64,7 +64,7 @@ func (state *windowState) reconvert(parameter uintptr) uintptr {
 	if selection.Start > selection.End {
 		selection.Start, selection.End = selection.End, selection.Start
 	}
-	units, start, length, ok := platform.ReconvertContext(state.textState.Value, selection, reconvertLimit)
+	units, start, length, ok := platform.ReconvertContext(state.textState.Insertion.Join(state.textState.Value), selection, reconvertLimit)
 	if !ok {
 		return 0
 	}
@@ -96,7 +96,7 @@ func (state *windowState) queryCharacterPosition(parameter uintptr) uintptr {
 		return 0
 	}
 	input := &state.textInput
-	runes := []rune(state.textState.Value)
+	runes := []rune(state.textState.Insertion.Join(state.textState.Value))
 	anchor := state.textState.Selection.End
 	composition := state.textState.Composition
 	index := anchor

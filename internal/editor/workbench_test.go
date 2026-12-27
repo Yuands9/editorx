@@ -172,7 +172,10 @@ func TestSearchResultsVirtualizationAndClosedTabs(t *testing.T) {
 		t.Fatal("results not capped")
 	}
 	first, last := m.results.list.Visible()
-	if last-first > 50 || len(m.results.rows) != 10002 {
+	if m.results.files != 2 || len(m.results.groups[1].lines) != 1 {
+		t.Fatal("first file hid a matching file beyond the display limit")
+	}
+	if last-first > 50 || len(m.results.rows) != 10003 {
 		t.Fatal("result list not virtualized")
 	}
 	m.closeTab(second)

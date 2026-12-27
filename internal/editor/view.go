@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 )
 
@@ -75,6 +76,7 @@ func (m *editorApp) workspaceGlassPanel(c ui.C, macGlass float32) ui.Box {
 
 func (m *editorApp) page(c ui.C) {
 	defer m.useWindowLanguage()()
+	m.compactMarkdown = c.Bounds().Width < 1160
 	m.updateWorkbenchBackground(c.Part("workbench-background"))
 	m.updateProtectedFiles(c.Part("protected-files"))
 	m.observeNavigation()
@@ -560,6 +562,10 @@ func (m *editorApp) toolPanelDivider(c ui.C, split *ui.SplitterState, left bool)
 
 func (m *editorApp) documentPanes(c ui.C, t *editorTab, blocked bool) {
 	area := ui.Row(c).FillWidth().Grow(1).MinHeight(0)
+	if t.recoveryNotice {
+		area.Children(func() { m.recoveryNoticeView(c, t, blocked) })
+		return
+	}
 	// The JSON workbench paints its own reading surfaces on either side of the splitter.
 	if m.nativeGlassActive() && (t.format() != "JSON" || m.editorSplit != nil ||
 		t.protection != nil || t.largeText != nil || t.showingDocumentTranslation()) {
@@ -574,12 +580,13 @@ func (m *editorApp) documentPanes(c ui.C, t *editorTab, blocked bool) {
 		return
 	}
 	if t.format() == "Markdown" {
+		t.markdown.Style.Live = true
 		t.updateMarkdownPresentation(c.Canvas())
 	}
 	area.Children(func() {
 		showOutline := !m.ai.open && m.activeAssetSplit() == nil
 		javaStructure := showOutline && m.ide != nil && m.ide.java.structureOpen && m.javaTab(t) && m.editorSplit == nil
-		if t.format() == "Markdown" && (m.showOutline || m.backlinksPinned) && !m.markdownOutlineFloating(t) {
+		if t.format() == "Markdown" && !m.markdownOutlineFloating(t) && (m.backlinksPinned || m.markdownOutlineVisible(t)) {
 			ui.Column(c.Part("outline")).Width(m.outlineSplit.Pos).Shrink(0).FillHeight().Clip().
 				Children(func() {
 					if m.backlinksPinned {
@@ -1182,6 +1189,48 @@ func (m *editorApp) documentHeader(c ui.C, t *editorTab, blocked bool) {
 			}
 		}
 		if t.format() == "Markdown" {
+			if limit, partial := t.markdown.View.Partial(); partial && t.markdownMode != "编辑" && !showTranslation {
+				label, hint := uiText("部分预览"), uiText("滚动加载更多，点击转到源码")
+				if t.previewAtLimit {
+					label, hint = uiText("已达预览上限"), uiText("点击转到源码")
+				} else {
+					hint = fmt.Sprintf(uiText("已加载 %d%% · %s"), min(99, int(100*float64(limit)/float64(max(1, len(t.markdown.Source))))), hint)
+				}
+				if t.previewBlocked >= 0 && !t.markdownInput.editingClosed {
+					label = uiText("定位源码")
+				}
+				if ui.Button(c.Part("preview-limit"), label).Ghost().Height(26).FontSize(12).
+					Tooltip(hint).Disabled(blocked || t.markdownInput.editingClosed || t.markdownTextEdit != nil).Clicked() {
+					c.After(func() {
+						t.markdownMode, t.source.focus = "编辑", true
+						if t.previewBlocked >= 0 {
+							limit, t.previewBlocked = t.previewBlocked, -1
+						}
+						next := min(limit, len(t.source.text.CommittedString()))
+						t.source.text.MoveTo(t.source.text.RuneIndex(next), false)
+						if t.search.open {
+							p := &t.search.markdown
+							end := next
+							if p.blocked && p.full != nil && p.source == t.source.text.CommittedString() && p.current >= 0 && p.current < len(p.matches) {
+								match := p.matches[p.current]
+								if runs := p.full.SourceRunsForText([]text.Span{match})[0]; len(runs) > 0 && runs[0].Start == next {
+									end = runs[len(runs)-1].End
+								}
+							}
+							// Keep the query for Ctrl+F but don't let a different literal
+							// source hit steal the selection or obscure the destination.
+							t.closeDocumentSearch()
+							if end > next {
+								t.source.text.SetSelection(text.Range{Start: t.source.text.RuneIndex(next), End: t.source.text.RuneIndex(end)})
+								if t.source.text.CommittedString()[next:end] != t.search.query.String() {
+									m.status = uiText("已定位预览匹配，源码中包含格式标记")
+								}
+							}
+						}
+						t.source.view.Code.Reveal(next)
+					})
+				}
+			}
 			ui.Row(c).Pad(3).Gap(2).Radius(14).Background(m.theme.Card).Children(func() {
 				for _, mode := range []string{"编辑", "分屏", "预览"} {
 					button := ui.Button(c, mode).Ghost().Height(26).FontSize(12).
@@ -1379,10 +1428,16 @@ func (m *editorApp) statusBar(c ui.C, t *editorTab, blocked bool) {
 	if grid := t.table; grid != nil && grid.data != nil && grid.data.issue == nil && !grid.sourceMode && !t.search.open && (t.format() == "CSV" || t.format() == "TSV") {
 		position = tableCellName(grid.active)
 	} else {
-		value := t.source.text.String()
-		caret := t.source.text.ByteOffset(t.source.text.Caret())
+		value, edit := t.source.text.PendingInsertion()
+		caret := edit.At
+		extra := utf8.RuneCountInString(edit.Text)
+		if !t.markdownInput.live.batch || edit.Text == "" {
+			value = t.source.text.String()
+			caret = t.source.text.ByteOffset(t.source.text.Caret())
+			extra = 0
+		}
 		line := strings.Count(value[:caret], "\n") + 1
-		column := utf8.RuneCountInString(value[strings.LastIndex(value[:caret], "\n")+1:caret]) + 1
+		column := utf8.RuneCountInString(value[strings.LastIndex(value[:caret], "\n")+1:caret]) + 1 + extra
 		position = fmt.Sprintf(uiText("行 %d，列 %d"), line, column)
 	}
 

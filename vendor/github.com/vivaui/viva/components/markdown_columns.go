@@ -58,12 +58,11 @@ func (l *mdLayout) columns(block *markdown.Block, body mdFont, x, width, top flo
 		y := top + pad
 		var last *markdown.Block
 		for j := range part.Document.Blocks {
-			if l.lines >= markdownMaxLines {
+			if l.atLimit() {
 				break
 			}
 			child := &part.Document.Blocks[j]
-			y += l.gap(last, child)
-			anchor := l.layoutBlock(child, body, partX+gutter, max(1, partWidth-gutter-pad), y)
+			anchor := l.layoutBlock(last, child, part.Start, body, partX+gutter, max(1, partWidth-gutter-pad), y)
 			v.columnAnchors = append(v.columnAnchors, anchor)
 			y, last = anchor.Bottom, child
 		}

@@ -43,6 +43,92 @@ func testEditorRelease(t *testing.T, patchOffset int) editorRelease {
 	}
 }
 
+func TestUpdateWaitsForPlatformAndAcceptsSameVersion(t *testing.T) {
+	const partial = "<!-- editorx-platforms:macos-arm64 -->"
+	if editorPlatformPending(partial, "darwin", "arm64") || !editorPlatformPending(partial, "darwin", "amd64") ||
+		!editorPlatformPending(partial, "windows", "arm64") || editorPlatformPending("legacy notes", "windows", "amd64") {
+		t.Fatal("wrong platform availability")
+	}
+	release := testEditorRelease(t, 1)
+	record := githubEditorRelease{Tag: "v" + release.Version, Body: partial}
+	if manualPlatformUpdates {
+		record.Body = "<!-- editorx-platforms:windows-amd64 -->"
+	}
+	client := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+		data, err := json.Marshal(record)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(data)))}, err
+	})}
+	cache := editorUpdateCache{ETag: "older"}
+	got, err := fetchEditorRelease(t.Context(), client, latestReleaseAPI, version.Number, &cache)
+	if err != nil || !got.Pending || got.comparison > 0 || got.Download != "" || cache.ETag != "" {
+		t.Fatal("offered an unfinished platform", got, err)
+	}
+	cache.Release = got
+	record.Body = "<!-- editorx-platforms:windows-amd64,windows-arm64,macos-amd64,macos-arm64 -->"
+	record.Assets = []githubReleaseAsset{{
+		Name: updateExecutable, Digest: "sha256:" + hex.EncodeToString(release.Checksum[:]), State: "uploaded", Size: release.Size, URL: release.Download,
+	}}
+	got, err = fetchEditorRelease(t.Context(), client, latestReleaseAPI, version.Number, &cache)
+	if err != nil || got.Pending || got.comparison <= 0 || got.Version != release.Version || !manualPlatformUpdates && got.Checksum != release.Checksum {
+		t.Fatal("same version did not become available", got, err)
+	}
+}
+
+func TestUpdatePendingRetainsVerifiedPreviousPackage(t *testing.T) {
+	if manualPlatformUpdates {
+		t.Skip("Windows automatic updates")
+	}
+	previous, next := testEditorRelease(t, 1), testEditorRelease(t, 2)
+	cache := editorUpdateCache{Release: previous, ETag: "stale"}
+	hash := hex.EncodeToString(previous.Checksum[:])
+	client := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+		var data string
+		switch request.URL.String() {
+		case latestReleaseAPI:
+			data = fmt.Sprintf(`{"tag_name":"v%s","body":"<!-- editorx-platforms:macos-arm64 -->"}`, next.Version)
+		case editorRepositoryURL + "/releases/expanded_assets/v" + previous.Version:
+			data = fmt.Sprintf(`<li><a href="%s">Windows</a><clipboard-copy value="sha256:%s"></clipboard-copy></li>`, previous.Download, hash)
+		default:
+			t.Fatalf("unexpected request %s", request.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
+	})}
+	got, err := checkEditorRelease(t.Context(), client, client, latestReleaseAPI, latestReleasePage, version.Number, &cache)
+	if err != nil || !got.Pending || got.Version != previous.Version || got.Download != previous.Download || cache.ETag != "" {
+		t.Fatal("lost verified update", got, err)
+	}
+	cache.Release = got
+	hash = strings.Repeat("1", 64)
+	got, err = checkEditorRelease(t.Context(), client, client, latestReleaseAPI, latestReleasePage, version.Number, &cache)
+	if err != nil || !got.Pending || got.Download != "" {
+		t.Fatal("offered a changed installer", got, err)
+	}
+}
+
+func TestUpdateWaitsForPlatformOnPublicPages(t *testing.T) {
+	release := testEditorRelease(t, 1)
+	tag := "v" + release.Version
+	body := "<!-- editorx-platforms:windows-amd64 -->"
+	other := "EditorX.exe"
+	if !manualPlatformUpdates {
+		body, other = "<!-- editorx-platforms:macos-arm64 -->", "EditorX-macos-arm64.zip"
+	}
+	client := &http.Client{Transport: updateTestTransport(func(request *http.Request) (*http.Response, error) {
+		data := fmt.Sprintf(`<li><a href="/Yuands9/editorx/releases/download/%s/%s">Another platform</a></li>`, tag, other)
+		if request.URL.Host == "cnb.cool" {
+			data = fmt.Sprintf(`<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"releasesDetailData":{"release":{"tagRef":"refs/tags/%s","body":%q}}}}}</script>`, tag, body)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(data))}, nil
+	})}
+	mirrored, err := fetchCNBEditorRelease(t.Context(), client, version.Number, release)
+	if err != nil || !mirrored.Pending || mirrored.Download != "" {
+		t.Fatal("unexpected CNB offer", mirrored, err)
+	}
+	if err := fetchEditorReleaseDigest(t.Context(), client, latestReleasePage, version.Number, &release); err != nil || !release.Pending || release.Download != "" {
+		t.Fatal("unexpected public page offer", release, err)
+	}
+}
+
 func TestUpdateConditionalRequestAndPersistentCache(t *testing.T) {
 	release := testEditorRelease(t, 1)
 	record := githubEditorRelease{Tag: "v" + release.Version, Body: release.Notes, Assets: []githubReleaseAsset{{

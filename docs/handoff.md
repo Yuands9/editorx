@@ -1,39 +1,45 @@
 # EditorX 开发交接
 
-更新于 2026-12-07。在 `D:\codexProjects\editorx` 的本地分支 `codex/v0562-todox-java` 继续开发。开始前运行 `git status --short --branch` 和 `git log -5 --oneline`。本分支已合入 GitHub 主分支 `74776a2`，版本常量为 `0.56.3`。代码合并提交为 `0ed9e84`，原生测试配套提交为 `0dfdeeb`。
+后续开发使用本地工作树 `D:\codexProjects\editorx`。先查看 `git status --short --branch` 和 `git log -5 --oneline`，从当前磁盘内容继续。交接时的分支为 `codex/v0562-todox-java`，本轮版本为 `v0.56.15`，上一版为 `v0.56.14`。
 
-## 分支与发布状态
+## 最近交付
 
-| 版本 | 状态 |
+- `v0.56.15` 保留唯一草稿和健康标签布局，异常恢复记录可从存储管理导出。搜索面板和查询框分开维护位置，预览关闭循环后替换停在末尾。长文文末输入复用追加缓冲区，Windows 预览正文中间的连续输入可共享 48 毫秒内的快照，保存时立即读取最新正文。按之前顺序应用补丁后再依次应用 `patches/viva-typing-search-memory.patch` 和 `patches/viva-markdown-input-batches.patch`。
+
+- 新一轮本地测试版按标签恢复损坏的会话正文。未命名草稿使用持久标识，无法确认归属时保留恢复提示。预览、源码搜索可跨过一万处高亮上限，预览外的单次替换需先定位。大文档普通输入复用文字映射并合并查找刷新。白板字体从校验过的本地组件按需读取，离线包保留完整字体。复用前面的三个 Viva 补丁后，再应用 `patches/viva-search-paging.patch`。
+- 本地测试版支持在已解析的 Markdown 预览全文中查找、替换和定位。超出 12 万排版行的匹配与标题可定位到源码。会话和后台标签按正文锚点恢复。新增段落拆分、标题下空行和长文缩短后的缓存回收优化。Viva 补丁依次为 `viva-markdown-interior-blank-lines.patch`、`viva-markdown-preview-performance.patch` 和 `viva-markdown-long-search.patch`。
+- 已打开文件列表定位到当前标签，可检索长草稿首行。窄窗口分屏临时收起空项目栏，大纲使用弹出层。多窗口共享已验证的只读组件，Windows 安装标记记录自带组件，存储管理支持识别覆盖安装残留。标记缺少清单时不提供安装目录清理。
+- 64 至不足 256 KiB 的独立正文使用索引版本 3。回退正式版或此前测试版前，请先另存草稿并备份完整数据目录。v0.56.14 正式版不支持版本 3，前一测试版不支持不足 128 KiB 的独立正文。新版本按平台独立验证和发布，流程见设计说明。
+
+- `v0.56.14` 加入已打开文件检索、Windows 单次管理员保存、粘贴 Markdown 确认。优化大文本分屏、会话快照、历史容量与组件存储。主记录丢失时尝试备份，缺失的保存基线仅用校验一致的原文件补回。旧版不支持含独立正文的版本 2 会话，降级前需保存草稿并备份完整数据目录。
+- [四平台验证](https://github.com/Yuands9/editorx/actions/runs/51776508584)与[双站发布](https://github.com/Yuands9/editorx/actions/runs/51783920446)均已通过。[GitHub](https://github.com/Yuands9/editorx/releases/tag/v0.56.14) · [CNB](https://cnb.cool/yuands9/editorx/-/releases/tag/v0.56.14)。两站各有 10 个主版本附件和 12 个组件。使用 v0.56.12 与 v0.56.13 的 Windows x64 和 ARM64 主程序验证四个增量包，重建结果与完整 EXE 逐字节一致。正式安装包 `dist\EditorX-0.56.14-Setup-x64.exe` 已通过摘要、解包和隔离桌面启动及会话恢复测试。临时授权已清理。
+- 本地回归和测试包验证记录在 `.dev\release-0.56.14`。管理员保存使用模拟授权、隔离文件和实际替换操作验证，未在真实 UAC 窗口或系统 hosts 文件上操作。
+
+## 上一版交付
+
+- `v0.56.13` 加入 Markdown 图片保存位置提示、复制并更改引用和图片资产回收确认，优化大文档分屏输入、会话布局保存、组件存储和后台预览内存，调整首页与下拉框。Windows x64 正式主程序从 46.13 MiB 减至 39.66 MiB。[专项回归](test-cases.md#markdown-图片与资源专项回归)
+- [四平台构建](https://github.com/Yuands9/editorx/actions/runs/51763624168)和[双站发布核对](https://github.com/Yuands9/editorx/actions/runs/51766044420)通过。[GitHub](https://github.com/Yuands9/editorx/releases/tag/v0.56.13) 和 [CNB](https://cnb.cool/yuands9/editorx/-/releases/tag/v0.56.13) 各有 10 个主版本附件，另有 12 个按需组件（[GitHub 组件](https://github.com/Yuands9/editorx/releases/tag/components-v0.56.13) · [CNB 组件](https://cnb.cool/yuands9/editorx/-/releases/tag/components-v0.56.13)）。从 `v0.56.11`、`v0.56.12` 升级到本版的 Windows x64 和 ARM64 增量包均已核对，重建结果与完整 EXE 逐字节一致。
+- 从正式发布页下载并验过的 Windows x64 安装包为 `dist\EditorX-0.56.13-Setup-x64.exe`。公开附件、差分重建和本机启动核验记录分别保存在 `.dev\release-0.56.13` 下的 `public-verification.json`、`delta-verification.log` 和 `package-verification.json`。临时发布授权已清理。
+
+## v0.56.12 交付
+
+- `v0.56.12` 包含 Markdown 编辑和表格的连续改进。编辑预览中点击单元格、或悬停后点击左上角的六点按钮，都会弹出贴近表格的工具栏。单元格编辑与整表选中各有对应状态，弹出工具栏时正文保持原位置。表格支持拖拽调整列宽和行高、自适应宽度、标题行列和配色。[表格设计](design.md#markdown-表格编辑) · [表格回归](test-cases.md#markdown-表格专项回归)
+- Windows x64、Windows ARM64、macOS Apple 芯片和 Intel 构建均已通过验证。每站主版本有 10 个附件，包括两种 Windows 架构各自的安装包、完整更新 EXE、从 `v0.56.10` 与 `v0.56.11` 升级的增量包，以及两个 macOS ZIP。按需组件每站 12 个，发布在独立标签上。[GitHub](https://github.com/Yuands9/editorx/releases/tag/v0.56.12) · [CNB](https://cnb.cool/yuands9/editorx/-/releases/tag/v0.56.12) · [四平台构建](https://github.com/Yuands9/editorx/actions/runs/51744246698) · [双站发布核对](https://github.com/Yuands9/editorx/actions/runs/51747294274)
+- 用户验收过的 Windows x64 表格试用包保存在 `dist\EditorX-0.56.11-Floating-Table-Toolbar-Test-Setup-x64-20261225.exe`。它生成于正式版升版本号之前。当前正式安装包使用上方发布页的 `EditorX-Setup-x64.exe`。
+- 本地附有发布核对记录 `.dev\release-0.56.12\public-verification.json`。组件主页见 [GitHub 组件](https://github.com/Yuands9/editorx/releases/tag/components-v0.56.12) 和 [CNB 组件](https://cnb.cool/yuands9/editorx/-/releases/tag/components-v0.56.12)。
+
+## 开发入口
+
+| 范围 | 当前实现 |
 | --- | --- |
-| GitHub 稳定版 `v0.56.3` | 发布提交 `2ed817b`。包含新版 macOS 磨砂与布局透明度。主分支后续增加 AppKit 透明度回归。 |
-| GitHub 测试版 `test-20261207-c21bc0ad` | 早期测试包，包含 AI 外部工具、鼠标前进后退、内置 TodoX 默认开启、Java 项目切换复用索引，以及当时的 Mac 磨砂实现。两个 Mac 和两个 Windows 任务均通过。 |
-| 当前本地开发 | 以 `v0.56.3` 的磨砂实现、Viva 补丁及测试为基线，保留前述本地功能以及英文设置文件和 Windows HTML 测试修正。项目搜索结果多标签、CNB 下载回退与先前 HTML 修复已在上游基线中。 |
+| Markdown 编辑和表格 | `internal/editor/markdown.go`、`markdown_block_controls.go` 和同目录的 `markdown_table_*.go`。Viva 的表格几何和布局元数据在 `vendor/github.com/vivaui/viva/components/markdown_table.go` 与 `markdown/table_layout.go`。 |
+| Markdown 导出 | `internal/editor/markdown_export.go` 捕获源缓冲，`internal/markdownoutput` 按 HTML、PDF、DOCX 生成。 |
+| 本地构建与交付 | `dev.ps1` 初始化环境、构建主程序和 Windows 安装包，`tools/dev-env.ps1` 管理本地 Go 环境。每个功能完成后按 [Windows x64 测试包](design.md#windows-x64-测试包) 构建并发送绝对路径。 |
+| 正式发布 | 见[按平台发布](design.md#按平台发布)。在默认分支手动启动 `Desktop release verification`，设置 `publish=true` 和发布说明，各平台验证通过后独立同步 GitHub 与 CNB。失败平台在原提交上重试。旧版 `.dev` 中等待四个平台全部完成的脚本不再适用。 |
 
-[GitHub 稳定版](https://github.com/Yuands9/editorx/releases/tag/v0.56.3) · [早期测试包](https://github.com/Yuands9/editorx/releases/tag/test-20261207-c21bc0ad) · [早期测试包构建记录](https://github.com/Yuands9/editorx/actions/runs/47763734006)
+## 本地环境
 
-## 代码和验证入口
-
-| 模块 | 入口 |
-| --- | --- |
-| Mac 磨砂、面板布局和 HTML | `internal/editor/workbench_style.go`、`view.go`、`html_preview.go`、`document_preview.go`。检查 Viva 源码与 `patches/viva-macos-backdrop.patch` 一致，再跑原生场景。 |
-| AI 外部工具（MCP） | `internal/editor/mcp_config.go`、`mcp_settings_view.go`、`mcp_ai.go`、`mcp_view.go` 和 `internal/mcp`。设置入口为「设置 → AI → 外部工具」，接受任务中的调用前有确认。 |
-| 鼠标侧键和 Java 项目切换 | `internal/editor/editor_navigation.go`、`ide_java_index_view.go` 和 `project_file_catalog.go`。 |
-| 项目搜索、更新与 TodoX | `internal/editor/ide_project_content_search.go`、`update.go`、`application_settings.go` 和 `todox_desktop.go`。 |
-
-Windows 构建使用 `.\dev.ps1 -Action build -PublicRelease`，全量测试使用 `.\dev.ps1 -Action test -PublicRelease`。当前 Windows 本地试用包位于 `dist/EditorX.exe`，产品版本为 `0.56.3`。运行原生验证时使用独立数据目录。Mac 构建和实机步骤见 [macOS 说明](macos.md)和 [Mac 实机验收](test-cases.md#mac-实机验收)。
-
-## 已验证和待复测
-
-- 当前开发合并已在 Windows 重新构建。打包的 EXE 打开了中文路径的 JSON。原生 WebView2 验证了 HTML 在窗口可见、相对资源、未保存刷新、滚动位置和回收恢复。MCP、鼠标侧键、TodoX、Java 切换及 CNB 源的专项回归通过。Windows 全量公开版用例及 Viva 的组件和 Windows 平台用例通过。
-- 上游首轮 Mac 测试使用旧透明度曲线断言。更新后 Intel 原生 AppKit 与 HTML 用例通过，Apple Silicon 任务被取消。当前合并提交仍需在两种 Mac 架构上复测，侧栏实际透色以实机截图为准。 [首轮 AppKit 日志](https://github.com/Yuands9/editorx/actions/runs/47786713034/job/146518614729) · [更新后构建](https://github.com/Yuands9/editorx/actions/runs/47787925621)
-
-## 后续开发
-
-1. 优先核对当前代码对应的 Mac 实机磨砂。用同背景、同位置对比 0%、50%、100%，记录项目栏实际透色、亮暗主题、窗口失焦和退出全屏后的表现。
-2. 用同一份带相对 CSS、JS 和图片的 HTML 检查分屏、预览、未保存刷新和切回。再抽查 Markdown、PDF、XLSX、图片和文本。若遇到回归，保留脱敏截图、日志和最小样例。
-3. 开始用户指定的新功能前，先读 [设计说明](design.md)与 [测试用例](test-cases.md)对应章节。按变更范围复测。准备下一次发布时，用当前提交验证 Windows x64/ARM64 与 Mac Apple Silicon/Intel，再另行更新发布页。
-
-## 本地资料
-
-只使用 D 盘的上述开发工作树。已清理 72 项旧缓存、临时包和重复测试二进制，释放约 5.56 GiB。三个旧试用配置已归档到 `.dev/migration-20261207/dist-preview-profiles`。当前应用数据 `dist/data`、Go 工具链、Git 迁移记录和当时的验证日志仍可用于恢复和追溯。独立测试仓库 `editorx-git-test` 有本地改动，继续作为测试资料保留。
+- 便携 Go、Go 和 npm 缓存、NSIS、前端依赖与生成资源都供现有构建流程使用。开发过程、样例与冒烟日志写入 `.dev`，交付给用户的测试安装包写入 `dist`。
+- `EditorX.lnk` 指向 `dist\EditorX.exe`，这个入口及 `dist\data` 用于保留现有本地会话。测试当前代码使用新构建的安装包和独立配置；用户的正式安装与应用数据按 [数据位置与跨电脑迁移](design.md#数据位置与跨电脑迁移) 管理。
+- 清理前的旧试用包和已退役的构建副本已移到 `D:\codexProjects\editorx-archive-20261225`。归档内的 `moved-paths.txt` 记录了 179 个相对路径，恢复时可按路径定位。清理后运行了 27 项公开版专项回归，全部通过。本地报告位于 `.dev\handoff-v0.56.12-regression.jsonl`。
+- 开始新功能前读取项目 [开发约定](../AGENTS.md)、[设计说明](design.md) 和 [测试用例](test-cases.md) 的相关章节。用户确认功能验收后，再按其要求安排正式发布。

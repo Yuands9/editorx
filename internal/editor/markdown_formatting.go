@@ -39,7 +39,7 @@ func (live *markdownLiveInput) inlineFormattingActive(open, close string) bool {
 	editor := live.tab.source.text
 	selection := editor.Selection()
 	from, to := editor.ByteOffset(min(selection.Start, selection.End)), editor.ByteOffset(max(selection.Start, selection.End))
-	return markdownWrappedBy(editor.CommittedString(), from, to, open, close)
+	return from != to && markdownWrappedBy(editor.CommittedString(), from, to, open, close)
 }
 
 func markdownWrappedBy(source string, from, to int, open, close string) bool {

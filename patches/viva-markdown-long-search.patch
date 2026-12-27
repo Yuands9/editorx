@@ -1,0 +1,301 @@
+diff --git a/vendor/github.com/vivaui/viva/components/markdown.go b/vendor/github.com/vivaui/viva/components/markdown.go
+index 6fde346..a320a32 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown.go
++++ b/vendor/github.com/vivaui/viva/components/markdown.go
+@@ -284,12 +284,20 @@ type MarkdownView struct {
+ // Partial reports the last safe source offset when layout stopped at its line budget.
+ func (v *MarkdownView) Partial() (int, bool) { return v.sourceEnd, v.partial }
+ 
+-// Extend grows the next layout in bounded steps. The caller schedules a new layout.
+-func (v *MarkdownView) Extend() bool {
+-	if !v.partial || v.lineLimit >= 6*markdownMaxLines {
++// AtLimit distinguishes a final boundary from one that scrolling can extend.
++func (v *MarkdownView) AtLimit() bool { return v.partial && v.lineLimit >= 6*markdownMaxLines }
++
++// Extend grows one page while scrolling. A distant jump can skip intermediate
++// layouts since each ordinary paragraph takes at least one line.
++func (v *MarkdownView) Extend(doc *markdown.Document, target int) bool {
++	if !v.partial || v.AtLimit() {
+ 		return false
+ 	}
+ 	v.lineLimit += markdownMaxLines
++	if target > v.sourceEnd {
++		index := sort.Search(len(doc.Blocks), func(i int) bool { return doc.Blocks[i].End >= target })
++		v.lineLimit = min(6*markdownMaxLines, max(v.lineLimit, (index/markdownMaxLines+1)*markdownMaxLines))
++	}
+ 	return true
+ }
+ 
+diff --git a/vendor/github.com/vivaui/viva/components/markdown_edit.go b/vendor/github.com/vivaui/viva/components/markdown_edit.go
+index 41d0619..6fb022d 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown_edit.go
++++ b/vendor/github.com/vivaui/viva/components/markdown_edit.go
+@@ -11,7 +11,7 @@ import (
+ 
+ // ReflowPlain updates the geometry of one plain paragraph. Cached geometry
+ // after it only moves when the paragraph gains or loses a wrapped line.
+-func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc *markdown.Document, width float32, index int) bool {
++func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc *markdown.Document, width float32, index int, split bool) bool {
+ 	if index >= v.blockAnchors || style.Reveal.End != 0 ||
+ 		v.lineCount >= v.lineLimit && index+1 == v.blockAnchors {
+ 		return false
+@@ -30,12 +30,23 @@ func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc
+ 	layout.appendSpans(spans)
+ 	font := mdFont{size: style.Size, line: style.LineHeight, weight: gfx.WeightRegular, color: mdColText}
+ 	bottom := layout.inline(spans, 0, max(width, 40), old.Top, font, block.Align)
++	firstBottom, firstPlain, firstPiece := bottom, len(changed.plain), len(changed.pieces)
++	var second MarkdownAnchor
++	if split {
++		changed.liveSource = style.Source
++		second = layout.layoutBlock(block, &doc.Blocks[index+1], 0, font, 0, max(width, 40), bottom)
++		bottom = second.Bottom
++	}
+ 	lineCount := v.lineCount - int((old.Bottom-old.Top)/style.LineHeight+.5) + layout.lines
+-	if (lineCount >= v.lineLimit || v.lineCount >= v.lineLimit) && lineCount != v.lineCount {
++	if changed.partial || (lineCount >= v.lineLimit || v.lineCount >= v.lineLimit) && lineCount != v.lineCount &&
++		(!split || !v.partial || v.AtLimit() || lineCount > v.lineLimit+128) {
+ 		return false
+ 	}
+ 	v.lineCount = lineCount
+ 	sourceDelta := block.End - old.End
++	if split {
++		sourceDelta = second.End - old.End
++	}
+ 	plainDelta := len(changed.plain) - (old.plainEnd - old.plainStart)
+ 	pieceDelta := len(changed.pieces) - (old.pieceEnd - old.pieceStart)
+ 	dy := bottom - old.Bottom
+@@ -68,10 +79,20 @@ func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc
+ 	v.plain = slices.Replace(v.plain, old.plainStart, old.plainEnd, changed.plain...)
+ 	v.pieces = slices.Replace(v.pieces, old.pieceStart, old.pieceEnd, changed.pieces...)
+ 	v.anchors[index].End = block.End
+-	v.anchors[index].Bottom = bottom
+-	v.anchors[index].plainEnd += plainDelta
+-	v.anchors[index].pieceEnd += pieceDelta
++	v.anchors[index].Bottom = firstBottom
++	v.anchors[index].plainEnd = old.plainStart + firstPlain
++	v.anchors[index].pieceEnd = old.pieceStart + firstPiece
+ 	v.shiftFollowing(index, old, dy, sourceDelta, plainDelta, pieceDelta)
++	if split {
++		second.plainStart += old.plainStart
++		second.plainEnd += old.plainStart
++		second.pieceStart += old.pieceStart
++		second.pieceEnd += old.pieceStart
++		second.imageStart, second.imageEnd = old.imageEnd, old.imageEnd
++		second.cellStart, second.cellEnd = old.cellEnd, old.cellEnd
++		v.anchors = slices.Insert(v.anchors, index+1, second)
++		v.blockAnchors++
++	}
+ 	v.liveSource, v.measure = style.Source, canvas
+ 	return true
+ }
+diff --git a/vendor/github.com/vivaui/viva/components/markdown_search.go b/vendor/github.com/vivaui/viva/components/markdown_search.go
+new file mode 100644
+index 0000000..77b79ab
+--- /dev/null
++++ b/vendor/github.com/vivaui/viva/components/markdown_search.go
+@@ -0,0 +1,85 @@
++package components
++
++import (
++	"sort"
++	"strings"
++
++	"github.com/vivaui/viva/markdown"
++)
++
++// MarkdownSearchView projects the full document to the same plain text and
++// source runs as Layout, without measuring lines, drawing or loading images.
++func MarkdownSearchView(doc *markdown.Document, style MarkdownStyle) *MarkdownView {
++	view := &MarkdownView{liveSource: style.Source}
++	layout := mdLayout{v: view, style: style}
++	layout.searchBlocks(doc)
++	return view
++}
++
++func (l *mdLayout) searchBlocks(doc *markdown.Document) {
++	v := l.v
++	for i := range doc.Blocks {
++		b := &doc.Blocks[i]
++		l.blockBreak()
++		switch b.Kind {
++		case markdown.Paragraph, markdown.Heading, markdown.Item:
++			l.appendSpans(doc.Spans(b))
++		case markdown.Table:
++			for j, cell := range doc.Cells(b) {
++				if b.Columns <= 0 {
++					break
++				}
++				if j%b.Columns != 0 {
++					v.plain = append(v.plain, ' ')
++				} else {
++					l.blockBreak()
++				}
++				l.appendSpans(doc.CellSpans(cell))
++			}
++		case markdown.Columns:
++			for j := range b.ColumnGroup.Contents {
++				l.searchBlocks(&b.ColumnGroup.Contents[j].Document)
++			}
++		case markdown.Details:
++			summary, body := doc.DetailSpans(b)
++			l.appendSpans(summary)
++			if l.style.DetailsCollapsed == nil || !l.style.DetailsCollapsed(b.Start) {
++				l.blockBreak()
++				l.appendSpans(body)
++			}
++		case markdown.Code:
++			position := l.blockEditStart(b)
++			opening, _, _ := strings.Cut(v.liveSource[min(b.Start, len(v.liveSource)):], "\n")
++			opening = opening[markdown.QuotePrefixUpTo(opening, b.Quote):]
++			indent := len(opening) - len(strings.TrimLeft(opening, " "))
++			for rest := b.Text; ; {
++				line, tail, more := cutLine(rest)
++				start := len(v.plain)
++				v.plain = append(v.plain, line...)
++				if position < len(v.liveSource) {
++					raw, _, _ := strings.Cut(v.liveSource[position:], "\n")
++					quote := markdown.QuotePrefixUpTo(raw, b.Quote)
++					body := raw[quote:]
++					at := position + quote + min(indent, len(body)-len(strings.TrimLeft(body, " ")))
++					v.appendSourceText(start, len(v.plain), at+1)
++					position += len(raw) + 1
++				}
++				if !more {
++					break
++				}
++				v.plain = append(v.plain, '\n')
++				rest = tail
++			}
++		}
++	}
++}
++
++// TextSource returns the source offset of a match or the next mapped run.
++func (v *MarkdownView) TextSource(at int) int {
++	i := sort.Search(len(v.sourceText), func(i int) bool { return v.sourceText[i].end > at })
++	if i == len(v.sourceText) {
++		return len(v.liveSource)
++	}
++	run := v.sourceText[i]
++	return min(len(v.liveSource), max(at, run.start)+run.shift)
++}
+diff --git a/vendor/github.com/vivaui/viva/markdown/edit.go b/vendor/github.com/vivaui/viva/markdown/edit.go
+index 3abfbcf..bce8f56 100644
+--- a/vendor/github.com/vivaui/viva/markdown/edit.go
++++ b/vendor/github.com/vivaui/viva/markdown/edit.go
+@@ -71,8 +71,8 @@ func (d *Document) ExpandGap(before, after string, at int) (int, bool) {
+ 		return 0, false
+ 	}
+ 	prev, next := &d.Blocks[index-1], &d.Blocks[index]
+-	if next.Start < at || next.Start-prev.End < 2 || prev.Kind != Paragraph || next.Kind != Paragraph ||
+-		prev.Quote != 0 || next.Quote != 0 || prev.Level != 0 || next.Level != 0 ||
++	if next.Start < at || next.Start-prev.End < 2 || (prev.Kind != Paragraph && prev.Kind != Heading) || next.Kind != Paragraph ||
++		prev.Quote != 0 || next.Quote != 0 || (prev.Kind == Paragraph && prev.Level != 0) || next.Level != 0 ||
+ 		strings.Trim(before[prev.End:next.Start], "\n") != "" {
+ 		return 0, false
+ 	}
+diff --git a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+index 1de89d2..8a3434d 100644
+--- a/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
++++ b/vendor/github.com/vivaui/viva/ui/markdown/markdown.go
+@@ -32,6 +32,9 @@
+ package markdown
+ 
+ import (
++	"sort"
++	"strings"
++
+ 	"github.com/vivaui/viva/components"
+ 	"github.com/vivaui/viva/gfx"
+ 	"github.com/vivaui/viva/markdown"
+@@ -139,6 +142,7 @@ type State struct {
+ 	laidOut      bool
+ 	dirty        bool
+ 	plainEdit    int // block index plus one
++	splitEdit    bool
+ }
+ 
+ // layoutKey is the input that decides the document's layout, apart from the
+@@ -332,11 +336,11 @@ func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
+ 		live: m.Style.Live, reveal: m.Style.Reveal, activeCode: m.Style.ActiveCode,
+ 	}
+ 	if m.dirty || !m.laidOut || key != m.layout {
+-		if m.plainEdit == 0 || key != m.layout || !m.View.ReflowPlain(canvas, m.Style, &m.doc, width, m.plainEdit-1) {
++		if m.plainEdit == 0 || key != m.layout || !m.View.ReflowPlain(canvas, m.Style, &m.doc, width, m.plainEdit-1, m.splitEdit) {
+ 			m.View.Layout(canvas, m.Style, &m.doc, width)
+ 		}
+ 		m.layoutRevision++
+-		m.plainEdit = 0
++		m.plainEdit, m.splitEdit = 0, false
+ 		m.layout = key
+ 		m.laidOut = true
+ 		m.dirty = false
+@@ -353,13 +357,55 @@ func (m *State) ReplacePlain(before, after string, start, end, inserted int) {
+ 	if !ok {
+ 		return
+ 	}
+-	m.plainEdit = 0
++	m.plainEdit, m.splitEdit = 0, false
+ 	if m.laidOut && !m.dirty {
+ 		m.plainEdit = block + 1
+ 	}
+ 	m.Source, m.parsedSource, m.dirty = after, after, true
+ }
+ 
++// SplitParagraph keeps the existing geometry only when the parser confirms
++// two ordinary paragraphs in place of one isolated single-line paragraph.
++func (m *State) SplitParagraph(before, after string, at int) {
++	if !m.laidOut || m.dirty || !m.Style.Live || before != m.parsedSource || len(after) != len(before)+2 {
++		return
++	}
++	blocks := m.doc.Blocks
++	index := sort.Search(len(blocks), func(i int) bool { return blocks[i].End >= at })
++	if index == len(blocks) {
++		return
++	}
++	old := blocks[index]
++	simple := func(b *markdown.Block) bool {
++		if b.Kind != markdown.Paragraph || b.Quote != 0 || b.Level != 0 || b.Alert != "" {
++			return false
++		}
++		for _, span := range m.doc.Spans(b) {
++			if span.Link != "" || span.Image != "" || span.Style&markdown.Mono != 0 {
++				return false
++			}
++		}
++		return true
++	}
++	if at <= old.Start || at >= old.End || !simple(&old) ||
++		strings.ContainsAny(before[old.Start:old.End], "\n\r[]<>") ||
++		(old.Start != 0 && !strings.HasSuffix(before[:old.Start], "\n\n")) ||
++		(old.End != len(before) && !strings.HasPrefix(before[old.End:], "\n\n")) {
++		return
++	}
++	for i := index + 1; i < len(blocks); i++ {
++		if blocks[i].Kind == markdown.Columns {
++			return
++		}
++	}
++	m.Source = after
++	next := m.ParsedDocument().Blocks
++	if len(next) == len(blocks)+1 && next[index].Start == old.Start && next[index].End == at &&
++		next[index+1].Start == at+2 && next[index+1].End == old.End+2 && simple(&next[index]) && simple(&next[index+1]) {
++		m.plainEdit, m.splitEdit = index+1, true
++	}
++}
++
+ // ExpandGap applies a single inserted newline between unchanged paragraphs.
+ func (m *State) ExpandGap(before, after string, at int) {
+ 	if !m.parsed || before != m.parsedSource || !m.Style.Live || m.dirty || !m.laidOut {
+@@ -375,6 +421,11 @@ func (m *State) ExpandGap(before, after string, at int) {
+ // ParsedDocument shares the view's read-only parse with features such as an
+ // outline. Its contents are valid until Source is parsed again.
+ func (m *State) ParsedDocument() *markdown.Document {
++	// Direct preview edits and source edits both reach this point. Drop
++	// oversized parse and layout buffers without touching editor history.
++	if len(m.parsedSource) >= 512<<10 && len(m.Source) < len(m.parsedSource)/8 {
++		m.ReleaseLayout()
++	}
+ 	if !m.parsed || m.Source != m.parsedSource || m.WikiHeadingLinks != m.doc.WikiHeadingLinks || m.Style.Live != m.doc.EditBlankQuotes {
+ 		m.doc.WikiHeadingLinks = m.WikiHeadingLinks
+ 		m.doc.EditBlankQuotes = m.Style.Live

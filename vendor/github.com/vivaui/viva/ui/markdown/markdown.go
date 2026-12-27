@@ -32,6 +32,9 @@
 package markdown
 
 import (
+	"sort"
+	"strings"
+
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/markdown"
@@ -139,6 +142,7 @@ type State struct {
 	laidOut      bool
 	dirty        bool
 	plainEdit    int // block index plus one
+	splitEdit    bool
 }
 
 // layoutKey is the input that decides the document's layout, apart from the
@@ -332,11 +336,11 @@ func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
 		live: m.Style.Live, reveal: m.Style.Reveal, activeCode: m.Style.ActiveCode,
 	}
 	if m.dirty || !m.laidOut || key != m.layout {
-		if m.plainEdit == 0 || key != m.layout || !m.View.ReflowPlain(canvas, m.Style, &m.doc, width, m.plainEdit-1) {
+		if m.plainEdit == 0 || key != m.layout || !m.View.ReflowPlain(canvas, m.Style, &m.doc, width, m.plainEdit-1, m.splitEdit) {
 			m.View.Layout(canvas, m.Style, &m.doc, width)
 		}
 		m.layoutRevision++
-		m.plainEdit = 0
+		m.plainEdit, m.splitEdit = 0, false
 		m.layout = key
 		m.laidOut = true
 		m.dirty = false
@@ -345,24 +349,84 @@ func (m *State) ensureLayout(canvas *gfx.Canvas, width float32) {
 
 // ReplacePlain keeps the parse and layout of unaffected blocks during a
 // confirmed source edit. Structural edits are handled by the normal refresh.
-func (m *State) ReplacePlain(before, after string, start, end, inserted int) {
+func (m *State) ReplacePlain(before, after string, start, end, inserted int) bool {
 	if !m.parsed || before != m.parsedSource || !m.Style.Live {
-		return
+		return false
 	}
 	block, ok := m.doc.ReplacePlain(before, after, start, end, inserted)
 	if !ok {
-		return
+		return false
 	}
-	m.plainEdit = 0
+	m.plainEdit, m.splitEdit = 0, false
 	if m.laidOut && !m.dirty {
 		m.plainEdit = block + 1
 	}
 	m.Source, m.parsedSource, m.dirty = after, after, true
+	return true
+}
+
+// SplitParagraph keeps the existing geometry only when the parser confirms
+// two ordinary paragraphs in place of one isolated single-line paragraph.
+func (m *State) SplitParagraph(before, after string, at int) {
+	if !m.laidOut || m.dirty || !m.Style.Live || before != m.parsedSource || len(after) != len(before)+2 {
+		return
+	}
+	blocks := m.doc.Blocks
+	index := sort.Search(len(blocks), func(i int) bool { return blocks[i].End >= at })
+	if index == len(blocks) {
+		return
+	}
+	old := blocks[index]
+	simple := func(b *markdown.Block) bool {
+		if b.Kind != markdown.Paragraph || b.Quote != 0 || b.Level != 0 || b.Alert != "" {
+			return false
+		}
+		for _, span := range m.doc.Spans(b) {
+			if span.Link != "" || span.Image != "" || span.Style&markdown.Mono != 0 {
+				return false
+			}
+		}
+		return true
+	}
+	if at <= old.Start || at >= old.End || !simple(&old) ||
+		strings.ContainsAny(before[old.Start:old.End], "\n\r[]<>") ||
+		(old.Start != 0 && !strings.HasSuffix(before[:old.Start], "\n\n")) ||
+		(old.End != len(before) && !strings.HasPrefix(before[old.End:], "\n\n")) {
+		return
+	}
+	for i := index + 1; i < len(blocks); i++ {
+		if blocks[i].Kind == markdown.Columns {
+			return
+		}
+	}
+	m.Source = after
+	next := m.ParsedDocument().Blocks
+	if len(next) == len(blocks)+1 && next[index].Start == old.Start && next[index].End == at &&
+		next[index+1].Start == at+2 && next[index+1].End == old.End+2 && simple(&next[index]) && simple(&next[index+1]) {
+		m.plainEdit, m.splitEdit = index+1, true
+	}
+}
+
+// ExpandGap applies a single inserted newline between unchanged paragraphs.
+func (m *State) ExpandGap(before, after string, at int) {
+	if !m.parsed || before != m.parsedSource || !m.Style.Live || m.dirty || !m.laidOut {
+		return
+	}
+	if index, ok := m.doc.ExpandGap(before, after, at); ok {
+		m.Source, m.parsedSource = after, after
+		m.dirty = !m.View.ExpandGap(index, after)
+		m.layoutRevision++
+	}
 }
 
 // ParsedDocument shares the view's read-only parse with features such as an
 // outline. Its contents are valid until Source is parsed again.
 func (m *State) ParsedDocument() *markdown.Document {
+	// Direct preview edits and source edits both reach this point. Drop
+	// oversized parse and layout buffers without touching editor history.
+	if len(m.parsedSource) >= 512<<10 && len(m.Source) < len(m.parsedSource)/8 {
+		m.ReleaseLayout()
+	}
 	if !m.parsed || m.Source != m.parsedSource || m.WikiHeadingLinks != m.doc.WikiHeadingLinks || m.Style.Live != m.doc.EditBlankQuotes {
 		m.doc.WikiHeadingLinks = m.WikiHeadingLinks
 		m.doc.EditBlankQuotes = m.Style.Live

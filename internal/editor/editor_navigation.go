@@ -79,7 +79,7 @@ func (m *editorApp) observeNavigation() {
 	if !jump && n.points[n.index].tabID == next.tabID && n.points[n.index].symbol.name != "" {
 		return
 	}
-	if !jump && next.offset != n.last.offset {
+	if !jump && (next.offset-n.last.offset >= 8 || n.last.offset-next.offset >= 8) {
 		value := m.active.source.text.CommittedString()
 		from, to := min(next.offset, n.last.offset), min(max(next.offset, n.last.offset), len(value))
 		if from <= to {

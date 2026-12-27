@@ -49,7 +49,7 @@ func (m *editorApp) ideSearchBar(c ui.C, tab *editorTab, blocked bool) {
 					if !large {
 						count := ""
 						if search.pattern != "" && search.errorText == "" {
-							count = fmt.Sprintf("%d/%d", search.current+1, len(search.matches))
+							count = fmt.Sprintf("%d/%d", search.base+search.current+1, search.base+len(search.matches))
 							if search.truncated {
 								count += "+"
 							}

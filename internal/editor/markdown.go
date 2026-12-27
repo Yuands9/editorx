@@ -94,11 +94,24 @@ func (t *editorTab) updateOutline() {
 }
 
 func (t *editorTab) updateMarkdownPresentation(canvas *gfx.Canvas) {
+	live := &t.markdownInput.live
+	if canvas != nil && canvas.HasClock() {
+		live.frameTime = canvas.Now()
+		if live.batch && live.available() && t.markdownMode == "预览" && live.continueAt == t.source.text.Caret() {
+			_, edit := t.source.text.PendingInsertion()
+			if delay := live.nextPaint - live.frameTime; delay > 0 && edit.Text != "" {
+				canvas.RequestFrameIn(delay)
+				return
+			}
+		}
+	}
+	live.flushTyping()
 	value := t.source.text.String()
 	if t.markdown.Source == value {
 		t.markdownPreviewAt = 0
 		return
 	}
+	t.previewBlocked = -1
 	if canvas != nil && canvas.HasClock() && t.markdownMode == "分屏" && !t.markdownInput.live.ownsComposition() &&
 		len(value) >= markdownPreviewThrottleBytes && t.markdown.Source != "" {
 		now := canvas.Now()
@@ -118,7 +131,13 @@ func (t *editorTab) updateMarkdownPresentation(canvas *gfx.Canvas) {
 	if t.markdownMode == "分屏" && len(value) >= markdownPreviewThrottleBytes && !t.source.text.CompositionActive() {
 		started := time.Now()
 		before := t.markdown.Source
+		// Compare unchanged UTF-8 regions in chunks, then refine the two
+		// boundaries. No rune conversion or duplicate snapshot is needed.
+		const chunk = 4096
 		start := 0
+		for start+chunk <= min(len(before), len(value)) && before[start:start+chunk] == value[start:start+chunk] {
+			start += chunk
+		}
 		for start < min(len(before), len(value)) && before[start] == value[start] {
 			start++
 		}
@@ -126,6 +145,10 @@ func (t *editorTab) updateMarkdownPresentation(canvas *gfx.Canvas) {
 			start--
 		}
 		end, nextEnd := len(before), len(value)
+		for min(end, nextEnd)-start >= chunk && before[end-chunk:end] == value[nextEnd-chunk:nextEnd] {
+			end -= chunk
+			nextEnd -= chunk
+		}
 		for end > start && nextEnd > start && before[end-1] == value[nextEnd-1] {
 			end--
 			nextEnd--
@@ -205,7 +228,35 @@ func markdownHeadings(parsed *markdown.Document) []heading {
 func (t *editorTab) jumpHeading(h heading) {
 	t.source.text.MoveTo(t.source.text.RuneIndex(h.offset), false)
 	t.source.focus = t.markdownMode != "预览"
-	t.previewJump = h.offset
+	t.previewJump, t.previewDelta, t.previewRestoreY, t.previewBlocked = h.offset, 0, 0, -1
+	t.search.markdown.reveal = false
+	t.search.markdown.blocked = false
+}
+
+type markdownReadingPosition struct {
+	Source int
+	Delta  float32
+}
+
+func (t *editorTab) readingPosition() *markdownReadingPosition {
+	if t.markdownMode == "" || t.markdownMode == "编辑" && t.markdown.Height() == 0 && t.markdown.Offset == 0 {
+		return nil
+	}
+	if t.previewJump >= 0 {
+		return &markdownReadingPosition{Source: t.previewJump, Delta: t.previewDelta}
+	}
+	if t.markdown.Offset <= 0 || t.markdown.Height() == 0 {
+		return nil
+	}
+	at, ok := t.markdown.View.SourceAtY(t.markdown.Source, t.markdown.Offset)
+	if !ok {
+		return nil
+	}
+	y, ok := t.markdown.View.YAtSource(t.markdown.Source, at)
+	if !ok {
+		return nil
+	}
+	return &markdownReadingPosition{Source: at, Delta: t.markdown.Offset - y}
 }
 
 func (input *markdownPreviewInput) actionAt(target gfx.ID) func() {
@@ -384,7 +435,7 @@ func (m *editorApp) selectableMarkdown(c ui.C, label string, state *uimarkdown.S
 	}
 	if input.live.enabled {
 		box.HitWith(input.id, label, gfx.HitOptions{
-			Role: gfx.RoleTextField, Value: input.live.tab.source.text.String(), Cursor: gfx.PointerCursorText,
+			Role: gfx.RoleTextField, Value: state.Source, Cursor: gfx.PointerCursorText,
 			Multiline: true, TextSize: state.Style.Size, HideNativeOverlays: true,
 			Placement: &input.live, NavigationKeys: true,
 		})
@@ -529,7 +580,19 @@ func (m *editorApp) jumpMarkdownAnchor(tab *editorTab, anchor string) {
 }
 
 func (m *editorApp) markdownOutlineFloating(tab *editorTab) bool {
-	return m.ai.open || m.activeAssetSplit() != nil || tab.showingDocumentTranslation()
+	return m.ai.open || m.activeAssetSplit() != nil || tab.showingDocumentTranslation() || m.compactMarkdown && tab.markdownMode == "分屏"
+}
+
+func (m *editorApp) markdownOutlineVisible(tab *editorTab) bool {
+	if !m.showOutline || tab == nil {
+		return false
+	}
+	tab.updatePresentedOutline()
+	// Keep the document and its toolbar in place when editing the last heading.
+	if len(tab.headings) != 0 {
+		tab.emptyOutlineOpen = true
+	}
+	return tab.emptyOutlineOpen
 }
 
 func (m *editorApp) toggleMarkdownOutline() {
@@ -541,13 +604,16 @@ func (m *editorApp) toggleMarkdownOutline() {
 		m.backlinksShowOutline = !m.backlinksShowOutline
 		return
 	}
-	m.showOutline = !m.showOutline
+	m.showOutline = !m.markdownOutlineVisible(m.active)
+	if m.active != nil {
+		m.active.emptyOutlineOpen = m.showOutline
+	}
 	m.focusActiveSource()
 }
 
 func (m *editorApp) markdownOutlineControl(c ui.C, t *editorTab, blocked bool) {
 	floating := m.markdownOutlineFloating(t)
-	label, open := "展开大纲", m.showOutline
+	label, open := "展开大纲", !floating && m.markdownOutlineVisible(t)
 	if floating {
 		label, open = "文档大纲", m.outlinePopup
 	} else if open {
@@ -711,9 +777,7 @@ func (m *editorApp) markdownPreview(c ui.C, t *editorTab, blocked bool) {
 		t.markdown.Style.Image = t.markdownImages.image
 		t.markdown.Relayout()
 	}
-	if t.markdownImages.source != t.markdown.Source {
-		t.markdownImages.source, t.markdownImages.missing = t.markdown.Source, nil
-	}
+	t.syncMarkdownImages()
 	t.updateMarkdownImages(c.Part("markdown-images"))
 	t.markdown.Style.CodePreview = markdownMermaidPreview
 	t.markdown.Style.CodeHeader = markdownCodeHeader
@@ -735,7 +799,7 @@ func (m *editorApp) markdownPreview(c ui.C, t *editorTab, blocked bool) {
 	t.markdown.Text = live.native
 	t.markdown.Search = nil
 	if !blocked && t.search.open && t.usesMarkdownPreviewSearch() {
-		t.markdown.Search = t.markdownSearchHighlights(m.theme)
+		t.markdown.Search = t.markdownSearchHighlights(m.theme, c.Canvas())
 	}
 	t.markdownInput.copyRich = func(source, plain string) { m.copyMarkdownRich(t, source, plain) }
 	t.markdownInput.copyCode = func(value string) {
@@ -774,8 +838,17 @@ func (m *editorApp) markdownPreview(c ui.C, t *editorTab, blocked bool) {
 				}
 			})
 		}
-		if count := len(t.markdownImages.missing); count > 0 {
-			ui.Text(c, fmt.Sprintf(uiText("%d 张图片不可用"), count)).Muted().FontSize(12).Ellipsis()
+		if count := len(t.markdownImages.missing); count > 0 || t.markdownImages.full {
+			ui.Row(c.Part("image-status")).FillWidth().Items(ui.Center).Gap(6).Children(func() {
+				label := fmt.Sprintf(uiText("%d 张图片不可用"), count)
+				if t.markdownImages.full {
+					label = uiText("图片缓存已满")
+				}
+				ui.Text(c, label).Muted().FontSize(12).Ellipsis()
+				if ui.Button(c, uiText("重新加载当前区域")).Ghost().Height(24).FontSize(12).Disabled(blocked).Clicked() {
+					c.After(t.reloadVisibleMarkdownImages)
+				}
+			})
 		}
 		table, cell, wholeTable := t.markdownInput.currentMarkdownTableSelection()
 		box := m.selectableMarkdown(c.Part("preview"), "Markdown 预览", &t.markdown, &t.markdownInput, blocked).
@@ -796,13 +869,39 @@ func (m *editorApp) markdownPreview(c ui.C, t *editorTab, blocked bool) {
 			t.previewHeight = d.Rect.Height
 			offset := t.markdown.Offset
 			t.markdownInput.paintedOffset = offset
-			if t.previewJump >= 0 {
-				if y, ok := t.markdown.View.YAtSource(t.markdown.Source, t.previewJump); ok {
-					offset = y
-				}
-				t.previewJump = -1
+			limit, partial := t.markdown.View.Partial()
+			atLimit := t.markdown.View.AtLimit()
+			if partial != t.previewPartial || atLimit != t.previewAtLimit {
+				t.previewPartial, t.previewAtLimit = partial, atLimit
+				d.Canvas.RequestFrame()
 			}
 			offset = t.revealMarkdownSearch(d, offset)
+			pendingJump := partial && t.previewJump > limit
+			if partial && (pendingJump || t.previewRestoreY > t.markdown.Height()-d.Rect.Height ||
+				offset+2*d.Rect.Height >= t.markdown.Height() ||
+				live.follow && t.source.text.ByteOffset(t.source.text.Caret()) > limit) && t.markdown.View.Extend(t.markdown.ParsedDocument(), t.previewJump) {
+				t.markdown.Relayout()
+				d.Canvas.RequestFrame()
+			}
+			if t.previewRestoreY > 0 {
+				offset = t.previewRestoreY
+				if !partial || atLimit || offset <= t.markdown.Height()-d.Rect.Height {
+					t.previewRestoreY = 0
+				}
+			}
+			if pendingJump && atLimit {
+				t.previewBlocked, t.previewJump, t.previewDelta = t.previewJump, -1, 0
+				m.status = uiText("目标超出预览上限，点击上方按钮定位源码")
+				if t.markdownInput.editingClosed {
+					m.status = uiText("目标超出预览上限，请先退出阅读模式")
+				}
+				d.Canvas.RequestFrame()
+			} else if t.previewJump >= 0 && !pendingJump {
+				if y, ok := t.markdown.View.YAtSource(t.markdown.Source, t.previewJump); ok {
+					offset = y + t.previewDelta
+				}
+				t.previewJump, t.previewDelta, t.previewBlocked = -1, 0, -1
+			}
 			offset = max(0, min(offset, max(0, t.markdown.Height()-t.previewHeight)))
 			if offset != t.markdown.Offset {
 				t.markdown.Offset = offset

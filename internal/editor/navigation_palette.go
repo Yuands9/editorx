@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
@@ -22,6 +23,7 @@ type navigationItem struct {
 	workflow                             string
 	pluginID, pluginCommand              string
 	label, detail, path, search, project string
+	folder, draft                        string
 	lowerLabel                           string
 	javaRank                             int
 	tabID                                int
@@ -99,6 +101,79 @@ func (m *editorApp) addNavigationCommands(state *navigationPalette) {
 	}
 }
 
+func (tab *editorTab) draftSummary() string {
+	if tab.doc.path != "" || tab.protection != nil || tab.source.text == nil || tab.picture != nil || tab.office != nil || tab.preview != nil {
+		return ""
+	}
+	value := tab.source.text.CommittedString()
+	end := min(len(value), 4096)
+	for end > 0 && end < len(value) && !utf8.RuneStart(value[end]) {
+		end--
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(value[:end]), "\n")
+	return strings.Join(strings.Fields(line), " ")
+}
+
+func draftExcerpt(line, query string) string {
+	chars := []rune(line)
+	const width = 56
+	if len(chars) <= width && query == "" {
+		return line
+	}
+	start := 0
+	lower := strings.ToLower(line)
+	if at := strings.Index(lower, query); at > 0 {
+		start = max(0, utf8.RuneCountInString(lower[:at])-12)
+	}
+	result := string(chars[start:min(len(chars), start+width)])
+	if start > 0 {
+		result = "…" + result
+	}
+	if start+width < len(chars) {
+		result += "…"
+	}
+	return result
+}
+
+// Start at the parent folder and only expand paths that still collide.
+func distinguishOpenTabs(items []navigationItem) {
+	groups := make(map[string][]int)
+	for i, item := range items {
+		if item.path != "" {
+			name := strings.ToLower(item.label)
+			groups[name] = append(groups[name], i)
+		}
+	}
+	for _, group := range groups {
+		if len(group) < 2 {
+			continue
+		}
+		parents := make(map[int]string, len(group))
+		for _, i := range group {
+			parents[i] = filepath.Dir(items[i].path)
+		}
+		for len(parents) > 0 {
+			counts := make(map[string]int, len(parents))
+			for i, dir := range parents {
+				parent := filepath.Dir(dir)
+				if parent == dir {
+					items[i].folder = filepath.Join(dir, items[i].folder)
+					delete(parents, i)
+					continue
+				}
+				items[i].folder = filepath.Join(filepath.Base(dir), items[i].folder)
+				counts[strings.ToLower(items[i].folder)]++
+				parents[i] = parent
+			}
+			for i := range parents {
+				if counts[strings.ToLower(items[i].folder)] == 1 {
+					delete(parents, i)
+				}
+			}
+		}
+	}
+}
+
 func (m *editorApp) openTabPalette() {
 	state := &navigationPalette{open: true, openTabs: true, focus: true, dirty: true}
 	m.palette, m.fileMenu = state, false
@@ -117,15 +192,19 @@ func (m *editorApp) openTabPalette() {
 		if tab.group != nil {
 			details = append(details, tab.group.Name)
 		}
+		draft := tab.draftSummary()
 		if tab.doc.path != "" {
 			details = append(details, tab.doc.path)
+		} else if draft != "" {
+			details = append(details, draft)
 		} else {
 			details = append(details, tab.format())
 		}
 		label, detail := tab.tabTitle(), strings.Join(details, " · ")
 		state.items = append(state.items, navigationItem{tabID: tab.id, label: label, detail: detail,
-			path: tab.doc.path, unsaved: dirty, search: strings.ToLower(label + " " + detail)})
+			path: tab.doc.path, draft: draft, unsaved: dirty, search: strings.ToLower(label + " " + detail)})
 	}
+	distinguishOpenTabs(state.items)
 }
 
 func (m *editorApp) openNavigationPalette(commands bool) {
@@ -137,9 +216,15 @@ func (m *editorApp) openNavigationPalette(commands bool) {
 		return
 	}
 	for _, tab := range m.tabs {
-		state.items = append(state.items, navigationItem{label: tab.tabTitle(), detail: "已打开 · " + tab.doc.path,
-			path: tab.doc.path, project: m.projectRoot(tab.doc.path), tabID: tab.id, search: strings.ToLower(tab.tabTitle() + " " + tab.doc.path)})
+		draft := tab.draftSummary()
+		detail := tab.doc.path
+		if detail == "" {
+			detail = draft
+		}
+		state.items = append(state.items, navigationItem{label: tab.tabTitle(), detail: uiText("已打开") + " · " + detail,
+			path: tab.doc.path, draft: draft, project: m.projectRoot(tab.doc.path), tabID: tab.id, search: strings.ToLower(tab.tabTitle() + " " + detail)})
 	}
+	distinguishOpenTabs(state.items)
 	if m.store != nil {
 		for _, recent := range m.store.history {
 			if !recent.Directory {
@@ -696,7 +781,7 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 	}
 	title, placeholder := uiText("快速打开文件"), uiText("输入文件名或路径片段")
 	if state.openTabs {
-		title, placeholder = uiText("已打开文件"), uiText("搜索文件名、路径或分组")
+		title, placeholder = uiText("已打开文件"), uiText("搜索文件名、路径、分组或草稿首行")
 	} else if state.all {
 		title, placeholder = uiText("全局搜索"), uiText("搜索文件、Java 符号或命令")
 	} else if state.commands {
@@ -750,11 +835,15 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 				state.focus, state.dirty = true, true
 			}
 		}
+		if state.openTabs && len(state.matches) == 0 {
+			ui.Text(c.Part("empty"), uiText("没有匹配项")).Muted().FontSize(12)
+		}
 		state.list.Label = func(index int) string { return state.matches[index].label }
 		rows := len(state.matches)
 		if state.openTabs {
 			rows = len(state.items)
 		}
+		rows = min(max(1, rows), 8, max(2, int(c.Bounds().Height-244)/44))
 		ui.List(c.Part("results"), &state.list, len(state.matches), func(row ui.ListRow) {
 			item := state.matches[row.Index]
 			box := row.Element.Height(44).PadX(8).Gap(8).Items(ui.Center).Radius(6)
@@ -776,11 +865,24 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 				}
 				ui.Icon(row.C, icon).Size(16, 16).Color(m.theme.MutedForeground)
 				ui.Column(row.C).Grow(1).MinWidth(0).Children(func() {
-					label := ui.Text(row.C, item.label).FontSize(13).FillWidth().Ellipsis()
+					title := item.label
+					if item.folder != "" {
+						title = item.folder + "  ·  " + item.label
+					}
+					label := ui.Text(row.C, title).FontSize(13).FillWidth().Ellipsis()
 					if item.disabled {
 						label.Muted()
 					}
-					ui.Text(row.C, item.detail).FontSize(11).Muted().FillWidth().Ellipsis()
+					detail := item.detail
+					if item.draft != "" {
+						detail = strings.TrimSuffix(detail, item.draft) + draftExcerpt(item.draft, state.lastQuery)
+					}
+					if item.tabID != 0 && len(item.path) > 48 {
+						if path := []rune(item.path); len(path) > 48 {
+							detail = strings.TrimSuffix(detail, item.path) + string(path[:14]) + "…" + string(path[len(path)-30:])
+						}
+					}
+					ui.Text(row.C, detail).FontSize(11).Muted().FillWidth().Ellipsis()
 				})
 				if item.disabled {
 					ui.Text(row.C, m.menuText("当前不可用")).FontSize(11).Muted()
@@ -789,7 +891,21 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 			if box.Clicked() {
 				c.After(func() { m.chooseNavigationItem(row.Index) })
 			}
-		}).FillWidth().Height(min(352, max(44, float32(rows*44)), max(88, c.Bounds().Height-200)))
+		}).FillWidth().Height(float32(rows * 44))
+		// Select clamps against the row count from the last List declaration.
+		if len(state.matches) > 0 && state.list.Selected() < 0 {
+			index := max(0, slices.IndexFunc(state.matches, func(item navigationItem) bool { return !item.disabled }))
+			if state.openTabs && state.lastQuery == "" && m.active != nil {
+				for i, item := range state.matches {
+					if item.tabID == m.active.id {
+						index = i
+						break
+					}
+				}
+			}
+			state.list.Select(index)
+			state.list.ScrollIntoView(index)
+		}
 		if index, submitted := state.list.Submitted(); submitted {
 			c.After(func() { m.chooseNavigationItem(index) })
 		}
@@ -798,6 +914,9 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 			hint = uiText("正在匹配搜索结果…")
 		} else if len(state.matches) == 0 {
 			hint = uiText("没有匹配项")
+			if state.openTabs {
+				hint = uiText("Esc 返回")
+			}
 		}
 		if state.scan != nil {
 			hint += uiText(" · 正在扫描项目…")

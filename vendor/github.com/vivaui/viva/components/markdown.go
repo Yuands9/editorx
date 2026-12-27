@@ -264,6 +264,7 @@ type MarkdownView struct {
 	tabBound      []int32 // where each byte of a spread code line came from
 	plain         []byte  // the rendered text, for selection and copying
 	liveSource    string
+	lineHeight    float32
 	sourceText    []markdownSourceText
 	spanBase      []int32 // where each span of the current inline block starts in plain
 	measure       *gfx.Canvas
@@ -274,7 +275,30 @@ type MarkdownView struct {
 	face          gfx.MonoFace
 	height        float32
 	lineCount     int
+	lineLimit     int
+	partial       bool
+	sourceEnd     int
 	blockAnchors  int
+}
+
+// Partial reports the last safe source offset when layout stopped at its line budget.
+func (v *MarkdownView) Partial() (int, bool) { return v.sourceEnd, v.partial }
+
+// AtLimit distinguishes a final boundary from one that scrolling can extend.
+func (v *MarkdownView) AtLimit() bool { return v.partial && v.lineLimit >= 6*markdownMaxLines }
+
+// Extend grows one page while scrolling. A distant jump can skip intermediate
+// layouts since each ordinary paragraph takes at least one line.
+func (v *MarkdownView) Extend(doc *markdown.Document, target int) bool {
+	if !v.partial || v.AtLimit() {
+		return false
+	}
+	v.lineLimit += markdownMaxLines
+	if target > v.sourceEnd {
+		index := sort.Search(len(doc.Blocks), func(i int) bool { return doc.Blocks[i].End >= target })
+		v.lineLimit = min(6*markdownMaxLines, max(v.lineLimit, (index/markdownMaxLines+1)*markdownMaxLines))
+	}
+	return true
 }
 
 // Height is the height of the laid-out document.
@@ -770,6 +794,14 @@ type mdLayout struct {
 	projected []markdown.Span
 }
 
+func (l *mdLayout) atLimit() bool {
+	if l.lines < l.v.lineLimit {
+		return false
+	}
+	l.v.partial = true
+	return true
+}
+
 // Layout positions the blocks of doc in a column width wide and returns its
 // height. Positions are relative to the point the document is painted at.
 func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *markdown.Document, width float32) float32 {
@@ -779,11 +811,15 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
 	if style.LineHeight <= 0 {
 		style.LineHeight = float32(int(style.Size*1.55 + 0.5))
 	}
+	v.lineLimit = max(v.lineLimit, markdownMaxLines)
+	v.partial, v.sourceEnd = false, 0
+	clear(v.images)
 	v.images = v.images[:0]
 	clear(v.previews)
 	v.previews = v.previews[:0]
 	v.tableCells = v.tableCells[:0]
 	v.liveSource = style.Source
+	v.lineHeight = style.LineHeight
 	v.sourceText = v.sourceText[:0]
 	v.tasks = v.tasks[:0]
 	v.details = v.details[:0]
@@ -800,27 +836,60 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
 	y := float32(0)
 	var prev *markdown.Block
 	for index := range doc.Blocks {
-		if l.lines >= markdownMaxLines {
+		if l.atLimit() {
 			break
 		}
 		b := &doc.Blocks[index]
-		y += l.gap(prev, b)
-		anchor := l.layoutBlock(b, body, 0, width, y)
+		anchor := l.layoutBlock(prev, b, 0, body, 0, width, y)
 		v.anchors = append(v.anchors, anchor)
 		y = anchor.Bottom
 		prev = b
+		if v.partial {
+			break
+		}
+		v.sourceEnd = anchor.End
 	}
 	v.blockAnchors = len(v.anchors)
-	if style.Live {
+	if style.Live && !v.partial {
 		y = l.trailingEditableLines(prev, y, 0, len(v.liveSource), 0, &v.anchors)
+	}
+	if len(v.anchors) > v.blockAnchors {
+		v.sourceEnd = v.anchors[len(v.anchors)-1].End
+	}
+	if len(v.images) > 0 {
+		// A shorter paragraph reuses only the front of this scratch slice.
+		// Keep pixel buffers solely in the images used for painting.
+		clear(v.atoms[:cap(v.atoms)])
 	}
 	v.height = y
 	v.lineCount = l.lines
 	return y
 }
 
-func (l *mdLayout) layoutBlock(b *markdown.Block, body mdFont, x, width, y float32) MarkdownAnchor {
+func (l *mdLayout) layoutBlock(prev, b *markdown.Block, start int, body mdFont, x, width, y float32) MarkdownAnchor {
 	v, doc, style := l.v, l.doc, l.style
+	y += l.gap(prev, b)
+	// The first paragraph separator already has a gap. Keep extra rows on
+	// the following block so its index still matches the parsed document.
+	blankRows := 0
+	if style.Live && b.Start <= len(v.liveSource) {
+		separator := 0
+		if prev != nil {
+			start, separator = prev.End, 2
+		}
+		if b.Start-start > separator {
+			between := v.liveSource[start:b.Start]
+			if strings.Trim(between, " \t\r\n") == "" {
+				blankRows = max(0, strings.Count(between, "\n")-separator)
+				if blankRows >= v.lineLimit-l.lines {
+					blankRows = max(0, v.lineLimit-l.lines-1)
+					v.partial = true
+				}
+				l.lines += blankRows
+				y += float32(blankRows) * style.LineHeight
+			}
+		}
+	}
 	x0 := x + float32(b.Quote)*markdownQuoteStep
 	editX := x0
 	w := width - (x0 - x)
@@ -910,7 +979,7 @@ func (l *mdLayout) layoutBlock(b *markdown.Block, body mdFont, x, width, y float
 	return MarkdownAnchor{
 		Start: b.Start, End: b.End, Top: top, Bottom: y, plainStart: plainStart, plainEnd: plainEnd,
 		pieceStart: pieceStart, pieceEnd: len(v.pieces), cellStart: cellStart, cellEnd: len(v.tableCells),
-		imageStart: imageStart, imageEnd: len(v.images), editStart: l.blockEditStart(b), editX: editX,
+		imageStart: imageStart, imageEnd: len(v.images), editStart: l.blockEditStart(b), editX: editX, blankRows: int32(blankRows),
 	}
 }
 
@@ -931,7 +1000,7 @@ func (l *mdLayout) trailingEditableLines(last *markdown.Block, y float32, start,
 			y += l.gap(last, &markdown.Block{Kind: markdown.Paragraph})
 		}
 	}
-	for l.lines < markdownMaxLines {
+	for !l.atLimit() {
 		line, _, more := strings.Cut(source[lineStart:], "\n")
 		if strings.Trim(line, " \t\r") != "" {
 			break
@@ -1104,7 +1173,7 @@ func (l *mdLayout) code(b *markdown.Block, x, width, y float32) float32 {
 		}
 		column := 0
 		for start := 0; ; {
-			if l.lines >= markdownMaxLines {
+			if l.atLimit() {
 				more = false
 				break
 			}
@@ -1434,7 +1503,7 @@ func (l *mdLayout) table(b *markdown.Block, x, width, y float32, t mdFont) float
 	}
 	tableTop := y
 	for r := 0; r < rows; r++ {
-		if l.lines >= markdownMaxLines {
+		if l.atLimit() {
 			rows = r
 			break
 		}
@@ -1697,7 +1766,7 @@ func (l *mdLayout) inline(spans []markdown.Span, x, width, y float32, t mdFont, 
 	m := mdLine{l: l, spans: spans, t: t, align: align, x0: x, width: width, y: y, piece: -1}
 	m.reset()
 	for _, a := range l.v.atoms {
-		if l.lines >= markdownMaxLines {
+		if l.atLimit() {
 			break
 		}
 		if a.brk {

@@ -35,6 +35,8 @@ type editorTab struct {
 	jsonPreview       *jsonPreviewJob
 	jsonRestore       *paneSession
 	pendingText       *tabSession
+	draftID           string
+	recoveryNotice    bool
 	id                int
 	name              string
 	displayName       string
@@ -91,6 +93,12 @@ type editorTab struct {
 	markdownTextEdit  *markdownTextEdit
 	markdownMode      string
 	markdownPreviewAt time.Duration
+	previewPartial    bool
+	previewAtLimit    bool
+	previewBlocked    int
+	previewDelta      float32
+	previewRestoreY   float32
+	emptyOutlineOpen  bool
 	previewUpdateCost time.Duration
 	markdownImages    markdownImageCache
 	markdownMenu      bool
@@ -201,7 +209,7 @@ func documentFormat(name string) string {
 }
 
 func (t *editorTab) readOnlyPreview() bool {
-	return t.protection != nil && t.protection.pane == nil || t.picture != nil || t.preview != nil || t.largeText != nil && t.largeText.editing == nil
+	return t.recoveryNotice || t.protection != nil && t.protection.pane == nil || t.picture != nil || t.preview != nil || t.largeText != nil && t.largeText.editing == nil
 }
 
 func (t *editorTab) canSaveDocument() bool {
@@ -231,6 +239,12 @@ func (t *editorTab) modified() bool {
 	}
 	if t.office != nil {
 		return t.office.state.Dirty
+	}
+	if t.markdownInput.live.batch {
+		base, edit := t.source.text.PendingInsertion()
+		if edit.Text != "" && len(base)+len(edit.Text) != len(t.doc.saved) {
+			return true
+		}
 	}
 	source := t.source.text.String()
 	if t.markdownInput.live.ownsComposition() {
@@ -326,6 +340,7 @@ type editorApp struct {
 	workspace               *folderTree
 	showFiles               bool
 	filesVisibilityChosen   bool
+	compactMarkdown         bool
 	showOutline             bool
 	outlinePopup            bool
 	filesSplit              ui.SplitterState
@@ -386,6 +401,7 @@ type editorApp struct {
 	store              *sessionStore
 	dataDirectory      string
 	showHistory        bool
+	clearPinnedHistory bool
 	openingMore        bool
 	plugins            pluginCenter
 	pluginBoard        *pluginBoard
@@ -437,7 +453,7 @@ func (m *editorApp) initializeTab(t *editorTab, doc document, name string, id in
 		id: id, name: name, doc: doc, source: newEditorPane(doc.saved, false),
 		result: newEditorPane("", false), split: ui.SplitterState{Ratio: 0.5},
 		jsonAction: "格式化", comparison: newEditorPane("", false), diffSplit: ui.SplitterState{Ratio: 0.74},
-		markdownMode: "预览", htmlMode: "分屏", outlineCollapsed: map[int]bool{}, previewJump: -1,
+		markdownMode: "预览", htmlMode: "分屏", outlineCollapsed: map[int]bool{}, previewJump: -1, previewBlocked: -1,
 	}
 	t.source.light, t.result.light, t.comparison.light = m.light, m.light, m.light
 	t.projectConfig, t.projectConfigPath = readEditorConfig(doc.path), doc.path

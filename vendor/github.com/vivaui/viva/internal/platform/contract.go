@@ -966,6 +966,7 @@ type TextState struct {
 	// SelectionReversed preserves the moving end of a backwards selection.
 	SelectionReversed bool
 	Value             string
+	Insertion         text.Insertion
 	Selection         text.Range
 	Composition       text.Range
 	Composing         bool

@@ -260,6 +260,9 @@ func (m *editorApp) updateProgress() {
 			state.nextCheck = state.cache.CheckedAt.Add(editorUpdateInterval)
 			if result.err == nil {
 				state.cache.Release, state.cache.ETag = result.release, result.etag
+				if result.release.Pending {
+					state.nextCheck = state.cache.CheckedAt.Add(15 * time.Minute)
+				}
 			} else if state.manual {
 				state.problem = uiText("检查更新失败：") + result.err.Error()
 				state.mirrorOffered = githubUnavailable(result.err)

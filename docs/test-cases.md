@@ -4,7 +4,7 @@
 
 ## 当前工作树专项回归
 
-当前开发树位于 `D:\codexProjects\editorx`。上游基线、已验证的提交和待验项目见 [开发交接](handoff.md)。
+当前开发树位于 `D:\codexProjects\editorx`。发布基线和最近一次用户验收见 [开发交接](handoff.md)。每个功能完成后按 [Windows x64 测试包](design.md#windows-x64-测试包) 交付，并在隔离目录验证安装和启动。
 
 | 场景 | 步骤与验收 | 自动化入口 |
 | --- | --- | --- |
@@ -18,6 +18,10 @@
 | 文件格式识别 | 分别粘贴含网址的时分秒 Java 日志、单独网址、`[主页](https://example.test)` 和 JSON，第三项先提示，确认后才显示 Markdown，其余依次为日志、纯文本和 JSON。手输标题和 JSON、输入法上屏、撤销及拒绝提示后均保持纯文本。直接打开含 Markdown 形状注释的已知脚本，再粘贴同样的无 shebang 内容到新标签，确认打开保留脚本的原格式、粘贴保持纯文本。 | `TestUnsavedDetectionKeepsEditingAndUndo`、`TestUntitledMarkdownPasteCanStayPlain`、`TestUntitledPasteFormat`、`TestScriptFileAndClipboardFormats` |
 | 查找已打开文件 | 104 个同名标签，按分组和未保存条件筛选，按 Enter 定位折叠组内标签。 | `TestOpenTabsSearchThroughUI` |
 | Windows 单次授权保存 | 用隔离普通文件核对替换成功、目标变化及内容校验失败。模拟授权期间重复保存、取消及外部修改，确认不覆盖冲突内容。手工验收时使用专用受限测试目录，分别取消 UAC、取消路径确认和确认保存，检查草稿与原文件。 | `TestApprovedSaveOnlyReplacesMatchingFile`、`TestAdminSaveConsentAndConflict` |
+| 大型堆转储与二进制回退 | 打开超过 2 GiB 的有效 HPROF 和一个普通二进制文件。确认有字节视图和文件大小，可跳转到超过 2 GiB 的偏移、翻页及恢复会话。HPROF 另显示头信息，原文件不变。 | `TestJavaHeapDumpOpensInBinaryPreview`、`TestBinaryFallbackAndSessionPage`、`TestLegacyHeapDumpTabRestoresBinaryPreview` |
+| draw.io 按需打开 | 用隔离配置打开 `.drawio`，完成首次组件准备并修改一个节点，保存后断网打开同内容的 `.dio`。确认修改存在，已有组件复用，取消首次下载后可重试。 | `TestDrawioOpensEditsSavesAndRestoresDrafts`、`TestDrawioComponentDownloadsAndReopensOffline`、`TestNativeDrawioOfflineEditor` |
+| Open VSX 兼容性和分页 | 用包含多页结果的查询检查首屏、翻页、详情和返回列表。分别查看可导入片段的扩展及自定义编辑器扩展，检查详情解释、按钮状态和安装后的可用功能。 | `TestPluginCenterOpenVSXCompatibilityGate`、`TestOpenVSXPreflightChecksExtensionActivation`、`TestPluginCenterImportsOpenVSXResources` |
+| Theia 与 Python 按需运行环境 | 在含 Theia 清单的 Windows x64 安装包中首次打开工作台，再断网重开并运行已安装的本地插件。Python 用缺少 Node.js 的隔离环境执行定义跳转并完成组件下载，断网重试跳转和引用；损坏包应拒绝安装，恢复后可以重试。 | `TestTheiaWorkbenchRejectsCorruptPackageAndReusesInstall`、`TestPythonNodeInstallVerifiesAndReusesArchive` |
 
 在当前工作树执行以下 Windows 专项命令。手工用例使用临时文件和隔离的数据目录。
 
@@ -38,6 +42,63 @@ $cases = '^(TestLargeUTF8.*|TestLargeEditWaitsForRunningUTF8Index|TestLargeEditR
 - `TestLocalHistorySharedBudget` 验证不同文件共享容量，优先清理最旧版本。`TestSessionTextFilesBackupAndPurge` 验证原文件丢失、快照损坏回退及加密后清理。`TestMarkdownClosedPreviewNotRetained` 检查关闭后释放。`TestLargeTrackedMixedTextEdits` 覆盖中英文与表情的替换、撤销、重做。
 - `TestSessionMissingIndexAndInterruptedSnapshot` 和 `TestSessionSharedBaseRecovery` 验证主索引丢失、正文快照损坏和恢复时原文件发生变化。只有原文件摘要一致时才允许用它恢复缺失的保存基线。
 - `BenchmarkMarkdownSplitTyping` 和 `BenchmarkSessionPersistence` 使用与原版本相同的输入口径。另核对增量排版的表格、任务与链接位置。
+
+### Markdown 预览空行
+
+- `TestMarkdownPreviewGapPreservesMapping` 检查段落间插入空行、打开弹窗和完整重排后的任务位置。首次打开无标题文档应收起大纲，手动展开后保持位置。切换只读时额外空行仍在。
+- `TestMarkdownPreviewExtendsBeforeEditingTail` 检查每次增加 2 万排版行时的滚动、光标及编辑边界。超过 12 万排版行时，检查大纲和搜索的“定位源码”指向目标。阅读锁定时保留锁定，不能通过跳转解锁。
+- `TestMarkdownLongResultPages` 检查 10,005 处命中的双向跨页、循环开关和最后一处替换。`TestMarkdownLongLimitSelection` 检查未展示的单处匹配不能直接修改，跨格式定位能选中实际源码。
+- `TestSessionOnlyDraftSurvivesLostBaseAndOlderBackup` 模拟唯一标签的基线损坏且原文件已变化，检查旧备份、二次重启、恢复副本导出与拒绝过期操作。`TestSessionPartialRecoveryRetainsHealthyLayout` 检查恢复提示只读以及其他标签的光标和侧栏宽度。
+- `TestSearchPanelOffsetsSurviveAnotherQuery` 检查换词后再次双击原结果。`TestSearchResultsVirtualizationAndClosedTabs` 检查跨文件保留后续命中入口。`TestMarkdownReplaceStopsAtEndWithoutWrap` 检查末尾重复替换和向上查找。
+- `TestSearchRegexpPagingMatchesStandardLibrary` 对照标准库验证锚点、零宽、大小写及捕获组替换。`TestMarkdownLongAppendSnapshotsAndUndo` 检查连续追加、正文中部插入和撤销后的旧快照。
+- Windows 的 `TestMarkdownLongMiddleTyping` 在长文中间连续输入中英文和数字，核对原生光标、刷新前保存会话并恢复、撤销和中文输入法提交。性能对比时在 1.83 MiB 文档中段分别以 16 和 100 毫秒间隔插入 36 个汉字，区分是否打开查找，计入末次刷新。统计 Go 每字临时分配，不将其用作常驻内存。
+- `TestSessionRecoverOnlyDamagedDraft` 覆盖主记录单独损坏、主备共用正文损坏、正常草稿保留最新内容及再次保存重开。`TestDocumentComponentOfflineFont` 检查离线字体正常读取、文件变更后拒绝错误内容。
+- `TestMarkdownLongSearchReplaceAndUndo` 在分段加载边界两侧替换加粗及链接文字，检查网址、撤销和 F3。用 `TestMarkdownLongPositionAfterReclaimAndRestart` 核对跨标签和跨窗口尺寸恢复。用 `TestMarkdownSearchProjectionAndSplit` 核对增量分段后的查找文字与任务位置。
+- `TestOpenTabsKeyboardAndLongDraft` 检查初始选择、上下键和长首行的编号。用 `TestSessionSmallDraftsStaySplitAcrossBudget` 核对接近 2 MiB 的草稿持续使用独立记录。用 `TestInstallationComponentInventory` 验证标准、轻量、旧安装无清单及待移除文件发生变化的情况。
+- `TestMarkdownPolishImageStatusFollowsTheCurrentSource` 检查旧图释放、保留仍有引用的图片及磁盘原图。另用四张 1536 × 1024 本地图片填满缓存，换为第五张后应能加载。超额时滚动到新区域，点击“重新加载当前区域”。
+- `TestSessionMediumDraftsRoundTrip` 检查中等大小的多标签草稿重新打开后内容一致。`TestUpdatePendingRetainsVerifiedPreviousPackage` 检查分批发布时重新核对上一个安装包，摘要变化时不再提供。
+
+在预览和分屏的可编辑区域输入第一段，连续按三次 Enter 再写下一段。检查光标不回跳，两行额外空行仍在。按一次退格只删一行，可点进剩下的空行输入。验证文首、段首和 Shift+Enter，查看源码确认没有占位字符。对应 `TestMarkdownPreviewKeepsBlankRowsAfterTyping` 和 `TestMarkdownPreviewParagraphEnterAndBackspace`。
+
+### Markdown 表格专项回归
+
+使用文件 `表格验收.md`，在可编辑预览运行以下用例。先保存示例，为拖拽、撤销和重开提供相同的基线。
+
+```markdown
+开头段落。留意点击表格前后本段和表后文字的位置。
+
+| 事项 | 状态 |
+| :--- | ---: |
+| A\|B | 待办 |
+| 复核 | 完成 |
+
+两表之间的正文。
+
+| 第二张表 |
+| --- |
+| 样例 |
+
+结尾段落。
+```
+
+| 用例 | 步骤和预期 |
+| --- | --- |
+| MT-01 插入与继续写作 | 在一段独立正文中打开「插入表格」，悬停 `3 × 3` 时显示含表头的尺寸。按 Esc 可取消并保留原文。分别插入 `3 × 3` 和 `1 × 1`，光标进入左上表头，可输入中文、增加行列。「表后继续」或 Ctrl+Enter 后的输入落在表后的独立段落。 |
+| MT-02 单元格与整表 | 从正文移入表格，左上角出现六点按钮。单击单元格时显示行列位置，能用输入法编辑；点击六点按钮显示整表选中提示和工具栏。切换到第二张表后工具栏跟随第二张表，点击正文可退出表格选区。 |
+| MT-03 浮动定位 | 比较点选前后相邻段落的位置，确认工具栏贴近表格且正文位置一致。把表格滚到预览顶部、滚出视口，再缩窄至约 480 像素，确认工具栏改位、隐藏和紧凑布局分别可用。 |
+| MT-04 拖拽与撤销 | 拖动列分隔线，再拖动行分隔线，观察随拖动预览尺寸。松手后每次拖拽可分别撤销和重做，表格内容与邻接段落完全保留。在分屏观察拖动过程中源码到松手时才写入尺寸。 |
+| MT-05 宽度与样式持久化 | 开启「自适应宽度」，再拖一列改变宽度；分别开关标题行、列，切换一组配色后保存并重开。检查选择的状态得到恢复。执行「恢复默认宽高」后只重置尺寸，保留配色和标题设置。增删行列后检查剩余尺寸随对应单元格移动。 |
+| MT-06 粘贴与边界 | 从 Excel 复制两行、三列含 `A\|B` 的数据，从最右一列单元格粘贴。确认自动扩展所需行列、竖线仍在原单元格、Ctrl+Z 一次撤销整次粘贴。再试超出 24 列和 100 行的粘贴，确认有反馈且原文保留。 |
+| MT-07 只读和导出 | 切到只读预览，确认可阅读，拖动、编辑入口不可用。导出 HTML 并打开，确认表内容、对齐及后文保留，HTML 文件中没有 `editorx:table` 内部注释。 |
+
+```powershell
+. .\tools\dev-env.ps1
+$go = Initialize-VivaDevEnvironment $PWD.Path
+$cases = '^TestMarkdown(Table|SmallTable|RenderedTableCell|LivePreviewTableNavigation|DefaultsToEditablePreview|PolishCellNavigation|MermaidAndExportMenu)'
+& $go test -mod=vendor -tags editorx_public -count=1 -timeout 6m ./internal/editor -run $cases
+```
+
+表格专项覆盖 `TestMarkdownTableHoverHandleSelectsWholeTable`、`TestMarkdownTableResizeAndStyle`、`TestMarkdownTableLayoutTracksStructuralEdits`、`TestMarkdownTableGridQuickActionsAndPaste`、`TestMarkdownSmallTableCanGrowAndReturnToWriting` 等现有用例。Windows 安装后的真实鼠标拖动、窗口缩放和中文输入法用上表手工复测。
 
 ## 跨平台专项回归
 
@@ -221,7 +282,7 @@ $editorxGo = Initialize-VivaDevEnvironment $PWD
 | 项目重命名与删除 | 用临时项目验证同名冲突及取消删除。重命名含有已打开文件的目录后，从原标签保存到新路径并检查未保存内容。删除确认后到 Windows 回收站核对目标。 |
 | 密码本导入和分组 | 用虚构网站、账号和密码验证文本及 Markdown 表格识别。检查一个站点的多个账号都保留、候选可编辑、右键可创建子分组、重命名和确认删除。 |
 | 主密码与恢复 | 在独立数据目录验证不设主密码、开启和关闭主密码、8 字符边界及眼睛显隐。用测试密码验证忘记密码后归档和新建，再分别验证恢复旧库及合并当前库。 |
-| 密码本锁定与剪贴板 | 初次创建检查 5 分钟闲置锁定、20 秒剪贴板清理。验证自定义和关闭开关，剪贴板写入新内容后保留该内容。 |
+| 密码本锁定与剪贴板 | 初次创建检查 5 分钟闲置锁定、20 秒剪贴板清理。复制虚构密码后切回编辑器，立刻 Ctrl+F、Ctrl+V，能查询文本中的同一条虚构密码。验证离开和自动锁定后清理仍按计时执行，期间复制的新内容保留。验证自定义时长与关闭开关。自动化入口为 `TestPasswordVaultCopyThenFind` 和 `TestPasswordVaultTimingOptions`。 |
 | 中英 OCR | 新数据目录打开中英文夹杂的图片，经「识别文字」主动下载组件。安装后识别，验证选区复制、复制全文，以及任务结束后识别子进程退出。 |
 | AI 识图 | 使用本地测试服务记录请求。打开图片和弹窗时无图片请求，点击开始后接收当前图片。分别检查提取文字、解读内容、取消，并在未安装 OCR 时验证。 |
 
@@ -340,13 +401,12 @@ for ($round = 1; $round -le 3; $round++) {
 
 ## 发布验证
 
-v0.47.0 的公开版专项和 Windows 原生浮球测试通过。全量首次运行有两项失败，`TestJavaSourceShortcutsDoNotStartJVM` 与 `TestProjectGitStageCommitPushFetchAndPull` 随后单独复测通过。两端发布文件的下载记录保留在 `.dev/release-0.47.0`。
+本地先运行 `node --test tools/publish-desktop.test.mjs`，覆盖乱序发布、失败和取消、同名冲突、上传中断、重复补发及双站清单合并。`TestUpdateWaitsForPlatformAndAcceptsSameVersion` 和 `TestUpdateWaitsForPlatformOnPublicPages` 检查本机包缺失、同版本补齐、GitHub 公开页及 CNB 回退。
 
-
-1. 运行公开版和本地版全量测试，按改动范围运行 Windows 原生用例。定位大文件回归时保留同机、同样例的三轮日志。
-2. 用 `.\dev.ps1 -Action build -PublicRelease -OutputDirectory '.dev\release-preview\public'` 构建公开版。确认资源中的 ProductVersion 和 SHA-256，在隔离桌面用 `tools/memory-smoke.ps1` 的 `-ExecutablePath` 分支检查该 EXE 启动和退出。
-3. GitHub 与 CNB 的 `main` 和版本标签应指向同一提交。两边上传同一份 `EditorX.exe` 并设为最新稳定版，发布说明记录 SHA-256。分别下载附件，核对 ProductVersion、字节数和 SHA-256，然后保留构建清单、下载记录和测试日志。
-4. 如需验收自动安装，用独立 EXE 副本与数据目录从上一公开版升级，验证会话保留、替换和回退副本清理。
+1. 使用项目的 `Desktop release verification` 工作流，在准备发布的准确提交上验证 Windows x64 和 ARM64、macOS Apple 芯片和 Intel。对本次功能执行相应自动化和手工回归。
+2. 核对 Windows 两种架构各自的安装包与完整更新 EXE、从各受支持旧版生成的同架构增量包，以及两个 macOS ZIP。抽查安装、启动和版本。用独立安装目录和数据，从支持增量的旧版本升级，检查差分重建、会话与草稿恢复。用不匹配的基线覆盖完整 EXE 的回退路径。
+3. 正式发布按[分平台流程](design.md#按平台发布)执行。一个平台通过而其他平台还在排队时，已通过的平台可以独立下载。重跑失败平台，检查补发没有重复上传已有文件，双站主版本和组件标签指向同一提交，清单保留已发布平台并增加新平台。检查 v0.56.9 等旧版仍有原发布页组件入口。
+4. 保存各平台验证和发布任务记录，按已发布平台核对文件名、数量和 SHA-256。v0.56.14 全部通过后每站有 10 个主附件、12 个组件。[核对记录](handoff.md#最近交付)
 
 ## 第三批工作流验收
 
@@ -432,6 +492,9 @@ $env:VIVA_PREVIEW_DIR = Join-Path $PWD '.dev/workflow-qa'
 - `TestPasswordVaultSidebarNavigation` 和 `TestPasswordVaultThroughUI` 验证侧栏打开时正文仍可访问，以及分组、搜索、条目详情、复制和锁定流程。
 
 ## 首页布局
+
+- 固定三个文件后打开第四个文件，首页应额外显示一条未固定的最近文件。用 `TestOpenTabsDistinguishesFoldersAndDrafts` 核对同名文件的区分目录和草稿首行检索。900 × 560 窗口中检查“已打开文件”的行高和路径省略位置。
+- 在 900 × 560 窗口中检查首页同名文件和最近打开记录的时间。清空记录默认保留固定项，勾选后才移除固定项。`TestQuickOpenAfterEmptyResults` 检查快速打开从零条恢复到唯一结果后按回车直接打开。
 
 - `TestTablessHomeThroughUI` 验证无标签页和新建空白文档的居中欢迎区、主操作“打开项目 → 打开文件 → 更多”和下方最近打开入口、中英文按钮和无链接按钮。打开项目不会隐式创建文档。
 - `TestRecentHistoryOpenRemoveAndPersist` 验证最多三个最近文件、已有标签复用、中文输入法组合时隐藏欢迎区、首次文字输入及打开历史的移除和清空。

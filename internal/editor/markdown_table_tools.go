@@ -126,7 +126,7 @@ func (live *markdownLiveInput) insertSizedTable(after, rows, columns int) {
 
 func (input *markdownPreviewInput) currentMarkdownTableSelection() (*markdown.Block, components.MarkdownTableCell, bool) {
 	tab := input.live.tab
-	if tab == nil || !input.live.enabled || tab.markdown.Source != tab.source.text.CommittedString() {
+	if tab == nil || !input.live.enabled || input.live.batch || tab.markdown.Source != tab.source.text.CommittedString() {
 		return nil, components.MarkdownTableCell{}, false
 	}
 	editor := tab.source.text

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -20,10 +21,15 @@ func fetchEditorReleaseDigest(ctx context.Context, client *http.Client, latestPa
 	if err != nil {
 		return err
 	}
-	download, err := url.Parse(editorRepositoryURL + "/releases/download/" + tag + "/" + updateExecutable)
+	packageName := updateExecutable
+	if manualPlatformUpdates {
+		packageName = "EditorX-macos-" + runtime.GOARCH + ".zip"
+	}
+	download, err := url.Parse(editorRepositoryURL + "/releases/download/" + tag + "/" + packageName)
 	if err != nil {
 		return err
 	}
+	otherPlatform, found := false, false
 	for row := range page.Descendants() {
 		if row.Type != html.ElementNode || row.Data != "li" {
 			continue
@@ -35,13 +41,22 @@ func fetchEditorReleaseDigest(ctx context.Context, client *http.Client, latestPa
 			case "a":
 				address := updateHTMLAttribute(node, "href")
 				hasDownload = hasDownload || address == download.Path || address == download.String()
+				path := strings.TrimPrefix(address, editorRepositoryURL)
+				if strings.HasPrefix(path, "/Yuands9/editorx/releases/download/"+tag+"/EditorX") {
+					otherPlatform = true
+				}
 			case "clipboard-copy":
 				digest = updateHTMLAttribute(node, "value")
 			}
 		}
-		if hasDownload && release.setDownload(digest, 0) {
+		found = found || hasDownload
+		if hasDownload && (manualPlatformUpdates || release.setDownload(digest, 0)) {
 			return nil
 		}
+	}
+	if !found && otherPlatform {
+		*release = editorRelease{Pending: true, pendingVersion: release.Version}
+		return nil
 	}
 	return fmt.Errorf(uiText("公开发布页没有可校验的 %s"), updateExecutable)
 }
@@ -89,6 +104,9 @@ func fetchCNBEditorRelease(ctx context.Context, client *http.Client, current str
 		record := data.Props.PageProps.ReleasesDetailData.Release
 		if record.TagRef != "refs/tags/"+tag || record.IsDraft || record.IsPrerelease {
 			return editorRelease{}, errors.New(uiText("CNB 没有提供对应的公开稳定版本"))
+		}
+		if release.comparison > 0 && editorPlatformPending(record.Body, runtime.GOOS, runtime.GOARCH) {
+			return editorRelease{Pending: true, pendingVersion: release.Version}, nil
 		}
 		if manualPlatformUpdates {
 			release.CNB, release.PageOnly = true, true

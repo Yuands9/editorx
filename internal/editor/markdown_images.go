@@ -60,6 +60,7 @@ type markdownImageCache struct {
 	request            *ui.EffectState[[]markdownLoadedImage, int]
 	bytes              int
 	missing            map[string]bool
+	full               bool
 }
 
 type markdownImageRequest struct {
@@ -72,16 +73,55 @@ type markdownLoadedImage struct {
 	bitmap gfx.Bitmap
 }
 
-func (cache *markdownImageCache) image(destination string) (gfx.Bitmap, bool) {
+func markdownImageKey(destination string) (string, *url.URL) {
 	key, local := markdownsyntax.LocalImagePath(destination)
-	var remote *url.URL
-	if !local {
-		address, err := linkedFileURL(destination)
-		if err != nil {
-			return gfx.Bitmap{}, false
+	if local {
+		return key, nil
+	}
+	address, err := linkedFileURL(destination)
+	if err != nil {
+		return "", nil
+	}
+	return address.String(), address
+}
+
+func (tab *editorTab) syncMarkdownImages() {
+	cache := &tab.markdownImages
+	if cache.source == tab.markdown.Source {
+		return
+	}
+	cache.source = tab.markdown.Source
+	if cache.bytes == 0 && len(cache.queued) == 0 && len(cache.missing) == 0 {
+		return
+	}
+	cache.full = false
+	used := make(map[string]bool)
+	tab.markdown.ParsedDocument().VisitImages(func(span markdown.Span) {
+		key, _ := markdownImageKey(span.Image)
+		if _, loaded := cache.entries[key]; loaded || cache.queued[key] {
+			used[key] = true
 		}
-		remote, key = address, address.String()
-	} else if cache.path == "" {
+	})
+	for key, bitmap := range cache.entries {
+		if !used[key] {
+			cache.bytes -= bitmap.Width * bitmap.Height * 4
+			delete(cache.entries, key)
+			delete(cache.missing, key)
+		}
+	}
+	for key := range cache.queued {
+		if !used[key] {
+			delete(cache.queued, key)
+		}
+	}
+	cache.pending = slices.DeleteFunc(cache.pending, func(request markdownImageRequest) bool {
+		return !used[request.key]
+	})
+}
+
+func (cache *markdownImageCache) image(destination string) (gfx.Bitmap, bool) {
+	key, remote := markdownImageKey(destination)
+	if key == "" || remote == nil && cache.path == "" {
 		return gfx.Bitmap{}, false
 	}
 	if bitmap, found := cache.entries[key]; found {
@@ -94,8 +134,14 @@ func (cache *markdownImageCache) image(destination string) (gfx.Bitmap, bool) {
 		}
 		return bitmap, bitmap.Width != 0
 	}
-	if cache.owner == nil || cache.queued[key] || len(cache.entries)+len(cache.queued) >= 128 ||
-		cache.bytes >= maxMarkdownPreviewImageMemory {
+	if cache.owner == nil || cache.queued[key] {
+		return gfx.Bitmap{}, false
+	}
+	if len(cache.entries)+len(cache.queued) >= 128 || cache.bytes >= maxMarkdownPreviewImageMemory || cache.full {
+		if !cache.full {
+			cache.full = true
+			cache.owner.invalidator.Invalidate()
+		}
 		return gfx.Bitmap{}, false
 	}
 	if cache.queued == nil {
@@ -152,15 +198,23 @@ func (tab *editorTab) updateMarkdownImages(c ui.C) {
 		cache.entries = make(map[string]gfx.Bitmap, len(loaded))
 	}
 	for _, file := range loaded {
+		if !cache.queued[file.key] {
+			continue
+		}
 		delete(cache.queued, file.key)
 		bitmap := file.bitmap
 		size := bitmap.Width * bitmap.Height * 4
-		if size == 0 || size > maxMarkdownPreviewImageMemory-cache.bytes {
-			bitmap = gfx.Bitmap{}
-		} else {
-			cache.bytes += size
+		if size > maxMarkdownPreviewImageMemory-cache.bytes {
+			cache.full = true
+			continue
 		}
+		cache.bytes += size
 		cache.entries[file.key] = bitmap
+	}
+	if cache.bytes >= maxMarkdownPreviewImageMemory && len(cache.pending) != 0 {
+		cache.full = true
+		clear(cache.queued)
+		cache.pending = nil
 	}
 	tab.anchorMarkdownImageLayout()
 	tab.markdown.Relayout()
@@ -170,9 +224,9 @@ func (tab *editorTab) updateMarkdownImages(c ui.C) {
 }
 
 func (tab *editorTab) anchorMarkdownImageLayout() {
-	if tab.previewJump < 0 && tab.markdown.Offset > 0 {
-		if anchor, ok := tab.markdown.View.SourceAtY(tab.markdown.Source, tab.markdown.Offset); ok {
-			tab.previewJump = anchor
+	if tab.previewJump < 0 && tab.previewRestoreY == 0 && tab.markdown.Offset > 0 {
+		if pos := tab.readingPosition(); pos != nil {
+			tab.previewJump, tab.previewDelta = pos.Source, pos.Delta
 		}
 	}
 }
@@ -182,6 +236,27 @@ func (tab *editorTab) refreshMarkdownImages() {
 	cache := &tab.markdownImages
 	*cache = markdownImageCache{path: cache.path, root: cache.root, owner: cache.owner}
 	tab.markdown.Relayout()
+}
+
+func (tab *editorTab) reloadVisibleMarkdownImages() {
+	source := tab.markdown.Source
+	first, last := len(source), 0
+	for _, anchor := range tab.markdown.View.Anchors() {
+		if anchor.Top > tab.markdown.Offset+tab.previewHeight {
+			break
+		}
+		if anchor.Bottom >= tab.markdown.Offset {
+			first, last = min(first, anchor.Start), anchor.End
+		}
+	}
+	tab.refreshMarkdownImages()
+	tab.markdownImages.source = source
+	tab.markdown.ParsedDocument().VisitImages(func(span markdown.Span) {
+		at := int(span.ImageSource) - 1
+		if at >= first && at <= last {
+			tab.markdownImages.image(span.Image)
+		}
+	})
 }
 
 func readMarkdownRemoteImage(ctx context.Context, client *http.Client, address *url.URL) ([]byte, error) {

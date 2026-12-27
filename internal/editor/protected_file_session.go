@@ -172,5 +172,5 @@ func purgeProtectedSessionFiles(directory, name, path string, store *sessionStor
 			store.primaryInfo, _ = os.Stat(target)
 		}
 	}
-	return pruneSessionTexts(filepath.Join(directory, name+sessionTextSuffix), nil, nil, path)
+	return pruneSessionTexts(filepath.Join(directory, name+sessionTextSuffix), nil, nil, path, nil)
 }

@@ -118,6 +118,16 @@ func TestMarkdownPolishImageStatusFollowsTheCurrentSource(t *testing.T) {
 	if s.HasText("1 张图片不可用") || tab.markdownImages.entries["image.png"].ID != before {
 		t.Fatal("changing the source kept an obsolete image warning or discarded the loaded image")
 	}
+	tab.source.replace("移除图片引用")
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if tab.markdownImages.bytes != 0 || len(tab.markdownImages.entries) != 0 {
+		t.Fatal("removed images still occupy the preview cache")
+	}
+	if _, err := os.Stat(filepath.Join(root, "image.png")); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestMarkdownPolishCellNavigationAndPDFOptions(t *testing.T) {

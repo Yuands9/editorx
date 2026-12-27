@@ -55,7 +55,7 @@ func (r *searchResultRun) summary() string {
 	summary := fmt.Sprintf(uiText("搜索 “%s”  ·  %d 个文件匹配 %s 次  ·  共搜索 %d 个文件  ·  %s"),
 		pattern, r.files, searchResultCount(r.total), len(r.groups), mode)
 	if r.truncated {
-		summary += "  ·  仅显示前 10,000 处"
+		summary = fmt.Sprintf(uiText("搜索 “%s”  ·  %d 个文件有匹配  ·  已显示 %s 处，部分文件有更多结果  ·  %s"), pattern, r.files, searchResultCount(r.total), mode)
 	}
 	return summary
 }
@@ -101,6 +101,9 @@ func (m *editorApp) searchResultsView(c ui.C) {
 			}
 			ui.Text(c, uiText("搜索结果")).Bold().FontSize(12)
 			count := searchResultCount(r.total) + uiText(" 处匹配")
+			if r.truncated {
+				count = searchResultCount(r.total) + "+" + uiText(" 处匹配")
+			}
 			if len(r.history) != 0 {
 				runs := len(r.history)
 				if r.query != "" {

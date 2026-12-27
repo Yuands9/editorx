@@ -102,7 +102,9 @@ func (m *editorApp) reclaimBackgroundPreviews(now time.Time) {
 				if item.tab.markdownImages.bytes != 0 {
 					item.tab.refreshMarkdownImages()
 				}
+				item.tab.anchorMarkdownImageLayout()
 				item.tab.markdown.ReleaseLayout()
+				item.tab.search.markdown = markdownPreviewFind{}
 				freedMarkdown = true
 			}
 			if !m.reclaimOfficeView(item.tab) {

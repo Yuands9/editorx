@@ -58,6 +58,35 @@ func (d *Document) ReplacePlain(before, after string, start, end, inserted int) 
 
 	oldEnd := block.End
 	block.End = newEnd
+	d.shiftEdit(before, after, index, run, oldEnd, end)
+	return index, true
+}
+
+// ExpandGap preserves the parsed blocks when Enter adds an empty line
+// inside an existing paragraph separator. Columns have nested source offsets.
+func (d *Document) ExpandGap(before, after string, at int) (int, bool) {
+	index := sort.Search(len(d.Blocks), func(i int) bool { return d.Blocks[i].End >= at })
+	if index == 0 || index == len(d.Blocks) || len(after) != len(before)+1 || at < 1 || at >= len(before) ||
+		before[at-1] != '\n' || after[at] != '\n' {
+		return 0, false
+	}
+	prev, next := &d.Blocks[index-1], &d.Blocks[index]
+	if next.Start < at || next.Start-prev.End < 2 || (prev.Kind != Paragraph && prev.Kind != Heading) || next.Kind != Paragraph ||
+		prev.Quote != 0 || next.Quote != 0 || (prev.Kind == Paragraph && prev.Level != 0) || next.Level != 0 ||
+		strings.Trim(before[prev.End:next.Start], "\n") != "" {
+		return 0, false
+	}
+	for i := index; i < len(d.Blocks); i++ {
+		if d.Blocks[i].Kind == Columns {
+			return 0, false
+		}
+	}
+	d.shiftEdit(before, after, index-1, -1, prev.End, at)
+	return index, true
+}
+
+func (d *Document) shiftEdit(before, after string, index, run, oldEnd, end int) {
+	delta := len(after) - len(before)
 	for i := index + 1; i < len(d.Blocks); i++ {
 		b := &d.Blocks[i]
 		b.Start, b.End = b.Start+delta, b.End+delta
@@ -119,5 +148,4 @@ func (d *Document) ReplacePlain(before, after string, start, end, inserted int) 
 			cell.RawStart, cell.RawEnd = cell.RawStart+delta, cell.RawEnd+delta
 		}
 	}
-	return index, true
 }

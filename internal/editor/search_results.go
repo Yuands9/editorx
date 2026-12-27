@@ -300,39 +300,61 @@ func (r *searchResults) refresh(m *editorApp) {
 	if err != nil {
 		return
 	}
-	groups := make([]searchResultGroup, 0, len(tabs))
-	r.total, r.truncated = 0, false
-	for _, t := range tabs {
+	groups := make([]searchResultGroup, len(tabs))
+	previous := make(map[*editorTab]*searchResultGroup, len(r.groups))
+	for i := range r.groups {
+		previous[r.groups[i].tab] = &r.groups[i]
+	}
+	// Reserve one row per *matching* file. Probe only changed files and stop
+	// at the first hit. A file with no hits should not consume a slot.
+	remaining := 0
+	for i, t := range tabs {
 		p := t.source
 		if !r.allOpen {
 			p = r.pane
 		}
-		g := searchResultGroup{tab: t, pane: p, source: p.text.String()}
-		limit := find.DefaultLimit - r.total
-		bounds, valid := text.Span{End: len(g.source)}, true
-		if r.scope != nil {
-			valid = r.scope.adjust(p.text) && r.scope.span.End <= len(g.source)
-			bounds = r.scope.span
+		g := &groups[i]
+		g.tab, g.pane, g.source = t, p, p.text.String()
+		old := previous[t]
+		if old != nil {
+			g.collapsed = old.collapsed
 		}
-		var matches []text.Span
-		var truncated bool
-		if valid {
-			matches, truncated = searchMatchesIn(query, nil, g.source, bounds, max(1, limit))
-		}
-		g.truncated = truncated || limit == 0 && len(matches) > 0
-		if limit > 0 {
-			g.matches = matches
-			r.total += len(matches)
-		}
-		r.truncated = r.truncated || g.truncated
-		for _, old := range r.groups {
-			if old.tab == t {
-				g.collapsed = old.collapsed
+		if !r.dirty && r.scope == nil && old != nil && old.pane == p && old.source == g.source {
+			*g = *old
+		} else if len(tabs) > 1 {
+			for range query.All(g.source) {
+				g.truncated = true
 				break
 			}
+		} else {
+			g.truncated = true
 		}
-		g.collectLines()
-		groups = append(groups, g)
+		if g.truncated || len(g.matches) > 0 {
+			remaining++
+		}
+	}
+	r.total, r.truncated = 0, false
+	for i := range groups {
+		g := &groups[i]
+		if !g.truncated && len(g.matches) == 0 {
+			continue
+		}
+		remaining--
+		limit := max(1, find.DefaultLimit-r.total-remaining)
+		if len(g.matches) > limit || g.truncated && len(g.matches) < limit {
+			bounds, valid := text.Span{End: len(g.source)}, true
+			if r.scope != nil {
+				valid = r.scope.adjust(g.pane.text) && r.scope.span.End <= len(g.source)
+				bounds = r.scope.span
+			}
+			g.matches, g.lines, g.truncated = nil, nil, false
+			if valid {
+				g.matches, g.truncated = searchMatchesIn(query, nil, g.source, bounds, limit)
+				g.collectLines()
+			}
+		}
+		r.total += len(g.matches)
+		r.truncated = r.truncated || g.truncated
 	}
 	r.groups, r.dirty = groups, false
 	r.buildRows()
@@ -449,7 +471,9 @@ func (m *editorApp) chooseSearchResult(index int) {
 	s := &tab.search
 	s.query.SetSelection(text.Range{Start: 0, End: s.query.RuneCount()})
 	s.query.Insert(run.query)
-	s.target, s.options, s.matches, s.current, s.ready = group.pane, run.options, group.matches, line.first, false
+	// Search refreshes reuse the page buffer. Never let a new query overwrite panel offsets.
+	s.target, s.options, s.ready = group.pane, run.options, false
+	s.searchPage = searchPage{matches: slices.Clone(group.matches), current: line.first, truncated: group.truncated}
 	s.replacing = s.replacing && group.pane == tab.source
 	s.reveal()
 	r.recordJump(tab, group.pane)
@@ -514,7 +538,7 @@ func (r *searchResultRun) writeReport(out *strings.Builder) {
 		}
 	}
 	if r.truncated {
-		out.WriteString("仅包含前 10,000 个匹配。\n")
+		out.WriteString("仅包含部分匹配，可在对应文件中继续查找。\n")
 	}
 }
 

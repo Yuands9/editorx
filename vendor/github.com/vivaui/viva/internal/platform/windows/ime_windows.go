@@ -71,7 +71,10 @@ func validateTextInput(input *platform.TextInput) error {
 }
 
 func validateTextState(state platform.TextState) error {
-	runeCount := utf8.RuneCountInString(state.Value)
+	if state.Insertion.At < 0 || state.Insertion.At > len(state.Value) {
+		return fmt.Errorf("windows: invalid insertion offset")
+	}
+	runeCount := utf8.RuneCountInString(state.Value) + utf8.RuneCountInString(state.Insertion.Text)
 	if !validTextRange(state.Selection, runeCount) {
 		return fmt.Errorf("windows: invalid text selection %+v for %d runes", state.Selection, runeCount)
 	}
@@ -236,7 +239,7 @@ func (state *windowState) textDisplayValue() string {
 		}
 		return state.textMask
 	}
-	return state.textState.Value
+	return state.textState.Insertion.Join(state.textState.Value)
 }
 
 func (state *windowState) textCaretIndex() int {
@@ -260,6 +263,17 @@ type textLine struct {
 
 // layoutLine is the line of the display value that the caret is on.
 func (state *windowState) layoutLine() textLine {
+	// The preview batches single-line inserts at the caret. Shape only the
+	// current line, preserving the full text for explicit IME requests.
+	if edit := state.textState.Insertion; edit.Text != "" && !state.textInput.Secure {
+		base := state.textState.Value
+		caret := state.textCaretIndex() - utf8.RuneCountInString(edit.Text)
+		start, end, first := platform.TextLine(base, caret)
+		if start <= edit.At && edit.At <= end {
+			line := base[start:edit.At] + edit.Text + base[edit.At:end]
+			return textLine{value: line, first: first, runes: utf8.RuneCountInString(line)}
+		}
+	}
 	value := state.textDisplayValue()
 	start, end, first := platform.TextLine(value, state.textCaretIndex())
 	return textLine{value: value[start:end], first: first, runes: utf8.RuneCountInString(value[start:end])}
@@ -362,9 +376,10 @@ func (state *windowState) textPointerEvent(event platform.PointerEvent) (platfor
 				state.textDragAnchor = state.textState.Selection.End
 			}
 		} else if event.ClickCount >= 2 {
-			selection := text.WordRange(state.textState.Value, index)
+			value := state.textState.Insertion.Join(state.textState.Value)
+			selection := text.WordRange(value, index)
 			if event.ClickCount >= 3 || state.textInput.Secure {
-				selection = text.Range{End: utf8.RuneCountInString(state.textState.Value)}
+				selection = text.Range{End: utf8.RuneCountInString(value)}
 			}
 			state.textDragAnchor = selection.Start
 			return platform.TextEvent{Kind: platform.TextSetSelection, Selection: selection}, true, nil

@@ -9,7 +9,9 @@
 package find
 
 import (
+	"iter"
 	"regexp"
+	"regexp/syntax"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -46,7 +48,9 @@ type Query struct {
 	options Options
 	// re is nil for a plain case-sensitive search, which strings.Index does
 	// faster than any expression could.
-	re *regexp.Regexp
+	re        *regexp.Regexp
+	continued *regexp.Regexp
+	single    *syntax.Inst
 }
 
 // Compile prepares pattern for searching. An empty pattern is valid and has no
@@ -72,6 +76,31 @@ func Compile(pattern string, options Options) (*Query, error) {
 		return nil, err
 	}
 	query.re = re
+	if options.Regexp {
+		parsed, err := syntax.Parse(flags+")"+expression, syntax.Perl)
+		if err != nil {
+			return nil, err
+		}
+		// Dense single-rune queries need no slice of offsets per occurrence.
+		switch parsed.Op {
+		case syntax.OpAnyChar:
+			query.single = &syntax.Inst{Rune: []rune{0, utf8.MaxRune}}
+		case syntax.OpAnyCharNotNL:
+			query.single = &syntax.Inst{Rune: []rune{0, '\n' - 1, '\n' + 1, utf8.MaxRune}}
+		case syntax.OpCharClass, syntax.OpLiteral:
+			if parsed.Op == syntax.OpCharClass || len(parsed.Rune) == 1 {
+				query.single = &syntax.Inst{Rune: parsed.Rune, Arg: uint32(parsed.Flags & syntax.FoldCase)}
+			}
+		}
+		if query.single == nil && (strings.Contains(pattern, "^") || strings.Contains(pattern, "\\A") ||
+			strings.Contains(pattern, "\\b") || strings.Contains(pattern, "\\B")) {
+			// Include the previous rune, so the resumed scan sees real line and word boundaries.
+			query.continued, err = regexp.Compile("\\A(?s:..*?)(" + parsed.String() + ")")
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	return query, nil
 }
 
@@ -95,25 +124,96 @@ func (query *Query) Matches(dst []Match, value string, limit int) (matches []Mat
 	if limit <= 0 {
 		limit = DefaultLimit
 	}
-	if query.options.Regexp {
-		return query.regexpMatches(dst, value, limit)
-	}
-	for from := 0; from <= len(value); {
-		start, end, ok := query.literal(value, from)
-		if !ok {
-			break
-		}
-		if query.options.WholeWord && !wholeWord(value, start, end) {
-			from = start + runeLength(value, start) // a longer match may start inside this one
-			continue
-		}
+	for match := range query.All(value) {
 		if len(dst) >= limit {
 			return dst, true
 		}
-		dst = append(dst, Match{Start: start, End: end})
-		from = end
+		dst = append(dst, match)
 	}
 	return dst, false
+}
+
+// All iterates matches in the original input, preserving whole-word and
+// regexp boundary semantics when the caller pages through a long result.
+func (query *Query) All(value string) iter.Seq[Match] {
+	return func(yield func(Match) bool) {
+		if query.Empty() {
+			return
+		}
+		if query.options.Regexp {
+			if query.single != nil {
+				for start, r := range value {
+					if !query.single.MatchRune(r) {
+						continue
+					}
+					end := start + runeLength(value, start)
+					if (!query.options.WholeWord || wholeWord(value, start, end)) && !yield(Match{Start: start, End: end}) {
+						return
+					}
+				}
+				return
+			}
+			for span := range query.regexpMatches(value, false) {
+				if !yield(Match{Start: span[0], End: span[1]}) {
+					return
+				}
+			}
+			return
+		}
+		for from := 0; from <= len(value); {
+			start, end, ok := query.literal(value, from)
+			if !ok {
+				return
+			}
+			if query.options.WholeWord && !wholeWord(value, start, end) {
+				from = start + runeLength(value, start)
+				continue
+			}
+			if !yield(Match{Start: start, End: end}) {
+				return
+			}
+			from = end
+		}
+	}
+}
+
+// Match regexp.FindAll's empty-match rules while allowing the consumer to stop early.
+func (query *Query) regexpMatches(value string, captures bool) iter.Seq[[]int] {
+	return func(yield func([]int) bool) {
+		previousEnd := -1
+		for from := 0; from <= len(value); {
+			var span []int
+			base := from
+			if from > 0 && query.continued != nil {
+				_, size := utf8.DecodeLastRuneInString(value[:from])
+				base -= size
+				span = query.continued.FindStringSubmatchIndex(value[base:])
+				if span != nil {
+					span = span[2:]
+				}
+			} else if captures {
+				span = query.re.FindStringSubmatchIndex(value[from:])
+			} else {
+				span = query.re.FindStringIndex(value[from:])
+			}
+			if span == nil {
+				return
+			}
+			for i, offset := range span {
+				if offset >= 0 {
+					span[i] += base
+				}
+			}
+			start, end := span[0], span[1]
+			if (start != end || start != previousEnd) && (!query.options.WholeWord || wholeWord(value, start, end)) && !yield(span) {
+				return
+			}
+			previousEnd, from = end, end
+			if start == end {
+				from += runeLength(value, end)
+			}
+		}
+	}
 }
 
 func runeLength(value string, at int) int {
@@ -142,20 +242,6 @@ func (query *Query) literal(value string, from int) (start, end int, ok bool) {
 	return from + found[0], from + found[1], true
 }
 
-func (query *Query) regexpMatches(dst []Match, value string, limit int) ([]Match, bool) {
-	found := query.re.FindAllStringIndex(value, -1)
-	for _, span := range found {
-		if query.options.WholeWord && !wholeWord(value, span[0], span[1]) {
-			continue
-		}
-		if len(dst) >= limit {
-			return dst, true
-		}
-		dst = append(dst, Match{Start: span[0], End: span[1]})
-	}
-	return dst, false
-}
-
 // Replacement is the text that replaces match when the query is applied with
 // template. For a regular expression the template may refer to groups as $1 or
 // ${name}, and $$ is a dollar; for plain text it is used as it is.
@@ -163,7 +249,10 @@ func (query *Query) Replacement(value string, match Match, template string) stri
 	if !query.options.Regexp || query.re == nil || !strings.Contains(template, "$") {
 		return template
 	}
-	for _, submatch := range query.re.FindAllStringSubmatchIndex(value, -1) {
+	for submatch := range query.regexpMatches(value, true) {
+		if submatch[0] > match.Start {
+			break
+		}
 		if submatch[0] == match.Start && submatch[1] == match.End {
 			return string(query.re.ExpandString(nil, template, value, submatch))
 		}
@@ -178,26 +267,19 @@ func (query *Query) each(value, template string, visit func(start, end int, repl
 		return 0
 	}
 	count := 0
-	if query.options.Regexp {
-		expandsGroups := strings.Contains(template, "$")
-		for _, submatch := range query.re.FindAllStringSubmatchIndex(value, -1) {
-			if query.options.WholeWord && !wholeWord(value, submatch[0], submatch[1]) {
-				continue
-			}
-			replacement := template
-			if expandsGroups {
-				replacement = string(query.re.ExpandString(nil, template, value, submatch))
-			}
+	if query.options.Regexp && strings.Contains(template, "$") {
+		for submatch := range query.regexpMatches(value, true) {
+			replacement := string(query.re.ExpandString(nil, template, value, submatch))
 			visit(submatch[0], submatch[1], replacement)
 			count++
 		}
 		return count
 	}
-	matches, _ := query.Matches(nil, value, len(value)+1)
-	for _, match := range matches {
+	for match := range query.All(value) {
 		visit(match.Start, match.End, template)
+		count++
 	}
-	return len(matches)
+	return count
 }
 
 // ReplaceAll returns value with every match of the query replaced by template

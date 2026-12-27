@@ -21,6 +21,48 @@ import (
 	"github.com/vivaui/viva/app"
 )
 
+func TestDocumentComponentOfflineFont(t *testing.T) {
+	var data bytes.Buffer
+	w := zip.NewWriter(&data)
+	const font = "excalidraw/fonts/subset.woff2"
+	const page = "excalidraw/index.html"
+	for _, name := range []string{font, page} {
+		f, err := w.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(f, "content of "+name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256(data.Bytes())
+	spec := doccomponents.Spec{Bytes: int64(data.Len()), SHA256: hex.EncodeToString(hash[:])}
+	path := filepath.Join(t.TempDir(), spec.Filename(doccomponents.Excalidraw))
+	if err := os.WriteFile(path, data.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := sharedDocumentComponent(path, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := fs.ReadFile(a, font); err != nil || string(b) != "content of "+font {
+		t.Fatal("offline font missing", err)
+	}
+	data.Bytes()[bytes.Index(data.Bytes(), []byte("content of "+font))] ^= 1
+	if err := os.WriteFile(path, data.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.ReadFile(a, font); err == nil {
+		t.Fatal("changed font accepted")
+	}
+	if b, err := fs.ReadFile(a, page); err != nil || string(b) != "content of "+page {
+		t.Fatal("cached page lost", err)
+	}
+}
+
 func TestDocumentComponentReleaseSources(t *testing.T) {
 	t.Setenv("EDITORX_COMPONENT_SOURCE", "")
 	legacy := documentComponentSources("0.56.9")

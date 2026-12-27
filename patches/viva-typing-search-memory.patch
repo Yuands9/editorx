@@ -1,0 +1,262 @@
+diff --git a/vendor/github.com/vivaui/viva/text/editor.go b/vendor/github.com/vivaui/viva/text/editor.go
+index a19f13f..2d5054e 100644
+--- a/vendor/github.com/vivaui/viva/text/editor.go
++++ b/vendor/github.com/vivaui/viva/text/editor.go
+@@ -1,6 +1,7 @@
+ package text
+ 
+ import (
++	"strings"
+ 	"unicode/utf8"
+ 
+ 	"github.com/vivaui/viva/internal/bidi"
+@@ -108,8 +109,9 @@ type Editor struct {
+ 
+ 	// text caches String's conversion so a paint that reads the value every
+ 	// frame does not allocate. Mutations either splice or invalidate it.
+-	text      string
+-	textValid bool
++	text       string
++	textValid  bool
++	appendText *strings.Builder
+ 
+ 	// offsets remembers the last rune/byte pair ByteOffset and RuneIndex
+ 	// resolved, so a caret that moves or types a little is found by walking from
+@@ -636,12 +638,32 @@ func (editor *Editor) replaceRunes(target Range, replacement []rune, overwrite b
+ 	if lines != nil && lines.labels != nil {
+ 		lines.labels.ops.replace(lines.labels, context.line, change.removed, replacement)
+ 	}
+-	// A tracked edit already has exact byte offsets. For a small change to
+-	// a large valid snapshot, reuse the UTF-8 prefix and suffix verbatim.
+-	if editor.textValid && len(editor.text) >= 96<<10 && editor.journal != nil &&
+-		editor.journal.tracking && !editor.composing && edit.Inserted+edit.Removed <= 4096 {
+-		editor.text = editor.text[:edit.Start] + string(replacement) + editor.text[edit.Start+edit.Removed:]
++	// Snapshots already handed to the renderer and session writer must remain
++	// immutable. Only extend unused space after the last published byte.
++	if editor.textValid && len(editor.text) >= 96<<10 && !editor.composing && removed+len(replacement) <= 4096 {
++		inserted := string(replacement)
++		if target.Start == len(editor.runes) {
++			buf := editor.appendText
++			if buf == nil || buf.Len() != len(editor.text) || buf.Cap()-buf.Len() < len(inserted) {
++				buf = new(strings.Builder)
++				buf.Grow(len(editor.text) + max(32<<10, len(inserted)))
++				buf.WriteString(editor.text)
++				editor.appendText = buf
++			}
++			buf.WriteString(inserted)
++			editor.text = buf.String()
++		} else {
++			editor.appendText = nil
++			// Preview editors may not have a journal. The native caret still
++			// supplies a nearby rune/byte pair for these small edits.
++			if editor.journal == nil || !editor.journal.tracking {
++				edit.Start = editor.ByteOffset(target.Start)
++				edit.Removed = editor.ByteOffset(target.End) - edit.Start
++			}
++			editor.text = editor.text[:edit.Start] + inserted + editor.text[edit.Start+edit.Removed:]
++		}
+ 	} else {
++		editor.appendText = nil
+ 		editor.textValid = false
+ 	}
+ 	editor.offsets.trim(target.Start)
+@@ -1035,6 +1057,7 @@ func (editor *Editor) replaceExact(start, removed int, replacement []rune) {
+ 	}
+ 	copy(editor.runes[start:], replacement)
+ 	editor.lastReplaceStart = start
++	editor.appendText = nil
+ 	editor.textValid = false
+ 	editor.offsets.trim(start)
+ 	editor.recordEdit(edit)
+diff --git a/vendor/github.com/vivaui/viva/text/find/find.go b/vendor/github.com/vivaui/viva/text/find/find.go
+index 8a99e5c..6a8f0ae 100644
+--- a/vendor/github.com/vivaui/viva/text/find/find.go
++++ b/vendor/github.com/vivaui/viva/text/find/find.go
+@@ -11,6 +11,7 @@ package find
+ import (
+ 	"iter"
+ 	"regexp"
++	"regexp/syntax"
+ 	"strings"
+ 	"unicode"
+ 	"unicode/utf8"
+@@ -47,7 +48,9 @@ type Query struct {
+ 	options Options
+ 	// re is nil for a plain case-sensitive search, which strings.Index does
+ 	// faster than any expression could.
+-	re *regexp.Regexp
++	re        *regexp.Regexp
++	continued *regexp.Regexp
++	single    *syntax.Inst
+ }
+ 
+ // Compile prepares pattern for searching. An empty pattern is valid and has no
+@@ -73,6 +76,31 @@ func Compile(pattern string, options Options) (*Query, error) {
+ 		return nil, err
+ 	}
+ 	query.re = re
++	if options.Regexp {
++		parsed, err := syntax.Parse(flags+")"+expression, syntax.Perl)
++		if err != nil {
++			return nil, err
++		}
++		// Dense single-rune queries need no slice of offsets per occurrence.
++		switch parsed.Op {
++		case syntax.OpAnyChar:
++			query.single = &syntax.Inst{Rune: []rune{0, utf8.MaxRune}}
++		case syntax.OpAnyCharNotNL:
++			query.single = &syntax.Inst{Rune: []rune{0, '\n' - 1, '\n' + 1, utf8.MaxRune}}
++		case syntax.OpCharClass, syntax.OpLiteral:
++			if parsed.Op == syntax.OpCharClass || len(parsed.Rune) == 1 {
++				query.single = &syntax.Inst{Rune: parsed.Rune, Arg: uint32(parsed.Flags & syntax.FoldCase)}
++			}
++		}
++		if query.single == nil && (strings.Contains(pattern, "^") || strings.Contains(pattern, "\\A") ||
++			strings.Contains(pattern, "\\b") || strings.Contains(pattern, "\\B")) {
++			// Include the previous rune, so the resumed scan sees real line and word boundaries.
++			query.continued, err = regexp.Compile("\\A(?s:..*?)(" + parsed.String() + ")")
++			if err != nil {
++				return nil, err
++			}
++		}
++	}
+ 	return query, nil
+ }
+ 
+@@ -96,11 +124,7 @@ func (query *Query) Matches(dst []Match, value string, limit int) (matches []Mat
+ 	if limit <= 0 {
+ 		limit = DefaultLimit
+ 	}
+-	count := -1
+-	if query.options.Regexp && !query.options.WholeWord && limit <= len(value) {
+-		count = max(1, limit-len(dst)+1)
+-	}
+-	for match := range query.iterate(value, count) {
++	for match := range query.All(value) {
+ 		if len(dst) >= limit {
+ 			return dst, true
+ 		}
+@@ -112,19 +136,24 @@ func (query *Query) Matches(dst []Match, value string, limit int) (matches []Mat
+ // All iterates matches in the original input, preserving whole-word and
+ // regexp boundary semantics when the caller pages through a long result.
+ func (query *Query) All(value string) iter.Seq[Match] {
+-	return query.iterate(value, -1)
+-}
+-
+-func (query *Query) iterate(value string, count int) iter.Seq[Match] {
+ 	return func(yield func(Match) bool) {
+ 		if query.Empty() {
+ 			return
+ 		}
+ 		if query.options.Regexp {
+-			for _, span := range query.re.FindAllStringIndex(value, count) {
+-				if query.options.WholeWord && !wholeWord(value, span[0], span[1]) {
+-					continue
++			if query.single != nil {
++				for start, r := range value {
++					if !query.single.MatchRune(r) {
++						continue
++					}
++					end := start + runeLength(value, start)
++					if (!query.options.WholeWord || wholeWord(value, start, end)) && !yield(Match{Start: start, End: end}) {
++						return
++					}
+ 				}
++				return
++			}
++			for span := range query.regexpMatches(value, false) {
+ 				if !yield(Match{Start: span[0], End: span[1]}) {
+ 					return
+ 				}
+@@ -148,6 +177,45 @@ func (query *Query) iterate(value string, count int) iter.Seq[Match] {
+ 	}
+ }
+ 
++// Match regexp.FindAll's empty-match rules while allowing the consumer to stop early.
++func (query *Query) regexpMatches(value string, captures bool) iter.Seq[[]int] {
++	return func(yield func([]int) bool) {
++		previousEnd := -1
++		for from := 0; from <= len(value); {
++			var span []int
++			base := from
++			if from > 0 && query.continued != nil {
++				_, size := utf8.DecodeLastRuneInString(value[:from])
++				base -= size
++				span = query.continued.FindStringSubmatchIndex(value[base:])
++				if span != nil {
++					span = span[2:]
++				}
++			} else if captures {
++				span = query.re.FindStringSubmatchIndex(value[from:])
++			} else {
++				span = query.re.FindStringIndex(value[from:])
++			}
++			if span == nil {
++				return
++			}
++			for i, offset := range span {
++				if offset >= 0 {
++					span[i] += base
++				}
++			}
++			start, end := span[0], span[1]
++			if (start != end || start != previousEnd) && (!query.options.WholeWord || wholeWord(value, start, end)) && !yield(span) {
++				return
++			}
++			previousEnd, from = end, end
++			if start == end {
++				from += runeLength(value, end)
++			}
++		}
++	}
++}
++
+ func runeLength(value string, at int) int {
+ 	if at >= len(value) {
+ 		return 1
+@@ -181,7 +249,10 @@ func (query *Query) Replacement(value string, match Match, template string) stri
+ 	if !query.options.Regexp || query.re == nil || !strings.Contains(template, "$") {
+ 		return template
+ 	}
+-	for _, submatch := range query.re.FindAllStringSubmatchIndex(value, -1) {
++	for submatch := range query.regexpMatches(value, true) {
++		if submatch[0] > match.Start {
++			break
++		}
+ 		if submatch[0] == match.Start && submatch[1] == match.End {
+ 			return string(query.re.ExpandString(nil, template, value, submatch))
+ 		}
+@@ -196,26 +267,19 @@ func (query *Query) each(value, template string, visit func(start, end int, repl
+ 		return 0
+ 	}
+ 	count := 0
+-	if query.options.Regexp {
+-		expandsGroups := strings.Contains(template, "$")
+-		for _, submatch := range query.re.FindAllStringSubmatchIndex(value, -1) {
+-			if query.options.WholeWord && !wholeWord(value, submatch[0], submatch[1]) {
+-				continue
+-			}
+-			replacement := template
+-			if expandsGroups {
+-				replacement = string(query.re.ExpandString(nil, template, value, submatch))
+-			}
++	if query.options.Regexp && strings.Contains(template, "$") {
++		for submatch := range query.regexpMatches(value, true) {
++			replacement := string(query.re.ExpandString(nil, template, value, submatch))
+ 			visit(submatch[0], submatch[1], replacement)
+ 			count++
+ 		}
+ 		return count
+ 	}
+-	matches, _ := query.Matches(nil, value, len(value)+1)
+-	for _, match := range matches {
++	for match := range query.All(value) {
+ 		visit(match.Start, match.End, template)
++		count++
+ 	}
+-	return len(matches)
++	return count
+ }
+ 
+ // ReplaceAll returns value with every match of the query replaced by template
+

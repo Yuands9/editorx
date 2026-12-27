@@ -2,6 +2,7 @@ package editor
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -41,6 +42,8 @@ type tabSession struct {
 	FormatDirty                bool `json:",omitempty"`
 	Name, Path, Saved, EOL     string
 	SourceText, SavedText      *sessionTextRef `json:",omitempty"`
+	DraftID                    string          `json:",omitempty"`
+	RecoveryNotice             bool            `json:",omitempty"`
 	DisplayName                string          `json:",omitempty"`
 	LanguageOverride           string          `json:",omitempty"`
 	DetectedFormat             string          `json:",omitempty"`
@@ -68,6 +71,7 @@ type tabSession struct {
 	MarkdownMode, HTMLMode     string
 	MarkdownEditingClosed      bool `json:",omitempty"`
 	MarkdownOffset             float32
+	MarkdownPosition           *markdownReadingPosition `json:",omitempty"`
 	HTMLScroll                 gfx.Point
 	OutlineCollapsed           map[int]bool
 	SyncScroll                 bool
@@ -133,6 +137,9 @@ type sessionStore struct {
 	textRefs            map[string]*sessionTextRef
 	hasLast             bool
 	recovered           bool
+	recoveryNotes       []string
+	damagedTabs         []tabSession
+	recoveryFiles       map[string]recoveryFile
 	lastSnapshot        savedSession
 	backgroundSaving    bool
 	generation, written uint64
@@ -157,7 +164,7 @@ func openWindowSessionStore(ctx context.Context, directory, fileName string) (*s
 	if !missing {
 		saved, err = store.decodeSession(path, data)
 	}
-	recovered := false
+	recovered := len(store.recoveryNotes) != 0
 	if err != nil {
 		backup, backupErr := os.ReadFile(path + ".bak")
 		if missing && errors.Is(backupErr, os.ErrNotExist) {
@@ -172,12 +179,11 @@ func openWindowSessionStore(ctx context.Context, directory, fileName string) (*s
 			}
 			return nil, fmt.Errorf(uiText("会话记录无法读取，原文件已保留：%s：%w"), path, err)
 		}
-		data, recovered = backup, true
+		recovered = true
 	}
-	store.lastHash, store.hasLast, store.recovered = sha256.Sum256(data), true, recovered
+	store.hasLast, store.recovered = true, recovered
 	if !recovered {
 		store.primaryInfo, _ = os.Stat(path)
-		restoreSessionLayout(path, store.lastHash, &saved)
 	}
 	bindLargeEditDraftPaths(saved, directory)
 	store.lastSnapshot = saved
@@ -222,7 +228,12 @@ func openWindowSessionStore(ctx context.Context, directory, fileName string) (*s
 		if err := m.restoreSessionWithProgress(ctx, state, nil); err != nil {
 			return nil, err
 		}
-		if recovered {
+		if len(store.recoveryNotes) != 0 {
+			m.status = store.recoveryNotes[0]
+			if len(store.recoveryNotes) > 1 {
+				m.status = fmt.Sprintf(uiText("会话中有 %d 个标签需要核对"), len(store.recoveryNotes))
+			}
+		} else if recovered {
 			m.status = uiText("主会话记录损坏，已从上一份备份恢复")
 		}
 		store.windows = append(store.windows, m)
@@ -249,7 +260,7 @@ func decodeEditorSession(data []byte) (savedSession, error) {
 }
 
 func (saved savedSession) validateVersion() error {
-	if saved.Version != editorSessionVersion && saved.Version != sessionTextVersion {
+	if saved.Version != editorSessionVersion && saved.Version != sessionTextVersion && saved.Version != sessionMediumVersion {
 		return fmt.Errorf(uiText("不支持的会话版本：%d"), saved.Version)
 	}
 	return nil
@@ -376,6 +387,15 @@ func (m *editorApp) snapshotSession() windowSession {
 			Picture: tab.picture != nil, Pinned: tab.pinned, Source: snapshotPane(tab.source), Comparison: snapshotPane(tab.comparison), Result: snapshotPane(tab.result),
 			SplitPos: tab.split.Pos, SplitRatio: tab.split.Ratio, JSONAction: tab.jsonAction, JSONCompare: tab.jsonCompare, JSONPane: tab.jsonPane, JSONDiffRatio: tab.diffSplit.Ratio,
 			MarkdownMode: tab.markdownMode, HTMLMode: tab.htmlMode, MarkdownEditingClosed: tab.markdownInput.editingClosed, MarkdownOffset: tab.markdown.Offset, HTMLScroll: tab.html.scroll, OutlineCollapsed: maps.Clone(tab.outlineCollapsed), SyncScroll: tab.scroll.enabled}
+		item.MarkdownPosition = tab.readingPosition()
+		item.RecoveryNotice = tab.recoveryNotice
+		if item.Path == "" {
+			// Untitled names can be reused after closing a draft.
+			if tab.draftID == "" {
+				tab.draftID = rand.Text()
+			}
+			item.DraftID = tab.draftID
+		}
 		if tab.indentOverride {
 			item.JSONIndentOverride = tab.jsonIndent
 		}
@@ -657,6 +677,11 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		}
 		tab := m.appendTab(doc, item.Name)
 		tab.displayName = item.DisplayName
+		tab.draftID = item.DraftID
+		tab.recoveryNotice = item.RecoveryNotice && item.Path == ""
+		if tab.recoveryNotice {
+			tab.source.readOnly, tab.source.view.Snapshot.ReadOnly = true, true
+		}
 		tab.pendingText = pending
 		if pending != nil && item.LargeTextPage != nil {
 			tab.startLargeText(largeTextPage{index: *item.LargeTextPage, encoding: item.Encoding, bom: item.BOM})
@@ -736,6 +761,11 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 			tab.htmlMode = "分屏"
 		}
 		tab.markdown.Offset = item.MarkdownOffset
+		if pos := item.MarkdownPosition; pos != nil && pos.Source >= 0 {
+			tab.previewJump, tab.previewDelta = pos.Source, pos.Delta
+		} else {
+			tab.previewRestoreY = item.MarkdownOffset
+		}
 		tab.html.scroll = item.HTMLScroll
 		if item.OutlineCollapsed != nil {
 			tab.outlineCollapsed = maps.Clone(item.OutlineCollapsed)
@@ -895,6 +925,9 @@ func (store *sessionStore) write(saved savedSession, generation uint64) error {
 		fileName = "session.json"
 	}
 	path := filepath.Join(store.directory, fileName)
+	if err := store.preserveDamagedTabs(path + sessionTextSuffix); err != nil {
+		return err
+	}
 	// An unchanged buffer still needs a full save if its recovery files disappeared.
 	intact := store.hasLast && !store.recovered && store.primaryInfo != nil &&
 		sessionFileUnchanged(path, store.primaryInfo) && store.sessionTextsIntact(path)
@@ -917,7 +950,7 @@ func (store *sessionStore) write(saved savedSession, generation uint64) error {
 			}
 		}
 	}
-	index, textFiles, err := store.stageSessionTexts(path, saved)
+	index, textFiles, err := store.stageSessionTexts(path, saved, intact)
 	if err != nil {
 		return err
 	}
@@ -946,7 +979,10 @@ func (store *sessionStore) write(saved savedSession, generation uint64) error {
 	_ = os.Remove(path + sessionLayoutSuffix)
 	previous := store.lastSnapshot
 	if backedUp {
-		_ = pruneSessionTexts(path+sessionTextSuffix, textFiles, store.textFiles, "")
+		if store.recoveryFiles == nil {
+			store.recoveryFiles = make(map[string]recoveryFile)
+		}
+		_ = pruneSessionTexts(path+sessionTextSuffix, textFiles, store.textFiles, "", store.recoveryFiles)
 	}
 	store.textFiles = textFiles
 	store.lastHash, store.hasLast, store.recovered = digest, true, false

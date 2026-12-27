@@ -1,6 +1,7 @@
 package text
 
 import (
+	"strings"
 	"unicode/utf8"
 
 	"github.com/vivaui/viva/internal/bidi"
@@ -108,8 +109,11 @@ type Editor struct {
 
 	// text caches String's conversion so a paint that reads the value every
 	// frame does not allocate. Mutations either splice or invalidate it.
-	text      string
-	textValid bool
+	text          string
+	textValid     bool
+	appendText    *strings.Builder
+	pending       Insertion
+	deferSnapshot bool
 
 	// offsets remembers the last rune/byte pair ByteOffset and RuneIndex
 	// resolved, so a caret that moves or types a little is found by walking from
@@ -154,11 +158,44 @@ func (editor *Editor) String() string {
 		editor.compositionBase = ""
 		editor.compositionBaseValid = false
 	}
+	if editor.pending.Text != "" {
+		editor.text = editor.pending.Join(editor.text)
+		editor.pending = Insertion{}
+		editor.textValid = true
+	}
 	if !editor.textValid {
 		editor.text = string(editor.runes)
 		editor.textValid = true
 	}
 	return editor.text
+}
+
+// Insertion describes adjacent typing in an immutable UTF-8 snapshot.
+type Insertion struct {
+	At      int // byte offset in the original snapshot
+	Text    string
+	endRune int
+}
+
+func (i Insertion) Join(base string) string {
+	if i.Text == "" {
+		return base
+	}
+	return base[:i.At] + i.Text + base[i.At:]
+}
+
+// PendingInsertion lets a live preview coalesce adjacent inserts. String
+// and CommittedString always expose the entire current document.
+func (editor *Editor) PendingInsertion() (string, Insertion) {
+	return editor.text, editor.pending
+}
+
+// TypeDeferred behaves like Type but allows the preview to read a pending
+// insertion until it needs a complete UTF-8 snapshot.
+func (editor *Editor) TypeDeferred(value string) {
+	editor.deferSnapshot = true
+	defer func() { editor.deferSnapshot = false }()
+	editor.Type(value)
 }
 
 // CommittedString returns the text before marked input until the IME commits it.
@@ -636,12 +673,42 @@ func (editor *Editor) replaceRunes(target Range, replacement []rune, overwrite b
 	if lines != nil && lines.labels != nil {
 		lines.labels.ops.replace(lines.labels, context.line, change.removed, replacement)
 	}
-	// A tracked edit already has exact byte offsets. For a small change to
-	// a large valid snapshot, reuse the UTF-8 prefix and suffix verbatim.
-	if editor.textValid && len(editor.text) >= 96<<10 && editor.journal != nil &&
-		editor.journal.tracking && !editor.composing && edit.Inserted+edit.Removed <= 4096 {
-		editor.text = editor.text[:edit.Start] + string(replacement) + editor.text[edit.Start+edit.Removed:]
+	// Snapshots already handed to the renderer and session writer must remain
+	// immutable. Only extend unused space after the last published byte.
+	if editor.deferSnapshot && editor.pending.Text != "" && !editor.composing && removed == 0 && target.Start == editor.pending.endRune &&
+		len(editor.pending.Text)+len(replacement)*utf8.UTFMax <= 4096 {
+		editor.pending.Text += string(replacement)
+		editor.pending.endRune += len(replacement)
+	} else if editor.textValid && len(editor.text) >= 96<<10 && !editor.composing && removed+len(replacement) <= 4096 {
+		inserted := string(replacement)
+		if target.Start == len(editor.runes) {
+			buf := editor.appendText
+			if buf == nil || buf.Len() != len(editor.text) || buf.Cap()-buf.Len() < len(inserted) {
+				buf = new(strings.Builder)
+				buf.Grow(len(editor.text) + max(32<<10, len(inserted)))
+				buf.WriteString(editor.text)
+				editor.appendText = buf
+			}
+			buf.WriteString(inserted)
+			editor.text = buf.String()
+		} else {
+			editor.appendText = nil
+			// Preview editors may not have a journal. The native caret still
+			// supplies a nearby rune/byte pair for these small edits.
+			if editor.journal == nil || !editor.journal.tracking {
+				edit.Start = editor.ByteOffset(target.Start)
+				edit.Removed = editor.ByteOffset(target.End) - edit.Start
+			}
+			if editor.deferSnapshot && removed == 0 && inserted != "" {
+				editor.pending = Insertion{At: edit.Start, Text: inserted, endRune: target.Start + len(replacement)}
+				editor.textValid = false
+			} else {
+				editor.text = editor.text[:edit.Start] + inserted + editor.text[edit.Start+edit.Removed:]
+			}
+		}
 	} else {
+		editor.pending = Insertion{}
+		editor.appendText = nil
 		editor.textValid = false
 	}
 	editor.offsets.trim(target.Start)
@@ -1035,6 +1102,8 @@ func (editor *Editor) replaceExact(start, removed int, replacement []rune) {
 	}
 	copy(editor.runes[start:], replacement)
 	editor.lastReplaceStart = start
+	editor.pending = Insertion{}
+	editor.appendText = nil
 	editor.textValid = false
 	editor.offsets.trim(start)
 	editor.recordEdit(edit)

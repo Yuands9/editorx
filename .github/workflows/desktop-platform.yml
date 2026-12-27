@@ -1,0 +1,288 @@
+name: Verify one EditorX platform
+on:
+  workflow_call:
+    inputs:
+      platform: {type: string, required: true}
+      runner: {type: string, required: true}
+      arch: {type: string, required: true}
+      publish: {type: boolean, required: true}
+      notes: {type: string, required: false}
+    secrets:
+      CNB_RELEASE_TOKEN: {required: false}
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    if: startsWith(inputs.platform, 'windows-')
+    name: Verify ${{ inputs.platform }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.arch == 'arm64' && 36 || 38 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          architecture: ${{ inputs.arch == 'amd64' && 'x64' || 'arm64' }}
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Check Windows project navigation and PDF assets
+        shell: pwsh
+        run: |
+          . ./tools/dev-env.ps1
+          $go = Initialize-VivaDevEnvironment $PWD
+          ./tools/web-assets.ps1 -PublicRelease
+          $env:TEMP = $env:RUNNER_TEMP
+          $env:TMP = $env:RUNNER_TEMP
+          $env:GOTMPDIR = $env:RUNNER_TEMP
+          & $go test -mod=vendor -tags editorx_public -v ./internal/editor -run '^(TestDocumentServerServesPDFWorkerAsJavaScript|TestEfficiencyQuickOpenProjectAndNavigation|TestIDEPaletteSearchesPastLargeFirstProject|TestProjectCatalogSharesWindowsChangesWithPaletteAndJava)$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify document rendering through native WebView2
+        shell: pwsh
+        run: |
+          $env:VIVA_NATIVE_SMOKE = '1'
+          $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-html-webview'
+          go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeHTMLPreview$' -v ./internal/editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-pdf-webview'
+          go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeDocumentOutline$' -v ./internal/editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-composition-webview'
+          go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeDocumentComposition$' -v ./internal/editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify native mouse navigation
+        shell: pwsh
+        env:
+          VIVA_NATIVE_SMOKE: '1'
+        run: go test -mod=vendor -tags editorx_public -count=1 -timeout 45s -run '^TestNativeMouseSideButtonsNavigate$' -v ./internal/editor
+      - name: Build and run Windows tests
+        shell: pwsh
+        env:
+          TEST_ARCH: ${{ inputs.arch }}
+          UPDATE_EXE: ${{ inputs.arch == 'amd64' && 'EditorX.exe' || 'EditorX-arm64.exe' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ((go env GOHOSTARCH) -ne $env:TEST_ARCH) { throw 'Runner is not using native Go' }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $previous = @(& ./tools/windows-update-bases.ps1 -Repository $env:GITHUB_REPOSITORY -Executable $env:UPDATE_EXE -Directory (Join-Path $env:RUNNER_TEMP 'editorx-update-bases'))
+          $optional = @{}
+          if ($env:TEST_ARCH -eq 'amd64') {
+              $optional.TheiaRuntimeDirectory = & ./tools/theia-runtime.ps1 -Directory (Join-Path $env:RUNNER_TEMP 'editorx-theia')
+          }
+          ./dev.ps1 -Action build -PublicRelease -Architecture $env:TEST_ARCH -UpdateBaseDirectory $previous @optional
+          $testTimeout = if ($env:TEST_ARCH -eq 'arm64') { '20m' } else { '10m' }
+          ./dev.ps1 -Action test -PublicRelease -Architecture $env:TEST_ARCH -TestTimeout $testTimeout
+      - name: Verify standalone TodoX discovery
+        shell: pwsh
+        env:
+          TODOX_EXE: ${{ inputs.arch == 'amd64' && 'TodoX.exe' || 'TodoX-arm64.exe' }}
+          TODOX_SHA: ${{ inputs.arch == 'amd64' && '2877eafc0cde4817f8ff33eceec92af5cf40d8ddaf0f005d7ad4d4a414d46434' || 'e87b5bf92b1b36147ce506b3b5d1164034d7124546e6e7c722d8e203ce0ff0c3' }}
+        run: |
+          $env:EDITORX_TEST_TODOX_NATIVE = Join-Path $env:RUNNER_TEMP $env:TODOX_EXE
+          $fixtureURL = "https://github.com/Yuands9/todox/releases/download/v0.2.26/$env:TODOX_EXE"
+          Invoke-WebRequest -Uri $fixtureURL -OutFile $env:EDITORX_TEST_TODOX_NATIVE
+          if ((Get-FileHash -LiteralPath $env:EDITORX_TEST_TODOX_NATIVE).Hash -ne $env:TODOX_SHA) {
+              throw 'TodoX test fixture SHA-256 differs'
+          }
+          . ./tools/dev-env.ps1
+          $go = Initialize-VivaDevEnvironment $PWD
+          & $go test -mod=vendor -tags editorx_public -count=1 ./internal/editor -run '^TestTodoXExecutableSearchUsesRegisteredHome$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install into a chosen directory and open a document
+        shell: pwsh
+        env:
+          TEST_EXE: ${{ inputs.arch == 'amd64' && 'EditorX.exe' || 'EditorX-arm64.exe' }}
+          TEST_SETUP: ${{ inputs.arch == 'amd64' && 'EditorX-Setup-x64.exe' || 'EditorX-Setup-arm64.exe' }}
+          EDITORX_REGISTER_COMMAND: '0'
+        run: |
+          $sample = Join-Path $env:RUNNER_TEMP 'editorx-startup.txt'
+          'EditorX release smoke test' | Set-Content -LiteralPath $sample
+          $package = Join-Path $env:RUNNER_TEMP 'EditorX verification install'
+          $setup = Start-Process -FilePath (Join-Path $PWD "dist/$env:TEST_SETUP") -ArgumentList "/S /D=$package" -Wait -PassThru -WindowStyle Hidden
+          if ($setup.ExitCode -ne 0) { throw "EditorX installer exited with $($setup.ExitCode)" }
+          $exe = Join-Path $package $env:TEST_EXE
+          if ((Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath "dist/$env:TEST_EXE").Hash) {
+              throw 'The installed EXE differs from the update asset'
+          }
+          $data = Join-Path $package 'data'
+          New-Item -ItemType Directory -Path $data -Force | Out-Null
+          '{"Version":1}' | Set-Content -LiteralPath (Join-Path $data 'session.json') -Encoding utf8NoBOM
+          # The floating ball is also a top-level window owned by this process.
+          Add-Type -Name EditorWindow -Namespace Smoke -MemberDefinition @'
+          [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+          [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+          [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+          public static IntPtr FindEditor(int pid) {
+              IntPtr window = IntPtr.Zero;
+              while ((window = FindWindowEx(IntPtr.Zero, window, "VivaNativeWindow", "EditorX")) != IntPtr.Zero) {
+                  GetWindowThreadProcessId(window, out uint owner);
+                  if (owner == pid) { return window; }
+              }
+              return IntPtr.Zero;
+          }
+          '@
+          $process = Start-Process -FilePath $exe -ArgumentList ('"{0}"' -f $sample) -PassThru
+          try {
+              $deadline = (Get-Date).AddSeconds(30)
+              $session = Join-Path $data 'session.json'
+              do {
+                  $process.Refresh()
+                  if ($process.HasExited) { throw "EditorX exited at startup ($($process.ExitCode))" }
+                  $json = Get-Content -LiteralPath $session -Raw -ErrorAction SilentlyContinue
+                  $editorWindow = [Smoke.EditorWindow]::FindEditor($process.Id)
+                  if ($editorWindow -ne 0 -and $json -like '*editorx-startup.txt*') { break }
+                  Start-Sleep -Milliseconds 300
+              } while ((Get-Date) -lt $deadline)
+              if ($editorWindow -eq 0 -or $json -notlike '*editorx-startup.txt*') {
+                  throw 'EditorX did not open the sample in a native window'
+              }
+              if (![Smoke.EditorWindow]::PostMessage($editorWindow, 0x10, 0, 0) -or !$process.WaitForExit(15000) -or $process.ExitCode -ne 0) {
+                  throw 'EditorX failed to exit cleanly'
+              }
+          } finally {
+              if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
+          }
+      - name: Verify on-demand and offline Excalidraw and Ctool
+        shell: pwsh
+        run: |
+          go test -mod=vendor -tags 'editorx_public,editorx_ondemand' -count=1 -timeout 60s -run '^Test(ExcalidrawComponentDownloadsAndReopensOffline|CtoolDownloadsOnOpenAndReopensOffline)$' -v ./internal/editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $package = Join-Path $env:RUNNER_TEMP 'EditorX verification install'
+          $test = Join-Path $package 'editorx-whiteboard-test.exe'
+          go test -mod=vendor -tags 'editorx_public,editorx_ondemand' -c -o $test ./internal/editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:VIVA_NATIVE_SMOKE = '1'
+          $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-excalidraw-webview'
+          & $test '-test.v' '-test.timeout=110s' '-test.run=^TestNativeExcalidrawPlugin$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $ctool = @(Get-ChildItem -LiteralPath (Join-Path $package 'document-components') -File -Filter 'EditorX-component-ctool-*.zip')
+          if ($ctool.Count -ne 1) { throw 'The installer must contain one Ctool component.' }
+          $env:EDITORX_TEST_CTOOL_ARCHIVE = $ctool[0].FullName
+          $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-ctool-webview'
+          & $test '-test.v' '-test.timeout=65s' '-test.run=^TestNativeCtoolOfflineTools$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify Office through native WebView2
+        shell: pwsh
+        run: |
+          # Hosted Windows jobs already have a private VM. WebView2 needs the
+          # runner's interactive desktop, and Office has an 80-second deadline.
+          $env:VIVA_NATIVE_SMOKE = '1'
+          $env:VIVA_NATIVE_OPEN_PROFILE = Join-Path $env:RUNNER_TEMP 'editorx-office-webview'
+          go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeOfficeEditing$' -v ./internal/editor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: editorx-windows-${{ inputs.arch }}
+          path: |
+            dist/${{ inputs.arch == 'amd64' && 'EditorX.exe' || 'EditorX-arm64.exe' }}
+            dist/${{ inputs.arch == 'amd64' && 'EditorX-Setup-x64.exe' || 'EditorX-Setup-arm64.exe' }}
+            dist/EditorX-component-*.zip
+            dist/EditorX*-update-*.delta
+          if-no-files-found: error
+          compression-level: 0
+
+  macos:
+    if: startsWith(inputs.platform, 'macos-')
+    name: Verify ${{ inputs.platform }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 35
+    env:
+      GO_BUILD_ARCH: ${{ inputs.arch }}
+      MACH_ARCH: ${{ inputs.arch == 'amd64' && 'x86_64' || 'arm64' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          architecture: ${{ inputs.arch == 'amd64' && 'x64' || 'arm64' }}
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify the AppKit backdrop, native documents, and floating ball
+        run: |
+          test "$(go env GOHOSTARCH)" = "$GO_BUILD_ARCH"
+          export GOCACHE="$PWD/.dev/gocache" GOTMPDIR="$RUNNER_TEMP" MACOSX_DEPLOYMENT_TARGET=13.0
+          ./dev-macos.sh assets
+          for test in TestNativeMacWindowBackdrop TestNativeMacHTMLPreview TestNativeDocumentOutline TestNativeOfficeEditing TestTodoXFloatingBallNativeWithoutWorkbench TestNativeExcalidrawPlugin; do
+            VIVA_NATIVE_SMOKE=1 go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run "^${test}$" -v ./internal/editor
+          done
+          # Exercise the normal material as well when the disposable desktop allows it.
+          reduced() { osascript -l JavaScript -e 'ObjC.import("AppKit"); Boolean($.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency)'; }
+          if [[ "$(reduced)" == true ]]; then
+            if defaults write com.apple.universalaccess reduceTransparency -bool false; then
+              for i in {1..5}; do [[ "$(reduced)" == false ]] && break; sleep 1; done
+            fi
+            if [[ "$(reduced)" == false ]]; then
+              VIVA_NATIVE_SMOKE=1 go test -mod=vendor -tags editorx_public -count=1 -timeout 110s -run '^TestNativeMacWindowBackdrop$' -v ./internal/editor
+            else
+              echo 'This desktop enforces Reduce Transparency. The AppKit fallback was tested.'
+            fi
+          fi
+          go test -mod=vendor -tags 'editorx_public vivahead' -count=1 -run '^TestFrostedPanelsKeepReadingSurfacesSolid$' -v ./internal/editor
+      - name: Build and run macOS tests
+        run: |
+          export GOTMPDIR="$RUNNER_TEMP"
+          ./dev-macos.sh test
+          ./dev-macos.sh release "$GO_BUILD_ARCH"
+      - name: Verify the signed app bundle from the ZIP
+        run: |
+          package="dist/EditorX-macos-$GO_BUILD_ARCH.zip"
+          ditto -x -k "$package" "$RUNNER_TEMP/editorx-macos-unzipped"
+          app="$RUNNER_TEMP/editorx-macos-unzipped/EditorX.app"
+          codesign --verify --strict "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/EditorX")" = "$MACH_ARCH"
+          expected=$(sed -n 's/^const Number = "\(.*\)"/\1/p' internal/version/version.go)
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$expected"
+      - name: Open a JSON document with the packaged macOS app
+        run: |
+          export VIVA_EDITOR_DATA_DIR="$RUNNER_TEMP/editorx-startup-data"
+          mkdir -p "$VIVA_EDITOR_DATA_DIR"
+          printf '%s\n' '{"workbenchStyle":"frosted","floatingBall":{"visible":true},"disableAutoUpdate":true}' > "$VIVA_EDITOR_DATA_DIR/application-settings.json"
+          sample="$RUNNER_TEMP/editorx-startup.json"
+          printf '%s\n' '{"editor":"EditorX"}' > "$sample"
+          "$RUNNER_TEMP/editorx-macos-unzipped/EditorX.app/Contents/MacOS/EditorX" "$sample" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..60}; do
+            kill -0 "$pid"
+            if grep -Fq 'editorx-startup.json' "$VIVA_EDITOR_DATA_DIR/session.json" 2>/dev/null; then
+              exit 0
+            fi
+            sleep .5
+          done
+          echo 'The packaged app did not open and record the JSON document.' >&2
+          exit 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: editorx-macos-${{ inputs.arch }}
+          path: |
+            dist/EditorX-macos-${{ inputs.arch }}.zip
+            dist/EditorX-component-extension-host-darwin-${{ inputs.arch }}-*.zip
+            dist/EditorX-component-ctool-*.zip
+            dist/EditorX-component-drawio-*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [windows, macos]
+    if: >-
+      !cancelled() && inputs.publish &&
+      (needs.windows.result == 'success' || needs.macos.result == 'success')
+    permissions:
+      actions: read
+      contents: write
+    uses: ./.github/workflows/publish-desktop.yml
+    with:
+      scope: ${{ inputs.platform }}
+      run_id: ${{ format('{0}', github.run_id) }}
+      notes: ${{ inputs.notes }}
+    secrets:
+      CNB_RELEASE_TOKEN: ${{ secrets.CNB_RELEASE_TOKEN }}

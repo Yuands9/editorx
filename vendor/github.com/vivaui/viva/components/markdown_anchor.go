@@ -20,6 +20,7 @@ type MarkdownAnchor struct {
 	imageStart, imageEnd int
 	editStart            int
 	editX                float32
+	blankRows            int32
 }
 
 // Anchors lists the blocks of the laid-out document in reading order. The

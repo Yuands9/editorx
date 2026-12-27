@@ -36,6 +36,7 @@ func platformTextState(state TextState) platform.TextState {
 	}
 	return platform.TextState{
 		Value:                state.Value,
+		Insertion:            state.Insertion,
 		Selection:            platformTextRange(state.Selection),
 		SelectionReversed:    state.SelectionReversed,
 		Composition:          platformTextRange(state.Composition),

@@ -212,6 +212,131 @@ func TestMarkdownPreviewParagraphEnterAndBackspace(t *testing.T) {
 	expect("第一段\n\n第二段\n续行")
 }
 
+func TestMarkdownPreviewExtendsBeforeEditingTail(t *testing.T) {
+	const tail = "下一段\n\n末尾"
+	prefix := strings.Repeat("段落\n\n", 20000)
+	m := newEditorApp()
+	tab := m.addTab(document{saved: prefix + tail, eol: "LF"}, "长文.md")
+	tab.markdownMode = "预览"
+	s := openTestSession(t, m)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(s.Frame())
+	view := &tab.markdown.View
+	if _, partial := view.Partial(); !partial || !s.HasText("部分预览") {
+		t.Fatal("missing partial preview notice")
+	}
+	if _, ok := view.CaretAtSource(len(prefix) + len(tail)); ok {
+		t.Fatal("unpainted content received a caret")
+	}
+	tab.markdown.Offset = tab.markdownInput.scrollGeometry.MaxOffsetY
+	check(s.Frame())
+	check(s.Frame())
+	check(s.Frame())
+	if _, partial := view.Partial(); partial {
+		t.Fatal("scrolling did not load the rest of the document")
+	}
+	tab.markdown.Offset = tab.markdownInput.scrollGeometry.MaxOffsetY
+	check(s.Frame())
+	markdownLiveClick(t, s, tab, len(prefix)-len("段落\n\n"))
+	check(s.Driver().Key(gfx.KeyDown, 0))
+	if tab.source.text.ByteOffset(tab.source.text.Caret()) > len(prefix) {
+		t.Fatal("down skipped the next paragraph")
+	}
+	markdownLiveClick(t, s, tab, len(prefix))
+	check(s.Type("新"))
+	if tab.source.text.CommittedString() != prefix+"新"+tail {
+		t.Fatal("edited the wrong paragraph")
+	}
+}
+
+func TestMarkdownPreviewGapPreservesMapping(t *testing.T) {
+	m := newEditorApp()
+	tab := m.addTab(document{saved: "首段\n\n正文\n\n- [ ] 任务\n\n[链接](https://example.com)", eol: "LF"}, "空行.md")
+	tab.markdownMode = "预览"
+	s := openTestSession(t, m)
+	markdownLiveClick(t, s, tab, len("首段\n\n"))
+	for range 3 {
+		if err := s.Driver().Key(gfx.KeyEnter, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view := &tab.markdown.View
+	top := view.Anchors()[1].Top
+	task := view.Tasks()[0].Offset
+	m.openTabPalette()
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if view.Anchors()[1].Top != top {
+		t.Fatal("dialog collapsed blank rows")
+	}
+	if err := s.Keys("Escape"); err != nil {
+		t.Fatal(err)
+	}
+	tab.markdown.Relayout()
+	if err := s.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if after := view.Anchors()[1].Top; max(top-after, after-top) > .01 || task != view.Tasks()[0].Offset || task != strings.Index(tab.markdown.Source, "[ ]")+1 {
+		t.Fatalf("wrong gap reflow, top %.2f/%.2f task %d/%d", top, view.Anchors()[1].Top, task, view.Tasks()[0].Offset)
+	}
+	markdownLiveClick(t, s, tab, len("首段\n\n\n\n\n"))
+}
+
+func TestMarkdownPreviewKeepsBlankRowsAfterTyping(t *testing.T) {
+	for _, mode := range []string{"预览", "分屏"} {
+		t.Run(mode, func(t *testing.T) {
+			m := newEditorApp()
+			tab := m.addTab(document{saved: "第一段", eol: "LF"}, "段落.md")
+			tab.markdownMode = mode
+			s := openTestSession(t, m)
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			markdownLiveClick(t, s, tab, len("第一段"))
+			for range 3 {
+				check(s.Driver().Key(gfx.KeyEnter, 0))
+			}
+			blank := tab.markdownInput.live.caret
+			check(s.Type("下一段"))
+			const prefix = "第一段\n\n"
+			if got := tab.source.text.CommittedString(); got != prefix+"\n\n下一段" {
+				t.Fatalf("unexpected source %q", got)
+			}
+			if caret := tab.markdownInput.live.caret; caret.Y < blank.Y-1 {
+				t.Fatalf("typing collapsed the previous blank rows: %v -> %v", blank, caret)
+			}
+			markdownLiveClick(t, s, tab, len(prefix)+2)
+			check(s.Driver().Key(gfx.KeyBackspace, 0))
+			if got := tab.source.text.CommittedString(); got != prefix+"\n下一段" {
+				t.Fatalf("Backspace removed more than one row: %q", got)
+			}
+			markdownLiveClick(t, s, tab, len(prefix))
+			check(s.Type("中间"))
+			if got := tab.source.text.CommittedString(); got != prefix+"中间\n下一段" {
+				t.Fatalf("blank row edit moved to another line: %q", got)
+			}
+			markdownLiveClick(t, s, tab, len(prefix))
+			check(s.Driver().Key(gfx.KeyEnter, 0))
+			markdownLiveClick(t, s, tab, 0)
+			check(s.Driver().Key(gfx.KeyEnter, 0))
+			markdownLiveClick(t, s, tab, 0)
+			check(s.Type("开头"))
+			if got := tab.source.text.CommittedString(); got != "开头\n"+prefix+"\n中间\n下一段" {
+				t.Fatalf("Enter at a paragraph start inserted extra lines: %q", got)
+			}
+		})
+	}
+}
+
 func TestMarkdownLivePreviewSharesSourceAndUndo(t *testing.T) {
 	const source = "# 标题\n\n正文 abc\n\n> > 引用一  \n\n- [ ] 清单\n\n| A | B |\n| :--- | ---: |\n| 左格 | 右格 |\n\n````go linenos=1\ncode()\n````\n\n[链接](https://example.com \"title\")\n\n![替代](missing.png)\n"
 	m := newEditorApp()

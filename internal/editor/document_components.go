@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"sync"
 	"time"
+	"weak"
 
 	"github.com/Yuands9/editorx/internal/doccomponents"
 	"github.com/Yuands9/editorx/internal/markdownoutput/exportpdf"
@@ -87,6 +88,38 @@ func readDocumentComponent(path string, spec doccomponents.Spec) (*doccomponents
 	return doccomponents.Read(file, spec)
 }
 
+// The per-window caches own the lifetime. A weak reference shares immutable
+// verified bytes without keeping an expired component alive in the process.
+type sharedDocumentArchive struct {
+	info    os.FileInfo
+	archive weak.Pointer[doccomponents.Archive]
+}
+
+var sharedDocumentArchives sync.Map // doccomponents.Spec -> sharedDocumentArchive
+
+func sharedDocumentComponent(path string, spec doccomponents.Spec) (*doccomponents.Archive, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if previous, ok := sharedDocumentArchives.Load(spec); ok {
+		entry := previous.(sharedDocumentArchive)
+		if archive := entry.archive.Value(); archive != nil && info.Size() == spec.Bytes && info.ModTime().Equal(entry.info.ModTime()) && os.SameFile(info, entry.info) {
+			return archive, nil
+		}
+	}
+	archive, err := doccomponents.ReadInstalled(file, spec, path)
+	if err == nil {
+		sharedDocumentArchives.Store(spec, sharedDocumentArchive{info, weak.Make(archive)})
+	}
+	return archive, err
+}
+
 func bundledComponentDirectory(exe string) string {
 	folder := filepath.Dir(exe)
 	if runtime.GOOS == "darwin" {
@@ -107,10 +140,10 @@ func (m *editorApp) documentComponent(kind string) (*doccomponents.Archive, erro
 		return nil, errors.New(uiText("此版本缺少文档组件清单"))
 	}
 	name := spec.Filename(kind)
-	archive, localErr := readDocumentComponent(filepath.Join(m.dataDirectory, doccomponents.Folder, name), spec)
+	archive, localErr := sharedDocumentComponent(filepath.Join(m.dataDirectory, doccomponents.Folder, name), spec)
 	if archive == nil {
 		if exe, err := os.Executable(); err == nil {
-			if bundled, err := readDocumentComponent(filepath.Join(bundledComponentDirectory(exe), name), spec); err == nil {
+			if bundled, err := sharedDocumentComponent(filepath.Join(bundledComponentDirectory(exe), name), spec); err == nil {
 				archive = bundled
 			} else if !errors.Is(err, fs.ErrNotExist) {
 				localErr = err
@@ -276,7 +309,7 @@ func installDocumentComponent(ctx context.Context, directory, kind string, spec 
 	directory = filepath.Join(directory, doccomponents.Folder)
 	name := spec.Filename(kind)
 	target := filepath.Join(directory, name)
-	if archive, err := readDocumentComponent(target, spec); err == nil {
+	if archive, err := sharedDocumentComponent(target, spec); err == nil {
 		return archive, nil
 	}
 	if err := os.MkdirAll(directory, 0700); err != nil {
@@ -291,7 +324,12 @@ func installDocumentComponent(ctx context.Context, directory, kind string, spec 
 	if err := downloadDocumentComponent(ctx, documentComponentSources(version.Number), name, spec, path, progress); err != nil {
 		return nil, err
 	}
-	archive, err := readDocumentComponent(path, spec)
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	archive, err := doccomponents.ReadInstalled(file, spec, target)
+	file.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +337,7 @@ func installDocumentComponent(ctx context.Context, directory, kind string, spec 
 		return nil, err
 	}
 	if err := replaceSavedFile(path, target); err != nil {
-		if installed, readErr := readDocumentComponent(target, spec); readErr == nil {
+		if installed, readErr := sharedDocumentComponent(target, spec); readErr == nil {
 			return installed, nil
 		}
 		return nil, err

@@ -21,6 +21,9 @@ func (m *editorApp) projectPanelVisible() bool {
 		return true
 	}
 	tab := m.active
+	if m.compactMarkdown && tab != nil && tab.markdownMode == "分屏" && tab.format() == "Markdown" {
+		return false
+	}
 	return tab != nil && (tab.doc.path != "" || tab.source.text.RuneCount() != 0 || tab.source.text.CompositionActive())
 }
 

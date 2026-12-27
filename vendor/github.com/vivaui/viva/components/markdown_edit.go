@@ -11,9 +11,9 @@ import (
 
 // ReflowPlain updates the geometry of one plain paragraph. Cached geometry
 // after it only moves when the paragraph gains or loses a wrapped line.
-func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc *markdown.Document, width float32, index int) bool {
+func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc *markdown.Document, width float32, index int, split bool) bool {
 	if index >= v.blockAnchors || style.Reveal.End != 0 ||
-		v.lineCount >= markdownMaxLines && index+1 == v.blockAnchors {
+		v.lineCount >= v.lineLimit && index+1 == v.blockAnchors {
 		return false
 	}
 	old := v.anchors[index]
@@ -24,18 +24,29 @@ func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc 
 	if style.LineHeight <= 0 {
 		style.LineHeight = float32(int(style.Size*1.55 + 0.5))
 	}
-	var changed MarkdownView
+	changed := MarkdownView{lineLimit: v.lineLimit}
 	layout := mdLayout{v: &changed, canvas: canvas, style: style, doc: doc}
 	spans := doc.Spans(block)
 	layout.appendSpans(spans)
 	font := mdFont{size: style.Size, line: style.LineHeight, weight: gfx.WeightRegular, color: mdColText}
 	bottom := layout.inline(spans, 0, max(width, 40), old.Top, font, block.Align)
+	firstBottom, firstPlain, firstPiece := bottom, len(changed.plain), len(changed.pieces)
+	var second MarkdownAnchor
+	if split {
+		changed.liveSource = style.Source
+		second = layout.layoutBlock(block, &doc.Blocks[index+1], 0, font, 0, max(width, 40), bottom)
+		bottom = second.Bottom
+	}
 	lineCount := v.lineCount - int((old.Bottom-old.Top)/style.LineHeight+.5) + layout.lines
-	if (lineCount >= markdownMaxLines || v.lineCount >= markdownMaxLines) && lineCount != v.lineCount {
+	if changed.partial || (lineCount >= v.lineLimit || v.lineCount >= v.lineLimit) && lineCount != v.lineCount &&
+		(!split || !v.partial || v.AtLimit() || lineCount > v.lineLimit+128) {
 		return false
 	}
 	v.lineCount = lineCount
 	sourceDelta := block.End - old.End
+	if split {
+		sourceDelta = second.End - old.End
+	}
 	plainDelta := len(changed.plain) - (old.plainEnd - old.plainStart)
 	pieceDelta := len(changed.pieces) - (old.pieceEnd - old.pieceStart)
 	dy := bottom - old.Bottom
@@ -67,6 +78,43 @@ func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc 
 	}
 	v.plain = slices.Replace(v.plain, old.plainStart, old.plainEnd, changed.plain...)
 	v.pieces = slices.Replace(v.pieces, old.pieceStart, old.pieceEnd, changed.pieces...)
+	v.anchors[index].End = block.End
+	v.anchors[index].Bottom = firstBottom
+	v.anchors[index].plainEnd = old.plainStart + firstPlain
+	v.anchors[index].pieceEnd = old.pieceStart + firstPiece
+	v.shiftFollowing(index, old, dy, sourceDelta, plainDelta, pieceDelta)
+	if split {
+		second.plainStart += old.plainStart
+		second.plainEnd += old.plainStart
+		second.pieceStart += old.pieceStart
+		second.pieceEnd += old.pieceStart
+		second.imageStart, second.imageEnd = old.imageEnd, old.imageEnd
+		second.cellStart, second.cellEnd = old.cellEnd, old.cellEnd
+		v.anchors = slices.Insert(v.anchors, index+1, second)
+		v.blockAnchors++
+	}
+	v.liveSource, v.measure = style.Source, canvas
+	return true
+}
+
+// ExpandGap moves the following paragraphs without measuring their text again.
+func (v *MarkdownView) ExpandGap(index int, after string) bool {
+	if index <= 0 || index >= v.blockAnchors || v.lineCount+1 >= v.lineLimit && !v.partial {
+		return false
+	}
+	old := v.anchors[index-1]
+	v.anchors[index].blankRows++
+	v.lineCount++
+	first := sort.Search(len(v.sourceText), func(i int) bool { return v.sourceText[i].start >= old.plainEnd })
+	for i := first; i < len(v.sourceText); i++ {
+		v.sourceText[i].shift++
+	}
+	v.shiftFollowing(index-1, old, v.lineHeight, 1, 0, 0)
+	v.liveSource = after
+	return true
+}
+
+func (v *MarkdownView) shiftFollowing(index int, old MarkdownAnchor, dy float32, sourceDelta, plainDelta, pieceDelta int) {
 	for i := old.pieceEnd + pieceDelta; i < len(v.pieces); i++ {
 		p := &v.pieces[i]
 		p.y += dy
@@ -79,10 +127,6 @@ func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc 
 		}
 	}
 
-	v.anchors[index].End = block.End
-	v.anchors[index].Bottom = bottom
-	v.anchors[index].plainEnd += plainDelta
-	v.anchors[index].pieceEnd += pieceDelta
 	for i := index + 1; i < len(v.anchors); i++ {
 		a := &v.anchors[i]
 		a.Start, a.End, a.editStart = a.Start+sourceDelta, a.End+sourceDelta, a.editStart+sourceDelta
@@ -139,9 +183,8 @@ func (v *MarkdownView) ReflowPlain(canvas *gfx.Canvas, style MarkdownStyle, doc 
 			detail.Bounds.Y += dy
 		}
 	}
+	v.sourceEnd += sourceDelta
 	v.height += dy
-	v.liveSource, v.measure = style.Source, canvas
-	return true
 }
 
 func (l *mdLayout) editableSpans(spans []markdown.Span) []markdown.Span {
@@ -221,10 +264,23 @@ func (v *MarkdownView) SourceOffsetAt(point gfx.Point) (int, bool) {
 	}
 	index := sort.Search(len(anchors), func(i int) bool { return anchors[i].Bottom > y })
 	if index == len(anchors) {
+		if v.partial && end > v.sourceEnd {
+			return v.sourceEnd, true
+		}
 		return end, true
 	}
 	anchor := anchors[index]
 	if y < anchor.Top {
+		if anchor.blankRows > 0 {
+			offset := anchor.Start
+			for i := int32(1); i <= anchor.blankRows; i++ {
+				offset = strings.LastIndexByte(v.liveSource[:offset-1], '\n') + 1
+				if y >= anchor.Top-float32(i)*v.lineHeight {
+					break
+				}
+			}
+			return offset, true
+		}
 		if index > 0 {
 			prev := anchors[index-1]
 			if between := v.liveSource[prev.End:anchor.Start]; len(between) > 1 {
@@ -286,7 +342,7 @@ func (v *MarkdownView) SourceOffsetAt(point gfx.Point) (int, bool) {
 
 // CaretAtSource returns the geometry of a caret in the original Markdown.
 func (v *MarkdownView) CaretAtSource(offset int) (gfx.Rect, bool) {
-	if !v.painted || v.measure == nil {
+	if v.partial && offset > v.sourceEnd || !v.painted || v.measure == nil {
 		return gfx.Rect{}, false
 	}
 	anchors := v.anchors
@@ -299,6 +355,12 @@ func (v *MarkdownView) CaretAtSource(offset int) (gfx.Rect, bool) {
 	}
 	anchor := anchors[index]
 	if offset < anchor.Start {
+		if anchor.blankRows > 0 {
+			rows := min(int(anchor.blankRows), strings.Count(v.liveSource[max(0, offset):anchor.Start], "\n"))
+			top := anchor.Top - float32(rows)*v.lineHeight
+			return gfx.Rect{X: v.paintX + anchor.editX, Y: v.paintY + top,
+				Width: 1, Height: v.lineHeight}, true
+		}
 		return gfx.Rect{X: v.paintX, Y: v.paintY + max(0, anchor.Top-20), Width: 1, Height: 20}, true
 	}
 	var best *mdPiece

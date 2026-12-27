@@ -11,6 +11,7 @@ import (
 
 func (m *editorApp) historyDialog(c ui.C) {
 	if !m.showHistory || m.store == nil {
+		m.clearPinnedHistory = false
 		return
 	}
 	ui.ModalWith(c, &m.showHistory, uiText("最近打开"), ui.ModalSpec{Width: 760}, func() {
@@ -30,7 +31,7 @@ func (m *editorApp) historyDialog(c ui.C) {
 								ui.Text(c, filepath.Base(item.Path)).FontSize(14).Ellipsis().FillWidth()
 								ui.Text(c, item.Path).FontSize(11).Muted().Ellipsis().FillWidth()
 							})
-							ui.Text(c, item.OpenedAt.Format("01-02 15:04")).FontSize(11).Muted()
+							ui.Text(c, item.OpenedAt.Format("01-02 15:04")).FontSize(11).Shrink(0).Muted()
 						})
 						if row.Clicked() {
 							c.After(func() {
@@ -56,8 +57,20 @@ func (m *editorApp) historyDialog(c ui.C) {
 			})
 		})
 	}, func() {
-		if ui.Button(c, uiText("清空打开历史")).Outline().Disabled(len(m.store.history) == 0).Clicked() {
-			m.store.history = nil
+		pinned := 0
+		for _, item := range m.store.history {
+			if item.Pinned {
+				pinned++
+			}
+		}
+		if pinned > 0 {
+			ui.Checkbox(c.Part("clear-pinned"), &m.clearPinnedHistory, uiText("同时清除固定项"))
+		}
+		if ui.Button(c, uiText("清空打开历史")).Outline().Disabled(len(m.store.history) == 0 || !m.clearPinnedHistory && pinned == len(m.store.history)).Clicked() {
+			m.store.history = slices.DeleteFunc(m.store.history, func(item recentPath) bool {
+				return !item.Pinned || m.clearPinnedHistory
+			})
+			m.clearPinnedHistory = false
 		}
 		if ui.Button(c, uiText("关闭历史")).Clicked() {
 			m.showHistory = false
@@ -158,20 +171,55 @@ func (m *editorApp) recentPinButton(c ui.C, index int, blocked bool) {
 	}
 }
 
+// The tab list disambiguates from the path's end. On the smaller home
+// screen omit the shared tail but keep enough parents to identify the file.
+func recentFolderLabel(items []navigationItem, index int) string {
+	item := items[index]
+	prefix := ""
+	for _, part := range strings.Split(item.folder, string(filepath.Separator)) {
+		prefix = filepath.Join(prefix, part)
+		unique := true
+		for i, other := range items {
+			if i != index && strings.EqualFold(other.label, item.label) && (strings.EqualFold(other.folder, prefix) ||
+				strings.HasPrefix(strings.ToLower(other.folder), strings.ToLower(prefix)+string(filepath.Separator))) {
+				unique = false
+				break
+			}
+		}
+		if unique {
+			return prefix
+		}
+	}
+	return item.folder
+}
+
 func (m *editorApp) quickRecentFiles(c ui.C, blocked bool) {
 	if m.store == nil {
 		return
 	}
 	var recent []int
+	limit := 3
 	for _, pinned := range []bool{true, false} {
+		if !pinned && len(recent) == limit {
+			limit++
+		}
 		for index, item := range m.store.history {
-			if !item.Directory && item.Pinned == pinned && len(recent) < 3 {
+			if !item.Directory && item.Pinned == pinned && len(recent) < limit {
 				recent = append(recent, index)
 			}
 		}
 	}
+	items := make([]navigationItem, len(recent))
+	for i, index := range recent {
+		path := m.store.history[index].Path
+		items[i] = navigationItem{path: path, label: filepath.Base(path)}
+	}
+	distinguishOpenTabs(items)
 	for count, index := range recent {
 		item := m.store.history[index]
+		if count > 0 && !item.Pinned && m.store.history[recent[count-1]].Pinned {
+			ui.Row(c.Part("recent-divider")).FillWidth().Height(1).Background(m.theme.Border)
+		}
 		place := c.KeyInt(count)
 		row := ui.Row(place).FillWidth().Height(52).PadX(12).Gap(12).Items(ui.Center).Radius(12)
 		row.HitWith(ui.ID(place), uiText("最近文件 ")+item.Path, gfx.HitOptions{Role: gfx.RoleButton, Disabled: blocked}).Tooltip(item.Path).
@@ -180,10 +228,14 @@ func (m *editorApp) quickRecentFiles(c ui.C, blocked bool) {
 			icon, color := m.fileAppearance(item.Path)
 			ui.Icon(place, icon).Size(18, 18).Color(color).Shrink(0)
 			ui.Column(place).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(place, filepath.Base(item.Path)).FontSize(14).FillWidth().Ellipsis()
+				title := items[count].label
+				if folder := recentFolderLabel(items, count); folder != "" {
+					title = folder + "  ·  " + title
+				}
+				ui.Text(place, title).FontSize(14).FillWidth().Ellipsis()
 				dir := filepath.Dir(item.Path)
 				if chars := []rune(dir); len(chars) > 48 {
-					dir = "…" + strings.TrimLeft(string(chars[len(chars)-45:]), " ")
+					dir = string(chars[:23]) + "…" + string(chars[len(chars)-22:])
 				}
 				ui.Text(place, dir).FontSize(11).Muted().Ellipsis().FillWidth()
 			})

@@ -34,6 +34,7 @@ type sessionTabLayout struct {
 	Source, Comparison, Result          sessionPaneLayout
 	SplitPos, SplitRatio, JSONDiffRatio float32
 	MarkdownOffset, ImageZoom           float32
+	MarkdownPosition                    *markdownReadingPosition `json:",omitempty"`
 	HTMLScroll, ImagePan                gfx.Point
 }
 
@@ -58,7 +59,7 @@ func currentSessionLayout(window windowSession) sessionWindowLayout {
 		layout.Tabs = append(layout.Tabs, sessionTabLayout{
 			Source: pane(tab.Source), Comparison: pane(tab.Comparison), Result: pane(tab.Result),
 			SplitPos: tab.SplitPos, SplitRatio: tab.SplitRatio, JSONDiffRatio: tab.JSONDiffRatio,
-			MarkdownOffset: tab.MarkdownOffset, HTMLScroll: tab.HTMLScroll, ImageZoom: tab.ImageZoom, ImagePan: tab.ImagePan,
+			MarkdownOffset: tab.MarkdownOffset, MarkdownPosition: tab.MarkdownPosition, HTMLScroll: tab.HTMLScroll, ImageZoom: tab.ImageZoom, ImagePan: tab.ImagePan,
 		})
 	}
 	return layout
@@ -80,6 +81,7 @@ func (layout sessionWindowLayout) apply(window *windowSession) {
 		pane(&tab.Result, value.Result)
 		tab.SplitPos, tab.SplitRatio, tab.JSONDiffRatio = value.SplitPos, value.SplitRatio, value.JSONDiffRatio
 		tab.MarkdownOffset, tab.HTMLScroll = value.MarkdownOffset, value.HTMLScroll
+		tab.MarkdownPosition = value.MarkdownPosition
 		tab.ImageZoom, tab.ImagePan = value.ImageZoom, value.ImagePan
 	}
 }

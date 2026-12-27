@@ -164,7 +164,12 @@ func (m *editorApp) updateDialog(c ui.C) {
 			switch {
 			case state.check != nil:
 				ui.Text(c, uiText("正在检查新版本…")).Muted()
+			case release.Pending && release.comparison <= 0 && state.problem == "":
+				ui.Wrap(c, uiText("当前平台的更新包尚未发布，请稍后再检查。")).FillWidth()
 			case release.comparison > 0:
+				if release.Pending {
+					ui.Wrap(c, uiText("新版本正在分平台发布，以下是本机可用的最近版本。")).FillWidth().Muted()
+				}
 				description := uiText("当前版本 ") + version.Number
 				if release.Size > 0 {
 					description = fmt.Sprintf(uiText("当前版本 %s · 下载 %.1f MiB"), version.Number, float64(release.Size)/(1<<20))

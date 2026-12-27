@@ -77,7 +77,17 @@ func (live *markdownLiveInput) reject() bool {
 }
 
 func (live *markdownLiveInput) canReplace(source string, start, end int, value string) bool {
-	if strings.ContainsAny(value, "\x00\r") || start > end || end > len(source) {
+	if limit, partial := live.tab.markdown.View.Partial(); partial && end > limit {
+		live.app.status = uiText("已到预览边界，请在源码中继续编辑")
+		return false
+	}
+	return live.validSourceEdit(source, start, end, value)
+}
+
+// Full-document search already mapped the match to source. Only direct
+// keyboard and pointer input must also be inside the painted region.
+func (live *markdownLiveInput) validSourceEdit(source string, start, end int, value string) bool {
+	if strings.ContainsAny(value, "\x00\r") || start < 0 || start > end || end > len(source) {
 		return false
 	}
 	if metadata, ok := markdownsyntax.Metadata(source); ok && start < metadata.End {
@@ -183,6 +193,36 @@ func (live *markdownLiveInput) canReplace(source string, start, end int, value s
 
 func markdownLiveNeighborsSafe(doc *markdown.Document, source string, start, end int, value string) bool {
 	first := sort.Search(len(doc.Blocks), func(i int) bool { return doc.Blocks[i].End >= start })
+	// Expanding an existing blank gap cannot join adjacent blocks. For a
+	// standalone paragraph only its two halves can acquire new syntax.
+	if start == end && (value == "\n" || value == "\n\n") {
+		if (first == len(doc.Blocks) || start < doc.Blocks[first].Start) &&
+			(start == 0 || source[start-1] == '\n') && (start == len(source) || source[start] == '\n') {
+			return true
+		}
+		if first < len(doc.Blocks) {
+			b := &doc.Blocks[first]
+			if b.Kind == markdown.Paragraph && b.Level == 0 && b.Quote == 0 && start >= b.Start &&
+				(b.Start == 0 || strings.HasSuffix(source[:b.Start], "\n\n")) &&
+				(b.End == len(source) || strings.HasPrefix(source[b.End:], "\n\n")) {
+				if start == b.Start || start == b.End {
+					return true
+				}
+				var local markdown.Document
+				local.Parse(source[b.Start:start] + value + source[start:b.End])
+				plain := true
+				for _, part := range local.Blocks {
+					if part.Kind != markdown.Paragraph || part.Quote != 0 || part.Level != 0 {
+						plain = false
+						break
+					}
+				}
+				if plain {
+					return true
+				}
+			}
+		}
+	}
 	last := sort.Search(len(doc.Blocks), func(i int) bool { return doc.Blocks[i].Start > end })
 	parsed := markdown.Document{EditBlankQuotes: doc.EditBlankQuotes}
 	parsed.Parse(source[:start] + value + source[end:])
@@ -277,7 +317,26 @@ func (live *markdownLiveInput) insert(event window.TextEvent, source string, sta
 		event.Apply(editor)
 		next := editor.CommittedString()
 		if next != source && len(next) == len(source)-(end-start)+len(value) && next[start:start+len(value)] == value {
-			live.tab.markdown.ReplacePlain(source, next, start, end, len(value))
+			live.patchPlain(source, next, start, end, len(value))
+		}
+	}
+}
+
+func (live *markdownLiveInput) patchPlain(source, next string, start, end, inserted int) {
+	t := live.tab
+	if !t.markdown.ReplacePlain(source, next, start, end, inserted) {
+		live.nextPaint = 0
+		return
+	}
+	if len(next) >= markdownPreviewThrottleBytes && start == end && end < len(source) && live.frameTime > 0 {
+		live.continueAt = t.source.text.Caret()
+		live.nextPaint = live.frameTime + markdownTypingFrame
+	}
+	p := &t.search.markdown
+	if t.search.open && len(t.markdownInput.collapsedDetails) == 0 {
+		p.patchedSource = ""
+		if p.full == nil || p.full.ReplaceSearchPlain(source, next, start, end, inserted) {
+			p.patchedSource = next
 		}
 	}
 }
@@ -328,7 +387,7 @@ func (live *markdownLiveInput) command(event window.TextEvent, source string, st
 				return
 			case block.Kind == markdown.Paragraph && block.Quote == 0 && block.Level == 0 && start == block.Start:
 				previousEnd := len(strings.TrimRight(source[:start], "\n"))
-				if previous := markdownLiveBlock(doc, previousEnd); start-previousEnd >= 2 &&
+				if previous := markdownLiveBlock(doc, previousEnd); start-previousEnd == 2 &&
 					previous != nil && previous.Kind == markdown.Paragraph && previous.Quote == 0 && previous.Level == 0 &&
 					live.canReplace(source, previousEnd, start, "") {
 					live.replace(previousEnd, start, "", previousEnd)
@@ -424,7 +483,7 @@ func (live *markdownLiveInput) insertNewline(source string, start, end int, bloc
 					return
 				}
 				value += source[line:body]
-			} else if !soft {
+			} else if !soft && start != block.Start {
 				value = "\n\n"
 			}
 		case markdown.Heading:
@@ -446,6 +505,11 @@ func (live *markdownLiveInput) insertNewline(source string, start, end int, bloc
 	editor.BreakUndoGroup()
 	editor.ReplaceRange(text.Range{Start: editor.RuneIndex(start), End: editor.RuneIndex(end)}, value)
 	editor.BreakUndoGroup()
+	if start == end && value == "\n" && (block == nil || start == block.Start) {
+		live.tab.markdown.ExpandGap(source, editor.CommittedString(), start)
+	} else if start == end && value == "\n\n" && len(source) >= markdownPreviewThrottleBytes {
+		live.tab.markdown.SplitParagraph(source, editor.CommittedString(), start)
+	}
 }
 
 func (live *markdownLiveInput) exitQuote(source string, start int, block *markdown.Block) {

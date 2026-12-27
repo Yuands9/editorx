@@ -1,0 +1,127 @@
+diff --git a/vendor/github.com/vivaui/viva/components/markdown.go b/vendor/github.com/vivaui/viva/components/markdown.go
+index 11699f2..0b2d36f 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown.go
++++ b/vendor/github.com/vivaui/viva/components/markdown.go
+@@ -264,6 +264,7 @@ type MarkdownView struct {
+ 	tabBound      []int32 // where each byte of a spread code line came from
+ 	plain         []byte  // the rendered text, for selection and copying
+ 	liveSource    string
++	lineHeight    float32
+ 	sourceText    []markdownSourceText
+ 	spanBase      []int32 // where each span of the current inline block starts in plain
+ 	measure       *gfx.Canvas
+@@ -784,6 +785,7 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 	v.previews = v.previews[:0]
+ 	v.tableCells = v.tableCells[:0]
+ 	v.liveSource = style.Source
++	v.lineHeight = style.LineHeight
+ 	v.sourceText = v.sourceText[:0]
+ 	v.tasks = v.tasks[:0]
+ 	v.details = v.details[:0]
+@@ -804,8 +806,7 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 			break
+ 		}
+ 		b := &doc.Blocks[index]
+-		y += l.gap(prev, b)
+-		anchor := l.layoutBlock(b, body, 0, width, y)
++		anchor := l.layoutBlock(prev, b, 0, body, 0, width, y)
+ 		v.anchors = append(v.anchors, anchor)
+ 		y = anchor.Bottom
+ 		prev = b
+@@ -819,8 +820,26 @@ func (v *MarkdownView) Layout(canvas *gfx.Canvas, style MarkdownStyle, doc *mark
+ 	return y
+ }
+ 
+-func (l *mdLayout) layoutBlock(b *markdown.Block, body mdFont, x, width, y float32) MarkdownAnchor {
++func (l *mdLayout) layoutBlock(prev, b *markdown.Block, start int, body mdFont, x, width, y float32) MarkdownAnchor {
+ 	v, doc, style := l.v, l.doc, l.style
++	y += l.gap(prev, b)
++	// The first paragraph separator already has a gap. Keep extra rows on
++	// the following block so its index still matches the parsed document.
++	blankRows := 0
++	if style.Live && b.Start <= len(v.liveSource) {
++		separator := 0
++		if prev != nil {
++			start, separator = prev.End, 2
++		}
++		if b.Start-start > separator {
++			between := v.liveSource[start:b.Start]
++			if strings.Trim(between, " \t\r\n") == "" {
++				blankRows = min(max(0, strings.Count(between, "\n")-separator), markdownMaxLines-l.lines-1)
++				l.lines += blankRows
++				y += float32(blankRows) * style.LineHeight
++			}
++		}
++	}
+ 	x0 := x + float32(b.Quote)*markdownQuoteStep
+ 	editX := x0
+ 	w := width - (x0 - x)
+@@ -910,7 +929,7 @@ func (l *mdLayout) layoutBlock(b *markdown.Block, body mdFont, x, width, y float
+ 	return MarkdownAnchor{
+ 		Start: b.Start, End: b.End, Top: top, Bottom: y, plainStart: plainStart, plainEnd: plainEnd,
+ 		pieceStart: pieceStart, pieceEnd: len(v.pieces), cellStart: cellStart, cellEnd: len(v.tableCells),
+-		imageStart: imageStart, imageEnd: len(v.images), editStart: l.blockEditStart(b), editX: editX,
++		imageStart: imageStart, imageEnd: len(v.images), editStart: l.blockEditStart(b), editX: editX, blankRows: int32(blankRows),
+ 	}
+ }
+ 
+diff --git a/vendor/github.com/vivaui/viva/components/markdown_anchor.go b/vendor/github.com/vivaui/viva/components/markdown_anchor.go
+index be6490d..fa67510 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown_anchor.go
++++ b/vendor/github.com/vivaui/viva/components/markdown_anchor.go
+@@ -20,6 +20,7 @@ type MarkdownAnchor struct {
+ 	imageStart, imageEnd int
+ 	editStart            int
+ 	editX                float32
++	blankRows            int32
+ }
+ 
+ // Anchors lists the blocks of the laid-out document in reading order. The
+diff --git a/vendor/github.com/vivaui/viva/components/markdown_columns.go b/vendor/github.com/vivaui/viva/components/markdown_columns.go
+index 62c3e7a..08e76bc 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown_columns.go
++++ b/vendor/github.com/vivaui/viva/components/markdown_columns.go
+@@ -62,8 +62,7 @@ func (l *mdLayout) columns(block *markdown.Block, body mdFont, x, width, top flo
+ 				break
+ 			}
+ 			child := &part.Document.Blocks[j]
+-			y += l.gap(last, child)
+-			anchor := l.layoutBlock(child, body, partX+gutter, max(1, partWidth-gutter-pad), y)
++			anchor := l.layoutBlock(last, child, part.Start, body, partX+gutter, max(1, partWidth-gutter-pad), y)
+ 			v.columnAnchors = append(v.columnAnchors, anchor)
+ 			y, last = anchor.Bottom, child
+ 		}
+diff --git a/vendor/github.com/vivaui/viva/components/markdown_edit.go b/vendor/github.com/vivaui/viva/components/markdown_edit.go
+index c7183bb..7457bd5 100644
+--- a/vendor/github.com/vivaui/viva/components/markdown_edit.go
++++ b/vendor/github.com/vivaui/viva/components/markdown_edit.go
+@@ -225,6 +225,16 @@ func (v *MarkdownView) SourceOffsetAt(point gfx.Point) (int, bool) {
+ 	}
+ 	anchor := anchors[index]
+ 	if y < anchor.Top {
++		if anchor.blankRows > 0 {
++			offset := anchor.Start
++			for i := int32(1); i <= anchor.blankRows; i++ {
++				offset = strings.LastIndexByte(v.liveSource[:offset-1], '\n') + 1
++				if y >= anchor.Top-float32(i)*v.lineHeight {
++					break
++				}
++			}
++			return offset, true
++		}
+ 		if index > 0 {
+ 			prev := anchors[index-1]
+ 			if between := v.liveSource[prev.End:anchor.Start]; len(between) > 1 {
+@@ -299,6 +309,12 @@ func (v *MarkdownView) CaretAtSource(offset int) (gfx.Rect, bool) {
+ 	}
+ 	anchor := anchors[index]
+ 	if offset < anchor.Start {
++		if anchor.blankRows > 0 {
++			rows := min(int(anchor.blankRows), strings.Count(v.liveSource[max(0, offset):anchor.Start], "\n"))
++			top := anchor.Top - float32(rows)*v.lineHeight
++			return gfx.Rect{X: v.paintX + anchor.editX, Y: v.paintY + top,
++				Width: 1, Height: v.lineHeight}, true
++		}
+ 		return gfx.Rect{X: v.paintX, Y: v.paintY + max(0, anchor.Top-20), Width: 1, Height: 20}, true
+ 	}
+ 	var best *mdPiece

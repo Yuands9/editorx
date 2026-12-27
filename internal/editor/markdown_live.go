@@ -1,7 +1,11 @@
 package editor
 
 import (
+	"runtime"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Yuands9/editorx/internal/markdownoutput/markdownsyntax"
 	"github.com/vivaui/viva/app"
@@ -14,19 +18,22 @@ import (
 )
 
 type markdownLiveInput struct {
-	app              *editorApp
-	tab              *editorTab
-	enabled          bool
-	dragging         bool
-	revealAtCaret    bool
-	follow           bool
-	caret            gfx.Rect
-	caretVisible     bool
-	goalX            float32
-	hasGoal          bool
-	markedSource     text.Range
-	compositionOwned bool
-	textInput        window.TextInput
+	app                  *editorApp
+	tab                  *editorTab
+	enabled              bool
+	dragging             bool
+	revealAtCaret        bool
+	follow               bool
+	caret                gfx.Rect
+	caretVisible         bool
+	goalX                float32
+	hasGoal              bool
+	markedSource         text.Range
+	compositionOwned     bool
+	textInput            window.TextInput
+	frameTime, nextPaint time.Duration
+	continueAt           int
+	batch                bool
 }
 
 func (live *markdownLiveInput) available() bool {
@@ -41,10 +48,29 @@ func (live *markdownLiveInput) ownsComposition() bool {
 }
 
 func (live *markdownLiveInput) OffsetAt(point gfx.Point) (int, bool) {
-	if !live.available() || live.tab.markdownInput.source != live.tab.source.text.String() {
+	if !live.available() {
 		return 0, false
 	}
-	return live.tab.markdown.View.SourceOffsetAt(point)
+	editor := live.tab.source.text
+	base, edit := editor.PendingInsertion()
+	if !live.batch || edit.Text == "" {
+		base = editor.String()
+	}
+	if live.tab.markdownInput.source != base {
+		return 0, false
+	}
+	view := &live.tab.markdown.View
+	at, ok := view.SourceOffsetAt(point)
+	if limit, partial := view.Partial(); partial && at > limit {
+		return 0, false
+	}
+	if live.batch && edit.Text != "" {
+		if at > edit.At {
+			at += len(edit.Text)
+		}
+		live.flushTyping()
+	}
+	return at, ok
 }
 
 func (live *markdownLiveInput) CaretBounds() (gfx.Rect, bool) {
@@ -117,11 +143,73 @@ func (live *markdownLiveInput) native(context window.TextInputContext) *window.T
 	if !live.available() || context.ID != live.tab.markdownInput.id {
 		return nil
 	}
-	live.textInput.State = app.TextStateOf(live.tab.source.text)
+	live.textInput.State = live.nativeState()
 	live.textInput.OnEvent = live.onText
 	live.textInput.HideNativeOverlays = true
 	live.textInput.NavigationKeys = true
 	return &live.textInput
+}
+
+// The editor commits every character immediately. While adjacent inserts
+// share a frame the native input service receives the exact insertion and
+// original snapshot, without a full UTF-8 copy for each key.
+func (live *markdownLiveInput) nativeState() window.TextState {
+	e := live.tab.source.text
+	if live.batch {
+		base, edit := e.PendingInsertion()
+		if edit.Text != "" {
+			sel := e.Selection()
+			return window.TextState{Value: base, Insertion: edit, Selection: window.TextRange{Start: sel.Start, End: sel.End}, Redraw: true}
+		}
+	}
+	return app.TextStateOf(e)
+}
+
+const markdownTypingFrame = 48 * time.Millisecond
+
+func (live *markdownLiveInput) continueInsert(event window.TextEvent) bool {
+	t := live.tab
+	e := t.source.text
+	if runtime.GOOS != "windows" || live.nextPaint == 0 || live.frameTime >= live.nextPaint || t.markdownMode != "预览" ||
+		e.Caret() != live.continueAt || e.Selection().Start != e.Selection().End || e.CompositionActive() ||
+		event.Kind != window.TextInsert || event.CompositionPhase != text.CompositionNone || event.HasReplacement || event.HasReplacementUTF16 ||
+		len(event.Text) == 0 || len(event.Text) > 64 || live.dragging || !utf8.ValidString(event.Text) {
+		return false
+	}
+	for _, r := range event.Text {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	base, edit := e.PendingInsertion()
+	if base != t.markdown.Source || live.batch != (edit.Text != "") || len(edit.Text) > 1024 {
+		return false
+	}
+	e.TypeDeferred(event.Text)
+	_, next := e.PendingInsertion()
+	if next.Text == "" {
+		live.batch = false
+		live.nextPaint = 0
+		live.changed()
+		return true
+	}
+	live.continueAt = e.Caret()
+	live.batch = true
+	live.app.invalidator.Invalidate()
+	return true
+}
+
+func (live *markdownLiveInput) flushTyping() {
+	if !live.batch {
+		return
+	}
+	live.batch = false
+	editor := live.tab.source.text
+	before, edit := editor.PendingInsertion()
+	if edit.Text != "" && before == live.tab.markdown.Source {
+		live.patchPlain(before, editor.String(), edit.At, edit.At, len(edit.Text))
+	}
+	live.changed()
 }
 
 func (live *markdownLiveInput) document() *markdown.Document {
@@ -132,17 +220,20 @@ func (live *markdownLiveInput) document() *markdown.Document {
 func (live *markdownLiveInput) update(focused bool) {
 	tab := live.tab
 	preview := &tab.markdown
-	preview.Style.Live = live.enabled
+	// Keep geometry and source offsets stable while a dialog owns input.
+	preview.Style.Live = true
 	preview.LiveFocused = focused && live.enabled
-	preview.Style.Source = ""
+	preview.Style.Source = preview.Source
 	if !live.enabled {
 		preview.Style.Reveal = markdown.InlineObject{}
 		preview.Style.ActiveCode = 0
 		live.dragging, live.caretVisible = false, false
 		return
 	}
-	preview.Style.Source = preview.Source
 	editor := tab.source.text
+	if live.batch {
+		return
+	}
 	if preview.Source != editor.String() {
 		preview.LiveFocused = false
 		return
@@ -172,10 +263,13 @@ func (live *markdownLiveInput) update(focused bool) {
 func (live *markdownLiveInput) draw(d *ui.DrawContext) {
 	tab := live.tab
 	live.caretVisible = false
-	if !live.enabled || d.Canvas.Focused() != tab.markdownInput.id || tab.markdown.Source != tab.source.text.String() {
+	if !live.enabled || d.Canvas.Focused() != tab.markdownInput.id || !live.batch && tab.markdown.Source != tab.source.text.String() {
 		return
 	}
 	offset := tab.source.text.ByteOffset(tab.source.text.Caret())
+	if live.batch {
+		offset = tab.markdown.LiveSelection.Focus
+	}
 	caret, ok := tab.markdown.View.CaretAtSource(offset)
 	if !ok {
 		return
@@ -190,7 +284,8 @@ func (live *markdownLiveInput) draw(d *ui.DrawContext) {
 		}
 		live.follow = false
 	}
-	if caret.X < d.Rect.X || caret.X >= d.Rect.Right() || caret.Y < d.Rect.Y || caret.Bottom() > d.Rect.Bottom() {
+	// Large scroll offsets round fractional heights to a fraction of a pixel.
+	if caret.X < d.Rect.X || caret.X >= d.Rect.Right() || caret.Y < d.Rect.Y-0.5 || caret.Bottom() > d.Rect.Bottom()+0.5 {
 		return
 	}
 	live.caret, live.caretVisible = caret, true
@@ -211,10 +306,15 @@ func (live *markdownLiveInput) undo(undo bool) {
 }
 
 func (live *markdownLiveInput) changed() {
+	live.batch = false
 	live.revealAtCaret = true
 	live.follow, live.hasGoal = true, false
 	tab := live.tab
 	tab.markdown.Source = tab.source.text.String()
+	if tab.search.markdown.blocked {
+		tab.clearMarkdownSearchJump()
+	}
+	tab.previewBlocked, tab.previewJump, tab.previewDelta, tab.previewRestoreY = -1, -1, 0, 0
 	tab.markdownPreviewAt = 0
 	live.app.invalidator.Invalidate()
 }
@@ -290,11 +390,11 @@ func (live *markdownLiveInput) onText(event window.TextEvent) (window.TextState,
 		return app.TextStateOf(editor), nil
 	}
 	defer func() { live.compositionOwned = editor.CompositionActive() }()
-	if !editor.CompositionActive() && (event.Kind == window.TextPasteNoText || event.Kind == window.TextPaste && event.Text == "") &&
-		live.app.pasteMarkdownImage(live.tab, true) {
-		live.changed()
-		return app.TextStateOf(editor), nil
+	if live.continueInsert(event) {
+		return live.nativeState(), nil
 	}
+	live.flushTyping()
+	live.nextPaint = 0
 	source := editor.CommittedString()
 	selection := editor.Selection()
 	if event.HasReplacement {
@@ -304,6 +404,15 @@ func (live *markdownLiveInput) onText(event window.TextEvent) (window.TextState,
 		selection = text.Range{Start: editor.UTF16ToRuneIndex(event.ReplacementUTF16.Start), End: editor.UTF16ToRuneIndex(event.ReplacementUTF16.Start + event.ReplacementUTF16.Length)}
 	}
 	start, end := editor.ByteOffset(min(selection.Start, selection.End)), editor.ByteOffset(max(selection.Start, selection.End))
+	if limit, partial := live.tab.markdown.View.Partial(); partial && end > limit && !editor.CompositionActive() {
+		live.app.status = uiText("已到预览边界，请在源码中继续编辑")
+		return app.TextStateOf(editor), nil
+	}
+	if !editor.CompositionActive() && (event.Kind == window.TextPasteNoText || event.Kind == window.TextPaste && event.Text == "") &&
+		live.app.pasteMarkdownImage(live.tab, true) {
+		live.changed()
+		return app.TextStateOf(editor), nil
+	}
 	if editor.CompositionActive() {
 		isCommit := event.Kind == window.TextInsert || event.Kind == window.TextUnmark ||
 			event.CompositionPhase == text.CompositionResult || event.CompositionPhase == text.CompositionCommit
