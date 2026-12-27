@@ -615,7 +615,7 @@ func TestEdgePanelsAndCompositionAfterResize(t *testing.T) {
 	if err != nil || left.Bounds.X <= menu.Bounds.X+menu.Bounds.Width {
 		t.Fatalf("sidebar toggle not to the right of the title: %+v %v", left, err)
 	}
-	outlineToggle, err := s.Locate("收起大纲")
+	outlineToggle, err := s.Locate("文档大纲")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,6 +634,19 @@ func TestEdgePanelsAndCompositionAfterResize(t *testing.T) {
 		t.Fatalf("the Markdown menu could not toggle sync at a narrow width: %v", err)
 	}
 	tab.scroll.enabled, tab.scroll.ready = syncBefore, false
+	if err := s.ClickLabel("文档大纲"); err != nil || !m.outlinePopup {
+		t.Fatalf("narrow toolbar did not open the outline: %v", err)
+	}
+	if _, err := s.Locate("全部折叠"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Resize(1440, 900); err != nil {
+		t.Fatal(err)
+	}
+	outlineToggle, err = s.Locate("收起大纲")
+	if err != nil || m.outlinePopup {
+		t.Fatalf("wide layout did not restore the docked outline: %v", err)
+	}
 	before, err := s.Locate("textfield:代码编辑区")
 	if err != nil {
 		t.Fatal(err)

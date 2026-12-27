@@ -10,7 +10,10 @@ import (
 )
 
 func TestInstallationComponentInventory(t *testing.T) {
-	dir, data := t.TempDir(), t.TempDir()
+	root, data := t.TempDir(), t.TempDir()
+	exe := filepath.Join(root, "EditorX.app", "Contents", "MacOS", "EditorX")
+	bundled := bundledComponentDirectory(exe)
+	dir := filepath.Dir(bundled)
 	payload, spec := testExcalidrawArchive(t, "fixture")
 	name := spec.Filename(doccomponents.Excalidraw)
 	check := func(err error) {
@@ -19,13 +22,12 @@ func TestInstallationComponentInventory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, root := range []string{dir, data} {
-		check(os.MkdirAll(filepath.Join(root, doccomponents.Folder), 0700))
-		check(os.WriteFile(filepath.Join(root, doccomponents.Folder, name), payload, 0600))
+	for _, folder := range []string{bundled, filepath.Join(data, doccomponents.Folder)} {
+		check(os.MkdirAll(folder, 0700))
+		check(os.WriteFile(filepath.Join(folder, name), payload, 0600))
 	}
 	marker := filepath.Join(dir, installlayout.Marker)
 	host := "EditorX-component-extension-host-windows-amd64-0123456789abcdef.zip\n"
-	exe := filepath.Join(dir, "EditorX.exe")
 	check(os.WriteFile(marker, []byte(installlayout.MarkerHeader+host+name+"\n"), 0600))
 	local := storedComponent(doccomponents.Folder + "/" + name)
 	local.bytes = spec.Bytes
