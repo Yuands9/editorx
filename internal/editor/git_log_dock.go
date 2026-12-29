@@ -8,11 +8,12 @@ import (
 )
 
 func (m *editorApp) openGitDockedLog(root, reference string) {
+	m.gitActivity.page = ""
 	if root == "" {
 		return
 	}
 	s := m.tools.gitLogDock
-	if s == nil || !strings.EqualFold(s.root, root) {
+	if s == nil || s.logQuery.first > 0 || !strings.EqualFold(s.root, root) {
 		s = &gitReviewState{open: true, history: true, docked: true, root: root, logSplit: ui.SplitterState{Ratio: .62}}
 		m.tools.gitLogDock = s
 		s.logQuery.reference = reference
@@ -36,9 +37,22 @@ func (m *editorApp) openGitDockedLog(root, reference string) {
 
 func (m *editorApp) gitDockedLogTitle() string {
 	if s := m.tools.gitLogDock; s != nil {
+		if s.logQuery.first > 0 {
+			return uiText("选区历史") + " · " + filepath.Base(s.logScope)
+		}
 		return uiText("Git 提交记录") + " · " + filepath.Base(s.root)
 	}
 	return uiText("Git 提交记录")
+}
+
+func (m *editorApp) openGitLineHistory(file string, first, last int) {
+	m.openGitDockedLog(filepath.Dir(file), "")
+	s := m.tools.gitLogDock
+	s.logScope = file
+	s.logQuery = gitLogQuery{first: first, last: last}
+	s.logSearch.SetText("")
+	s.logAuthor.SetText("")
+	s.loadLog(false)
 }
 
 func (m *editorApp) gitClassicLogDock(c ui.C, blocked bool) {
@@ -55,10 +69,25 @@ func (m *editorApp) gitClassicLogDock(c ui.C, blocked bool) {
 }
 
 func (m *editorApp) gitDockedLogBody(c ui.C) {
+	if m.gitActivity.picker != nil {
+		return
+	}
+	if m.gitActivityBody(c.Part("activity")) {
+		return
+	}
 	if s := m.tools.gitLogDock; s != nil {
 		m.updateGitReview(c.Part("effects"), s, m.invalidator.Invalidate)
 		m.gitLogBrowser(c.Part("browser"), s)
 	}
+}
+
+func (m *editorApp) refreshChangedGitLog(root string) {
+	s := m.tools.gitLogDock
+	if s == nil || !editorPathsEqual(s.root, root) {
+		return
+	}
+	s.logAnchor, s.logBack, s.logComparison = gitCommitRecord{}, nil, nil
+	s.loadLog(false)
 }
 
 func (m *editorApp) openGitLogFile(s *gitReviewState, change gitChange) {

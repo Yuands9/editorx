@@ -34,6 +34,8 @@ func (change gitChange) paths() []string {
 }
 
 type gitStatus struct {
+	mapping                  gitUpstream
+	sources                  map[string]gitFetchSource
 	root, branch, tracking   string
 	operation, operationHead string
 	remotes                  []string
@@ -126,6 +128,10 @@ func (action gitAction) reportsResult() bool {
 }
 
 func (action gitAction) updatesOpenFiles() bool {
+	switch action {
+	case gitShelfSave, gitShelfFile, gitUndoLocal, gitResetTo, gitFixup, gitReverseFile, gitRestoreMany, gitFromStash, gitChoosePull, gitIgnorePath, gitSubmodules:
+		return true
+	}
 	return action == gitPull || action == gitPullRebase || action == gitPullWithStash || action == gitPullRebaseWithStash || action == gitRestorePullStash || action == gitCreateBranch || action == gitSwitchBranch || action == gitSwitchBranchRef ||
 		action == gitSwitchRevision || action == gitSwitchUpdate || action == gitUpdateBranch || action == gitSwitchRebase ||
 		action == gitMergeBranch || action == gitRebaseBranch || action == gitInteractiveRebase || action == gitContinueBranch || action == gitAbortBranch || action == gitSkipBranch ||
@@ -133,16 +139,8 @@ func (action gitAction) updatesOpenFiles() bool {
 		action == gitStashSave || action == gitTaskStash || action == gitStashApply || action == gitStashPop || action == gitResolveConflict || action == gitRestoreWorktree || action == gitRestoreHunk || action == gitRestoreRevision
 }
 
-// Keep the normal fast-forward when available and use a merge when histories diverge.
-func gitPullArgs() []string {
-	return []string{"pull", "--no-rebase", "--ff", "--no-edit", "--no-autostash"}
-}
-
-func gitRebasePullArgs() []string {
-	return []string{"pull", "--rebase", "--ff", "--no-autostash"}
-}
-
 type gitResult struct {
+	fixup                        *gitRepoPlan
 	status                       gitStatus
 	action                       gitAction
 	updated                      map[string]document
@@ -150,6 +148,8 @@ type gitResult struct {
 	branches                     []gitBranchRef
 	branchComparison             gitBranchComparison
 	pushTarget                   gitPushDestination
+	pushChecks                   []gitPushCheck
+	report                       *gitSyncReport
 	switched                     []string
 	affectedRepositories         []string
 	items                        []string
@@ -157,6 +157,8 @@ type gitResult struct {
 	fail                         string
 	committed                    bool
 	pullBlocked                  []string
+	localCollision               bool
+	pullPlan                     *gitRepoPlan
 	note                         string
 	restoringPullBackup          bool
 	statusValid                  bool
@@ -188,7 +190,11 @@ func runGitCommandEnvironment(ctx context.Context, git, directory, input string,
 	cmd.Stdin = strings.NewReader(input)
 	stdout, stderr := aiCLICapture{limit: limit}, aiCLICapture{limit: 16 << 10}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	start := time.Now()
 	err := runEditorTool(cmd)
+	if log, ok := ctx.Value(gitConsoleKey{}).(*gitConsole); ok {
+		log.record(directory, args, start, err != nil || stdout.overflow)
+	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -256,7 +262,7 @@ func readGitStatusAt(ctx context.Context, git, directory string, location gitCom
 
 	remotes := make(chan statusOutput, 1)
 	go func() {
-		output, err := runGitCommand(ctx, git, directory, "remote")
+		output, err := runGitCommand(ctx, git, directory, "remote", "-v")
 		remotes <- statusOutput{text: output, err: err}
 	}()
 
@@ -299,7 +305,10 @@ func readGitStatusAt(ctx context.Context, git, directory string, location gitCom
 	if remote.err != nil {
 		return status, remote.err
 	}
-	status.remotes = strings.Fields(remote.text)
+	status.remotes, status.sources = gitRemoteSources(remote.text)
+	if status.tracking != "" {
+		status.mapping, _ = readGitUpstream(ctx, git, status.root, "refs/heads/"+status.branch)
+	}
 	status.operation = gitOperationAt(status.root, operationPaths)
 	status.operationHead = gitStoppedCommit(status.root, operationPaths, status.operation)
 	if len(operationPaths) == 3 {
@@ -334,6 +343,11 @@ func gitPathWithin(root, file string) bool {
 // transaction commits each selected working-tree file while retaining unrelated
 // staged entries. An alternate index keeps the real index unchanged on failure.
 type gitCommitLocation struct {
+	reviewed    *[32]byte
+	branch      *string
+	partial     string
+	staged      bool
+	fixup       string
 	root, index string
 	operations  []string
 }
@@ -363,7 +377,7 @@ func readGitCommitLocation(ctx context.Context, git, directory string) (gitCommi
 func runSelectedGitCommit(ctx context.Context, git, directory string, location gitCommitLocation, action gitAction, message string, paths []string) gitResult {
 	result := gitResult{action: action, status: gitStatus{root: location.root}}
 	var err error
-	result.committed, err = commitSelectedGitFiles(ctx, git, location, message, paths, action == gitAmendSelected)
+	result.committed, err = commitSelectedGitFiles(ctx, git, location, message, paths, action == gitAmendSelected || action == gitAmend)
 	if err != nil {
 		result.fail = err.Error()
 	}
@@ -371,6 +385,9 @@ func runSelectedGitCommit(ctx context.Context, git, directory string, location g
 	if result.committed && err == nil {
 		statusLocation = location
 		result.statusReadAt = time.Now()
+	}
+	if result.committed && result.fail == "" {
+		result.report = gitCommitReport(ctx, git, location.root)
 	}
 	refresh, refreshErr := readGitStatusAt(ctx, git, directory, statusLocation)
 	result.statusValid = refreshErr == nil
@@ -384,7 +401,7 @@ func runSelectedGitCommit(ctx context.Context, git, directory string, location g
 
 func commitSelectedGitFiles(ctx context.Context, git string, location gitCommitLocation, message string, paths []string, amend bool) (bool, error) {
 	root, indexPath := location.root, location.index
-	if strings.TrimSpace(message) == "" || len(paths) == 0 && !amend {
+	if !location.staged && (strings.TrimSpace(message) == "" || len(paths) == 0 && !amend) {
 		return false, errors.New(uiText("请选择文件并填写提交说明"))
 	}
 	for _, name := range paths {
@@ -403,6 +420,25 @@ func commitSelectedGitFiles(ctx context.Context, git string, location gitCommitL
 			_ = os.Remove(indexPath + ".lock")
 		}
 	}()
+	if location.branch != nil {
+		current, err := runGitCommand(ctx, git, root, "branch", "--show-current")
+		if err != nil || strings.TrimSpace(current) != *location.branch {
+			return false, errors.New(uiText("当前分支已变化，请刷新后重新提交。"))
+		}
+	}
+	attempt := gitCommitAttempt{root: root, paths: paths}
+	if location.staged {
+		attempt.action = gitCommit
+	}
+	if location.reviewed != nil {
+		version, err := readGitCommitReviewVersion(ctx, git, attempt)
+		if err != nil {
+			return false, err
+		}
+		if version != *location.reviewed {
+			return false, errors.New(uiText("提交内容已变化，请重新审阅。"))
+		}
+	}
 	temporary, err := os.CreateTemp(filepath.Dir(indexPath), "editorx-commit-index-*")
 	if err != nil {
 		return false, err
@@ -434,52 +470,105 @@ func commitSelectedGitFiles(ctx context.Context, git string, location gitCommitL
 		}
 	}
 	environment := []string{"GIT_INDEX_FILE=" + temporaryPath}
-	var indexReady <-chan bool
-	if original != nil {
-		indexReady = checkSelectedGitIndex(ctx, git, root, paths, environment)
-	}
-	previousHead, err := runGitCommand(ctx, git, root, "rev-parse", "--verify", "--quiet", "HEAD")
-	if err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+	if location.staged {
+		// The real index already contains this tree. Leave it intact even
+		// when a hook writes extra files to the temporary index.
+		head, err := gitCommitHead(ctx, git, root)
+		if err != nil {
 			return false, err
 		}
+		args := []string{"commit"}
+		if amend {
+			args = append(args, "--amend")
+		}
+		if location.fixup != "" {
+			args = append(args, "--fixup="+location.fixup)
+		} else if message != "" {
+			args = append(args, "-m", strings.TrimSpace(message))
+		}
+		commit, err := runCheckedGitCommit(ctx, git, root, head, "", environment, environment, args)
+		return commit != "", err
 	}
-	pathspec := strings.Join(paths, "\x00") + "\x00"
-	ready := indexReady != nil && <-indexReady
-	if len(paths) > 0 && !ready {
-		// Restore HEAD entries only in the temporary index before adding. An
-		// already-staged deletion or rename no longer has its old path in index.
-		if previousHead != "" {
+	var commitErr error
+	if location.partial != "" {
+		if len(paths) != 1 || amend {
+			return false, os.ErrInvalid
+		}
+		head, err := runGitCommand(ctx, git, root, "rev-parse", "--verify", "HEAD")
+		if err != nil {
+			return false, err
+		}
+		var committed bool
+		committed, commitErr = commitGitPartial(ctx, git, root, temporaryPath, head, paths[0], message, location.partial)
+		if !committed {
+			return false, commitErr
+		}
+	} else {
+		var indexReady <-chan bool
+		if original != nil {
+			indexReady = checkSelectedGitIndex(ctx, git, root, paths, environment)
+		}
+		previousHead, err := gitCommitHead(ctx, git, root)
+		if err != nil {
+			return false, err
+		}
+		pathspec := strings.Join(paths, "\x00") + "\x00"
+		ready := indexReady != nil && <-indexReady
+		if len(paths) > 0 && !ready {
+			// Restore HEAD entries only in the temporary index before adding. An
+			// already-staged deletion or rename no longer has its old path in index.
+			if previousHead != "" {
+				if _, err := runGitCommandEnvironment(ctx, git, root, pathspec, 4<<20, environment,
+					"reset", "-q", "--no-refresh", "HEAD", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+					return false, err
+				}
+			}
 			if _, err := runGitCommandEnvironment(ctx, git, root, pathspec, 4<<20, environment,
-				"reset", "-q", "--no-refresh", "HEAD", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+				"add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 				return false, err
 			}
 		}
-		if _, err := runGitCommandEnvironment(ctx, git, root, pathspec, 4<<20, environment,
-			"add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
-			return false, err
+		args := []string{"commit", "--only", "-m", strings.TrimSpace(message)}
+		if amend {
+			args = append(args, "--amend")
 		}
-	}
-	args := []string{"commit", "--only", "-m", strings.TrimSpace(message)}
-	if amend {
-		args = append(args, "--amend")
-	}
-	if len(paths) > 0 {
-		args = append(args, "--pathspec-from-file=-", "--pathspec-file-nul")
-	} else {
-		pathspec = ""
-	}
-	_, commitErr := runGitCommandEnvironment(ctx, git, root, pathspec, 4<<20, environment, args...)
-	if commitErr != nil {
-		// A post-commit hook can time out after Git has updated HEAD and index.
-		// Verify with a fresh bounded context before reporting a failed commit.
-		verifyContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		head, verifyErr := runGitCommand(verifyContext, git, root, "rev-parse", "--verify", "HEAD")
-		cancel()
-		if verifyErr != nil || strings.TrimSpace(head) == strings.TrimSpace(previousHead) {
-			return false, commitErr
+		if len(paths) > 0 {
+			args = append(args, "--pathspec-from-file=-", "--pathspec-file-nul")
+		} else {
+			pathspec = ""
 		}
+		// --only constructs its own index. Exclude unrelated staged entries
+		// from the expected tree even when a hook re-adds them.
+		review := temporaryPath + ".review"
+		defer os.Remove(review)
+		defer os.Remove(review + ".lock")
+		expected := []string{"GIT_INDEX_FILE=" + review}
+		if previousHead != "" {
+			if _, err := runGitCommandEnvironment(ctx, git, root, "", 4<<20, expected, "read-tree", previousHead); err != nil {
+				return false, err
+			}
+		}
+		if pathspec != "" {
+			if _, err := runGitCommandEnvironment(ctx, git, root, pathspec, 4<<20, expected, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+				return false, err
+			}
+		}
+		// Git's --only command will independently read these paths again.
+		// If the files changed during staging, keep the previous review stale.
+		if location.reviewed != nil {
+			version, err := readGitCommitReviewVersion(ctx, git, attempt)
+			if err != nil {
+				return false, err
+			}
+			if version != *location.reviewed {
+				return false, errors.New(uiText("提交内容已变化，请重新审阅。"))
+			}
+		}
+		commit, issue := runCheckedGitCommit(ctx, git, root, previousHead, pathspec, environment, expected, args)
+		if commit == "" {
+			return false, issue
+		}
+		commitErr = issue
 	}
 	err = lock.Close()
 	if err == nil {
@@ -587,6 +676,16 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		return result
 	}
 	repo := result.status.root
+	if action == gitPull || action == gitPullRebase || action == gitPullWithStash || action == gitPullRebaseWithStash {
+		branch, selection, _ := strings.Cut(input, "\x00")
+		if tracking, key, ok := strings.Cut(selection, "\x00"); ok {
+			if err := checkGitFetchSource(ctx, git, repo, tracking, key); err != nil {
+				result.fail = err.Error()
+				return result
+			}
+			input = branch + "\x00" + tracking
+		}
+	}
 	if action == gitPull || action == gitPullRebase || action == gitPush {
 		output, err := runGitCommand(ctx, git, repo, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--branch", "--untracked-files=no", "--no-ahead-behind")
 		if err != nil {
@@ -615,6 +714,14 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 			result.items = strings.Split(strings.TrimRight(output, "\x00"), "\x00")
 			if output == "" {
 				result.items = nil
+			}
+			if action == gitListStashes {
+				shelves, err := readGitShelves(ctx, git, repo)
+				if err != nil {
+					result.fail = err.Error()
+				} else {
+					result.items = append(result.items, shelves...)
+				}
 			}
 		}
 		return result
@@ -673,7 +780,7 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 			result.fail = "请选择要切换的本地分支"
 			return result
 		}
-		args = []string{"switch", "--no-guess", "--", input}
+		args = []string{"switch", "--no-overwrite-ignore", "--no-guess", "--", input}
 	case gitSwitchBranchRef:
 		args, err = gitBranchSwitchArgs(ctx, git, repo, gitBranchRef{ref: input})
 		if err != nil {
@@ -685,7 +792,7 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		if err != nil {
 			result.fail = err.Error()
 		}
-	case gitSwitchUpdate, gitUpdateBranch, gitSwitchRebase, gitMergeBranch, gitRebaseBranch, gitRenameBranch, gitDeleteBranch, gitPushBranch, gitContinueBranch, gitAbortBranch, gitSkipBranch:
+	case gitSwitchUpdate, gitUpdateBranch, gitSwitchRebase, gitMergeBranch, gitRebaseBranch, gitRenameBranch, gitDeleteBranch, gitContinueBranch, gitAbortBranch, gitSkipBranch:
 		args, follow, err = gitSelectedBranchCommands(ctx, git, repo, action, input, paths)
 		if err != nil {
 			result.fail = err.Error()
@@ -697,7 +804,7 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 			result.fail = err.Error()
 			return result
 		}
-		args = []string{"switch", "--detach", "--", revision}
+		args = []string{"switch", "--no-overwrite-ignore", "--detach", "--", revision}
 	case gitCherryPickCommit, gitRevertCommit:
 		args, err = gitReplayCommitArgs(ctx, git, repo, action, input, paths)
 		if err != nil {
@@ -789,18 +896,24 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 	case gitStageAll:
 		args = []string{"add", "-A"}
 	case gitCommit, gitAmend:
-		if message := strings.TrimSpace(input); message != "" {
-			args = []string{"commit"}
-			if action == gitAmend {
-				args = append(args, "--amend")
-			}
-			args = append(args, "-m", message)
+		if strings.TrimSpace(input) == "" {
+			result.fail = uiText("请选择文件并填写提交说明")
+			return result
 		}
+		location, err := readGitCommitLocation(ctx, git, repo)
+		if err != nil {
+			result.fail = err.Error()
+			return result
+		}
+		location.staged = true
+		return runSelectedGitCommit(ctx, git, directory, location, action, input, nil)
 	case gitTaskStash:
 		err = stashGitTask(ctx, git, repo, input, paths)
 		if err != nil {
 			result.fail = err.Error()
 		}
+	case gitShelfSave:
+		err = saveGitShelf(ctx, git, repo, input)
 	case gitStashSave:
 		args = []string{"stash", "push", "-u"}
 		if input := strings.TrimSpace(input); input != "" {
@@ -808,6 +921,10 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		}
 	case gitStashApply, gitStashPop, gitStashDrop:
 		ref, oid, _ := strings.Cut(input, "\x00")
+		if strings.HasPrefix(ref, gitShelfActive) || strings.HasPrefix(ref, gitShelfApplied) {
+			err = applyGitShelf(ctx, git, repo, ref, oid, action)
+			break
+		}
 		number := strings.TrimSuffix(strings.TrimPrefix(ref, "stash@{"), "}")
 		index, refErr := strconv.Atoi(number)
 		_, hashErr := hex.DecodeString(oid)
@@ -849,20 +966,11 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 			result.fail = "当前分支没有上游，请先推送此分支或在终端设置上游"
 			return result
 		}
-		args = gitPullArgs()
-		if action == gitPullRebase {
-			args = gitRebasePullArgs()
-		} else if batchUpdate {
-			args = append(args, "--no-recurse-submodules")
-		}
 	case gitPullWithStash, gitPullRebaseWithStash:
+		branch, _, _ = strings.Cut(input, "\x00")
 		backup, err = stashGitPullChanges(ctx, git, repo, input)
 		if err != nil {
 			result.fail = err.Error()
-		}
-		args = gitPullArgs()
-		if action == gitPullRebaseWithStash {
-			args = gitRebasePullArgs()
 		}
 	case gitRestorePullStash:
 		var status gitStatus
@@ -874,25 +982,40 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		if err != nil {
 			result.fail = err.Error()
 		}
-	case gitPush:
-		if branch == "" || strings.HasPrefix(branch, "HEAD ") {
+	case gitPush, gitPushBranch:
+		ref, remote := "refs/heads/"+branch, input
+		if action == gitPushBranch {
+			if len(paths) != 1 || !strings.HasPrefix(input, "refs/heads/") {
+				result.fail = uiText("请选择本地分支")
+				return result
+			}
+			ref, remote = input, paths[0]
+		} else if branch == "" || strings.HasPrefix(branch, "HEAD ") {
 			result.fail = "请先在终端切换到要推送的分支"
 			return result
 		}
-		remote := input
-		if remote == "" {
+		if remote == "" || strings.HasPrefix(remote, "-") {
 			result.fail = "请先选择远程仓库"
 			return result
 		}
-		if !strings.HasPrefix(remote, "-") {
-			target := branch
-			if qualified, _, ok := strings.Cut(result.status.tracking, " "); ok || qualified != "" {
-				if name, ok := strings.CutPrefix(qualified, remote+"/"); ok {
-					target = name
-				}
-			}
-			args = []string{"push", "--set-upstream", "--", remote, "HEAD:refs/heads/" + target}
+		upstream, readErr := readGitUpstream(ctx, git, repo, ref)
+		target := gitPushTarget(gitBranchRef{name: strings.TrimPrefix(ref, "refs/heads/"), upstream: result.status.tracking, mapping: upstream}, remote)
+		if readErr != nil || target == "" {
+			result.fail = uiText("无法确认上游映射，请检查远程配置。")
+			return result
 		}
+		plan, err := readGitPushPlan(ctx, repo, ref, remote, target)
+		if err != nil {
+			result.fail = err.Error()
+			return result
+		}
+		if plan.upstream != upstream {
+			result.fail = uiText("上游映射已变化，请刷新仓库后重新审阅。")
+			return result
+		}
+		result = runReviewedGitPush(ctx, plan)
+		result.action = action
+		return result
 	case gitCreateTag, gitDeleteTag, gitPushTag:
 		args, err = gitTagArgs(ctx, git, repo, action, input, paths)
 		if err != nil {
@@ -921,23 +1044,55 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 			args = []string{"remote", "add", "--", name, address}
 		}
 	}
-	direct := action == gitRestorePullStash || action == gitTaskStash || action == gitRestoreHunk || action == gitInteractiveRebase
+	pull := action == gitPull || action == gitPullRebase || action == gitPullWithStash || action == gitPullRebaseWithStash || action == gitUpdateBranch && len(args) == 0
+	direct := pull || action == gitRestorePullStash || action == gitTaskStash || action == gitRestoreHunk || action == gitInteractiveRebase || action == gitShelfSave ||
+		(action == gitStashApply || action == gitStashPop || action == gitStashDrop) && (strings.HasPrefix(input, gitShelfActive) || strings.HasPrefix(input, gitShelfApplied))
 	if len(args) == 0 && result.fail == "" && !direct {
 		result.fail = fmt.Sprintf(uiText("缺少%s所需的参数"), action)
 		return result
+	}
+	var before, updateRef string
+	if result.fail == "" {
+		switch action {
+		case gitPull, gitPullRebase, gitPullWithStash, gitPullRebaseWithStash:
+			updateRef = "HEAD"
+		case gitUpdateBranch, gitSwitchUpdate:
+			updateRef = input
+			if pull {
+				updateRef = "HEAD"
+				branch = strings.TrimPrefix(input, "refs/heads/")
+			}
+		}
+		if updateRef != "" {
+			before, _ = gitBranchCommit(ctx, git, repo, updateRef)
+		}
 	}
 	executed := direct && result.fail == ""
 	if result.fail == "" && !direct {
 		_, err = runGitCommandEnvironment(ctx, git, repo, commandInput, 4<<20, []string{"GIT_EDITOR=true"}, args...)
 		executed = err == nil
 	}
-	if executed && len(follow) > 0 {
+	if executed && action == gitSwitchUpdate {
+		updateRef = "HEAD"
+		before, _ = gitBranchCommit(ctx, git, repo, updateRef)
+	}
+	if executed && (pull || action == gitSwitchUpdate) {
+		err = pullGitBranch(ctx, git, repo, branch, before, gitUpstream{}, action == gitPullRebase || action == gitPullRebaseWithStash)
+	}
+	if executed && action == gitSwitchRebase && len(follow) > 0 {
+		err = checkGitIntegration(ctx, git, repo, "HEAD", follow[len(follow)-1], true)
+	}
+	if executed && err == nil && len(follow) > 0 {
 		_, err = runGitCommandEnvironment(ctx, git, repo, "", 4<<20, []string{"GIT_EDITOR=true"}, follow...)
 	}
 	if err != nil {
 		result.fail = err.Error()
-	} else if action == gitCommit || action == gitAmend || action == gitCherryPickCommit || action == gitRevertCommit {
+	} else if action == gitCherryPickCommit || action == gitRevertCommit {
 		result.committed = true
+		result.report = gitCommitReport(ctx, git, repo)
+	}
+	if before != "" && result.fail == "" {
+		result.report = gitUpdateReport(ctx, git, repo, before, updateRef)
 	}
 	refresh, refreshErr := readGitStatus(ctx, git, directory)
 	result.statusValid = refreshErr == nil
@@ -946,7 +1101,10 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 	} else if result.fail == "" {
 		result.fail = "操作完成，刷新状态失败：" + refreshErr.Error()
 	}
-	if action == gitPull || action == gitPullRebase || action == gitUpdateBranch || action == gitSwitchUpdate {
+	var collision *gitLocalPathConflict
+	if (pull || action == gitSwitchUpdate) && errors.As(err, &collision) {
+		result.pullBlocked, result.localCollision = collision.paths, true
+	} else if action == gitPull || action == gitPullRebase || action == gitUpdateBranch || action == gitSwitchUpdate {
 		result.pullBlocked = gitPullOverwritePaths(result.fail)
 		if action == gitPullRebase && result.pullBlocked == nil && result.statusValid {
 			result.pullBlocked = gitRebaseBlockedPaths(result.fail, refresh.changes)
@@ -984,17 +1142,21 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		}
 	}
 	if action.updatesOpenFiles() && (executed || action == gitTaskStash || backup.oid != "" || result.restoringPullBackup || result.status.operation != "" || result.status.hasConflicts()) {
-		result.updated = make(map[string]document)
-		for _, file := range openFiles {
-			if !gitPathWithin(repo, file) {
-				continue
-			}
-			if doc, err := readDocument(file); err == nil {
-				result.updated[file] = doc
-			} else if errors.Is(err, os.ErrNotExist) {
-				result.missing = append(result.missing, file)
-			}
-		}
+		result.readGitOpenFiles(repo, openFiles)
 	}
 	return result
+}
+
+func (result *gitResult) readGitOpenFiles(repo string, openFiles []string) {
+	result.updated = make(map[string]document)
+	for _, file := range openFiles {
+		if !gitPathWithin(repo, file) {
+			continue
+		}
+		if doc, err := readDocument(file); err == nil {
+			result.updated[file] = doc
+		} else if errors.Is(err, os.ErrNotExist) {
+			result.missing = append(result.missing, file)
+		}
+	}
 }

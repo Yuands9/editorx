@@ -15,6 +15,10 @@ import (
 )
 
 type gitCommitAttempt struct {
+	lines                                        *gitPartialDialog
+	identity                                     *gitIdentity
+	test                                         string
+	partial                                      string
 	directory, root, branch, pushRemote, message string
 	action                                       gitAction
 	paths                                        []string
@@ -36,6 +40,12 @@ func (m *editorApp) startGitCommit(attempt *gitCommitAttempt, localOnly bool) {
 		return
 	}
 	git.commitProblem, git.commitAttempt = "", nil
+	rules := m.gitActivity.preferences.Checks
+	if err := rules.messageError(attempt.message, attempt.branch); err != nil {
+		git.commitProblem = err.Error()
+		m.notifyGitResult(string(action), git.commitProblem)
+		return
+	}
 	var files []gitCommitFile
 	if action == gitCommitSelected || action == gitAmendSelected {
 		for _, tab := range m.tabs {
@@ -62,6 +72,7 @@ func (m *editorApp) startGitCommit(attempt *gitCommitAttempt, localOnly bool) {
 	git.commitAI = gitCommitAIState{}
 	git.issue, git.message = "", ""
 	git.request = ui.NewEffect[gitResult, int](func(ctx context.Context) (gitResult, error) {
+		ctx = m.gitCommandContext(ctx)
 		executable, err := exec.LookPath(toolName("git.exe"))
 		if err != nil {
 			return gitResult{action: action, commitProblem: err.Error()}, nil
@@ -72,12 +83,31 @@ func (m *editorApp) startGitCommit(attempt *gitCommitAttempt, localOnly bool) {
 		if problem != "" || warning != "" {
 			return gitResult{action: action, commitProblem: problem, commitWarning: warning}, nil
 		}
-		if action == gitCommitSelected || action == gitAmendSelected {
-			ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		if rules.TODO || attempt.test != "" || attempt.identity != nil {
+			verify, cancel := context.WithTimeout(ctx, 5*time.Minute)
 			defer cancel()
-			return runSelectedGitCommit(ctx, executable, attempt.directory, location, action, attempt.message, attempt.paths), nil
+			if rules.TODO {
+				err = checkGitTODO(verify, executable, *attempt)
+			}
+			if err == nil && attempt.test != "" {
+				err = gitCommitTest(verify, attempt.root, attempt.test)
+				if err == nil {
+					location, problem, _ = checkGitCommit(verify, executable, *attempt, files, true)
+					if problem != "" {
+						return gitResult{action: action, commitProblem: problem}, nil
+					}
+				}
+			}
+			if err == nil && attempt.identity != nil {
+				err = attempt.identity.save(verify, executable, attempt.root)
+			}
+			if err != nil {
+				return gitResult{action: action, commitProblem: err.Error()}, nil
+			}
 		}
-		return runProjectGit(ctx, attempt.directory, action, attempt.message, attempt.paths, nil), nil
+		commitCtx, stopCommit := context.WithTimeout(ctx, 2*time.Minute)
+		defer stopCommit()
+		return runSelectedGitCommit(commitCtx, executable, attempt.directory, location, action, attempt.message, attempt.paths), nil
 	})
 }
 
@@ -93,12 +123,7 @@ func checkGitCommit(ctx context.Context, git string, attempt gitCommitAttempt, f
 		current, err := runGitCommand(ctx, git, attempt.root, "branch", "--show-current")
 		branchChecked <- err == nil && strings.TrimSpace(current) == branch
 	}()
-	var err error
-	if attempt.action == gitCommitSelected || attempt.action == gitAmendSelected {
-		location, err = readGitCommitLocation(ctx, git, attempt.directory)
-	} else {
-		location.root, err = gitRepositoryRoot(ctx, git, attempt.directory)
-	}
+	location, err := readGitCommitLocation(ctx, git, attempt.directory)
 	if err != nil || !strings.EqualFold(location.root, attempt.root) {
 		return gitCommitLocation{}, uiText("仓库已变化，请刷新后重新提交。"), ""
 	}
@@ -140,18 +165,21 @@ func checkGitCommit(ctx context.Context, git string, attempt gitCommitAttempt, f
 			return gitCommitLocation{}, uiText("提交内容已变化，请重新审阅。"), ""
 		}
 	}
+	location.partial = attempt.partial
+	location.reviewed, location.branch = attempt.reviewedVersion, &branch
+	location.staged = attempt.action == gitCommit || attempt.action == gitAmend
 	return location, "", warning
 }
 
 func checkGitUpstream(ctx context.Context, git, root, branch, pushRemote string) string {
 	compare, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	upstream, err := runGitCommand(compare, git, root, "for-each-ref", "--format=%(upstream:remotename)%09%(upstream:remoteref)", "refs/heads/"+branch)
+	upstream, err := readGitUpstream(compare, git, root, "refs/heads/"+branch)
 	unavailable := uiText("暂时无法确认远程分支是否最新。")
 	if err != nil {
 		return unavailable
 	}
-	remote, ref, _ := strings.Cut(strings.TrimRight(upstream, "\r\n"), "\t")
+	remote, ref := upstream.remote, upstream.ref
 	tracking := remote != "" && ref != ""
 	if pushRemote != "" && (!tracking || remote != pushRemote) {
 		remote, ref, tracking = pushRemote, "refs/heads/"+branch, false
@@ -189,7 +217,12 @@ func (m *editorApp) gitCommitCheckDialog(c ui.C) {
 	if attempt == nil || !attempt.open {
 		return
 	}
-	closeDialog := func() { git.commitAttempt = nil }
+	closeDialog := func() {
+		git.commitAttempt = nil
+		if attempt.lines != nil {
+			m.gitActivity.partial = attempt.lines
+		}
+	}
 	dismissed := ui.Modal(c, &attempt.open, uiText("提交前检查"), func() {
 		ui.Wrap(c, attempt.warning).FillWidth()
 		ui.Wrap(c, uiText("可以返回处理，或只创建本地提交。")).FillWidth().Muted()
@@ -200,14 +233,30 @@ func (m *editorApp) gitCommitCheckDialog(c ui.C) {
 		if ui.Button(c, uiText("仅提交到本地")).Outline().Disabled(git.request != nil).Clicked() {
 			c.After(func() {
 				closeDialog()
-				if git.directory != attempt.directory || git.snapshot.branch != attempt.branch || strings.TrimSpace(git.commit.Text()) != attempt.message ||
-					(attempt.action == gitCommitSelected || attempt.action == gitAmendSelected) && !slices.Equal(git.selectedCommitPaths(), attempt.paths) {
+				changed := git.directory != attempt.directory || git.snapshot.branch != attempt.branch
+				if d := attempt.lines; d != nil {
+					changed = changed || strings.TrimSpace(d.message.Text()) != attempt.message || d.data.selectedPatch() != attempt.partial
+				} else {
+					changed = changed || strings.TrimSpace(git.commit.Text()) != attempt.message ||
+						(attempt.action == gitCommitSelected || attempt.action == gitAmendSelected) && !slices.Equal(git.selectedCommitPaths(), attempt.paths)
+				}
+				if changed {
 					git.commitProblem = uiText("提交信息已变化，请确认后重新提交。")
+					if attempt.lines != nil {
+						attempt.lines.problem = git.commitProblem
+					}
 					return
 				}
 				retry := *attempt
 				retry.pushRemote, retry.warning, retry.open = "", "", false
 				m.startGitCommit(&retry, true)
+				if retry.lines != nil {
+					if git.commitAttempt == &retry {
+						m.gitActivity.partial = nil
+					} else {
+						retry.lines.problem = git.commitProblem
+					}
+				}
 			})
 		}
 	})

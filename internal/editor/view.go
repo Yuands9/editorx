@@ -77,6 +77,10 @@ func (m *editorApp) workspaceGlassPanel(c ui.C, macGlass float32) ui.Box {
 func (m *editorApp) page(c ui.C) {
 	defer m.useWindowLanguage()()
 	m.compactMarkdown = c.Bounds().Width < 1160
+	m.compactGit = m.tools.gitOpen && c.Bounds().Width < 1040
+	if !m.compactGit {
+		m.showProjectWithGit = false
+	}
 	m.updateWorkbenchBackground(c.Part("workbench-background"))
 	m.updateProtectedFiles(c.Part("protected-files"))
 	m.observeNavigation()
@@ -242,6 +246,12 @@ func (m *editorApp) page(c ui.C) {
 	m.showCloneProjectDialog(c.Part("project-clone-dialog"))
 	m.showGitReferenceDialog(c.Part("git-reference-dialog"))
 	m.showGitBranchAction(c.Part("git-branch-action"))
+	m.gitPushPickerView(c.Part("git-push-picker"))
+	m.gitBatchPushDialog(c.Part("git-push-batch"))
+	m.gitRepoActionView(c.Part("git-repo-action"))
+	m.gitPartialView(c.Part("git-partial"))
+	m.gitChecksView(c.Part("git-checks"))
+	m.gitHostingView(c.Part("git-hosting"))
 	if m.ide != nil {
 		m.javaAssistanceDialog(c.Part("java-assistance"))
 		m.javaRefactorWindow(c.Part("java-refactor"))
@@ -290,6 +300,7 @@ func (m *editorApp) page(c ui.C) {
 	m.fileFormatDialog(c.Part("file-format-dialog"))
 	m.exitConfirmationDialog(c.Part("exit-confirmation"))
 	m.navigationPaletteDialog(c.Part("navigation-palette"))
+	m.namedWorkspaceView(c.Part("workspace-snapshots"))
 	m.directorySearchDialog(c.Part("directory-search"))
 	m.projectContentSearchDialog(c.Part("project-content-search"))
 	m.textCompareDialog(c.Part("compare-picker"))
@@ -301,8 +312,17 @@ func (m *editorApp) page(c ui.C) {
 	m.markdownTableQuantityDialog(c.Part("markdown-table-quantity"))
 	m.markdownLinkDialog(c.Part("markdown-link"))
 	m.markdownImageAuditDialog(c.Part("markdown-images-audit"))
+	m.markdownSaveAsView(c.Part("markdown-save-images"))
 	m.markdownPDFDialog(c.Part("markdown-pdf"))
 	m.documentComponentDialog(c.Part("document-component"))
+	if dialog := m.workspaceToolbar.git.confirm; m.gitActivity.picker != nil || dialog != nil && dialog.push != nil {
+		return
+	}
+	m.gitCommitReceipt(c.Part("git-receipt"))
+	m.gitToasts.Position = ui.ToastBottomRight
+	if m.workspaceToolbar.git.confirm != nil || m.tools.git.commitReview != nil || m.gitBatch != nil && m.gitBatch.open || m.gitActivity.pushBatch != nil || m.gitActivity.action != nil || m.gitActivity.partial != nil || m.gitActivity.receipt != nil {
+		m.gitToasts.Position = ui.ToastTopRight
+	}
 	ui.Toasts(c.Part("git-toasts"), &m.gitToasts)
 	if id, acted := m.gitToasts.Acted(); acted {
 		for i := len(m.gitOperations.items) - 1; i >= 0; i-- {

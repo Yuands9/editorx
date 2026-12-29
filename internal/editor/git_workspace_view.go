@@ -178,7 +178,11 @@ func (m *editorApp) gitWorkspaceActions(c ui.C, repo gitWorkspaceRepository, bus
 			if button.Clicked() {
 				c.After(func() {
 					if m.bindToolbarGit(repo) {
-						m.startGit(entry.action, "", nil)
+						if entry.action == gitPull {
+							m.openGitUpdateOptions()
+						} else {
+							m.startGit(entry.action, "", nil)
+						}
 					}
 				})
 			}
@@ -230,6 +234,7 @@ func (m *editorApp) gitWorkspaceMoreActions(c ui.C, repo gitWorkspaceRepository,
 	}
 	if len(state.roots) > 1 {
 		actions = append(actions, extraAction{"批量更新仓库", "", gitPullIcon, false, m.openGitBatchUpdate})
+		actions = append(actions, extraAction{"批量审阅推送", "", exportIcon, false, m.openGitPushBatch})
 	}
 	if state.queryText != "" {
 		for _, action := range actions {
@@ -255,6 +260,7 @@ func (m *editorApp) gitWorkspaceMoreActions(c ui.C, repo gitWorkspaceRepository,
 		state.branchMenu, state.branchMenuOpen = "", false
 	}
 	ui.Menu(c.Part("more-menu"), button, &state.moreActionsOpen, func(menu *ui.MenuItems) {
+		m.gitManagementMenu(c, menu, repo.root)
 		for _, action := range actions {
 			if action.label == "管理 Git 远程仓库" {
 				menu.Separator()
@@ -273,7 +279,19 @@ func (m *editorApp) bindToolbarGit(repo gitWorkspaceRepository) bool {
 	}
 	m.setGitDirectory(repo.root)
 	git.snapshot.root, git.snapshot.branch = repo.root, repo.head
+	if repo.sources != nil {
+		git.snapshot.sources = repo.sources
+	}
 	git.snapshot.remotes, git.snapshot.tracking, git.snapshot.operation = repo.remotes, repo.tracking, repo.operation
+	if git.snapshot.mapping.local != "refs/remotes/"+repo.tracking {
+		git.snapshot.mapping = gitUpstream{}
+	}
+	for _, branch := range repo.branches {
+		if branch.ref == "refs/heads/"+repo.head {
+			git.snapshot.mapping = branch.mapping
+			break
+		}
+	}
 	return true
 }
 

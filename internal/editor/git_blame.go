@@ -25,8 +25,10 @@ type gitBlameSource struct {
 }
 
 type gitBlameResult struct {
-	head  string
-	lines []string
+	root, path string
+	hashes     []string
+	head       string
+	lines      []string
 }
 
 type gitBlameState struct {
@@ -112,7 +114,8 @@ func readGitBlame(ctx context.Context, doc document, value string, previous gitB
 	if err != nil {
 		return gitBlameResult{head: head}, err
 	}
-	return gitBlameResult{head: head, lines: parseGitBlame(output, lineCount)}, nil
+	hashes := make([]string, lineCount)
+	return gitBlameResult{head: head, root: root, path: filepath.ToSlash(relative), hashes: hashes, lines: parseGitBlame(output, lineCount, hashes)}, nil
 }
 
 type gitBlameCommit struct {
@@ -120,7 +123,7 @@ type gitBlameCommit struct {
 	when            int64
 }
 
-func parseGitBlame(output string, count int) []string {
+func parseGitBlame(output string, count int, hashes ...[]string) []string {
 	lines := make([]string, count)
 	commits := map[string]gitBlameCommit{}
 	labels := map[string]string{}
@@ -149,6 +152,9 @@ func parseGitBlame(output string, count int) []string {
 				}
 				for i := first; i < min(count, first+length); i++ {
 					lines[i] = label
+					if len(hashes) > 0 {
+						hashes[0][i] = hash
+					}
 				}
 			}
 			hash = ""
@@ -183,4 +189,18 @@ func (m *editorApp) gitBlameLines(tab *editorTab) []string {
 		return nil
 	}
 	return m.ide.gitBlame.result.lines
+}
+
+func (m *editorApp) openGitBlameCommit(tab *editorTab, line int) bool {
+	if line < 0 || line >= len(m.gitBlameLines(tab)) {
+		return false
+	}
+	r := m.ide.gitBlame.result
+	if line >= len(r.hashes) || r.hashes[line] == "" {
+		return false
+	}
+	hash := r.hashes[line]
+	m.openGitReport(gitOperationNotice{root: r.root, report: &gitSyncReport{head: hash, revision: hash, kind: gitNoticeCommit, branch: r.path}})
+	m.gitActivity.report.logQuery.previewPath = r.path
+	return true
 }

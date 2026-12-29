@@ -42,8 +42,9 @@ type documentPreviewPosition struct {
 }
 
 const (
-	backgroundPreviewKeep = 2
-	backgroundPreviewIdle = time.Minute
+	backgroundPreviewKeep    = 2
+	backgroundPreviewIdle    = time.Minute
+	backgroundWebPreviewIdle = 20 * time.Second
 )
 
 type backgroundPreview struct {
@@ -62,7 +63,12 @@ func (m *editorApp) trackBackgroundPreview(previous *editorTab) {
 	now := time.Now()
 	if previous != nil && m.hasTab(previous) && (previous.html.view != nil || previous.preview != nil && previous.preview.view != nil ||
 		previous.office != nil && previous.office.view != nil || previous.hasMarkdownPreviewCache()) {
-		m.backgroundPreviews = append(m.backgroundPreviews, backgroundPreview{previous, now.Add(backgroundPreviewIdle)})
+		idle := backgroundPreviewIdle
+		if previous.html.view != nil || previous.preview != nil && previous.preview.view != nil || previous.office != nil && previous.office.view != nil {
+			idle = backgroundWebPreviewIdle
+		}
+		m.backgroundPreviews = append(m.backgroundPreviews, backgroundPreview{previous, now.Add(idle)})
+		slices.SortStableFunc(m.backgroundPreviews, func(left, right backgroundPreview) int { return left.expires.Compare(right.expires) })
 	}
 	m.reclaimBackgroundPreviews(now)
 }

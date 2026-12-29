@@ -132,6 +132,9 @@ func (m *editorApp) saveTextTabWithCallback(t *editorTab, saveAs bool, complete 
 		return finish(false)
 	}
 	value := t.source.text.String()
+	if m.prepareMarkdownSaveAs(t, path, value, complete) {
+		return false
+	}
 	return m.saveTextSnapshot(t, path, value, nil, complete)
 }
 
@@ -170,6 +173,10 @@ func (m *editorApp) saveTextSnapshot(t *editorTab, path, value string, overwrite
 }
 
 func (m *editorApp) queueTextSave(t *editorTab, path, value string, doc document, history *localHistoryStore, complete func(bool), automatic bool) {
+	m.queueTextSaveWithAssets(t, path, value, doc, history, complete, automatic, nil)
+}
+
+func (m *editorApp) queueTextSaveWithAssets(t *editorTab, path, value string, doc document, history *localHistoryStore, complete func(bool), automatic bool, assets *markdownImageCopies) {
 	job := &textSaveJob{path: path, doc: doc, complete: complete, automatic: automatic}
 	root := m.frontendFormatRoot(t, path, value)
 	data := m.dataDirectory
@@ -180,6 +187,11 @@ func (m *editorApp) queueTextSave(t *editorTab, path, value string, doc document
 	}
 	job.request = ui.NewEffect[textSaveResult, int](func(ctx context.Context) (textSaveResult, error) {
 		result := textSaveResult{doc: doc}
+		if assets != nil {
+			if err := assets.copy(ctx); err != nil {
+				return result, fmt.Errorf(uiText("无法复制 Markdown 图片：%w"), err)
+			}
+		}
 		snapshot := value
 		if root != "" {
 			formatted, err := formatFrontend(ctx, root, path, value, readIDERuntimeToolPaths(data, root))
@@ -288,6 +300,9 @@ func (m *editorApp) updateTextIO(c ui.C) {
 				}
 				// Edits made during the write remain dirty against the saved snapshot.
 				tab.doc.path, tab.doc.saved, tab.doc.diskHash = doc.path, doc.saved, doc.diskHash
+				if job.doc.path != doc.path && tab.format() == "Markdown" {
+					tab.refreshMarkdownImages()
+				}
 				if tab.doc.encoding == job.doc.encoding && tab.doc.bom == job.doc.bom && tab.doc.eol == job.doc.eol {
 					tab.doc.eol, tab.doc.formatDirty = doc.eol, false
 				}

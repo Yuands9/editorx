@@ -15,8 +15,9 @@ import (
 )
 
 type gitTaskBook struct {
-	Names []string          `json:"names"`
-	Files map[string]string `json:"files"`
+	Lines map[string]map[string]gitTaskLines `json:"lines,omitempty"`
+	Names []string                           `json:"names"`
+	Files map[string]string                  `json:"files"`
 }
 
 type gitTaskPanel struct {
@@ -167,6 +168,18 @@ func (m *editorApp) gitTaskMenu(c ui.C, items *ui.MenuItems) {
 	if items.Item(uiText("管理任务列表")).Icon(settingsIcon).Clicked() {
 		c.After(func() { m.openGitTaskManager(nil) })
 	}
+	if saved := tasks.book.Lines[tasks.selected]; len(saved) > 0 {
+		items.Sub(uiText("任务中的选区"), func(menu *ui.MenuItems) {
+			for _, change := range git.snapshot.changes {
+				if _, ok := saved[change.path]; ok && menu.Item(change.path).Disabled(change.status != " M").Clicked() {
+					c.After(func() {
+						m.openGitPartial(filepath.Join(git.snapshot.root, change.path), 0, 0)
+						m.gitActivity.partial.task = tasks.selected
+					})
+				}
+			}
+		})
+	}
 	if items.Item(uiText("移动已选变更")).Icon(folderIcon).Disabled(len(git.selectedCommitPaths()) == 0).Clicked() {
 		c.After(func() {
 			var changes []gitChange
@@ -249,6 +262,7 @@ func (m *editorApp) gitTaskDialog(c ui.C) {
 						c.After(func() {
 							m.editGitTasks(func(book *gitTaskBook) error {
 								book.Names = slices.DeleteFunc(book.Names, func(item string) bool { return item == name })
+								delete(book.Lines, name)
 								for file, task := range book.Files {
 									if task == name {
 										delete(book.Files, file)

@@ -13,6 +13,7 @@ import (
 )
 
 type gitWorkspaceRepository struct {
+	sources                           map[string]gitFetchSource
 	root, head, tracking, aheadBehind string
 	operation                         string
 	ahead, behind                     int
@@ -66,9 +67,10 @@ func readGitWorkspaceRepository(ctx context.Context, git, root string, status *g
 	var remotes, operation, log string
 	if status != nil {
 		result.remotes, operation = status.remotes, status.operation
+		result.sources = status.sources
 	} else {
 		reads.Go(func() {
-			remotes, _ = runGitCommand(ctx, git, root, "remote")
+			remotes, _ = runGitCommand(ctx, git, root, "remote", "-v")
 		})
 		reads.Go(func() {
 			operation = gitBranchOperation(ctx, git, root)
@@ -78,7 +80,7 @@ func readGitWorkspaceRepository(ctx context.Context, git, root string, status *g
 		log, _ = runGitCommand(ctx, git, root, "reflog", "-n", "35", "--format=%gs", "HEAD")
 	})
 	output, err := runGitCommand(ctx, git, root, "for-each-ref",
-		"--format=%(HEAD)%00%(refname)%00%(symref)%00%(upstream)%00%(upstream:track)",
+		"--format=%(HEAD)%00%(refname)%00%(symref)%00%(upstream:track)%00"+gitUpstreamFormat,
 		"refs/heads", "refs/remotes")
 	if err != nil {
 		cancel()
@@ -88,17 +90,17 @@ func readGitWorkspaceRepository(ctx context.Context, git, root string, status *g
 	}
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Split(strings.TrimSuffix(line, "\r"), "\x00")
-		if len(fields) != 5 || fields[2] != "" {
+		if len(fields) != 7 || fields[2] != "" {
 			continue
 		}
-		ref, upstream := fields[1], fields[3]
+		ref, upstream := fields[1], fields[4]
 		name := strings.TrimPrefix(strings.TrimPrefix(ref, "refs/heads/"), "refs/remotes/")
-		result.branches = append(result.branches, gitBranchRef{name: name, ref: ref, upstream: upstream})
+		result.branches = append(result.branches, gitBranchRef{name: name, ref: ref, upstream: upstream, mapping: gitUpstream{upstream, fields[5], fields[6]}})
 		if fields[0] == "*" {
 			result.head = name
 			result.tracking = strings.TrimPrefix(upstream, "refs/remotes/")
-			result.upstreamGone = fields[4] == "[gone]"
-			for _, count := range strings.Split(strings.Trim(fields[4], "[]"), ", ") {
+			result.upstreamGone = fields[3] == "[gone]"
+			for _, count := range strings.Split(strings.Trim(fields[3], "[]"), ", ") {
 				switch kind, value, _ := strings.Cut(count, " "); kind {
 				case "ahead":
 					result.ahead, _ = strconv.Atoi(value)
@@ -123,7 +125,7 @@ func readGitWorkspaceRepository(ctx context.Context, git, root string, status *g
 	}
 	reads.Wait()
 	if status == nil {
-		result.remotes = strings.Fields(remotes)
+		result.remotes, result.sources = gitRemoteSources(remotes)
 	}
 	result.operation = operation
 	for line := range strings.SplitSeq(log, "\n") {

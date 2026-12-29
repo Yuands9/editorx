@@ -45,6 +45,7 @@ type applicationPreferences struct {
 	WorkbenchAccent          string                         `json:"workbenchAccent,omitempty"`
 	WorkbenchBackground      workbenchBackgroundPreferences `json:"workbenchBackground,omitzero"`
 	MenuLanguage             menuLanguage                   `json:"menuLanguage,omitempty"`
+	Git                      gitPreferences                 `json:"git,omitzero"`
 	Editor                   editorPreferences              `json:"editor"`
 	Sidebar                  sidebarPreferences             `json:"sidebar"`
 	Shortcuts                shortcutOverrides              `json:"shortcuts,omitempty"`
@@ -397,6 +398,7 @@ func (m *editorApp) applyApplicationPreferences(preferences applicationPreferenc
 }
 
 func (m *editorApp) applyModePreferences(preferences applicationPreferences) {
+	m.gitActivity.preferences = preferences.Git
 	m.workbenchStyle = normalizeWorkbenchStyle(preferences.WorkbenchStyle)
 	m.translucentWindowFrame = preferences.TranslucentWindowFrame
 	m.windowFrameTransparency = preferences.WindowFrameTransparency

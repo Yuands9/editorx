@@ -252,6 +252,9 @@ func (m *editorApp) updateGitReview(c ui.C, s *gitReviewState, invalidate func()
 					}
 					s.logRestoreCommit = ""
 					s.selectCommit(s.commits[index])
+					if query.previewPath != "" {
+						s.logRestoreFile, s.logRestoreDiff = query.previewPath, true
+					}
 					invalidate()
 				}
 			}

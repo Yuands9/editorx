@@ -16,6 +16,88 @@ type gitPullBackup struct {
 	file, branch, oid string
 }
 
+// Fetch once, check the actual incoming tree, then integrate that object.
+// Running pull after checking would fetch again and could change the target.
+func pullGitBranch(ctx context.Context, git, root, branch, before string, source gitUpstream, rebase bool) error {
+	changed := errors.New(uiText("分支或上游已变化，请重新发起拉取。"))
+	current, err := runGitCommand(ctx, git, root, "branch", "--show-current")
+	current = strings.TrimSpace(current)
+	if err != nil || before == "" || current == "" || branch != "" && current != branch {
+		return changed
+	}
+	tracking := source.remote == ""
+	if tracking {
+		source, err = readGitUpstream(ctx, git, root, "refs/heads/"+current)
+		if err != nil || source.remote == "" || !strings.HasPrefix(source.ref, "refs/heads/") {
+			return errors.New(uiText("无法确认上游映射，请检查远程配置。"))
+		}
+	}
+	if _, err := runGitCommand(ctx, git, root, "fetch", "--no-recurse-submodules", "--", source.remote, source.ref); err != nil {
+		return err
+	}
+	incoming, err := gitBranchCommit(ctx, git, root, "FETCH_HEAD")
+	if err != nil {
+		return err
+	}
+	if source.local != "" {
+		fetched, err := gitBranchCommit(ctx, git, root, source.local)
+		if err != nil || fetched != incoming {
+			return changed
+		}
+	}
+	if err := checkGitIntegration(ctx, git, root, before, incoming, rebase); err != nil {
+		return err
+	}
+	if tracking {
+		if actual, err := readGitUpstream(ctx, git, root, "refs/heads/"+current); err != nil || actual != source {
+			return changed
+		}
+	}
+	if name, err := runGitCommand(ctx, git, root, "branch", "--show-current"); err != nil || strings.TrimSpace(name) != current {
+		return changed
+	}
+	if head, err := gitBranchCommit(ctx, git, root, "HEAD"); err != nil || head != before {
+		return changed
+	}
+	args := []string{"merge", "--no-overwrite-ignore", "--ff", "--no-edit", "--no-autostash", "--", incoming}
+	if rebase {
+		args = gitUpdateRebaseArgs(incoming)
+	}
+	_, err = runGitCommandEnvironment(ctx, git, root, "", 4<<20, []string{"GIT_EDITOR=true"}, args...)
+	return err
+}
+
+func gitUpdateRebaseArgs(upstream string) []string {
+	// Updating one branch must leave other branch tips where the user left them.
+	return []string{"rebase", "--no-autostash", "--no-update-refs", "--", upstream}
+}
+
+func checkGitIntegration(ctx context.Context, git, root, before, incoming string, rebase bool) error {
+	before, err := gitBranchCommit(ctx, git, root, before)
+	if err != nil {
+		return err
+	}
+	if before == incoming {
+		return nil
+	}
+	if err := checkGitTargetNames(ctx, git, root, incoming); err != nil {
+		return err
+	}
+	raw, err := runGitCommandInput(ctx, git, root, "", 32<<20, "diff", "--no-renames", "--name-only", "-z", before, incoming, "--")
+	if err != nil {
+		return err
+	}
+	paths := strings.FieldsFunc(raw, func(r rune) bool { return r == 0 })
+	if rebase {
+		replay, err := gitReplayPaths(ctx, git, root, incoming, before)
+		if err != nil {
+			return err
+		}
+		paths = append(paths, replay...)
+	}
+	return checkGitCheckoutPaths(ctx, git, root, paths)
+}
+
 func gitPullOverwritePaths(problem string) []string {
 	var paths []string
 	reading := false

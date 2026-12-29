@@ -98,6 +98,9 @@ func (m *editorApp) showCloneProjectDialog(c ui.C) {
 			field.AutoFocus()
 			state.focus = false
 		}
+		if ui.Button(c.Part("account"), uiText("从账号仓库选择")+"…").Ghost().Disabled(busy).Clicked() {
+			c.After(func() { m.openGitHosting("", state) })
+		}
 		ui.TextField(c.Part("name"), &state.name, uiText("目录名称"), uiText("新仓库的目录名称")).FillWidth().Disabled(busy)
 		ui.Row(c.Part("destination")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 			parent := state.parent

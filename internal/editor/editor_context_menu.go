@@ -196,6 +196,33 @@ func (m *editorApp) editorContextMenu(c ui.C, box ui.Box, tab *editorTab, pane *
 			return
 		}
 		m.pluginSelectionMenu(c, menu, tab)
+		if source && tab.doc.path != "" && tab.protection == nil && tab.largeText == nil && editor.SelectionCount() == 1 {
+			menu.Sub("Git", func(items *ui.MenuItems) {
+				if items.Item(uiText("按行提交") + "…").Disabled(tab.modified() || composing).Clicked() {
+					c.After(func() { m.openGitPartial(tab.doc.path, 0, 0) })
+				}
+				submit := items.Item(uiText("提交选中行") + "…").Disabled(tab.modified() || composing || !selected).Clicked()
+				history := items.Item(uiText("选区历史")).Disabled(tab.modified() || composing).Clicked()
+				if submit || history {
+					sel := editor.Selection()
+					value := editor.CommittedString()
+					start, end := editor.ByteOffset(min(sel.Start, sel.End)), editor.ByteOffset(max(sel.Start, sel.End))
+					first := 1 + strings.Count(value[:start], "\n")
+					last := first + strings.Count(strings.TrimSuffix(value[start:end], "\n"), "\n")
+					if submit {
+						c.After(func() { m.openGitPartial(tab.doc.path, first, last) })
+					} else {
+						c.After(func() { m.openGitLineHistory(tab.doc.path, first, last) })
+					}
+				}
+				if lines := m.gitBlameLines(tab); len(lines) > 0 {
+					line := strings.Count(editor.CommittedString()[:editor.ByteOffset(editor.Selection().End)], "\n")
+					if line < len(lines) && lines[line] != "" && items.Item(uiText("查看此行提交和差异")).Clicked() {
+						c.After(func() { m.openGitBlameCommit(tab, line) })
+					}
+				}
+			})
+		}
 		if m.todoXEnabled && tab.doc.path != "" && tab.protection == nil && tab.largeText == nil &&
 			menu.Item(m.menuText("新建关联待办…")).Icon(plusIcon).Clicked() {
 			c.After(func() { m.todoXTaskFromFile(tab) })

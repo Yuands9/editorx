@@ -384,6 +384,15 @@ func (m *editorApp) gitChangesView(c ui.C, busy bool) {
 			m.gitStageButton(place.Part("index"), node, busy || git.request != nil)
 			if !busy {
 				ui.ContextMenu(place, name, func(menu *ui.MenuItems) {
+					if node.change.status == " M" && menu.Item(uiText("按行提交")+"…").Clicked() {
+						place.After(func() { m.openGitPartial(filepath.Join(node.root, node.change.path), 0, 0) })
+					}
+					if node.change.status == "??" && menu.Item(uiText(string(gitIgnorePath))+"…").Clicked() {
+						place.After(func() { m.openGitRepoAction(gitIgnorePath, node.root, "", node.change.path) })
+					}
+					if node.change.status != "??" && menu.Item(uiText(string(gitHosting))+"…").Clicked() {
+						place.After(func() { m.openGitRepoAction(gitHosting, node.root, "", node.change.path) })
+					}
 					if node.change.status != "!!" && menu.Item(uiText("查看差异")).Icon(historyCompareIcon).Clicked() {
 						place.After(func() { m.openGitChange(node) })
 					}

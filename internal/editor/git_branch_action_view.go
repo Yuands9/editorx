@@ -46,6 +46,9 @@ func (m *editorApp) openToolbarGitPush(repo gitWorkspaceRepository) {
 }
 
 func branchRemote(repo gitWorkspaceRepository, branch gitBranchRef) string {
+	if slices.Contains(repo.remotes, branch.mapping.remote) {
+		return branch.mapping.remote
+	}
 	for _, remote := range repo.remotes {
 		if strings.HasPrefix(branch.upstream, "refs/remotes/"+remote+"/") {
 			return remote
@@ -178,6 +181,11 @@ func (m *editorApp) gitSelectedBranchMenu(c ui.C, menu *ui.MenuItems, repo gitWo
 		})
 	}
 	if branch.remote() {
+		for _, action := range []gitAction{gitTrackRemote, gitChoosePull, gitDeleteRemoteBranch} {
+			if menu.Item(uiText(string(action)) + "…").Disabled(busy || ongoing).Clicked() {
+				c.After(func() { m.openGitRepoAction(action, repo.root, branch.ref) })
+			}
+		}
 		return
 	}
 	menu.Separator()

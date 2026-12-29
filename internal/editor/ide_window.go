@@ -261,6 +261,7 @@ func (m *editorApp) updateIDE(c ui.C) {
 			ide.structureSplit = restored.ide.structureSplit
 		}
 		m.status = restored.status
+		m.recoverySummary, m.namedWorkspaceKey = restored.recoverySummary, restored.namedWorkspaceKey
 	}
 	store.windows = nil
 	store.attach(m)

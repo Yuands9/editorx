@@ -62,6 +62,9 @@ func (m *editorApp) gitInlineDiff(c ui.C, s *gitReviewState, blocked bool) {
 			ui.Text(c, uiText("Git 差异")+" · "+filepath.Base(s.change.path)).Bold().FontSize(13).
 				Grow(1).MinWidth(0).Ellipsis().Hit(ui.ID(c.Part("path-hint")), s.change.path).Tooltip(s.change.path)
 			canOpen := !busy && s.data != nil && !strings.ContainsRune(s.change.status, 'D')
+			if !s.auditOnly && s.change.status == " M" && ui.Button(c.Part("lines"), uiText("按行提交")).Ghost().Height(28).Disabled(busy).Clicked() {
+				c.After(func() { m.openGitPartial(filepath.Join(s.root, s.change.path), 0, 0) })
+			}
 			if ui.Button(c.Part("source"), uiText("跳到源文件")).Icon(fileIcon).IconOnly().Ghost().Size(27, 28).
 				Tooltip(uiText("跳到源文件") + " · F4").Disabled(!canOpen).Clicked() {
 				c.After(func() { m.openGitInlineSource(s) })

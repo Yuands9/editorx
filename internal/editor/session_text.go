@@ -2,6 +2,7 @@ package editor
 
 import (
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -36,6 +37,13 @@ func (ref sessionTextRef) filename(path string) string {
 }
 
 func (ref sessionTextRef) readInto(directory, path string, out io.Writer) (os.FileInfo, error) {
+	return ref.readIntoContext(context.Background(), directory, path, out)
+}
+
+func (ref sessionTextRef) readIntoContext(ctx context.Context, directory, path string, out io.Writer) (os.FileInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	expected, ok := historyDigest(ref.Digest)
 	if !ok || ref.Size < sessionMediumText || ref.Size > maxSessionTextBytes {
 		return nil, os.ErrInvalid
@@ -58,7 +66,7 @@ func (ref sessionTextRef) readInto(directory, path string, out io.Writer) (os.Fi
 		value.Grow(min(ref.Size, 4<<20))
 	}
 	hash := sha256.New()
-	size, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(reader, int64(ref.Size)+1))
+	size, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(largeEditContextReader{ctx: ctx, Reader: reader}, int64(ref.Size)+1))
 	if err != nil {
 		return nil, err
 	}
@@ -137,6 +145,10 @@ func (store *sessionStore) decodeSession(path string, data []byte) (savedSession
 	usable := 0
 	var firstErr error
 	for _, window := range saved.Windows {
+		active := min(window.Active, len(window.Tabs)-1)
+		if active < 0 && window.IDEActiveProject == "" {
+			active = 0
+		}
 		for i := range window.Tabs {
 			tab := &window.Tabs[i]
 			if tab.SourceText == nil && tab.SavedText == nil {
@@ -144,7 +156,20 @@ func (store *sessionStore) decodeSession(path string, data []byte) (savedSession
 				continue
 			}
 			original := *tab
-			err = store.readTabTexts(path, tab, saved.Version)
+			if i != active && saved.Version >= sessionTextVersion && tab.SourceText != nil && tab.SavedText == nil &&
+				tab.SavedMatchesSource && tab.Source.Content == "" && cleanSessionText(*tab) && !tab.Protected {
+				// Validate background copies for recovery, without retaining
+				// decompressed bytes before the file is selected.
+				var info os.FileInfo
+				info, err = tab.SourceText.readInto(path+sessionTextSuffix, tab.Path, io.Discard)
+				if err == nil {
+					store.textFiles[tab.SourceText.filename(tab.Path)] = info
+				} else {
+					err = store.readTabTexts(path, tab, saved.Version)
+				}
+			} else {
+				err = store.readTabTexts(path, tab, saved.Version)
+			}
 			if err == nil {
 				usable++
 				continue
@@ -329,6 +354,16 @@ func (store *sessionStore) stageSessionTexts(path string, saved savedSession, in
 			}
 			for _, field := range tab.textFields() {
 				value := *field.value
+				if deferred := *field.ref; deferred != nil && value == "" {
+					name := deferred.filename(tab.Path)
+					files[name] = store.textFiles[name]
+					if deferred.Size < sessionTextThreshold {
+						saved.Version = sessionMediumVersion
+					} else {
+						saved.Version = max(saved.Version, sessionTextVersion)
+					}
+					continue
+				}
 				if len(value) < threshold || len(value) > maxSessionTextBytes {
 					continue
 				}
@@ -397,8 +432,9 @@ func (store *sessionStore) stageSessionTexts(path string, saved savedSession, in
 }
 
 type recoveryFile struct {
-	info   os.FileInfo
-	bodies []string
+	info    os.FileInfo
+	bodies  []string
+	damaged bool
 }
 
 func pruneSessionTexts(directory string, current, backup map[string]os.FileInfo, purgePath string, cache map[string]recoveryFile) error {
@@ -410,21 +446,15 @@ func pruneSessionTexts(directory string, current, backup map[string]os.FileInfo,
 		return err
 	}
 	keep := make(map[string]bool)
+	keepOwners := make(map[string]bool)
 	for name, file := range cache {
 		if !sessionFileUnchanged(filepath.Join(directory, name), file.info) {
 			delete(cache, name)
 		}
 	}
 	for _, entry := range entries {
-		stem, ok := strings.CutSuffix(entry.Name(), ".recovery.json")
-		owner, digest, found := strings.Cut(stem, "-")
-		if !ok || !found || !entry.Type().IsRegular() {
-			continue
-		}
-		if _, ok := historyDigest(owner); !ok {
-			continue
-		}
-		if _, ok := historyDigest(digest); !ok {
+		owner, ok := recoveryRecordOwner(entry.Name())
+		if !ok || !entry.Type().IsRegular() {
 			continue
 		}
 		target := filepath.Join(directory, entry.Name())
@@ -437,6 +467,9 @@ func pruneSessionTexts(directory string, current, backup map[string]os.FileInfo,
 			continue
 		}
 		if cached, ok := cache[entry.Name()]; ok {
+			if cached.damaged {
+				keepOwners[owner] = true
+			}
 			for _, name := range cached.bodies {
 				keep[name] = true
 			}
@@ -444,15 +477,21 @@ func pruneSessionTexts(directory string, current, backup map[string]os.FileInfo,
 		}
 		info, err := entry.Info()
 		if err != nil {
-			return err
+			keepOwners[owner] = true
+			continue
 		}
 		raw, err := os.ReadFile(target)
 		if err != nil {
-			return err
+			keepOwners[owner] = true
+			continue
 		}
-		var tab tabSession
-		if err := json.Unmarshal(raw, &tab); err != nil {
-			return err
+		tab, err := decodeRecoveryRecord(entry.Name(), raw)
+		if err != nil {
+			// The filename still identifies the only owner which might need
+			// these snapshots. Leave other owners' cleanup independent.
+			keepOwners[owner] = true
+			cache[entry.Name()] = recoveryFile{info: info, damaged: true}
+			continue
 		}
 		file := recoveryFile{info: info}
 		for _, field := range tab.textFields() {
@@ -471,7 +510,7 @@ func pruneSessionTexts(directory string, current, backup map[string]os.FileInfo,
 		}
 		stem, ok := strings.CutSuffix(name, ".gz")
 		owner, digest, found := strings.Cut(stem, "-")
-		if !ok || !found || purgePath != "" && owner != localHistoryFileID(purgePath) {
+		if !ok || !found || keepOwners[owner] || purgePath != "" && owner != localHistoryFileID(purgePath) {
 			continue
 		}
 		if _, ok := historyDigest(owner); !ok {

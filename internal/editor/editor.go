@@ -21,6 +21,7 @@ const applicationName = "EditorX"
 const applicationIDEName = applicationName + " IDE"
 
 type editorTab struct {
+	lastActivated     uint64
 	refreshSeconds    int
 	refreshMenu       bool
 	protection        *protectedFileState
@@ -285,6 +286,7 @@ type editorApp struct {
 	gitToasts          ui.Toaster
 	gitPatchCheckToast ui.ToastID
 	gitOperations      gitOperationHistory
+	gitActivity        gitActivityState
 	gitReplay          *gitReplayDialog
 	gitPatchImport     *gitPatchDialog
 	gitRevisionRestore *gitRevisionRestoreDialog
@@ -328,6 +330,7 @@ type editorApp struct {
 	backdropActive          bool
 	tabs                    []*editorTab
 	active                  *editorTab
+	tabActivation           uint64
 	nextID                  int
 	status                  string
 	errorText               string
@@ -341,6 +344,8 @@ type editorApp struct {
 	showFiles               bool
 	filesVisibilityChosen   bool
 	compactMarkdown         bool
+	compactGit              bool
+	showProjectWithGit      bool
 	showOutline             bool
 	outlinePopup            bool
 	filesSplit              ui.SplitterState
@@ -401,6 +406,11 @@ type editorApp struct {
 	store              *sessionStore
 	dataDirectory      string
 	showHistory        bool
+	recentFiles        recentFilesView
+	markdownSaveAs     *markdownSaveAsDialog
+	workspaces         *namedWorkspaceDialog
+	namedWorkspaceKey  string
+	recoverySummary    string
 	clearPinnedHistory bool
 	openingMore        bool
 	plugins            pluginCenter
@@ -554,6 +564,10 @@ func (m *editorApp) activate(t *editorTab) {
 	previous := m.active
 	m.active = t
 	if previous != t {
+		if t != nil {
+			m.tabActivation++
+			t.lastActivated = m.tabActivation
+		}
 		m.backlinks = nil
 		m.wikiOpen = nil
 		m.caseCycle = nil
@@ -1154,7 +1168,7 @@ func (m *editorApp) savePathInUse(t *editorTab, path string) bool {
 			return true
 		}
 	}
-	if t.doc.path == "" && m.desktop != nil && m.desktop.exitConfirmation != nil {
+	if t != nil && t.doc.path == "" && m.desktop != nil && m.desktop.exitConfirmation != nil {
 		for _, window := range m.desktop.store.windows {
 			if window != m && window.tabAtPath(path) != nil {
 				return true
@@ -1295,6 +1309,17 @@ func Run(paths []string) {
 	if len(paths) > 0 && paths[0] == "--editorx-save-elevated" {
 		os.Exit(runElevatedSave(paths[1:]))
 	}
+	if len(paths) > 0 && paths[0] == "--skip-session" {
+		directory, err := freshEditorDataDirectory()
+		if err == nil {
+			err = os.Setenv(editorDataDirectoryEnv, directory)
+		}
+		if err != nil {
+			app.ShowFatalError(applicationName, err.Error())
+			return
+		}
+		paths = paths[1:]
+	}
 	paths, err := editorLaunchPaths(paths)
 	if err != nil {
 		app.ShowFatalError(applicationName, err.Error())
@@ -1319,6 +1344,20 @@ func Run(paths []string) {
 	if err != nil {
 		app.ShowFatalError(applicationName, err.Error())
 	}
+}
+
+func freshEditorDataDirectory() (string, error) {
+	directory, err := editorDataDirectory()
+	if err != nil {
+		return "", err
+	}
+	parent := filepath.Join(directory, "safe-workspaces")
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return "", err
+	}
+	// Keep every isolated launch separate so neither the normal session nor
+	// any drafts left in earlier isolated launches can be overwritten.
+	return os.MkdirTemp(parent, "workspace-")
 }
 
 func runEditor(paths []string) (installedEditorUpdate, bool, []string, error) {
@@ -1501,7 +1540,7 @@ func (m *editorApp) otherInteractionsBlocked() bool {
 	if m.plugins.preview != nil && m.plugins.preview.Ready {
 		return true
 	}
-	if m.markdownCell != nil || m.markdownTablePrompt != nil || m.markdownLinkEdit != nil || m.markdownPDF != nil || m.markdownImageAudit != nil || m.documentComponentDownload != nil {
+	if m.markdownCell != nil || m.markdownTablePrompt != nil || m.markdownLinkEdit != nil || m.markdownPDF != nil || m.markdownImageAudit != nil || m.markdownSaveAs != nil || m.workspaces != nil || m.documentComponentDownload != nil {
 		return true
 	}
 	if m.ide != nil && (m.ide.springRun != nil || m.ide.springGroup != nil || m.ide.testFailure != nil || m.ide.contentSearch != nil && m.ide.contentSearch.open) {
@@ -1509,7 +1548,7 @@ func (m *editorApp) otherInteractionsBlocked() bool {
 	}
 	return m.todoX.open || m.todoXEnablePrompt != nil || m.todoXDownload.open || m.protectedDialog != nil || m.ide != nil && (m.ide.restore != nil || m.ide.java.config != nil || m.ide.java.debugTools != nil || m.ide.java.debug.conditionDialog != nil || m.ide.mavenConfig != nil || m.ide.maven.batch != nil || m.ide.build.pythonConfig != nil || m.ide.runtime != nil || m.ide.java.assistance != nil || m.ide.java.refactor != nil || m.ide.maven.goalInput != nil || len(m.ide.openProjects) > 0 || m.ide.recentOpen) || m.comparePicker != nil || m.workflow != nil || m.directorySearch != nil && m.directorySearch.open || m.palette != nil || m.savingAll || m.windowClosed || m.windowClosePending || m.linkedFile.open || m.imageOCR != nil || m.imageAI != nil || m.confirm || m.showError || m.saveConflict != nil || m.showHistory || m.rename.open || m.gotoLine.open || m.update.open ||
 		m.templateDialog != nil || m.projectFolder != nil || m.docTool != nil || m.projectRename != nil || m.projectDelete != nil || m.projectRemoval != nil || m.workspaceToolbar.clone != nil || m.workspaceToolbar.git.task != nil || m.workspaceToolbar.git.confirm != nil || (m.passwordVault != nil && m.passwordVault.dialog != nil) ||
-		m.gitBatch != nil && m.gitBatch.open || m.tools.git.tasks.open || m.tools.git.tasks.confirmStash || m.gitReplay != nil || m.gitPatchImport != nil || m.gitRevisionRestore != nil || m.gitOperations.open || m.tools.git.conflicts.open || m.tools.git.pullBlock.open || m.tools.git.restore != nil || m.tools.git.tags != nil || m.tools.git.remotesDialog != nil || m.tools.git.interactive != nil || m.tools.git.review != nil && !m.tools.git.review.inline || m.tools.git.commitReview != nil || m.tools.git.commitAttempt != nil && m.tools.git.commitAttempt.open || m.tools.git.branches.creating || m.tools.git.branches.switching || m.tools.git.stashConfirm || m.tools.git.stashDiscard != nil ||
+		m.gitActivity.hosting != nil || m.gitActivity.checks != nil || m.gitActivity.partial != nil || m.gitActivity.action != nil || m.gitActivity.pushBatch != nil || m.gitBatch != nil && m.gitBatch.open || m.tools.git.tasks.open || m.tools.git.tasks.confirmStash || m.gitReplay != nil || m.gitPatchImport != nil || m.gitRevisionRestore != nil || m.gitOperations.open || m.tools.git.conflicts.open || m.tools.git.pullBlock.open || m.tools.git.restore != nil || m.tools.git.tags != nil || m.tools.git.remotesDialog != nil || m.tools.git.interactive != nil || m.tools.git.review != nil && !m.tools.git.review.inline || m.tools.git.commitReview != nil || m.tools.git.commitAttempt != nil && m.tools.git.commitAttempt.open || m.tools.git.branches.creating || m.tools.git.branches.switching || m.tools.git.stashConfirm || m.tools.git.stashDiscard != nil ||
 		m.ai.reviewOpen || m.ai.referencePreview != nil || m.ai.conversationEdit.open || m.ai.settings.discardPending ||
 		(m.desktop != nil && m.desktop.exiting)
 }

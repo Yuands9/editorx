@@ -81,7 +81,7 @@ func (m *editorApp) ideSidebarTools(c ui.C, edge string, lower, blocked bool) {
 		hidden, active, disabled bool
 		run                      func()
 	}{
-		{m.projectPanelEdge(), "项目工具窗口", folderIcon, p.HideProject, m.showFiles && !m.appSettings.open, false, m.toggleFiles},
+		{m.projectPanelEdge(), "项目工具窗口", folderIcon, p.HideProject, m.projectPanelVisible() && !m.appSettings.open, false, m.toggleFiles},
 		{"left", "Commit", gitCommitIcon, p.HideCommit, m.tools.gitOpen && m.ide.gitCommitRail && m.tools.git.stashPage == "", false, func() {
 			if m.tools.gitOpen && m.ide.gitCommitRail && m.tools.git.stashPage == "" && !m.vaultActive() {
 				m.useTool("Git")

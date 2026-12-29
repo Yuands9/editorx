@@ -23,12 +23,12 @@ type gitTagCatalog struct {
 }
 
 type gitTagDialog struct {
-	open, deleting                  bool
-	root, selected, remote, problem string
-	name, target, search            ui.Field
-	read                            *ui.EffectState[gitTagCatalog, int]
-	catalog                         gitTagCatalog
-	action                          gitAction
+	open, deleting                   bool
+	root, selected, remote, problem  string
+	name, target, search, annotation ui.Field
+	read                             *ui.EffectState[gitTagCatalog, int]
+	catalog                          gitTagCatalog
+	action                           gitAction
 }
 
 func readGitTags(ctx context.Context, root string) (gitTagCatalog, error) {
@@ -67,10 +67,13 @@ func gitTagArgs(ctx context.Context, git, root string, action gitAction, name st
 	if _, err := runGitCommand(ctx, git, root, "check-ref-format", ref); err != nil {
 		return nil, errors.New(uiText("请输入有效的标签名称"))
 	}
-	if action == gitCreateTag && len(values) == 1 {
+	if action == gitCreateTag && (len(values) == 1 || len(values) == 2) {
 		commit, err := gitBranchCommit(ctx, git, root, values[0])
 		if err != nil {
 			return nil, err
+		}
+		if len(values) == 2 && values[1] != "" {
+			return []string{"tag", "-a", "-m", values[1], "--", name, commit}, nil
 		}
 		return []string{"update-ref", ref, commit, ""}, nil
 	}
@@ -193,9 +196,12 @@ func (m *editorApp) showGitTags(c ui.C) {
 				ui.TextField(c.Part("target"), &s.target, uiText("标签目标"), uiText("输入提交哈希或 HEAD")).Grow(1).MinWidth(0).Disabled(busy)
 				if ui.Button(c.Part("add"), uiText(string(gitCreateTag))).Icon(plusIcon).
 					Disabled(busy || strings.TrimSpace(s.name.Text()) == "" || strings.TrimSpace(s.target.Text()) == "").Clicked() {
-					c.After(func() { run(gitCreateTag, strings.TrimSpace(s.name.Text()), strings.TrimSpace(s.target.Text())) })
+					c.After(func() {
+						run(gitCreateTag, strings.TrimSpace(s.name.Text()), strings.TrimSpace(s.target.Text()), strings.TrimSpace(s.annotation.Text()))
+					})
 				}
 			})
+			ui.TextField(c.Part("annotation"), &s.annotation, uiText("标签说明"), uiText("填写说明创建附注标签，留空创建轻量标签")).FillWidth().Disabled(busy)
 			ui.Slot(c).FillWidth().Height(1).Background(m.workbenchEdge())
 			if s.read != nil {
 				ui.Text(c, uiText("正在读取 Git…")).Muted()

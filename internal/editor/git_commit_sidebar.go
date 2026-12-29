@@ -12,14 +12,18 @@ import (
 const gitShelfPrefix = "[EditorX Shelf] "
 const gitSidebarCompactHeight = 670
 
-func (m *editorApp) gitSidebarCompact(c ui.C) bool {
+func (m *editorApp) gitSidebarHeight(c ui.C) float32 {
 	height := c.Bounds().Height
 	if m.ide != nil && m.ide.dock.expanded && m.ide.dock.open[0] != ideToolCount && m.maximizedPanel != panelGit {
 		height = min(height, m.ide.dock.split(0).Pos)
 	} else if m.tools.gitLogDockOpen && m.maximizedPanel != panelGit {
 		height = min(height, m.tools.split.Pos)
 	}
-	return height < gitSidebarCompactHeight
+	return height
+}
+
+func (m *editorApp) gitSidebarCompact(c ui.C) bool {
+	return m.gitSidebarHeight(c) < gitSidebarCompactHeight
 }
 
 func (m *editorApp) gitSidebar(c ui.C, blocked bool) {
@@ -133,6 +137,15 @@ func (m *editorApp) gitCommitTools(c ui.C, busy bool) {
 		ui.Menu(c, options, &git.groupMenu, func(items *ui.MenuItems) {
 			if git.snapshot.root != "" {
 				m.gitTaskMenu(c.Part("task-actions"), items)
+				var paths []string
+				for _, change := range git.snapshot.changes {
+					if git.commitSelected(change) && change.canRestoreWorktree() {
+						paths = append(paths, change.path)
+					}
+				}
+				if items.Item(uiText(string(gitRestoreMany)) + "…").Disabled(busy || len(paths) == 0).Clicked() {
+					c.After(func() { m.openGitRepoAction(gitRestoreMany, git.snapshot.root, "", paths...) })
+				}
 				items.Separator()
 			}
 			for _, option := range []struct {
@@ -195,7 +208,7 @@ func (m *editorApp) gitCommitComposer(c ui.C, busy bool) {
 	}
 	generating := git.commitAI.request != nil
 	loadingMessages := git.request != nil && git.requestAction == gitListMessages
-	ui.Column(c).FillWidth().Gap(4).Pad(6).Radius(8).Background(m.theme.Card).Border(1, m.workbenchEdge()).Children(func() {
+	ui.Column(c).FillWidth().Shrink(0).Gap(4).Pad(6).Radius(8).Background(m.theme.Card).Border(1, m.workbenchEdge()).Children(func() {
 		ui.Row(c.Part("compose-tools")).FillWidth().Items(ui.Center).Gap(3).Children(func() {
 			title := "提交说明"
 			if git.amend {
@@ -235,7 +248,9 @@ func (m *editorApp) gitCommitComposer(c ui.C, busy bool) {
 			})
 		})
 		if git.commitProblem != "" {
-			ui.Wrap(c, git.commitProblem).FillWidth().FontSize(12).Color(m.theme.Danger)
+			ui.Scroll(c.Part("commit-error")).FillWidth().MaxHeight(46).Scrollbars().Children(func() {
+				ui.Wrap(c, git.commitProblem).FillWidth().FontSize(12).Color(m.theme.Danger)
+			})
 		}
 		if git.commitAttempt != nil && git.request != nil {
 			ui.Text(c, uiText("正在检查并提交…")).FontSize(12).Muted().FillWidth().Ellipsis()
@@ -250,7 +265,9 @@ func (m *editorApp) gitCommitComposer(c ui.C, busy bool) {
 			placeholder = uiText("正在读取提交说明…")
 		}
 		height := float32(80)
-		if m.gitSidebarCompact(c) {
+		if m.gitSidebarHeight(c) < 430 {
+			height = 34
+		} else if m.gitSidebarCompact(c) {
 			height = 48
 		}
 		field := ui.TextArea(c, &git.commit, uiText("提交说明"), placeholder).FillWidth().Height(height).MinHeight(height).Disabled(busy || generating)
@@ -275,6 +292,18 @@ func (m *editorApp) gitCommitComposer(c ui.C, busy bool) {
 				git.moreCommitMenu = !git.moreCommitMenu
 			}
 			ui.Menu(c, more, &git.moreCommitMenu, func(items *ui.MenuItems) {
+				if items.Item(uiText("提交前检查") + "…").Icon(settingsIcon).Clicked() {
+					c.After(m.openGitChecks)
+				}
+				if template := m.gitActivity.preferences.Checks.Template; template != "" && items.Item(uiText("使用提交说明模板")).Disabled(generating || composing || message != "").Clicked() {
+					c.After(func() {
+						git.commit.SetText(strings.ReplaceAll(template, "{branch}", git.snapshot.branch))
+						git.focusCommit = true
+					})
+				}
+				if items.Item(uiText(string(gitUndoLocal)) + "…").Disabled(busy || !git.snapshot.hasCommit).Clicked() {
+					c.After(func() { m.openGitRepoAction(gitUndoLocal, git.snapshot.root, "") })
+				}
 				amend := items.Item(uiText("修改上次提交")).Icon(blankMenuIcon).Disabled(busy || generating || !git.snapshot.hasCommit)
 				if git.amend {
 					amend.Icon(passwordCopiedIcon)
@@ -355,12 +384,23 @@ func (m *editorApp) gitStashesView(c ui.C, busy bool) {
 	}
 	ui.List(c, &git.stashList, len(entries), func(row ui.ListRow) {
 		entry := entries[row.Index]
+		entryLabel := entry.ref
+		independent := strings.HasPrefix(entry.ref, gitShelfActive) || strings.HasPrefix(entry.ref, gitShelfApplied)
+		if independent {
+			entryLabel = uiText("待应用") + " · " + entry.oid[:8]
+			if strings.HasPrefix(entry.ref, gitShelfApplied) {
+				entryLabel = uiText("已应用") + " · " + entry.oid[:8]
+			}
+		}
 		row.Element.FillWidth().Height(52).PadX(5).Gap(5).Items(ui.Center).Children(func() {
 			ui.Column(row.C).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(row.C, entry.message).Bold().FontSize(12).Ellipsis()
-				ui.Text(row.C, entry.ref).Muted().FontSize(11)
+				ui.Text(row.C, entryLabel).Muted().FontSize(11)
 			})
 			preview := uiText("预览贮藏差异")
+			if ui.Button(row.C.Part("branch"), uiText(string(gitFromStash))).Icon(gitNewBranchIcon).IconOnly().Ghost().Size(25, 26).Tooltip(uiText(string(gitFromStash))).Disabled(busy).Clicked() {
+				row.C.After(func() { m.openGitRepoAction(gitFromStash, git.snapshot.root, entry.oid) })
+			}
 			if ui.Button(row.C.Part("preview"), preview).Label(preview+" · "+entry.ref).Icon(historyCompareIcon).
 				IconOnly().Ghost().Size(25, 26).Tooltip(preview).Disabled(busy).Clicked() {
 				row.C.After(func() { m.openGitStashReview(entry.ref, entry.oid, entry.message) })
@@ -368,7 +408,7 @@ func (m *editorApp) gitStashesView(c ui.C, busy bool) {
 			if ui.Button(row.C, uiText("应用")).Ghost().Height(26).Disabled(busy).Clicked() {
 				row.C.After(func() { m.startGit(gitStashApply, entry.ref+"\x00"+entry.oid, nil) })
 			}
-			if ui.Button(row.C, uiText("弹出")).Ghost().Height(26).Disabled(busy).Clicked() {
+			if !independent && ui.Button(row.C, uiText("弹出")).Ghost().Height(26).Disabled(busy).Clicked() {
 				row.C.After(func() { m.startGit(gitStashPop, entry.ref+"\x00"+entry.oid, nil) })
 			}
 			remove := uiText("删除贮藏…")
@@ -440,7 +480,8 @@ func (m *editorApp) gitStashDialog(c ui.C) {
 				git.stashConfirm = false
 				message := strings.TrimSpace(git.stashMessage.Text())
 				if shelf {
-					message = gitShelfPrefix + message
+					m.startGit(gitShelfSave, message, nil)
+					return
 				}
 				m.startGit(gitStashSave, message, nil)
 			})

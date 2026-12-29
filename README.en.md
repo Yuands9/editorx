@@ -16,10 +16,12 @@
 
 | System | Download |
 | --- | --- |
-| Windows 10/11 · Intel or AMD (x64) | [Download x64 installer](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-Setup-x64.exe) |
-| Windows 11 · ARM64 | [Download ARM64 installer](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-Setup-arm64.exe) |
-| macOS 13 or later · Apple Silicon | [Download Apple Silicon ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-arm64.zip) |
-| macOS 13 or later · Intel | [Download Intel ZIP](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-amd64.zip) |
+| Windows 10/11 · Intel or AMD (x64) | `EditorX-Setup-x64.exe` |
+| Windows 11 · ARM64 | `EditorX-Setup-arm64.exe` |
+| macOS 13 or later · Apple Silicon | `EditorX-macos-arm64.zip` |
+| macOS 13 or later · Intel | `EditorX-macos-amd64.zip` |
+
+Choose the matching asset from [GitHub releases](https://github.com/Yuands9/editorx/releases) or [CNB releases](https://cnb.cool/yuands9/editorx/-/releases). Each platform is published separately. If your platform is missing from the newest release, use the previous release that provides it.
 
 - **Windows** lets you choose an installation folder. User data lives in its `data` subfolder and is retained when you uninstall. The installer includes the offline document components, whiteboard, and Ctool. The whiteboard and HTML, Excel, and PDF views use Microsoft Edge WebView2.
 - **Upgrading** supports installing into your previous program folder or choosing your previous program or data folder when first launching the installed app. Updates use a matching delta when available and fall back to the complete executable. Earlier updaters can still use the original update asset names.

@@ -17,16 +17,20 @@ import (
 )
 
 type gitCommitReview struct {
-	open     bool
-	attempt  gitCommitAttempt
-	diff     gitReviewState
-	snapshot *ui.EffectState[gitCommitReviewSnapshot, int]
-	problem  string
+	identity          gitIdentityForm
+	runTest, prepared bool
+	prepare           *ui.EffectState[int, int]
+	open              bool
+	attempt           gitCommitAttempt
+	diff              gitReviewState
+	snapshot          *ui.EffectState[gitCommitReviewSnapshot, int]
+	problem           string
 }
 
 type gitCommitReviewSnapshot struct {
-	version [32]byte
-	changes []gitChange
+	identity gitIdentity
+	version  [32]byte
+	changes  []gitChange
 }
 
 func (m *editorApp) openGitCommitReview(action gitAction, message string, paths []string, pushRemote string) {
@@ -55,6 +59,7 @@ func readGitCommitReviewSnapshot(ctx context.Context, attempt gitCommitAttempt) 
 	if err != nil {
 		return result, err
 	}
+	result.identity = readGitIdentity(ctx, git, attempt.root)
 	status, err := readGitStatus(ctx, git, attempt.root)
 	if err != nil {
 		return result, err
@@ -148,6 +153,7 @@ func (m *editorApp) showGitCommitReview(c ui.C) {
 			if err != nil {
 				review.problem = err.Error()
 			} else {
+				review.identity.set(snapshot.identity)
 				review.attempt.reviewedVersion = &snapshot.version
 				review.diff.changes = snapshot.changes
 				if len(snapshot.changes) != 0 {
@@ -159,9 +165,32 @@ func (m *editorApp) showGitCommitReview(c ui.C) {
 	}
 	m.updateGitReview(c.Part("diff-update"), &review.diff, m.invalidator.Invalidate)
 	attempt := &review.attempt
+	rules := m.gitActivity.preferences.Checks
+	if review.prepare != nil {
+		ui.Effect(c.Part("format"), review.prepare, 0)
+		if changed, err, done := review.prepare.Take(); done {
+			review.prepare = nil
+			if changed > 0 {
+				m.checkFiles = true
+				m.openGitCommitReview(attempt.action, attempt.message, attempt.paths, attempt.pushRemote)
+				git.commitReview.prepared = err == nil
+				if err != nil {
+					git.commitReview.problem = err.Error()
+				}
+				return
+			}
+			if err != nil {
+				review.problem = err.Error()
+			} else {
+				review.prepared = true
+				review.problem = ""
+			}
+		}
+	}
+	needPrepare := (rules.Format || rules.Imports) && !review.diff.staged && !review.prepared && len(attempt.paths) > 0
 	dismiss := func() { git.commitReview = nil }
 	title := uiText("审阅提交") + " · " + m.gitRepositoryLabel(attempt.root)
-	spec := ui.ModalSpec{Width: min(1090, c.Bounds().Width-24), Height: min(760, c.Bounds().Height-24)}
+	spec := ui.ModalSpec{Width: min(1090, c.Bounds().Width-24), Height: min(760, c.Bounds().Height-24), NoClose: review.prepare != nil}
 	if ui.ModalWith(c, &review.open, title, spec, func() {
 		ui.Column(c).Fill().MinHeight(0).Gap(7).Children(func() {
 			scope := uiText("提交所选文件")
@@ -172,6 +201,28 @@ func (m *editorApp) showGitCommitReview(c ui.C) {
 				scope += " · " + uiText("修改上次提交")
 			}
 			ui.Text(c, attempt.branch+" · "+scope).Bold().FillWidth().Ellipsis()
+			review.identity.view(c.Part("identity"))
+			if rules.Test != "" {
+				ui.Checkbox(c.Part("run-test"), &review.runTest, uiText("信任当前项目并运行")+" "+rules.Test)
+			}
+			if needPrepare {
+				if ui.Button(c.Part("prepare"), uiText("按设置整理所选文件并重新审阅")).Outline().Disabled(review.prepare != nil || attempt.reviewedVersion == nil).Clicked() {
+					c.After(func() {
+						for _, tab := range m.tabs {
+							if tab.doc.path != "" && gitPathWithin(attempt.root, tab.doc.path) && (tab.modified() || tab.savingText != nil || tab.hasResultDraft()) {
+								review.problem = uiText("请先保存或关闭有未保存修改的标签：") + tab.title()
+								return
+							}
+						}
+						input := *attempt
+						review.prepare = ui.NewEffect[int, int](func(ctx context.Context) (int, error) {
+							ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+							defer cancel()
+							return prepareGitSources(ctx, rules, input)
+						})
+					})
+				}
+			}
 			ui.Scroll(c.Part("message")).FillWidth().MaxHeight(75).Scrollbars().Children(func() {
 				ui.Wrap(c, attempt.message).FillWidth()
 			})
@@ -185,12 +236,16 @@ func (m *editorApp) showGitCommitReview(c ui.C) {
 			}
 		})
 	}, func() {
-		if ui.Button(c.Part("cancel"), uiText("取消")).Ghost().Clicked() {
+		if ui.Button(c.Part("cancel"), uiText("取消")).Ghost().Disabled(review.prepare != nil).Clicked() {
 			c.After(dismiss)
 		}
 		if ui.Button(c.Part("commit"), uiText("确认提交")).Icon(gitCommitIcon).
-			Disabled(attempt.reviewedVersion == nil || git.request != nil).Clicked() {
+			Disabled(attempt.reviewedVersion == nil || git.request != nil || needPrepare || rules.Test != "" && !review.runTest || !review.identity.ready()).Clicked() {
 			c.After(func() {
+				attempt.identity = review.identity.value()
+				if review.runTest {
+					attempt.test = rules.Test
+				}
 				dismiss()
 				if !strings.EqualFold(git.directory, attempt.directory) || git.snapshot.branch != attempt.branch {
 					git.commitProblem = uiText("分支或变更状态已变化，请刷新后重新审阅。")

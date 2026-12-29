@@ -92,13 +92,13 @@ func TestOpenTabsKeyboardAndLongDraft(t *testing.T) {
 	}
 	check(s.Keys(testPrimaryKeys("Ctrl+Alt+P")))
 	check(s.Frame())
-	if m.palette.list.Selected() != 14 {
+	if m.palette.list.Selected() != 0 || m.palette.matches[0].tabID != m.active.id {
 		t.Fatal("current tab was not selected")
 	}
 	check(s.Keys("Down"))
 	check(s.Keys("Enter"))
-	if m.active != m.tabs[0] {
-		t.Fatal("first item skipped")
+	if m.active != m.tabs[13] {
+		t.Fatal("previously active tab was not next in the list")
 	}
 	check(s.Keys(testPrimaryKeys("Ctrl+Alt+P")))
 	check(s.Type("TC006"))

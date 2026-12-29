@@ -317,9 +317,14 @@ func (m *editorApp) startGit(action gitAction, input string, paths []string) {
 		git.commitAI.request, git.commitAI.paths, git.commitAI.original = nil, nil, ""
 	}
 	directory := git.directory
+	if action == gitPull || action == gitPullRebase {
+		if input == "" || input == git.snapshot.branch+"\x00"+git.snapshot.tracking {
+			input = gitPullSelection(git.snapshot.branch, git.snapshot.tracking, git.snapshot.trackingSource())
+		}
+	}
 	var openFiles []string
 	if action.updatesOpenFiles() {
-		requiresSavedFiles := action == gitSwitchRebase || action == gitMergeBranch || action == gitRebaseBranch || action == gitInteractiveRebase ||
+		requiresSavedFiles := action == gitShelfSave || action == gitStashApply || action == gitStashPop || action == gitSwitchRebase || action == gitMergeBranch || action == gitRebaseBranch || action == gitInteractiveRebase ||
 			action == gitContinueBranch || action == gitAbortBranch || action == gitSkipBranch || action == gitPullRebase || action == gitPullWithStash || action == gitPullRebaseWithStash || action == gitRestorePullStash ||
 			action == gitCherryPickCommit || action == gitRevertCommit || action == gitApplyPatch
 		git.fileHashes = make(map[string][32]byte)
@@ -362,7 +367,7 @@ func (m *editorApp) startGit(action gitAction, input string, paths []string) {
 		}
 	}
 	git.request = ui.NewEffect[gitResult, int](func(ctx context.Context) (gitResult, error) {
-		return runProjectGit(ctx, directory, action, input, paths, openFiles), nil
+		return runProjectGit(m.gitCommandContext(ctx), directory, action, input, paths, openFiles), nil
 	})
 }
 
@@ -408,6 +413,7 @@ func (m *editorApp) startGitBranchBatch(roots []string, branch gitBranchRef) {
 
 func (m *editorApp) updateProjectGit(c ui.C) {
 	git := &m.tools.git
+	m.updateAutoFetch(c.Part("auto-fetch"))
 	m.updateGitCommitAI(c.Part("git-commit-ai"))
 	m.updateGitWatch(c.Part("git-watch"))
 	if git.request == nil {
@@ -438,6 +444,7 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		}
 	}
 	m.refreshGitWorkspaceAfterResult(result)
+	keepCommitDraft := false
 	if attempt := git.commitAttempt; attempt != nil && !attempt.open {
 		if result.commitWarning != "" {
 			if m.gitPanelInCurrentProject(attempt.root) {
@@ -448,6 +455,19 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 			return
 		}
 		git.commitAttempt = nil
+		if d := attempt.lines; d != nil {
+			keepCommitDraft = git.amend || strings.TrimSpace(git.commit.Text()) != attempt.message
+			if !result.committed {
+				d.problem = result.commitProblem
+				if d.problem == "" {
+					d.problem = result.fail
+				}
+				if err != nil {
+					d.problem = err.Error()
+				}
+				m.gitActivity.partial = d
+			}
+		}
 		if result.commitProblem != "" {
 			git.commitProblem = result.commitProblem
 			m.notifyGitResult(string(result.action), result.commitProblem)
@@ -491,15 +511,27 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 	}
 	if notifyRefresh || result.action.reportsResult() {
 		notice := gitOperationNotice{action: string(result.action), root: result.status.root, problem: result.fail, details: details, note: result.note}
+		m.attachGitReport(&notice, result)
 		switch {
 		case conflicted:
 			notice.next = gitNoticeConflicts
+		case result.fixup != nil:
+			notice.next, notice.fixup = gitNoticeFixup, result.fixup
 		case result.pullBlocked != nil:
 			notice.problem, notice.next = uiText("本地改动阻止了拉取"), gitNoticePullBlock
 		case result.action == gitPushBranch && result.fail != "" && result.pushTarget.ref != "":
 			notice.push, notice.next = result.pushTarget, gitNoticePreviewPush
+			if len(result.pushChecks) > 0 {
+				notice.details += "\n" + result.note
+			}
 		}
 		m.addGitNotice(notice)
+		if result.fail == "" && (result.action == gitFetch || notice.next == gitNoticeUpdate) {
+			m.gitActivity.markFetched(notice.root)
+		}
+		if notice.next == gitNoticeUpdate && m.gitActivity.preferences.ShowUpdates && notice.report.head != notice.report.base && m.gitActivity.retry == nil {
+			m.openGitReport(notice)
+		}
 	}
 	if result.action == gitListMessages {
 		git.commitProblem = result.fail
@@ -587,6 +619,7 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 	previousRemote := git.remote
 	git.setDefaultRemote()
 	if result.action.updatesOpenFiles() {
+		m.checkFiles = true
 		m.refreshGitFiles(result, fileHashes)
 	}
 	if restore := git.restore; restore != nil && result.action == restore.action {
@@ -622,10 +655,11 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 			git.interactive.problem = result.fail
 		}
 	}
-	if result.fail == "" && (result.action == gitInteractiveRebase || result.action == gitContinueBranch || result.action == gitAbortBranch) {
-		if log := m.tools.gitLogDock; log != nil && strings.EqualFold(log.root, git.snapshot.root) {
-			log.loadLog(false)
-		}
+	// Restoring a file does not move HEAD. Keep the exact history selection,
+	// comparison, scroll position and navigation stack for the next file.
+	restoredFile := result.action == gitRestoreRevision || result.action == gitRestoreWorktree || result.action == gitRestoreHunk || result.action == gitRestoreMany || result.action == gitReverseFile
+	if result.committed || !restoredFile && result.action.updatesOpenFiles() && (result.fail == "" || result.status.operation != "" || result.action == gitFixup) {
+		m.refreshChangedGitLog(result.status.root)
 	}
 	if discard := git.stashDiscard; result.action == gitStashDrop && discard != nil {
 		discard.working = false
@@ -674,6 +708,7 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		if result.fail == "" {
 			if result.action == gitCreateTag {
 				tags.name.SetText("")
+				tags.annotation.SetText("")
 			}
 			tags.reload()
 		}
@@ -681,7 +716,7 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 	if result.statusValid {
 		m.updateGitConflictDialog(result, conflicted)
 		if result.pullBlocked != nil {
-			git.pullBlock = gitPullBlockDialog{open: true, paths: result.pullBlocked, branch: result.status.branch, upstream: result.status.tracking, details: details, rebase: result.action == gitPullRebase}
+			git.pullBlock = newGitPullBlock(result, details)
 			m.workspaceToolbar.git.open = false
 			m.showProjectGitPanel()
 		} else if result.action == gitPullWithStash || result.action == gitPullRebaseWithStash ||
@@ -691,6 +726,12 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 	}
 	if dialog := m.workspaceToolbar.git.confirm; dialog != nil && dialog.working {
 		dialog.working = false
+		if dialog.push != nil && len(result.pushChecks) > 0 && result.fail != "" {
+			dialog.push.options.until, dialog.push.options.retry = result.pushTarget.until, result.pushTarget.retry
+			dialog.push.plan, dialog.push.page = nil, nil
+			dialog.push.checks = result.pushChecks
+			dialog.push.options.force, dialog.push.confirmedForce = false, false
+		}
 		if result.fail == "" || result.pullBlocked != nil || result.status.operation != "" && result.action.updatesOpenFiles() {
 			m.workspaceToolbar.git.confirm = nil
 		}
@@ -701,19 +742,34 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 	if result.fail != "" {
 		if result.action == gitCommit || result.action == gitAmend || result.action == gitCommitSelected || result.action == gitAmendSelected {
 			git.pushAfterCommit, git.pushBranch = "", ""
-			if result.committed {
+			if result.committed && !keepCommitDraft {
 				git.commit.SetText("")
 				git.amend, git.commitMessages = false, nil
 			}
 		}
 		return
 	}
+	if retry := m.gitActivity.retry; retry != nil && editorPathsEqual(retry.root, result.status.root) {
+		switch result.action {
+		case gitPull, gitPullRebase, gitPullWithStash, gitPullRebaseWithStash, gitContinueBranch, gitSkipBranch:
+			if result.status.operation == "" && !result.status.hasConflicts() {
+				m.gitActivity.retry = nil
+				if retry.push.ref == "refs/heads/"+result.status.branch && result.status.mapping.remote == retry.push.remote && result.status.mapping.ref == retry.push.target {
+					m.followGitNotice(*retry)
+				}
+			}
+		case gitAbortBranch, gitSwitchBranch, gitSwitchBranchRef, gitSwitchRevision:
+			m.gitActivity.retry = nil
+		}
+	}
 	if result.action == gitCommit || result.action == gitAmend || result.action == gitCommitSelected || result.action == gitAmendSelected {
 		if m.ide != nil {
 			m.ide.gitBlame.next = time.Time{}
 		}
-		git.commit.SetText("")
-		git.amend, git.commitMessages = false, nil
+		if !keepCommitDraft {
+			git.commit.SetText("")
+			git.amend, git.commitMessages = false, nil
+		}
 		remote, branch := git.pushAfterCommit, git.pushBranch
 		git.pushAfterCommit, git.pushBranch = "", ""
 		if remote != "" {
@@ -751,7 +807,7 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		m.startGit(gitListBranches, "", nil)
 		return
 	}
-	if git.stashPage != "" && (result.action == gitStashSave || result.action == gitStashApply || result.action == gitStashPop || result.action == gitStashDrop) {
+	if git.stashPage != "" && (result.action == gitShelfSave || result.action == gitStashSave || result.action == gitStashApply || result.action == gitStashPop || result.action == gitStashDrop) {
 		git.stashMessage.SetText("")
 		m.startGit(gitListStashes, "", nil)
 	} else if git.showIgnored && (result.action == gitRefresh || result.action == gitStage || result.action == gitStageAll || result.action == gitUnstage) {
@@ -764,6 +820,10 @@ func (git *gitPanelState) setDefaultRemote() {
 		return
 	}
 	git.remote = ""
+	if slices.Contains(git.snapshot.remotes, git.snapshot.mapping.remote) {
+		git.remote = git.snapshot.mapping.remote
+		return
+	}
 	if len(git.snapshot.remotes) > 0 {
 		git.remote = git.snapshot.remotes[0]
 	}
@@ -912,85 +972,111 @@ func (m *editorApp) gitPanel(c ui.C, blocked bool) {
 	busy := blocked || git.request != nil
 	snapshot := git.snapshot
 	ui.Column(c).FillWidth().Grow(1).MinHeight(0).PadX(9).PadY(7).Gap(5).Children(func() {
-		paths := m.gitPanelProjects()
-		if !m.gitPanelInCurrentProject(git.directory) {
-			ui.Text(c, uiText("正在切换 Git 仓库…")).Muted().FontSize(12)
-			return
-		}
-		if git.directory == "" {
-			ui.Row(c).Gap(8).Items(ui.Center).Children(func() {
-				label := uiText("添加项目后可查看 Git 状态")
-				if m.ide == nil {
-					label = uiText("打开仓库中的文件或添加项目以查看 Git 状态")
-				}
-				if m.tools.repositories.scan != nil {
-					label = uiText("正在查找项目中的 Git 仓库…")
-				}
-				if git.issue != "" {
-					label = git.issue
-				}
-				ui.Text(c, label).Muted().FontSize(12)
-				if ui.Button(c, uiText("添加项目")).Outline().Height(28).Disabled(busy).Clicked() {
-					c.After(m.openFolder)
-				}
-			})
-			return
-		}
-		multiple := m.ide != nil && len(paths) > 1
-		m.gitRepositoryHeader(c.Part("repository"), paths, busy)
-		if snapshot.root != "" {
-			m.gitRemoteControls(c.Part("remotes"), busy, multiple)
-		}
-		if git.issue != "" {
-			ui.Wrap(c, git.issue).FillWidth().MaxHeight(52).Clip().Color(m.theme.Danger).FontSize(12)
-		} else if git.request != nil && git.message != "" {
-			ui.Text(c, git.message).Muted().FontSize(11).Ellipsis()
-		}
-		if snapshot.root == "" && !multiple {
-			if git.request == nil {
-				git.focusCommit = false
-			}
-			if git.request == nil && git.issue == "" {
-				ui.Row(c).Gap(8).Items(ui.Center).Children(func() {
-					ui.Text(c, uiText("此项目尚未初始化 Git")).Muted().FontSize(12)
-					if ui.Button(c, uiText("初始化仓库")).Outline().Height(28).Disabled(busy).Clicked() {
-						c.After(func() { m.startGit(gitInit, "", nil) })
-					}
+		if m.gitSidebarHeight(c) < 430 && snapshot.root != "" && git.stashPage == "" && m.gitPanelInCurrentProject(git.directory) {
+			ui.Scroll(c.Part("short-git-panel")).FillWidth().Grow(1).MinHeight(0).Scrollbars().Children(func() {
+				ui.Column(c).FillWidth().Gap(5).Children(func() {
+					m.gitPanelContents(c, blocked, true)
 				})
-			}
-			return
-		}
-		m.gitBranchOperationControls(c.Part("operation"), snapshot.root, snapshot.operation, busy)
-		if snapshot.pullBackup.oid != "" && snapshot.branch == snapshot.pullBackup.branch && snapshot.operation == "" &&
-			ui.Button(c.Part("restore-pull-backup"), uiText(string(gitRestorePullStash))).Secondary().Height(27).Disabled(busy || snapshot.hasConflicts()).Clicked() {
-			c.After(func() { m.startGit(gitRestorePullStash, "", nil) })
-		}
-		if snapshot.operation == "" && snapshot.hasConflicts() {
-			m.gitConflictsButton(c.Part("conflict-list"), busy)
-		}
-		if git.mergeEditor == nil || m.active != git.conflict {
-			m.gitConflictToolbar(c.Part("conflicts"), blocked)
-		}
-		if git.stashPage != "" {
-			m.gitStashesView(c.Part("stashes"), busy)
-			return
-		}
-		changes := func() {
-			m.gitCommitTools(c.Part("changes-toolbar"), busy)
-			m.gitChangesView(c.Part("changes"), blocked || git.projectScope.path != "" || git.request != nil && git.requestAction != gitRefresh)
-		}
-		commit := func() { m.gitCommitComposer(c.Part("commit"), busy || snapshot.root == "" || snapshot.operation != "") }
-		if m.maximizedPanel != panelGit || c.Bounds().Width < 850 {
-			changes()
-			commit()
-			return
-		}
-		ui.Row(c.Part("git-columns")).FillWidth().Grow(1).MinHeight(0).Gap(12).Children(func() {
-			ui.Column(c.Part("git-files")).Grow(1).FillHeight().MinWidth(0).MinHeight(0).Pad(9).
-				Radius(9).Background(m.theme.Card).Children(changes)
-			ui.Scroll(c.Part("git-composer")).Width(360).FillHeight().Shrink(0).MinHeight(0).Scrollbars().Children(func() {
-				ui.Column(c).FillWidth().Children(commit)
 			})
+			m.gitCommitComposer(c.Part("commit"), busy || snapshot.operation != "")
+			return
+		}
+		m.gitPanelContents(c, blocked, false)
+	})
+}
+
+func (m *editorApp) gitPanelContents(c ui.C, blocked, pinComposer bool) {
+	git := &m.tools.git
+	busy := blocked || git.request != nil
+	snapshot := git.snapshot
+	paths := m.gitPanelProjects()
+	if !m.gitPanelInCurrentProject(git.directory) {
+		ui.Text(c, uiText("正在切换 Git 仓库…")).Muted().FontSize(12)
+		return
+	}
+	if git.directory == "" {
+		ui.Row(c).Gap(8).Items(ui.Center).Children(func() {
+			label := uiText("添加项目后可查看 Git 状态")
+			if m.ide == nil {
+				label = uiText("打开仓库中的文件或添加项目以查看 Git 状态")
+			}
+			if m.tools.repositories.scan != nil {
+				label = uiText("正在查找项目中的 Git 仓库…")
+			}
+			if git.issue != "" {
+				label = git.issue
+			}
+			ui.Text(c, label).Muted().FontSize(12)
+			if ui.Button(c, uiText("添加项目")).Outline().Height(28).Disabled(busy).Clicked() {
+				c.After(m.openFolder)
+			}
+		})
+		return
+	}
+	multiple := m.ide != nil && len(paths) > 1
+	if snapshot.root != "" && c.Bounds().Width < 1120 && m.gitActivity.collapsed {
+		if ui.Button(c.Part("expand-repo"), m.gitRepositoryLabel(snapshot.root)+" · "+snapshot.branch).Ghost().Icon(chevronRightIcon).Height(25).FillWidth().Ellipsis().Tooltip(uiText("展开或收起仓库信息")).Clicked() {
+			m.gitActivity.collapsed = false
+		}
+	} else {
+		m.gitRepositoryHeader(c.Part("repository"), paths, busy)
+	}
+	if snapshot.root != "" {
+		m.gitRemoteControls(c.Part("remotes"), busy, multiple)
+	}
+	if git.issue != "" {
+		ui.Wrap(c, git.issue).FillWidth().MaxHeight(52).Clip().Color(m.theme.Danger).FontSize(12)
+	} else if git.request != nil && git.message != "" {
+		ui.Text(c, git.message).Muted().FontSize(11).Ellipsis()
+	}
+	if snapshot.root == "" && !multiple {
+		if git.request == nil {
+			git.focusCommit = false
+		}
+		if git.request == nil && git.issue == "" {
+			ui.Row(c).Gap(8).Items(ui.Center).Children(func() {
+				ui.Text(c, uiText("此项目尚未初始化 Git")).Muted().FontSize(12)
+				if ui.Button(c, uiText("初始化仓库")).Outline().Height(28).Disabled(busy).Clicked() {
+					c.After(func() { m.startGit(gitInit, "", nil) })
+				}
+			})
+		}
+		return
+	}
+	m.gitBranchOperationControls(c.Part("operation"), snapshot.root, snapshot.operation, busy)
+	if snapshot.pullBackup.oid != "" && snapshot.branch == snapshot.pullBackup.branch && snapshot.operation == "" &&
+		ui.Button(c.Part("restore-pull-backup"), uiText(string(gitRestorePullStash))).Secondary().Height(27).Disabled(busy || snapshot.hasConflicts()).Clicked() {
+		c.After(func() { m.startGit(gitRestorePullStash, "", nil) })
+	}
+	if snapshot.operation == "" && snapshot.hasConflicts() {
+		m.gitConflictsButton(c.Part("conflict-list"), busy)
+	}
+	if git.mergeEditor == nil || m.active != git.conflict {
+		m.gitConflictToolbar(c.Part("conflicts"), blocked)
+	}
+	if git.stashPage != "" {
+		m.gitStashesView(c.Part("stashes"), busy)
+		return
+	}
+	changes := func() {
+		m.gitCommitTools(c.Part("changes-toolbar"), busy)
+		m.gitChangesView(c.Part("changes"), blocked || git.projectScope.path != "" || git.request != nil && git.requestAction != gitRefresh)
+	}
+	if pinComposer {
+		ui.Column(c).FillWidth().Height(110).Gap(4).Children(changes)
+		return
+	}
+	commit := func() { m.gitCommitComposer(c.Part("commit"), busy || snapshot.root == "" || snapshot.operation != "") }
+	if m.maximizedPanel != panelGit || c.Bounds().Width < 850 {
+		changes()
+		commit()
+		return
+	}
+	ui.Row(c.Part("git-columns")).FillWidth().Grow(1).MinHeight(0).Gap(12).Children(func() {
+		ui.Column(c.Part("git-files")).Grow(1).FillHeight().MinWidth(0).MinHeight(0).Pad(9).
+			Radius(9).Background(m.theme.Card).Children(changes)
+		ui.Scroll(c.Part("git-composer")).Width(360).FillHeight().Shrink(0).MinHeight(0).Scrollbars().Children(func() {
+			ui.Column(c).FillWidth().Children(commit)
 		})
 	})
 }
@@ -1013,6 +1099,8 @@ func (m *editorApp) gitRepositoryHeader(c ui.C, roots []string, busy bool) {
 			}
 			if git.snapshot.root == "" {
 				m.gitRepositoryActions(c.Part("more"), busy, m.ide != nil && len(roots) > 1)
+			} else if c.Bounds().Width < 1120 && ui.Button(c.Part("collapse-repo"), uiText("展开或收起仓库信息")).Icon(chevronDownIcon).IconOnly().Ghost().Size(23, 22).Tooltip(uiText("展开或收起仓库信息")).Clicked() {
+				m.gitActivity.collapsed = true
 			}
 		})
 		if git.snapshot.root != "" {
@@ -1084,6 +1172,10 @@ func (m *editorApp) gitRepositoryActions(c ui.C, busy, multiple bool) {
 		git.repositoryMenu = !git.repositoryMenu
 	}
 	ui.Menu(c, button, &git.repositoryMenu, func(items *ui.MenuItems) {
+		m.gitManagementMenu(c, items, git.snapshot.root)
+		if items.Item(uiText("更新选项…")).Icon(gitPullIcon).Disabled(git.snapshot.root == "").Clicked() {
+			c.After(m.openGitUpdateOptions)
+		}
 		if items.Item(uiText("刷新 Git 状态")).Icon(refreshIcon).Clicked() {
 			c.After(func() {
 				m.tools.repositories.refresh, m.tools.gitOverview.refresh = true, true
@@ -1098,6 +1190,9 @@ func (m *editorApp) gitRepositoryActions(c ui.C, busy, multiple bool) {
 		}
 		if multiple && items.Item(uiText("批量更新仓库")).Icon(gitPullIcon).Clicked() {
 			c.After(m.openGitBatchUpdate)
+		}
+		if len(m.gitPanelProjects()) > 1 && items.Item(uiText("批量审阅推送")).Icon(exportIcon).Clicked() {
+			c.After(m.openGitPushBatch)
 		}
 		if items.Item(uiText("管理 Git 远程仓库")).Disabled(status.root == "").Clicked() {
 			c.After(func() { m.openGitRemotes(status.root) })

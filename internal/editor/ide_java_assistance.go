@@ -393,6 +393,18 @@ func (m *editorApp) optimizeJavaImports() {
 	}
 	editor := tab.source.text
 	value := editor.CommittedString()
+	start, end, replacement, status := organizedJavaImports(value)
+	if status == "" {
+		return
+	}
+	if value[start:end] != replacement {
+		editor.ReplaceRange(text.Range{Start: editor.RuneIndex(start), End: editor.RuneIndex(end)}, replacement)
+	}
+	m.status = status
+	tab.source.focus = true
+}
+
+func organizedJavaImports(value string) (int, int, string, string) {
 	tokens := javaSourceTokens(value)
 	type javaImport struct {
 		start, end      int
@@ -407,12 +419,12 @@ func (m *editorApp) optimizeJavaImports() {
 		for i++; i < len(tokens) && tokens[i].value != ";" && tokens[i].value != "{"; i++ {
 		}
 		if i >= len(tokens) || tokens[i].value != ";" || i <= first+1 {
-			return
+			return 0, 0, "", ""
 		}
 		imports = append(imports, javaImport{tokens[first].start, tokens[i].end, tokens[i-1].value, value[tokens[first].start:tokens[i].end]})
 	}
 	if len(imports) == 0 {
-		return
+		return 0, 0, "", ""
 	}
 	start, end := imports[0].start, imports[len(imports)-1].end
 	body := value[end:]
@@ -426,8 +438,7 @@ func (m *editorApp) optimizeJavaImports() {
 	seen := make(map[string]bool)
 	for i, entry := range imports {
 		if i > 0 && strings.TrimSpace(value[imports[i-1].end:entry.start]) != "" {
-			m.status = uiText("导入区包含注释，请先整理注释")
-			return
+			return 0, 0, "", uiText("导入区包含注释，请先整理注释")
 		}
 		if seen[entry.statement] {
 			continue
@@ -451,9 +462,5 @@ func (m *editorApp) optimizeJavaImports() {
 		}
 		replacement += strings.Join(static, "\n")
 	}
-	if value[start:end] != replacement {
-		editor.ReplaceRange(text.Range{Start: editor.RuneIndex(start), End: editor.RuneIndex(end)}, replacement)
-	}
-	m.status = fmt.Sprintf(uiText("已整理 %d 条导入"), len(imports))
-	tab.source.focus = true
+	return start, end, replacement, fmt.Sprintf(uiText("已整理 %d 条导入"), len(imports))
 }

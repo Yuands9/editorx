@@ -251,7 +251,8 @@ func TestGitBatchUpdateKeepsIndependentOutcomes(t *testing.T) {
 		t.Fatal("repository preview did not show separate incoming and outgoing counts")
 	}
 	clickGitWorkflow(t, session, "全选可更新仓库")
-	clickGitWorkflow(t, session, "更新所选仓库")
+	clickGitWorkflow(t, session, "更新 2 个仓库")
+	waitGitWorkflow(t, session, func() bool { return len(m.gitBatch.outcomes) >= 1 })
 	waitGitWorkflow(t, session, func() bool { return m.tools.git.request == nil && len(m.gitBatch.outcomes) == 2 })
 	if got := runA(rootB, "show", "HEAD:merge.txt"); got != "incoming beta" {
 		t.Fatalf("a conflict in alpha blocked beta: %q", got)

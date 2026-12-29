@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
@@ -27,6 +28,8 @@ type navigationItem struct {
 	lowerLabel                           string
 	javaRank                             int
 	tabID                                int
+	groupID                              int
+	lastActivated                        uint64
 	unsaved                              bool
 	action                               editorShortcut
 	disabled                             bool
@@ -54,6 +57,14 @@ type paletteProjectResult struct {
 type navigationPalette struct {
 	open, commands, focus, all bool
 	openTabs, dirtyOnly        bool
+	tabProject                 string
+	tabGroup                   int
+	tabProjects                []string
+	tabGroupIDs                []int
+	tabGroupNames              map[int]string
+	tabSelection               map[int]bool
+	tabMoveGroup               int
+	closeSavedTargets          []*editorTab
 	query                      ui.Field
 	items, matches             []navigationItem
 	lastQuery                  string
@@ -177,6 +188,13 @@ func distinguishOpenTabs(items []navigationItem) {
 func (m *editorApp) openTabPalette() {
 	state := &navigationPalette{open: true, openTabs: true, focus: true, dirty: true}
 	m.palette, m.fileMenu = state, false
+	m.collectTabPaletteItems(state)
+}
+
+func (m *editorApp) collectTabPaletteItems(state *navigationPalette) {
+	state.items = state.items[:0]
+	state.tabProjects, state.tabGroupIDs = []string{""}, []int{0}
+	state.tabGroupNames = make(map[int]string)
 	for _, tab := range m.tabs {
 		var details []string
 		if tab == m.active {
@@ -189,8 +207,14 @@ func (m *editorApp) openTabPalette() {
 		if tab.isPinned() {
 			details = append(details, uiText("已固定"))
 		}
+		var groupID int
 		if tab.group != nil {
 			details = append(details, tab.group.Name)
+			groupID = tab.group.ID
+			if !slices.Contains(state.tabGroupIDs, groupID) {
+				state.tabGroupIDs = append(state.tabGroupIDs, groupID)
+				state.tabGroupNames[groupID] = tab.group.Name
+			}
 		}
 		draft := tab.draftSummary()
 		if tab.doc.path != "" {
@@ -201,10 +225,30 @@ func (m *editorApp) openTabPalette() {
 			details = append(details, tab.format())
 		}
 		label, detail := tab.tabTitle(), strings.Join(details, " · ")
+		project := m.projectRoot(tab.doc.path)
+		if project != "" && !slices.Contains(state.tabProjects, project) {
+			state.tabProjects = append(state.tabProjects, project)
+		}
 		state.items = append(state.items, navigationItem{tabID: tab.id, label: label, detail: detail,
-			path: tab.doc.path, draft: draft, unsaved: dirty, search: strings.ToLower(label + " " + detail)})
+			path: tab.doc.path, project: project, groupID: groupID, lastActivated: tab.lastActivated,
+			draft: draft, unsaved: dirty, search: strings.ToLower(label + " " + detail)})
 	}
 	distinguishOpenTabs(state.items)
+	if !slices.Contains(state.tabProjects, state.tabProject) {
+		state.tabProject = ""
+	}
+	if !slices.Contains(state.tabGroupIDs, state.tabGroup) {
+		state.tabGroup = 0
+	}
+	if !slices.Contains(state.tabGroupIDs, state.tabMoveGroup) {
+		state.tabMoveGroup = 0
+	}
+	for id := range state.tabSelection {
+		if !slices.ContainsFunc(m.tabs, func(tab *editorTab) bool { return tab.id == id }) {
+			delete(state.tabSelection, id)
+		}
+	}
+	state.dirty = true
 }
 
 func (m *editorApp) openNavigationPalette(commands bool) {
@@ -548,6 +592,9 @@ func (state *navigationPalette) beginFilter() (string, navigationItem, bool) {
 	if !state.dirty && query == state.lastQuery {
 		return query, navigationItem{}, false
 	}
+	if query != state.lastQuery {
+		state.closeSavedTargets = nil
+	}
 	var selected navigationItem
 	if index := state.list.Selected(); query == state.lastQuery && index >= 0 && index < len(state.matches) {
 		selected = state.matches[index]
@@ -633,7 +680,8 @@ func (state *navigationPalette) filter() {
 		// Keep distinct tabs and do not truncate to the project search limit.
 		var buckets [5][]navigationItem
 		for _, item := range state.items {
-			if state.dirtyOnly && !item.unsaved {
+			if state.dirtyOnly && !item.unsaved || state.tabProject != "" && item.project != state.tabProject ||
+				state.tabGroup != 0 && item.groupID != state.tabGroup {
 				continue
 			}
 			if rank := paletteMatch(item, query); rank >= 0 {
@@ -642,6 +690,7 @@ func (state *navigationPalette) filter() {
 		}
 		results := state.matches[:0]
 		for _, bucket := range buckets {
+			slices.SortStableFunc(bucket, func(a, b navigationItem) int { return cmp.Compare(b.lastActivated, a.lastActivated) })
 			results = append(results, bucket...)
 		}
 		state.setMatches(results, selected)
@@ -820,10 +869,7 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 			c.After(func() { m.chooseNavigationItem(state.list.Selected()) })
 		}
 		if state.openTabs {
-			if ui.Checkbox(c.Part("dirty-only"), &state.dirtyOnly, uiText("仅看未保存")).Changed() {
-				state.dirty, state.focus = true, true
-				state.filter()
-			}
+			m.tabPaletteActions(c.Part("manage-tabs"), state)
 		}
 		if len(state.projects) > 1 {
 			label := uiText("全部项目")
@@ -841,9 +887,13 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 		state.list.Label = func(index int) string { return state.matches[index].label }
 		rows := len(state.matches)
 		if state.openTabs {
-			rows = len(state.items)
+			rows = max(3, rows)
 		}
-		rows = min(max(1, rows), 8, max(2, int(c.Bounds().Height-244)/44))
+		top := 244
+		if state.openTabs {
+			top += 64
+		}
+		rows = min(max(1, rows), 8, max(2, int(c.Bounds().Height-float32(top))/44))
 		ui.List(c.Part("results"), &state.list, len(state.matches), func(row ui.ListRow) {
 			item := state.matches[row.Index]
 			box := row.Element.Height(44).PadX(8).Gap(8).Items(ui.Center).Radius(6)
@@ -854,6 +904,20 @@ func (m *editorApp) navigationPaletteDialog(c ui.C) {
 				box.Background(m.theme.Selection)
 			}
 			box.Children(func() {
+				if state.openTabs {
+					checked := state.tabSelection[item.tabID]
+					if ui.Checkbox(row.C.Part("select-tab"), &checked, "").Label(uiText("选择标签") + " " + item.label).Changed() {
+						if checked {
+							if state.tabSelection == nil {
+								state.tabSelection = make(map[int]bool)
+							}
+							state.tabSelection[item.tabID] = true
+						} else {
+							delete(state.tabSelection, item.tabID)
+						}
+						state.closeSavedTargets = nil
+					}
+				}
 				icon := fileIcon
 				if item.workflow != "" || item.action != shortcutNone {
 					icon = blankMenuIcon

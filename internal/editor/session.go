@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 
 	"sync"
 	"time"
@@ -91,6 +92,7 @@ type projectSession struct {
 type windowSession struct {
 	Tabs                          []tabSession
 	TabGroups                     []tabGroup `json:",omitempty"`
+	NamedWorkspaceID              string     `json:",omitempty"`
 	Active                        int
 	Light, ShowFiles, ShowOutline bool
 	FilesVisibilityChosen         bool `json:",omitempty"`
@@ -236,6 +238,9 @@ func openWindowSessionStore(ctx context.Context, directory, fileName string) (*s
 		} else if recovered {
 			m.status = uiText("主会话记录损坏，已从上一份备份恢复")
 		}
+		if recovered {
+			m.recoverySummary = m.status
+		}
 		store.windows = append(store.windows, m)
 	}
 	if merged {
@@ -344,7 +349,7 @@ func (m *editorApp) snapshotSession() windowSession {
 	if slices.ContainsFunc(tabs, (*editorTab).isTemporaryLink) {
 		tabs = slices.DeleteFunc(slices.Clone(tabs), (*editorTab).isTemporaryLink)
 	}
-	state := windowSession{Active: slices.Index(tabs, m.active), Light: m.light, ShowFiles: m.showFiles, ShowOutline: m.showOutline,
+	state := windowSession{Active: slices.Index(tabs, m.active), Light: m.light, ShowFiles: m.showFiles, ShowOutline: m.showOutline, NamedWorkspaceID: m.namedWorkspaceKey,
 		FilesVisibilityChosen: m.filesVisibilityChosen,
 		FilesWidth:            m.filesSplit.Pos, OutlineRatio: 1 - m.outlineSplit.Ratio,
 		AIEditorRatio: m.aiEditorSplit.Ratio, AIPromptRatio: m.aiPromptSplit.Ratio, Frame: m.windowFrame, Maximized: m.maximized}
@@ -449,7 +454,9 @@ func (m *editorApp) snapshotSession() windowSession {
 		}
 		if saved := tab.pendingText; saved != nil {
 			item.Source, item.Saved = saved.Source, saved.Saved
+			item.SourceText, item.SavedText = saved.SourceText, saved.SavedText
 			item.SavedMatchesSource = saved.SavedMatchesSource
+			item.RecoveryNotice = saved.RecoveryNotice
 			if item.SavedMatchesSource {
 				item.Saved = ""
 			}
@@ -483,6 +490,12 @@ func (m *editorApp) restoreSession(state windowSession) {
 	_ = m.restoreSessionWithProgress(context.Background(), state, nil)
 }
 
+func cleanSessionText(item tabSession) bool {
+	return item.Path != "" && previewFormat(item.Path) == "" && !item.Picture && item.Office == nil &&
+		!item.FormatDirty && (item.SavedMatchesSource || item.Source.Content == item.Saved) && !item.JSONCompare && item.JSONResultKind == "" &&
+		(item.LargeEdit == nil || !item.LargeEdit.hasChanges() && item.LargeEdit.BasePath == "")
+}
+
 func (m *editorApp) loadRestoredTextTab(tab *editorTab) {
 	if tab == nil || tab.pendingText == nil {
 		return
@@ -514,10 +527,22 @@ func (m *editorApp) loadRestoredTextTab(tab *editorTab) {
 		tab.doc = doc
 		source.Content = doc.saved
 	} else {
+		if item.SourceText != nil && m.store != nil {
+			var value strings.Builder
+			filename := filepath.Join(m.store.directory, m.store.fileName+sessionTextSuffix)
+			if _, readErr := item.SourceText.readInto(filename, path, &value); readErr != nil {
+				tab.pendingText = item
+				tab.recoveryNotice = true
+				m.status = uiText("原文件和会话副本暂时无法读取，恢复记录已保留")
+				return
+			}
+			source.Content, item.Saved = value.String(), value.String()
+		}
 		tab.doc.saved = item.Saved
 		m.status = fmt.Sprintf(uiText("已恢复会话；%d 个文件或目录暂时无法读取，文本副本已保留"), 1)
 	}
 	restorePane(tab.source, source)
+	tab.recoveryNotice = false
 	tab.syncBookmarks()
 	tab.search.ready = false
 	tab.search.refresh()
@@ -531,6 +556,7 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 	}
 	m.backgroundPreviews = nil
 	m.tabs, m.active = nil, nil
+	m.namedWorkspaceKey = state.NamedWorkspaceID
 	if m.ide != nil {
 		m.ide.java.debug.breakpointConditions = cloneIDEBreakpointConditions(state.JavaBreakpointConditions)
 		m.ide.java.debug.watches = slices.Clone(state.JavaDebugWatches[:min(20, len(state.JavaDebugWatches))])
@@ -625,12 +651,10 @@ func (m *editorApp) restoreSessionWithProgress(ctx context.Context, state window
 		}
 		doc := document{formatDirty: item.FormatDirty, path: item.Path, saved: item.Saved, eol: item.EOL, bom: item.BOM, encoding: item.Encoding, diskHash: item.DiskHash}
 		previewKind := previewFormat(item.Path)
-		cleanText := item.Path != "" && previewKind == "" && !item.Picture && item.Office == nil &&
-			!item.FormatDirty && item.Source.Content == item.Saved && !item.JSONCompare && item.JSONResultKind == "" &&
-			(item.LargeEdit == nil || !item.LargeEdit.hasChanges() && item.LargeEdit.BasePath == "")
+		cleanText := cleanSessionText(item)
 		var pending *tabSession
 		// Show the session copy immediately if the original cannot be opened.
-		if index != activeIndex && cleanText && diskErr == nil {
+		if index != activeIndex && cleanText && (diskErr == nil || item.SourceText != nil) {
 			saved := item
 			pending = &saved
 			doc.saved, item.Source.Content = "", ""

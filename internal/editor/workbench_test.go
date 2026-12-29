@@ -189,6 +189,9 @@ func TestSearchResultsVirtualizationAndClosedTabs(t *testing.T) {
 	if err := s.Frame(); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.Driver().Advance(400 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
 	if m.results.total != 0 || m.results.truncated {
 		t.Fatal("stale result report")
 	}

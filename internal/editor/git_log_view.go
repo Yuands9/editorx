@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,13 +28,28 @@ func (m *editorApp) gitLogBrowser(c ui.C, s *gitReviewState) {
 				Ghost().Height(28).Tooltip(uiText("展开或收起分支列表")).Clicked() {
 				c.After(func() { s.logBranchesHidden = !s.logBranchesHidden })
 			}
-			search := ui.TextField(c.Part("search"), &s.logSearch, uiText("搜索提交记录"), uiText("提交说明或哈希")).Grow(1).MinWidth(90).Height(32)
+			search := ui.TextField(c.Part("search"), &s.logSearch, uiText("搜索提交记录"), uiText("说明、哈希、分支或标签")).Grow(1).MinWidth(90).Height(32)
 			author := ui.TextField(c.Part("author"), &s.logAuthor, uiText("提交作者"), uiText("所有作者")).Width(130).Height(32)
 			if ui.Button(c.Part("search-button"), uiText("搜索提交")).Icon(searchIcon).Height(32).Disabled(s.log != nil).Clicked() || (search.Submitted() || author.Submitted()) && s.log == nil {
 				c.After(func() { s.loadLog(false) })
 			}
 		})
 		ui.Row(c.Part("tools")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+			if s.docked {
+				if ui.Button(c.Part("activity"), uiText("操作记录")).Icon(historyCompareIcon).Ghost().Height(28).Clicked() {
+					c.After(func() { m.gitActivity.page = "history" })
+				}
+				if c.Bounds().Width >= 1000 {
+					for _, entry := range slices.Backward(m.gitOperations.items) {
+						if entry.next == gitNoticeUpdate && entry.report != nil && editorPathsEqual(entry.root, s.root) {
+							if ui.Button(c.Part("last-update"), uiText("本次更新")).Ghost().Height(28).Clicked() {
+								c.After(func() { m.openGitReport(entry) })
+							}
+							break
+						}
+					}
+				}
+			}
 			if len(s.logBack) != 0 && ui.Button(c.Part("back"), uiText("返回上一次提交位置")).Icon(chevronLeftIcon).IconOnly().
 				Ghost().Size(28, 28).Tooltip(uiText("返回上一次提交位置")).Disabled(s.log != nil).Clicked() {
 				c.After(func() { m.returnGitLog(s) })
@@ -48,6 +64,9 @@ func (m *editorApp) gitLogBrowser(c ui.C, s *gitReviewState) {
 					s.logSearch.SetText("")
 					s.logAuthor.SetText("")
 					s.logQuery, s.logDate = gitLogQuery{}, ""
+					if s.docked {
+						s.logScope = ""
+					}
 					s.loadLog(false)
 				})
 			}
@@ -247,8 +266,31 @@ func (m *editorApp) gitLogTable(c ui.C, s *gitReviewState) {
 				if s.docked && menu.Item(uiText("从此提交开始交互式变基…")).Disabled(len(strings.Fields(record.parents)) != 1).Clicked() {
 					row.C.After(func() { m.openGitInteractiveRebase(s.root, record.hash) })
 				}
+				if s.docked {
+					menu.Sub(uiText("提交操作"), func(items *ui.MenuItems) {
+						for _, action := range []gitAction{gitUndoLocal, gitResetTo, gitFixup, gitHosting} {
+							if items.Item(uiText(string(action)) + "…").Clicked() {
+								row.C.After(func() { m.openGitRepoAction(action, s.root, record.hash) })
+							}
+						}
+					})
+				}
 				if s.docked && menu.Item(uiText("在此提交创建标签…")).Clicked() {
 					row.C.After(func() { m.openGitTags(s.root, record.hash) })
+				}
+				if s.docked && menu.Item(uiText("推送至此提交")+"…").Clicked() {
+					row.C.After(func() {
+						repo := m.workspaceToolbar.git.repository(s.root)
+						if repo.head == "" && m.tools.git.snapshot.root == s.root {
+							m.openGitStatusPush(m.tools.git.snapshot, m.tools.git.remote)
+						} else {
+							m.openToolbarGitPush(repo)
+						}
+						if d := m.workspaceToolbar.git.confirm; d != nil && d.push != nil && d.repo.root == s.root {
+							d.push.options.until = record.hash
+							d.previewPush()
+						}
+					})
 				}
 				for _, entry := range []struct {
 					action gitAction
@@ -301,7 +343,11 @@ func (m *editorApp) gitLogDetails(c ui.C, s *gitReviewState) {
 	}
 	parents := strings.Fields(record.parents)
 	ui.Row(c.Part("file-heading")).FillWidth().Gap(5).Items(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf(uiText("变更文件 · %d"), len(s.changes))).Bold().FontSize(13).Grow(1).MinWidth(0).Ellipsis()
+		heading := uiText("变更文件 · %d")
+		if m.gitActivity.report == s {
+			heading = uiText("当前提交的文件 · %d")
+		}
+		ui.Text(c, fmt.Sprintf(heading, len(s.changes))).Bold().FontSize(13).Grow(1).MinWidth(0).Ellipsis()
 		if len(parents) > 1 {
 			options := make([]int, len(parents))
 			for i := range options {
@@ -365,6 +411,12 @@ func (m *editorApp) gitLogDetails(c ui.C, s *gitReviewState) {
 				row.C.After(func() { m.openGitLogFile(s, change) })
 			}
 			ui.ContextMenu(row.C.Part("file-actions"), item, func(menu *ui.MenuItems) {
+				if s.docked && menu.Item(uiText(string(gitReverseFile))+"…").Disabled(s.logMainline > 1 || len(parents) == 0 || change.original != "").Clicked() {
+					row.C.After(func() { m.openGitRepoAction(gitReverseFile, s.root, record.hash, change.path) })
+				}
+				if s.docked && menu.Item(uiText(string(gitHosting))+"…").Clicked() {
+					row.C.After(func() { m.openGitRepoAction(gitHosting, s.root, record.hash, change.path) })
+				}
 				if menu.Item(uiText("还原到此历史版本…")).Icon(historyCompareIcon).Disabled(strings.HasPrefix(change.status, "D")).Clicked() {
 					row.C.After(func() { m.openGitRevisionRestore(s, change) })
 				}

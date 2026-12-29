@@ -9,53 +9,126 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
+type recentFilesView struct {
+	query   ui.Field
+	list    ui.ListState
+	focused bool
+	last    string
+}
+
 func (m *editorApp) historyDialog(c ui.C) {
 	if !m.showHistory || m.store == nil {
 		m.clearPinnedHistory = false
+		m.recentFiles = recentFilesView{}
 		return
 	}
+	state := &m.recentFiles
+	history := m.store.history
+	items := make([]navigationItem, len(history))
+	for i, item := range history {
+		items[i] = navigationItem{label: filepath.Base(item.Path), path: item.Path,
+			search: strings.ToLower(item.Path)}
+	}
+	distinguishOpenTabs(items)
+	query := strings.ToLower(strings.TrimSpace(state.query.Text()))
+	var visible []int
+	for index, item := range items {
+		if paletteMatch(item, query) >= 0 {
+			visible = append(visible, index)
+		}
+	}
+	pick := func(index int) {
+		if index < 0 || index >= len(visible) {
+			return
+		}
+		item := history[visible[index]]
+		m.showHistory = false
+		if item.Directory {
+			m.chooseProjectWindow(item.Path)
+		} else {
+			m.load(item.Path)
+		}
+	}
 	ui.ModalWith(c, &m.showHistory, uiText("最近打开"), ui.ModalSpec{Width: 760}, func() {
-		ui.Scroll(c).FillWidth().Height(340).Children(func() {
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
-				for i, item := range m.store.history {
-					ui.Row(c.KeyInt(i)).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-						row := ui.Row(c).Grow(1).MinWidth(0).Height(56).PadX(10).Gap(10).Items(ui.Center).Radius(10)
-						row.HitWith(ui.ID(c), uiText("打开历史 ")+item.Path, gfx.HitOptions{Role: gfx.RoleButton}).Hover(ui.Look{}.Background(m.theme.Hover)).Tooltip(item.Path)
-						row.Children(func() {
-							icon, color := m.fileAppearance(item.Path)
-							if item.Directory {
-								icon = folderIcon
-							}
-							ui.Icon(c, icon).Width(18).Height(18).Color(color)
-							ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-								ui.Text(c, filepath.Base(item.Path)).FontSize(14).Ellipsis().FillWidth()
-								ui.Text(c, item.Path).FontSize(11).Muted().Ellipsis().FillWidth()
-							})
-							ui.Text(c, item.OpenedAt.Format("01-02 15:04")).FontSize(11).Shrink(0).Muted()
-						})
-						if row.Clicked() {
-							c.After(func() {
-								m.showHistory = false
-								if item.Directory {
-									m.chooseProjectWindow(item.Path)
-								} else {
-									m.load(item.Path)
-								}
-							})
-						}
-						if !item.Directory {
-							m.recentPinButton(c.KeyInt(i).Part("pin"), i, false)
-						}
-						if ui.Button(c, uiText("移除历史 ")+item.Path).Icon(closeIcon).IconOnly().Ghost().Width(28).Tooltip(uiText("移除此记录")).Clicked() {
-							c.After(func() { m.store.history = slices.Delete(m.store.history, i, i+1) })
-						}
-					})
+		field := ui.TextField(c.Part("search"), &state.query, uiText("搜索最近打开"), uiText("搜索文件名、目录或路径")).FillWidth().Height(34).
+			OnKey(func(event gfx.KeyEvent) gfx.EventResult {
+				if event.Release || event.Modifiers != 0 || event.Key != gfx.KeyUp && event.Key != gfx.KeyDown ||
+					state.query.GetEditor().CompositionActive() || len(visible) == 0 {
+					return gfx.EventResult{}
 				}
-				if len(m.store.history) == 0 {
-					ui.Text(c, uiText("暂无打开记录")).Pad(20).Muted()
+				index := max(0, state.list.Selected())
+				if event.Key == gfx.KeyUp {
+					index--
+				} else {
+					index++
+				}
+				index = (index + len(visible)) % len(visible)
+				state.list.Select(index)
+				state.list.ScrollIntoView(index)
+				return gfx.EventResult{Handled: true, Repaint: true}
+			})
+		if !state.focused {
+			field.AutoFocus()
+			state.focused = true
+		}
+		if field.Submitted() {
+			c.After(func() { pick(state.list.Selected()) })
+		}
+		if len(visible) == 0 {
+			label := "没有匹配项"
+			if len(history) == 0 {
+				label = "暂无打开记录"
+			}
+			ui.Text(c, uiText(label)).Pad(20).Muted()
+		}
+		state.list.Label = func(index int) string { return items[visible[index]].label }
+		ui.List(c.Part("files"), &state.list, len(visible), func(row ui.ListRow) {
+			index, shown := visible[row.Index], items[visible[row.Index]]
+			item := history[index]
+			place := row.C
+			row.Element.Height(54).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				file := ui.Row(place.Part("file")).Grow(1).MinWidth(0).Height(50).PadX(10).Gap(10).Items(ui.Center).Radius(8)
+				file.HitWith(ui.ID(place.Part("open")), uiText("打开历史 ")+item.Path, gfx.HitOptions{Role: gfx.RoleButton}).
+					Hover(ui.Look{}.Background(m.theme.Hover)).Tooltip(item.Path)
+				if row.Selected() {
+					file.Background(m.theme.Selection)
+				}
+				file.Children(func() {
+					icon, color := m.fileAppearance(item.Path)
+					if item.Directory {
+						icon = folderIcon
+					}
+					ui.Icon(place, icon).Size(18, 18).Color(color)
+					ui.Column(place).Grow(1).MinWidth(0).Children(func() {
+						label := shown.label
+						if folder := recentFolderLabel(items, index); folder != "" {
+							label = folder + " · " + label
+						}
+						ui.Text(place, label).FontSize(14).Ellipsis().FillWidth()
+						ui.Text(place, compactRecentPath(item.Path)).FontSize(11).Muted().Ellipsis().FillWidth()
+					})
+					ui.Text(place, item.OpenedAt.Format("01-02 15:04")).FontSize(11).Shrink(0).Muted()
+				})
+				if file.Clicked() || row.Element.Clicked() {
+					c.After(func() { pick(row.Index) })
+				}
+				if !item.Directory {
+					m.recentPinButton(place.Part("pin"), index, false)
+				}
+				if ui.Button(place.Part("remove"), uiText("移除历史 ")+item.Path).Icon(closeIcon).IconOnly().Ghost().Width(28).
+					Tooltip(uiText("移除此记录")).Clicked() {
+					c.After(func() { m.store.history = slices.Delete(m.store.history, index, index+1) })
 				}
 			})
-		})
+		}).FillWidth().Height(324)
+		if len(visible) > 0 && (query != state.last || state.list.Selected() < 0) {
+			state.list.Select(0)
+			state.list.ScrollIntoView(0)
+		}
+		state.last = query
+		if index, submitted := state.list.Submitted(); submitted {
+			c.After(func() { pick(index) })
+		}
 	}, func() {
 		pinned := 0
 		for _, item := range m.store.history {
@@ -108,6 +181,10 @@ func (m *editorApp) openingPage(c ui.C, blocked bool) {
 					Height(40).PadX(16).Radius(10).Disabled(blocked).Clicked() {
 					c.After(m.open)
 				}
+				if ui.Button(c.Part("new-file"), uiText("新建文件")).Icon(plusIcon).Ghost().
+					Height(40).PadX(12).Radius(10).Disabled(blocked).Clicked() {
+					c.After(m.newDocument)
+				}
 				more := ui.Button(c.Part("more"), uiText("更多")).Icon(chevronDownIcon).Ghost().
 					Height(40).PadX(12).Radius(10).Disabled(blocked)
 				if more.Clicked() {
@@ -119,6 +196,12 @@ func (m *editorApp) openingPage(c ui.C, blocked bool) {
 					}
 					if m.shortcutMenu(menu.Item(uiText("打开链接文件…")).Icon(linkIcon), shortcutOpenLink).Clicked() {
 						c.After(m.openLinkedFileDialog)
+					}
+					if menu.Item(uiText("工作区快照…")).Icon(folderIcon).Disabled(m.store == nil).Clicked() {
+						c.After(m.openNamedWorkspaces)
+					}
+					if menu.Item(uiText("草稿与恢复记录…")).Icon(folderOpenIcon).Disabled(m.store == nil).Clicked() {
+						c.After(m.openRecoveryCenter)
 					}
 				})
 			})
@@ -135,6 +218,19 @@ func (m *editorApp) openingPage(c ui.C, blocked bool) {
 					}
 				})
 				m.quickRecentFiles(c.Part("recent"), blocked)
+				if m.store != nil {
+					ui.Row(c.Part("workspace-recovery")).FillWidth().PadX(8).Gap(8).Items(ui.Center).Children(func() {
+						if ui.Button(c.Part("workspaces"), uiText("工作区快照")).Icon(folderIcon).Ghost().Height(28).Disabled(blocked).Clicked() {
+							c.After(m.openNamedWorkspaces)
+						}
+						if ui.Button(c.Part("recovery"), uiText("草稿与恢复记录")).Icon(folderOpenIcon).Ghost().Height(28).Disabled(blocked).Clicked() {
+							c.After(m.openRecoveryCenter)
+						}
+					})
+					if m.recoverySummary != "" {
+						ui.Wrap(c.Part("recovery-summary"), m.recoverySummary).FillWidth().Muted().FontSize(12)
+					}
+				}
 			} else if m.store != nil && len(m.store.recentProjects) > 0 {
 				m.ideRecentProjectsWelcome(c.Part("recent-projects"), blocked)
 			}
@@ -193,6 +289,13 @@ func recentFolderLabel(items []navigationItem, index int) string {
 	return item.folder
 }
 
+func compactRecentPath(path string) string {
+	if chars := []rune(path); len(chars) > 56 {
+		return string(chars[:18]) + "…" + string(chars[len(chars)-37:])
+	}
+	return path
+}
+
 func (m *editorApp) quickRecentFiles(c ui.C, blocked bool) {
 	if m.store == nil {
 		return
@@ -233,10 +336,7 @@ func (m *editorApp) quickRecentFiles(c ui.C, blocked bool) {
 					title = folder + "  ·  " + title
 				}
 				ui.Text(place, title).FontSize(14).FillWidth().Ellipsis()
-				dir := filepath.Dir(item.Path)
-				if chars := []rune(dir); len(chars) > 48 {
-					dir = string(chars[:23]) + "…" + string(chars[len(chars)-22:])
-				}
+				dir := compactRecentPath(filepath.Dir(item.Path))
 				ui.Text(place, dir).FontSize(11).Muted().Ellipsis().FillWidth()
 			})
 			m.recentPinButton(place.Part("pin"), index, blocked)

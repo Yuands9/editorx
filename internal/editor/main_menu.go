@@ -54,6 +54,12 @@ func (m *editorApp) mainMenu(c ui.C, t *editorTab, blocked bool) {
 			if m.shortcutMenu(items.Item(m.menuText("最近打开…")).Icon(blankMenuIcon).Disabled(m.store == nil), shortcutRecentFiles).Clicked() {
 				c.After(func() { m.runEditorShortcut(shortcutRecentFiles) })
 			}
+			if items.Item(uiText("工作区快照…")).Icon(folderIcon).Disabled(m.store == nil).Clicked() {
+				c.After(m.openNamedWorkspaces)
+			}
+			if items.Item(uiText("草稿与恢复记录…")).Icon(folderOpenIcon).Disabled(m.store == nil).Clicked() {
+				c.After(m.openRecoveryCenter)
+			}
 			items.Separator()
 			if m.shortcutMenu(items.Item(m.menuText("另存为…")).Icon(blankMenuIcon).Disabled(!t.canSaveDocument()), shortcutSaveAs).Clicked() {
 				c.After(func() { m.saveTab(t, true) })

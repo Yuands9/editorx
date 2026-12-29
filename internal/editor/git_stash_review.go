@@ -89,6 +89,13 @@ func (m *editorApp) gitStashReviewFiles(c ui.C, s *gitReviewState, busy bool) {
 	ui.Column(c).Width(min(268, max(175, c.Bounds().Width*.26))).Shrink(0).FillHeight().Gap(5).Children(func() {
 		ui.Text(c, stash.ref).Bold().FontSize(12)
 		ui.Wrap(c, stash.message).FillWidth().Muted().FontSize(12)
+		if stash.selected >= 0 && stash.selected < len(stash.files) && ui.Button(c.Part("restore-file"), uiText(string(gitShelfFile))+"…").Outline().Height(28).Disabled(busy || stash.files[stash.selected].change.original != "").Clicked() {
+			file := stash.files[stash.selected]
+			c.After(func() {
+				m.tools.git.review = nil
+				m.openGitRepoAction(gitShelfFile, s.root, file.revision, file.change.path)
+			})
+		}
 		s.fileList.Label = func(index int) string { return stash.files[index].change.path }
 		ui.List(c.Part("files"), &s.fileList, len(stash.files), func(row ui.ListRow) {
 			file := stash.files[row.Index]

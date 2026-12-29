@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/vivaui/viva/app"
@@ -18,6 +19,8 @@ type searchResultGroup struct {
 	tab       *editorTab
 	pane      *editorPane
 	source    string
+	editor    *text.Editor
+	revision  uint64
 	matches   []text.Span
 	stream    *largeSearchResults
 	lines     []searchResultLine
@@ -163,6 +166,7 @@ type searchResults struct {
 	rows                     []searchResultRow
 	dirty                    bool
 	panelCollapsed           bool
+	refreshAt, refreshBy     time.Duration
 	panelBounds              gfx.Rect
 	lineDigits, previewCells int
 	cellWidth                float32
@@ -193,6 +197,7 @@ func (r *searchResults) archiveCurrent() {
 	old.groups = nil
 	for _, group := range r.groups {
 		if group.count() > 0 {
+			group.editor = nil
 			old.groups = append(old.groups, group)
 		}
 	}
@@ -218,6 +223,7 @@ func (r *searchResults) begin() {
 	r.clearJump()
 	r.open, r.collapsed, r.resetHorizontal = true, false, true
 	r.panelCollapsed = false
+	r.refreshAt, r.refreshBy = 0, 0
 	r.scroll, r.scrollX = 0, 0
 	if r.split.Ratio == 0 {
 		r.split.Ratio = 0.60
@@ -261,6 +267,68 @@ func (m *editorApp) findAll(t *editorTab, allOpen bool) {
 	s.close()
 }
 
+func (r *searchResults) refreshVisible(m *editorApp, canvas *gfx.Canvas) {
+	if r.fixed || r.panelCollapsed {
+		return
+	}
+	if r.dirty || !canvas.HasClock() {
+		r.refresh(m)
+		return
+	}
+	if r.allOpen {
+		count := 0
+		for _, tab := range m.tabs {
+			if !tab.canSearchText() {
+				continue
+			}
+			if count == len(r.groups) || r.groups[count].tab != tab {
+				r.refresh(m)
+				return
+			}
+			count++
+		}
+		if count != len(r.groups) {
+			r.refresh(m)
+			return
+		}
+	}
+	large, changed := false, false
+	for i := range r.groups {
+		g := &r.groups[i]
+		if !r.allOpen && (!slices.Contains(m.tabs, g.tab) || !g.tab.searchPaneVisible(g.pane)) {
+			r.refresh(m)
+			return
+		}
+		large = large || len(g.source) >= 256<<10 || g.count() >= 2000
+		editor := g.pane.text
+		revision := editor.TrackEdits()
+		if editor != g.editor || revision != g.revision {
+			changed = true
+			g.editor, g.revision = editor, revision
+		}
+	}
+	if !large {
+		if changed {
+			r.refresh(m)
+		}
+		return
+	}
+	now := canvas.Now()
+	if changed {
+		if r.refreshBy == 0 {
+			r.refreshBy = now + 360*time.Millisecond
+		}
+		r.refreshAt = min(now+160*time.Millisecond, r.refreshBy)
+	}
+	if r.refreshAt != 0 {
+		if wait := r.refreshAt - now; wait > 0 {
+			canvas.RequestFrameIn(wait)
+			return
+		}
+		r.refresh(m)
+	}
+}
+
 func (r *searchResults) refresh(m *editorApp) {
 	if r.fixed {
 		return
@@ -294,6 +362,7 @@ func (r *searchResults) refresh(m *editorApp) {
 		}
 	}
 	if !changed {
+		r.refreshAt, r.refreshBy = 0, 0
 		return
 	}
 	query, err := r.options.compile(r.query)
@@ -329,6 +398,7 @@ func (r *searchResults) refresh(m *editorApp) {
 		} else {
 			g.truncated = true
 		}
+		g.editor, g.revision = p.text, p.text.TrackEdits()
 		if g.truncated || len(g.matches) > 0 {
 			remaining++
 		}
@@ -357,6 +427,7 @@ func (r *searchResults) refresh(m *editorApp) {
 		r.truncated = r.truncated || g.truncated
 	}
 	r.groups, r.dirty = groups, false
+	r.refreshAt, r.refreshBy = 0, 0
 	r.buildRows()
 }
 
@@ -485,6 +556,7 @@ func (m *editorApp) chooseSearchResult(index int) {
 
 func (m *editorApp) copySearchResults() {
 	r := &m.results
+	r.refresh(m)
 	var out strings.Builder
 	if r.query != "" {
 		r.writeReport(&out)

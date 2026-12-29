@@ -16,10 +16,12 @@
 
 | 系统 | 下载 |
 | --- | --- |
-| Windows 10/11 · Intel 或 AMD（x64） | [下载 x64 安装包](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-Setup-x64.exe) |
-| Windows 11 · ARM64 | [下载 ARM64 安装包](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-Setup-arm64.exe) |
-| macOS 13 及以上 · Apple 芯片 | [下载 Apple 芯片版](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-arm64.zip) |
-| macOS 13 及以上 · Intel | [下载 Intel 版](https://github.com/Yuands9/editorx/releases/latest/download/EditorX-macos-amd64.zip) |
+| Windows 10/11 · Intel 或 AMD（x64） | `EditorX-Setup-x64.exe` |
+| Windows 11 · ARM64 | `EditorX-Setup-arm64.exe` |
+| macOS 13 及以上 · Apple 芯片 | `EditorX-macos-arm64.zip` |
+| macOS 13 及以上 · Intel | `EditorX-macos-amd64.zip` |
+
+从 [GitHub 发布列表](https://github.com/Yuands9/editorx/releases) 或 [CNB 发布列表](https://cnb.cool/yuands9/editorx/-/releases) 选择对应附件。各平台独立发布。最新版本还没有列出你的平台时，可以下载上一版已有的附件。
 
 - **Windows**运行安装包并选择安装目录。用户数据保存在该目录下的 `data` 文件夹，卸载时会保留。安装包包含离线文档组件、白板和 Ctool。白板、HTML、PDF 和 Excel 使用 Microsoft Edge WebView2。ARM64 上的可选离线 OCR 和翻译组件使用 Windows 的 x64 模拟。
 - **旧版升级**可选择原程序目录安装，或在安装版首次启动时选择旧程序目录或数据目录导入标签、草稿和设置。更新优先下载与本机 EXE 匹配的差分包，找不到匹配的差分包时下载完整程序。旧版更新器仍可使用原名的更新附件。

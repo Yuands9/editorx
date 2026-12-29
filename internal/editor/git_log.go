@@ -13,6 +13,9 @@ const gitLogPageSize = 100
 const gitLogRecordFormat = "%H%x00%an%x00%aI%x00%s%x00%D%x00%B%x00%P%x00"
 
 type gitLogQuery struct {
+	first, last                    int
+	previewPath                    string
+	single                         bool
 	reference, text, author, since string
 	offset                         int
 	scope                          string
@@ -46,6 +49,15 @@ func readGitLogPage(ctx context.Context, root string, query gitLogQuery) (gitLog
 			return page, errors.New(uiText("Git 路径不属于当前仓库"))
 		}
 		relative = filepath.ToSlash(relative)
+		if query.first > 0 {
+			diff, err := runGitCommand(ctx, git, root, "diff", "--name-only", "--no-ext-diff", "HEAD", "--", relative)
+			if err != nil {
+				return page, err
+			}
+			if diff != "" {
+				return page, errors.New(uiText("选区所在文件有本地修改，请先提交或搁置，以免行号偏移"))
+			}
+		}
 	}
 	page.root = root
 	if query.offset == 0 {
@@ -68,6 +80,12 @@ func readGitLogPage(ctx context.Context, root string, query gitLogQuery) (gitLog
 	}
 	args := []string{"log", "--date-order", "--no-color", "--fixed-strings", "--regexp-ignore-case", "--max-count=101", "--skip=" + strconv.Itoa(max(0, query.offset)),
 		"--format=" + gitLogRecordFormat}
+	if query.single {
+		args = append(args, "--max-count=1")
+	}
+	if query.first > 0 && query.last >= query.first && relative != "" {
+		args = append(args, "--no-patch", "-L", strconv.Itoa(query.first)+","+strconv.Itoa(query.last)+":"+relative)
+	}
 	if query.author != "" {
 		args = append(args, "--author="+query.author)
 	}
@@ -78,7 +96,15 @@ func readGitLogPage(ctx context.Context, root string, query gitLogQuery) (gitLog
 	revision := query.reference
 	if search != "" {
 		isHash := len(search) >= 4 && len(search) <= 64 && strings.Trim(search, "0123456789abcdefABCDEF") == ""
-		if isHash {
+		isRef := false
+		for _, ref := range page.references {
+			if ref == search || strings.TrimPrefix(ref, "refs/heads/") == search || strings.TrimPrefix(ref, "refs/tags/") == search || strings.TrimPrefix(ref, "refs/remotes/") == search {
+				search = ref
+				isRef = true
+				break
+			}
+		}
+		if isHash || isRef {
 			resolved, err := runGitCommand(ctx, git, root, "rev-parse", "--verify", "--end-of-options", search+"^{commit}")
 			if err == nil {
 				revision, search = strings.TrimSpace(resolved), ""
@@ -97,7 +123,7 @@ func readGitLogPage(ctx context.Context, root string, query gitLogQuery) (gitLog
 		args = append(args, "--end-of-options", revision)
 	}
 	args = append(args, "--")
-	if relative != "" && relative != "." {
+	if relative != "" && relative != "." && query.first == 0 {
 		args = append(args, relative)
 	}
 	output, err := runGitCommand(ctx, git, root, args...)

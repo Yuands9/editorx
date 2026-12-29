@@ -473,6 +473,9 @@ func (m *editorApp) controlClickSource(tab *editorTab, offset int, pastLine bool
 	if offset < 0 || offset > len(value) {
 		return false
 	}
+	if pastLine && m.openGitBlameCommit(tab, strings.Count(value[:offset], "\n")) {
+		return true
+	}
 	next, _ := utf8.DecodeRuneInString(value[offset:])
 	prior, priorSize := utf8.DecodeLastRuneInString(value[:offset])
 	blank := pastLine || (!sourceSymbolRune(prior) && (offset == len(value) || unicode.IsSpace(next)))

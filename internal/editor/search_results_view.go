@@ -62,7 +62,7 @@ func (r *searchResultRun) summary() string {
 
 func (m *editorApp) searchResultsView(c ui.C) {
 	r := &m.results
-	r.refresh(m)
+	r.refreshVisible(m, c.Canvas())
 	colors := m.resultColors()
 	face := gfx.MonoFamily(m.editorPrefs.FontFamily)
 	panel := ui.Column(c.Part("search-results")).FillWidth().MinHeight(0).Clip().Background(m.theme.Background)
@@ -95,6 +95,9 @@ func (m *editorApp) searchResultsView(c ui.C) {
 						r.selection = searchResultSelection{}
 						if r.panelCollapsed {
 							m.focusActiveSource()
+							r.refreshAt, r.refreshBy = 0, 0
+						} else {
+							r.refresh(m)
 						}
 					})
 				}
@@ -110,6 +113,11 @@ func (m *editorApp) searchResultsView(c ui.C) {
 					runs++
 				}
 				count = fmt.Sprintf(uiText("%d 次搜索"), runs)
+			}
+			if r.panelCollapsed && !r.fixed && r.query != "" {
+				count += " · " + uiText("已暂停刷新")
+			} else if r.refreshAt != 0 {
+				count += " · " + uiText("等待刷新")
 			}
 			ui.Text(c, count).FontSize(11).Muted().Grow(1).MinWidth(0).Ellipsis()
 			if ui.Button(c, uiText("复制搜索结果")).Icon(copyIcon).IconOnly().Ghost().Size(24, 24).Tooltip(uiText("复制搜索结果")).Clicked() {

@@ -134,8 +134,11 @@ func scanEditorStorageDirectory(ctx context.Context, directory string, clean boo
 			ideSessionFile, ideSessionFile + ".bak", ideSessionFile + sessionLayoutSuffix, ideSessionFile + sessionTextSuffix, largeDraftDirectory:
 			scan.sessionBytes += info.Size()
 			if (top == "session.json"+sessionTextSuffix || top == ideSessionFile+sessionTextSuffix) && !strings.Contains(relative, "/") {
-				if record, ok := inspectRecoveryRecord(directory, top, relative, info); ok {
+				if record, ok := inspectRecoveryRecord(ctx, filepath.Join(directory, top), relative, info); ok {
 					scan.recoveries = append(scan.recoveries, record)
+				}
+				if canceled := ctx.Err(); canceled != nil {
+					return canceled
 				}
 			}
 		}
@@ -165,6 +168,11 @@ type storageOverview struct {
 	recoveries       []recoveryRecord
 	manageRecoveries bool
 	removeRecovery   string
+	loadingRecovery  *ui.EffectState[recoveryDraft, int]
+	exportRecovery   *ui.EffectState[struct{}, int]
+	recoveryQuery    ui.Field
+	recoveryFilter   string
+	recoveryMenu     string
 	manageComponents bool
 	removeComponent  componentStorageItem
 	indexCleanup     bool
@@ -244,6 +252,7 @@ func (m *editorApp) storageOverview(c ui.C, page *localHistoryPage) {
 			state.usage, state.indexes, state.ready, state.request = scan.usage, scan.indexes, true, nil
 			state.components = scan.components
 			state.recoveries, state.removeRecovery = scan.recoveries, ""
+			slices.SortStableFunc(state.recoveries, func(a, b recoveryRecord) int { return b.info.ModTime().Compare(a.info.ModTime()) })
 			state.sessionBytes, state.programBytes, state.bundledBytes = scan.sessionBytes, scan.programBytes, scan.bundledBytes
 			state.leftoverBytes = scan.leftoverBytes
 			if state.cleaning && (err == nil || scan.cleared > 0) {

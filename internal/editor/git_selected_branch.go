@@ -125,7 +125,7 @@ func gitSelectedBranchCommands(ctx context.Context, git, root string, action git
 				return nil, nil, errors.New(uiText("所选分支没有上游"))
 			}
 			args, err = gitBranchSwitchArgs(ctx, git, root, branch)
-			return args, gitPullArgs(), err
+			return args, nil, err
 		}
 		if action == gitSwitchRebase {
 			current, err := gitBranchCommit(ctx, git, root, "HEAD")
@@ -133,55 +133,43 @@ func gitSelectedBranchCommands(ctx context.Context, git, root string, action git
 				return nil, nil, err
 			}
 			args, err = gitBranchSwitchArgs(ctx, git, root, branch)
-			return args, []string{"rebase", "--", current}, err
+			return args, gitUpdateRebaseArgs(current), err
 		}
 		commit, err := gitBranchCommit(ctx, git, root, branch.ref)
 		if err != nil {
 			return nil, nil, err
 		}
-		if action == gitMergeBranch {
-			return []string{"merge", "--no-edit", "--", commit}, nil, nil
+		if err := checkGitIntegration(ctx, git, root, "HEAD", commit, action == gitRebaseBranch); err != nil {
+			return nil, nil, err
 		}
-		return []string{"rebase", "--", commit}, nil, nil
+		if action == gitMergeBranch {
+			return []string{"merge", "--no-overwrite-ignore", "--no-edit", "--", commit}, nil, nil
+		}
+		return gitUpdateRebaseArgs(commit), nil, nil
 	case gitUpdateBranch:
 		if branch.remote() || branch.upstream == "" {
 			return nil, nil, errors.New(uiText("所选分支没有上游"))
 		}
 		if branch.name == status.branch {
-			return gitPullArgs(), nil, nil
+			// runProjectGit uses the same checked update as the main pull action.
+			return nil, nil, nil
 		}
-		remote, err := runGitCommand(ctx, git, root, "config", "--get", "branch."+branch.name+".remote")
-		if err != nil {
-			return nil, nil, err
-		}
-		remote = strings.TrimSpace(remote)
-		upstream, ok := strings.CutPrefix(branch.upstream, "refs/remotes/"+remote+"/")
-		if !ok || !slices.Contains(status.remotes, remote) {
+		remote := branch.mapping.remote
+		if branch.mapping.branch() == "" || !slices.Contains(status.remotes, remote) {
 			return nil, nil, errors.New(uiText("所选分支没有远程上游"))
 		}
-		return []string{"fetch", "--no-tags", "--", remote, "refs/heads/" + upstream + ":" + branch.ref}, nil, nil
-	case gitRenameBranch, gitDeleteBranch, gitPushBranch:
+		return []string{"fetch", "--no-tags", "--", remote, branch.mapping.ref + ":" + branch.ref}, nil, nil
+	case gitRenameBranch, gitDeleteBranch:
 		if branch.remote() {
 			return nil, nil, errors.New(uiText("请选择本地分支"))
 		}
 		if action == gitDeleteBranch {
 			return []string{"branch", "-d", "--", branch.name}, nil, nil
 		}
-		if action == gitRenameBranch {
-			if len(values) != 1 || values[0] == "" || strings.HasPrefix(values[0], "-") || strings.HasPrefix(values[0], "@{") {
-				return nil, nil, errors.New(uiText("请输入有效的新分支名称"))
-			}
-			return []string{"branch", "-m", "--", branch.name, values[0]}, nil, nil
+		if len(values) != 1 || values[0] == "" || strings.HasPrefix(values[0], "-") || strings.HasPrefix(values[0], "@{") {
+			return nil, nil, errors.New(uiText("请输入有效的新分支名称"))
 		}
-		if len(values) != 1 || !slices.Contains(status.remotes, values[0]) {
-			return nil, nil, errors.New(uiText("请选择远程仓库"))
-		}
-		remote := values[0]
-		target := branch.name
-		if tracked, ok := strings.CutPrefix(branch.upstream, "refs/remotes/"+remote+"/"); ok {
-			target = tracked
-		}
-		return []string{"push", "--set-upstream", "--", remote, branch.ref + ":refs/heads/" + target}, nil, nil
+		return []string{"branch", "-m", "--", branch.name, values[0]}, nil, nil
 	}
 	return nil, nil, errors.New(uiText("无法执行此 Git 分支操作"))
 }

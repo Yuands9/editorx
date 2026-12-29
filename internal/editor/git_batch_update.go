@@ -13,6 +13,8 @@ import (
 )
 
 type gitBatchRepository struct {
+	source                                     gitFetchSource
+	rebase                                     bool
 	root, branch, tracking, operation, problem string
 	ahead, behind                              int
 	known, selected                            bool
@@ -29,14 +31,19 @@ type gitBatchOutcome struct {
 }
 
 type gitBatchUpdate struct {
-	open     bool
-	project  string
-	roots    []string
-	rows     []gitBatchRepository
-	outcomes []gitBatchOutcome
-	list     ui.ListState
-	read     *ui.EffectState[[]gitBatchRepository, int]
-	problem  string
+	settings, rebase bool
+	progress         chan gitBatchOutcome
+	protected        ui.Field
+	options          gitPreferences
+	current          string
+	open             bool
+	project          string
+	roots            []string
+	rows             []gitBatchRepository
+	outcomes         []gitBatchOutcome
+	list             ui.ListState
+	read             *ui.EffectState[[]gitBatchRepository, int]
+	problem          string
 }
 
 func readGitBatchRepositories(ctx context.Context, roots []string) ([]gitBatchRepository, error) {
@@ -65,7 +72,7 @@ func readGitBatchRepositories(ctx context.Context, roots []string) ([]gitBatchRe
 }
 
 func gitBatchRepoStatus(ctx context.Context, git string, status gitStatus, selected bool) gitBatchRepository {
-	repo := gitBatchRepository{root: status.root, branch: status.branch, tracking: status.tracking, operation: status.operation}
+	repo := gitBatchRepository{root: status.root, branch: status.branch, tracking: status.tracking, operation: status.operation, source: status.trackingSource()}
 	if status.hasConflicts() && repo.operation == "" {
 		repo.problem = uiText("检测到 Git 冲突，请逐个解决冲突文件。")
 	}
@@ -92,16 +99,29 @@ func (batch *gitBatchUpdate) refresh() {
 }
 
 func (m *editorApp) openGitBatchUpdate() {
+	m.openGitUpdates("")
+}
+
+func (m *editorApp) openGitUpdateOptions() {
+	m.openGitUpdates(m.tools.git.snapshot.root)
+}
+
+func (m *editorApp) openGitUpdates(current string) {
 	roots := m.gitPanelProjects()
 	project := m.currentToolbarProject()
-	if len(roots) < 2 || project == "" || m.tools.git.request != nil {
+	if current != "" && !slices.Contains(roots, current) {
+		roots = append(slices.Clone(roots), current)
+	}
+	if len(roots) == 0 || m.tools.git.request != nil {
 		return
 	}
 	m.workspaceToolbar.git.open = false
-	if m.gitBatch == nil || m.gitBatch.project != project || !slices.Equal(m.gitBatch.roots, roots) {
-		m.gitBatch = &gitBatchUpdate{project: project, roots: slices.Clone(roots)}
+	if current != "" || m.gitBatch == nil || m.gitBatch.project != project || !slices.Equal(m.gitBatch.roots, roots) {
+		m.gitBatch = &gitBatchUpdate{project: project, roots: slices.Clone(roots), current: current, options: m.gitActivity.preferences}
 		m.gitBatch.refresh()
 	}
+	m.gitBatch.settings = false
+	m.gitBatch.rebase = m.gitActivity.preferences.Rebase
 	m.gitBatch.open = true
 }
 
@@ -113,10 +133,25 @@ func (m *editorApp) startGitBatchUpdate(batch *gitBatchUpdate) {
 	var selected []gitBatchRepository
 	for _, repo := range batch.rows {
 		if repo.selected && repo.canUpdate() {
+			repo.rebase = batch.rebase
 			selected = append(selected, repo)
 		}
 	}
 	if len(selected) == 0 {
+		return
+	}
+	if len(selected) == 1 && selected[0].root == batch.current {
+		repo := selected[0]
+		action := gitPull
+		if repo.rebase {
+			action = gitPullRebase
+		}
+		if !editorPathsEqual(repo.root, git.snapshot.root) {
+			batch.problem = uiText("Git 仓库路径已变更")
+			return
+		}
+		m.startGit(action, gitPullSelection(repo.branch, repo.tracking, repo.source), nil)
+		batch.open = git.request == nil
 		return
 	}
 	hashes := make(map[string][32]byte)
@@ -146,14 +181,16 @@ func (m *editorApp) startGitBatchUpdate(batch *gitBatchUpdate) {
 		}
 	}
 	batch.outcomes = nil
+	progress := make(chan gitBatchOutcome, len(selected))
+	batch.progress = progress
 	git.fileHashes, git.requestAction = hashes, gitPullBatch
 	git.commitAI = gitCommitAIState{}
 	git.request = ui.NewEffect[gitResult, int](func(ctx context.Context) (gitResult, error) {
-		return runGitBatchUpdate(ctx, selected, files, skipped), nil
+		return runGitBatchUpdate(m.gitCommandContext(ctx), selected, files, skipped, progress), nil
 	})
 }
 
-func runGitBatchUpdate(ctx context.Context, repositories []gitBatchRepository, files map[string][]string, skipped map[string]string) gitResult {
+func runGitBatchUpdate(ctx context.Context, repositories []gitBatchRepository, files map[string][]string, skipped map[string]string, progress chan<- gitBatchOutcome) gitResult {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	out := gitResult{action: gitPullBatch}
@@ -181,8 +218,14 @@ func runGitBatchUpdate(ctx context.Context, repositories []gitBatchRepository, f
 				case status.branch != repo.branch || status.tracking != repo.tracking:
 					result.fail = uiText("分支或上游已变化，请重新发起拉取。")
 					result.status, result.statusValid = status, true
+				case status.trackingSource().key != repo.source.key:
+					result.fail = uiText("远程获取地址已变化，请刷新后重新确认拉取来源。")
 				default:
-					result = runProjectGit(ctx, repo.root, gitPull, repo.branch+"\x00"+repo.tracking, nil, files[repo.root])
+					action := gitPull
+					if repo.rebase {
+						action = gitPullRebase
+					}
+					result = runProjectGit(ctx, repo.root, action, gitPullSelection(repo.branch, repo.tracking, repo.source), nil, files[repo.root])
 				}
 			}
 		}
@@ -191,15 +234,19 @@ func runGitBatchUpdate(ctx context.Context, repositories []gitBatchRepository, f
 			item.after = gitBatchRepoStatus(ctx, git, result.status, repo.selected)
 		}
 		out.batch = append(out.batch, item)
+		progress <- item
 	}
 	return out
 }
 
 func (m *editorApp) finishGitBatch(result gitResult, hashes map[string][32]byte) {
 	git := &m.tools.git
+	var firstUpdate *gitOperationNotice
+	hasFailures := false
 	batch := m.gitBatch
 	if batch != nil {
 		batch.outcomes = result.batch
+		batch.progress = nil
 		for _, item := range result.batch {
 			if i := slices.IndexFunc(batch.rows, func(repo gitBatchRepository) bool { return editorPathsEqual(repo.root, item.root) }); i >= 0 && item.after.root != "" {
 				batch.rows[i] = item.after
@@ -211,6 +258,7 @@ func (m *editorApp) finishGitBatch(result gitResult, hashes map[string][32]byte)
 		label := m.gitRepositoryLabel(item.root)
 		notice := gitOperationNotice{root: item.root, action: string(gitPullBatch)}
 		if current.fail != "" {
+			hasFailures = true
 			notice.details = current.fail
 			reason := current.fail
 			if current.status.hasConflicts() {
@@ -221,6 +269,12 @@ func (m *editorApp) finishGitBatch(result gitResult, hashes map[string][32]byte)
 			notice.problem, notice.next = label+" · "+reason, gitNoticeBatch
 		} else {
 			notice.note = label
+			m.refreshChangedGitLog(item.root)
+			m.attachGitReport(&notice, current)
+			if firstUpdate == nil && notice.report != nil && notice.report.head != notice.report.base {
+				firstUpdate = &notice
+			}
+			m.gitActivity.markFetched(item.root)
 		}
 		m.addGitNotice(notice)
 		if current.statusValid {
@@ -234,6 +288,12 @@ func (m *editorApp) finishGitBatch(result gitResult, hashes map[string][32]byte)
 		m.refreshGitFiles(current, hashes)
 	}
 	m.syncGitOverviewStatuses()
+	if m.gitActivity.preferences.ShowUpdates && firstUpdate != nil && !hasFailures {
+		if batch != nil {
+			batch.open = false
+		}
+		m.openGitReport(*firstUpdate)
+	}
 	m.checkFiles = true
 	m.invalidator.Invalidate()
 }
@@ -256,8 +316,7 @@ func (m *editorApp) openGitBatchOutcome(root string) {
 	if git.snapshot.hasConflicts() {
 		git.conflicts.open = true
 	} else if item.pullBlocked != nil && git.snapshot.branch == item.status.branch && git.snapshot.tracking == item.status.tracking {
-		git.pullBlock = gitPullBlockDialog{open: true, paths: item.pullBlocked, branch: git.snapshot.branch,
-			upstream: git.snapshot.tracking, details: item.fail}
+		git.pullBlock = newGitPullBlock(item, item.fail)
 	}
 	git.issue = item.fail
 	m.invalidator.Invalidate()
@@ -279,6 +338,8 @@ func (m *editorApp) gitBatchDialog(c ui.C) {
 					j := slices.IndexFunc(batch.rows, func(previous gitBatchRepository) bool { return editorPathsEqual(previous.root, row.root) })
 					if j >= 0 && row.canUpdate() {
 						rows[i].selected = batch.rows[j].selected
+					} else if row.canUpdate() && row.root == batch.current {
+						rows[i].selected = true
 					}
 				}
 				batch.rows = rows
@@ -287,12 +348,61 @@ func (m *editorApp) gitBatchDialog(c ui.C) {
 	}
 	git := &m.tools.git
 	busy := git.request != nil || batch.read != nil
+	if batch.progress != nil {
+		for len(batch.progress) > 0 {
+			batch.outcomes = append(batch.outcomes, <-batch.progress)
+		}
+		if c.Canvas() != nil {
+			c.Canvas().RequestFrameIn(250 * time.Millisecond)
+		}
+	}
+	method := func(rebase bool) string {
+		if rebase {
+			return uiText("变基更新")
+		}
+		return uiText("合并更新")
+	}
+	if batch.settings {
+		ui.ModalWith(c, &batch.open, uiText("更新设置"), ui.ModalSpec{Width: min(540, c.Bounds().Width-24)}, func() {
+			ui.Text(c, uiText("默认更新方式")).Muted()
+			ui.Select(c.Part("default-method"), &batch.options.Rebase, []bool{false, true}, method).FillWidth()
+			ui.Checkbox(c.Part("auto-view"), &batch.options.ShowUpdates, uiText("更新后打开变更"))
+			ui.Checkbox(c.Part("auto-fetch"), &batch.options.AutoFetch, uiText("每 20 分钟后台获取"))
+			ui.Text(c, uiText("额外保护分支")).Muted()
+			ui.TextField(c.Part("protected"), &batch.protected, uiText("额外保护分支"), uiText("保护 main、master，可追加 release/*, stable")).FillWidth()
+			if batch.problem != "" {
+				ui.Wrap(c, batch.problem).FillWidth().Color(m.theme.Danger)
+			}
+		}, func() {
+			if ui.Button(c.Part("back"), uiText("返回")).Ghost().Clicked() {
+				batch.settings, batch.problem = false, ""
+			}
+			if ui.Button(c.Part("save"), uiText("保存选项")).Clicked() && m.saveGitOptions(batch) {
+				batch.rebase, batch.settings, batch.problem = batch.options.Rebase, false, ""
+			}
+		})
+		return
+	}
 	description := uiText("选择要更新的仓库。待拉取和待推送数量依据本地上游引用。")
-	ui.ModalWith(c, &batch.open, uiText("批量更新仓库"), ui.ModalSpec{Width: 750, Description: description, NoClose: git.request != nil}, func() {
+	ui.ModalWith(c, &batch.open, uiText("批量更新仓库"), ui.ModalSpec{Width: min(750, c.Bounds().Width-24), Description: description, NoClose: git.request != nil}, func() {
+		ui.Flow(c.Part("strategy")).FillWidth().Gap(12).Children(func() {
+			ui.Text(c, uiText("本次更新方式")).Muted()
+			ui.Select(c.Part("method"), &batch.rebase, []bool{false, true}, method).Label(uiText("更新方式")).Width(120).Disabled(busy)
+			if ui.Button(c.Part("settings"), uiText("更新设置")).Ghost().Disabled(busy).Clicked() {
+				batch.options = m.gitActivity.preferences
+				batch.protected.SetText(batch.options.Protected)
+				batch.settings = true
+			}
+		})
+		if last := m.gitActivity.fetched[batch.current]; !last.IsZero() {
+			ui.Text(c, uiText("上次获取")+" · "+last.Format(time.DateTime)).Muted()
+		}
 		if batch.problem != "" {
 			ui.Wrap(c, batch.problem).FillWidth().Color(m.theme.Danger)
 		}
-		if busy {
+		if batch.progress != nil {
+			ui.Text(c, fmt.Sprintf(uiText("仓库更新进度 %d / %d"), len(batch.outcomes), cap(batch.progress))).Muted()
+		} else if busy {
 			ui.Text(c, uiText("正在读取 Git…")).Muted()
 		}
 		rows := batch.rows
@@ -309,8 +419,15 @@ func (m *editorApp) gitBatchDialog(c ui.C) {
 					ui.Checkbox(row.C.Part("select"), &repo.selected, "").Label(uiText("选择更新") + " · " + label).
 						Disabled(busy || !repo.canUpdate())
 					ui.Column(row.C).Grow(1).MinWidth(0).Gap(3).Children(func() {
-						ui.Text(row.C, label).Bold().FillWidth().Ellipsis()
+						title := label
+						if repo.source.label != "" {
+							title += "  ·  " + repo.source.label
+						}
+						ui.Text(row.C, title).Bold().FillWidth().Ellipsis().Hit(ui.ID(row.C.Part("source")), title).Tooltip(title)
 						state := repo.branch
+						if repo.tracking != "" {
+							state += " → " + repo.tracking
+						}
 						switch {
 						case repo.problem != "":
 							state = repo.problem
@@ -320,6 +437,9 @@ func (m *editorApp) gitBatchDialog(c ui.C) {
 							state += " · " + uiText("没有上游")
 						case repo.known:
 							state += " · " + fmt.Sprintf(uiText("待拉取 %d · 待推送 %d"), repo.behind, repo.ahead)
+							if last := m.gitActivity.fetched[repo.root]; !last.IsZero() && repo.root != batch.current {
+								state += " · " + uiText("上次获取") + " " + last.Format("15:04")
+							}
 						default:
 							state += " · " + uiText("提交计数暂不可用")
 						}
@@ -327,6 +447,9 @@ func (m *editorApp) gitBatchDialog(c ui.C) {
 						if outcome >= 0 {
 							result := batch.outcomes[outcome].result
 							label := uiText("已更新")
+							if result.report != nil {
+								label = result.report.summary()
+							}
 							color := m.theme.Success
 							if result.fail != "" {
 								label, color = result.fail, m.theme.Danger
@@ -337,13 +460,23 @@ func (m *editorApp) gitBatchDialog(c ui.C) {
 					if outcome >= 0 {
 						result := batch.outcomes[outcome].result
 						action := "打开仓库"
+						if result.report != nil && result.fail == "" {
+							action = "查看本次更新"
+						}
 						if result.status.hasConflicts() {
 							action = "查看冲突"
 						} else if result.pullBlocked != nil {
 							action = "查看受影响文件"
 						}
 						if ui.Button(row.C.Part("outcome"), uiText(action)+" · "+label).Ghost().Height(28).Disabled(busy).Clicked() {
-							c.After(func() { m.openGitBatchOutcome(repo.root) })
+							c.After(func() {
+								if result.report != nil && result.fail == "" {
+									batch.open = false
+									m.openGitReport(gitOperationNotice{root: repo.root, report: result.report})
+									return
+								}
+								m.openGitBatchOutcome(repo.root)
+							})
 						}
 					}
 				})
@@ -363,8 +496,13 @@ func (m *editorApp) gitBatchDialog(c ui.C) {
 		if ui.Button(c.Part("close"), uiText("关闭")).Ghost().Disabled(git.request != nil).Clicked() {
 			c.After(func() { batch.open = false })
 		}
-		ready := !busy && slices.ContainsFunc(batch.rows, func(repo gitBatchRepository) bool { return repo.selected && repo.canUpdate() })
-		if ui.Button(c.Part("update"), uiText("更新所选仓库")).Disabled(!ready).Clicked() {
+		count := 0
+		for _, repo := range batch.rows {
+			if repo.selected && repo.canUpdate() {
+				count++
+			}
+		}
+		if ui.Button(c.Part("update"), fmt.Sprintf(uiText("更新 %d 个仓库"), count)).Disabled(busy || count == 0).Clicked() {
 			c.After(func() { m.startGitBatchUpdate(batch) })
 		}
 	})

@@ -517,6 +517,9 @@ func (m *editorApp) runEditorShortcut(action editorShortcut) (handled bool) {
 		if !m.bindToolbarGit(repo) {
 			return false
 		}
+		if gitAction == gitPull && m.gitActivity.preferences.Rebase {
+			gitAction = gitPullRebase
+		}
 		m.startGit(gitAction, "", nil)
 	case shortcutGitPush, shortcutGitNewBranch:
 		state := &m.workspaceToolbar.git

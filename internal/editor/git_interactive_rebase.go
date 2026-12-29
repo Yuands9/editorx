@@ -103,6 +103,18 @@ func runGitInteractiveRebase(ctx context.Context, git, root, start string, value
 	if err != nil {
 		return err
 	}
+	return runGitRebaseTodo(ctx, git, root, plan.base, instructions)
+}
+
+func runGitRebaseTodo(ctx context.Context, git, root, base, instructions string) error {
+	// A commit hook or an external edit may have created ignored files since review.
+	paths, err := gitReplayPaths(ctx, git, root, base, "HEAD")
+	if err != nil {
+		return err
+	}
+	if err := checkGitCheckoutPaths(ctx, git, root, paths); err != nil {
+		return err
+	}
 	todo, err := os.CreateTemp("", "editorx-rebase-*.todo")
 	if err != nil {
 		return err
@@ -119,7 +131,7 @@ func runGitInteractiveRebase(ctx context.Context, git, root, start string, value
 	defer os.Remove(sequence.Name())
 	// Verify Git's actual todo matches the confirmed commit set.
 	const script = `#!/bin/sh
-awk 'NR == FNR { if ($1 == "pick" || $1 == "squash" || $1 == "drop") wanted[$2]++; next }
+awk 'NR == FNR { if ($1 == "pick" || $1 == "squash" || $1 == "drop" || $1 == "fixup") wanted[$2]++; next }
      $1 == "pick" { if (!($2 in wanted) || --wanted[$2] < 0) invalid = 1 }
      END { for (id in wanted) if (wanted[id] != 0) invalid = 1; exit invalid }' "$EDITORX_REBASE_TODO" "$1" &&
 cat "$EDITORX_REBASE_TODO" > "$1"
@@ -130,9 +142,15 @@ cat "$EDITORX_REBASE_TODO" > "$1"
 	}
 	env := []string{"GIT_EDITOR=true", "EDITORX_REBASE_TODO=" + filepath.ToSlash(todo.Name()),
 		"EDITORX_REBASE_SEQUENCE=" + filepath.ToSlash(sequence.Name()), `GIT_SEQUENCE_EDITOR=sh "$EDITORX_REBASE_SEQUENCE"`}
-	_, err = runGitCommandEnvironment(ctx, git, root, "", 4<<20, env, "-c", "rebase.updateRefs=false",
+	args := []string{"-c", "rebase.updateRefs=false",
 		"-c", "rebase.abbreviateCommands=false", "-c", "core.abbrev=no",
-		"rebase", "--interactive", "--no-autostash", "--no-autosquash", "--no-rebase-merges", "--reapply-cherry-picks", "--reschedule-failed-exec", "--empty=keep", "--", plan.base)
+		"rebase", "--interactive", "--no-autostash", "--no-autosquash", "--no-rebase-merges", "--reapply-cherry-picks", "--reschedule-failed-exec", "--empty=keep"}
+	if base == "" {
+		args = append(args, "--root")
+	} else {
+		args = append(args, "--", base)
+	}
+	_, err = runGitCommandEnvironment(ctx, git, root, "", 4<<20, env, args...)
 	return err
 }
 

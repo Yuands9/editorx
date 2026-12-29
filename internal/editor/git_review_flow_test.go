@@ -2,6 +2,7 @@ package editor
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +29,12 @@ func confirmTestGitCommit(t *testing.T, m *editorApp, session *headless.Session)
 
 func confirmTestGitPush(t *testing.T, m *editorApp, session *headless.Session) {
 	t.Helper()
+	// Commit and push preview are separate operations. Wait for the commit
+	// before timing the preview, and report preflight failures directly.
+	waitGitWorkflow(t, session, func() bool { return m.tools.git.request == nil })
+	if m.workspaceToolbar.git.confirm == nil {
+		t.Fatalf("push review did not open: %s %s", m.tools.git.issue, m.tools.git.commitProblem)
+	}
 	if err := session.WaitFor(func(app.Snapshot) bool {
 		dialog := m.workspaceToolbar.git.confirm
 		return dialog != nil && dialog.push != nil && dialog.push.plan != nil &&
@@ -44,7 +51,8 @@ func confirmTestGitPush(t *testing.T, m *editorApp, session *headless.Session) {
 			t.Fatal(err)
 		}
 	}
-	if err := session.ClickLabel("button:确认推送"); err != nil {
+	count := m.workspaceToolbar.git.confirm.push.plan.report.commits
+	if err := session.ClickLabel(fmt.Sprintf("button:推送 %d 条提交", count)); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -14,6 +14,7 @@ import (
 
 type gitBranchRef struct {
 	name, ref, upstream string
+	mapping             gitUpstream
 }
 
 func (branch gitBranchRef) remote() bool {
@@ -21,14 +22,14 @@ func (branch gitBranchRef) remote() bool {
 }
 
 func readGitBranches(ctx context.Context, git, root string) ([]gitBranchRef, error) {
-	output, err := runGitCommand(ctx, git, root, "for-each-ref", "--format=%(refname)%00%(symref)%00%(upstream)", "refs/heads", "refs/remotes")
+	output, err := runGitCommand(ctx, git, root, "for-each-ref", "--format=%(refname)%00%(symref)%00"+gitUpstreamFormat, "refs/heads", "refs/remotes")
 	if err != nil {
 		return nil, err
 	}
 	var branches []gitBranchRef
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Split(strings.TrimSuffix(line, "\r"), "\x00")
-		if len(fields) != 3 || fields[1] != "" {
+		if len(fields) != 5 || fields[1] != "" {
 			continue
 		}
 		ref := fields[0]
@@ -36,7 +37,7 @@ func readGitBranches(ctx context.Context, git, root string) ([]gitBranchRef, err
 		if name == ref {
 			name = strings.TrimPrefix(ref, "refs/remotes/")
 		}
-		branches = append(branches, gitBranchRef{name: name, ref: ref, upstream: fields[2]})
+		branches = append(branches, gitBranchRef{name: name, ref: ref, upstream: fields[2], mapping: gitUpstream{fields[2], fields[3], fields[4]}})
 	}
 	return branches, nil
 }
@@ -152,11 +153,11 @@ func gitBranchSwitchArgs(ctx context.Context, git, root string, branch gitBranch
 			tracking = item.name
 		}
 		if tracking != "" {
-			return []string{"switch", "--no-guess", "--", tracking}, nil
+			return []string{"switch", "--no-overwrite-ignore", "--no-guess", "--", tracking}, nil
 		}
-		return []string{"switch", "--track", "--", branch.ref}, nil
+		return []string{"switch", "--no-overwrite-ignore", "--track", "--", branch.ref}, nil
 	}
-	return []string{"switch", "--no-guess", "--", branch.name}, nil
+	return []string{"switch", "--no-overwrite-ignore", "--no-guess", "--", branch.name}, nil
 }
 
 func switchGitBranches(ctx context.Context, active string, roots []string, branch gitBranchRef, openFiles []string) gitResult {

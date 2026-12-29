@@ -8,13 +8,14 @@ import (
 func (m *editorApp) toggleFiles() {
 	m.revealWorkbenchPanel(panelProject)
 	m.showFiles = !m.projectPanelVisible()
+	m.showProjectWithGit = m.compactGit && m.showFiles
 	m.filesVisibilityChosen = true
 	m.fileMenu = false
 	m.focusActiveSource()
 }
 
 func (m *editorApp) projectPanelVisible() bool {
-	if !m.showFiles {
+	if !m.showFiles || m.compactGit && !m.showProjectWithGit {
 		return false
 	}
 	if m.ide != nil || m.workspace != nil || m.filesVisibilityChosen {

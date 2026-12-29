@@ -34,6 +34,13 @@ $cases = '^(TestLargeUTF8.*|TestLargeEditWaitsForRunningUTF8Index|TestLargeEditR
 
 ### Markdown 图片与资源专项回归
 
+- `TestMarkdownSaveAsCopiesLocalImages` 检查跨目录另存的取消、引用式和 HTML 图片去重、原图与副本内容。`TestMarkdownSaveAsPreservesConflictingAssets` 覆盖同名异内容的预检。
+- `TestSearchResultsPauseWhenCollapsed` 验证收起暂停和展开追平。`TestRecentSameNameFindAndOpenByKeyboard` 验证窄窗口同名文件可区分且可键盘打开。`TestTabManagerPreservesCurrentDirtyAndPinnedTabs` 验证按最近活动排序及批量关闭边界。
+- `TestRecoveryCleanupIsolatesDamagedReceipt` 覆盖按来源保留可疑快照、正常清理及原样导出。`TestSessionDefersCleanBackgroundTextWithoutLosingFallback` 验证延迟正文在另一次保存后仍可恢复。`TestNamedWorkspaceRetainsLayoutWithoutDuplicatingDrafts` 和 `TestSessionSkippedLaunchIsolatedFromPriorDrafts` 核对工作区和独立启动不覆盖原草稿。
+- `TestTabManagerMovesOnlyCheckedVisibleTabs` 验证勾选后切换筛选、按范围移动分组。`TestWorkspaceManagerKeepsIdentityAndActualSplit` 验证重命名、更新、缺失路径和普通双文件分屏。`TestNativeNamedWorkspaceWindow` 检查隔离桌面中的工作区窗口复用及原草稿保留。`TestRecoveryCenterFiltersAndExportsWithoutOverwritingOriginal` 核对草稿分类和正文保护。
+- `TestRecoveryExportsCompleteThroughFileDialog` 验证从恢复中心菜单完成正文与 ZIP 导出。`TestRecoveryExportsProtectOriginalAndRecoveryDirectory` 检查原文件、硬链接、恢复目录链接和损坏索引的原路径保护。`TestRecoveryCenterSeparatesCorruptCompressedDrafts` 验证压缩格式、长度和摘要错误归入异常，以及 ZIP 保留损坏的原始字节。
+- `TestTabManagerReconfirmsWhenCloseScopeChanges` 验证清空搜索或标签改为未保存时撤销旧确认，重新确认后按新范围关闭。
+
 - 在预览和分屏源码粘贴截图，核对路径提示及目录入口。更改位置到带空格的目录，检查引用、文件内容和一次撤销。预览中右键图片可再次打开位置操作。
 - `TestMarkdownImageNoticeTracksEditsInColumn` 覆盖分栏、同一图片多次出现、在图片前插入中文和撤销。`TestMarkdownImageAuditLocalURLs` 检查网址参数、片段、编码路径、文件地址、HTML 链接和 `srcset`。
 - 移除正文引用只修改文档。`TestMarkdownImageRecycleRechecksSavedReferences` 在确认时重查磁盘版本和打开草稿，保留仍被引用或等待确认时被替换的文件。用隔离图片和 `EDITORX_TEST_IMAGE_RECYCLE=1` 验证 Windows 实际回收。
@@ -445,6 +452,35 @@ $env:VIVA_PREVIEW_DIR = Join-Path $PWD '.dev/workflow-qa'
 七种混合文件连续打开关闭 6 轮，每轮关闭后标签数为 0、goroutine 回到 3；第 3～6 轮 GC 后 Go 堆约 13.9 MiB，窗口关闭后约 4.1 MiB、goroutine 为 2。恢复关闭标签的有限内存保留属于预期行为。这是有界资源回归结果，不替代长时间运行观测。发布日志和公开 EXE 保存在 `.dev/release-0.39.0`，不进入源码发布。
 
 ## Git 审阅与编辑深度回归
+
+- `TestGitGuardUpdateBackup` 验证远端新增同名配置时保留被忽略文件，拒绝在仓库内备份和移动刚暂存的文件。移走冲突项后重新检查，分别核对备份和更新后的正文。
+- `TestGitGuardRemoteMapping` 验证两个远端分支指向同一提交时只删除选中的分支，映射变得不唯一时停止，首次推送后回读真实上游。
+- `TestGitGuardCommitHook` 验证钩子额外暂存文件时，按文件提交、暂存区提交、追加到历史和最新提交都保留原 HEAD 及暂存内容。
+- `TestGitGuardBatchRetry` 验证批量推送单地址失败和多地址部分成功后新增本地提交，重新审阅并确认时只向失败地址推送原截止提交。
+- `TestGitGuardLinePreview` 覆盖以 `++ TODO` 开头的新增行、两个预览栏独立的增删统计和长行展开、收起。
+- `TestGitGuardRebaseKeepsOtherBranch` 验证仓库启用 `rebase.updateRefs` 时，变基更新保留未选中分支的提交。
+- `TestGitGuardRelativePushAddress` 验证相对推送地址与远程同名时，只向所选本地路径发送。
+- `TestGitGuardCommitLockRechecksSelection` 验证提交锁取得后重新核对文件和暂存区，审阅过的文件或内容变化时保留原提交和暂存区。
+- `TestGitScopePartialHook` 验证提交钩子重新暂存整文件会停止按行提交，合法提交说明钩子、CRLF 及其他文件的暂存内容保留。
+- `TestGitScopeResetCaseTree` 和 `TestGitScopeResumeFixup` 覆盖目标版本大小写冲突、文件与目录同名及创建追加提交后遇到忽略文件，移走冲突文件再继续时不得重复提交。
+- `TestGitScopeUpstream` 和 `TestGitScopeRetryTags` 验证自定义获取映射、审阅后上游变更、多地址推送部分成功后新增提交和标签不进入单地址重试。
+
+### 更新、提交和托管协作
+
+- `TestGitProtectPartialEOF` 覆盖未带换行的末行后只提交下一行，核对临时索引预览、最终提交、剩余差异及相邻纯删除块不预选。
+- `TestGitProtectReplayPaths`、`TestGitProtectKeepIndex` 覆盖大小写不同的忽略配置、只在重放中途出现的文件和暂存区单独版本，核对磁盘、提交头和索引。
+- `TestGitProtectPushDestinations`、`TestGitProtectTagsOnly` 用临时远程验证多地址部分成功、单地址重试保留截止点、仅标签推送不移动分支或推送截止点后的标签。
+
+- `TestGitSafetyPartialLines`、`TestGitSafetyPartialLocalOnly` 核对连续替换时提交与剩余内容的顺序、侧栏草稿、窄屏项目栏、返回后保留选区和仅提交本地。
+- `TestGitSafetyResetIgnoredPaths`、`TestGitSafetyFixupKeepsOtherCommits` 检查预览后新增的忽略文件、目录冲突、干净工作区正常重置及已有独立 fixup 提交保留。
+- `TestGitSafetyLimitedRetry`、`TestGitSafetyPushTargetsAndTags`、`TestGitSafetyPullSource`、`TestGitSafetyUpdateSettings` 检查变基后截止点失效、临时目标保留上游、标签清单变化、拉取地址变化、获取地址脱敏及本次更新与持久偏好分离。
+
+- `TestGitActivityUpdateCommitAndRecovery` 在临时仓库更新两条提交，打开本次更新，普通提交后从提示进入推送，远端领先时变基，返回审阅并取消。核对旧记录仍指向原范围。
+- `TestGitActivityProtectedAndLimitedPush`、`TestGitActivityBatchPushReview` 验证指定提交、附注标签、保护规则、租约失效、跨仓库默认不选和确认后逐仓库推送。
+- `TestGitActivityPartialCommit` 验证同一文件的未选改动保留、其他文件的暂存不受影响，另一任务中未变化的块可继续读取，已变化的块拒绝套用。另测首提交身份配置、模板前缀、长度、TODO、工作区整理及过期快照。
+- `TestGitActivityRepositoryPlans`、`TestGitActivityBranchManagement`、`TestGitActivityHistoryEdits`、`TestGitActivitySubmodules` 验证撤销和反向应用、批量还原时版本改变、忽略路径转义、附注标签、指定拉取、上游更换、远程分支删除保护、工作树移除、追加改动、软重置、从贮藏建分支和子模块更新。
+- `TestGitActivityIndependentShelf` 验证原贮藏栈保持不变、恢复单文件、拒绝覆盖已存在的未跟踪文件、应用后回看及删除。日志和控制台测试核对引用定位、行历史和命令摘要不含提交正文。
+- `TestGitActivityHostingReview` 使用模拟传输验证 GitHub、CNB 的账号仓库、请求、文件、行号、评论预览、发送格式和过期版本拦截。真实账号写入由用户在自己控制的仓库验收。
 
 - `TestGitReviewPartialStageHistory`：两个远隔改动、逐块暂存与取消、拒绝旧补丁、工作区字节不变、根提交及普通提交历史、中文空格路径和重命名。
 - `TestGitReviewUIAndConflictUndo`：差异窗口按钮、历史按需读取、diff3 标记、保留双方与单次撤销。
