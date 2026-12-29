@@ -161,7 +161,7 @@ func gitPushEndpoints(ctx context.Context, git, root, remote string) ([]string, 
 		endpoint = strings.TrimSuffix(endpoint, "\r")
 		// A relative path can also name a configured remote. Git resolves
 		// remote names through config, even in ls-remote and URL-specific pushes.
-		if !filepath.IsAbs(endpoint) && !strings.Contains(endpoint, ":") &&
+		if filepath.IsLocal(endpoint) && !strings.Contains(endpoint, ":") &&
 			!strings.HasPrefix(endpoint, "./") && !strings.HasPrefix(endpoint, "../") {
 			endpoint = "./" + filepath.ToSlash(endpoint)
 		}

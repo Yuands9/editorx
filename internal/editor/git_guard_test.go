@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -299,6 +300,24 @@ func TestGitGuardRelativePushAddress(t *testing.T) {
 	if oid := strings.TrimSpace(run("-C", actual, "rev-parse", "refs/heads/topic")); oid != plan.head ||
 		run("-C", unrelated, "branch", "--list", "topic") != "" {
 		t.Fatal("push addressed the remote named mirror instead of the relative path")
+	}
+	if runtime.GOOS == "windows" {
+		volume := filepath.VolumeName(actual)
+		if len(volume) == 2 && volume[1] == ':' {
+			// Git for Windows also accepts /c/... using the MSYS drive syntax.
+			msys := "/" + strings.ToLower(volume[:1]) + filepath.ToSlash(strings.TrimPrefix(actual, volume))
+			run("config", "remote.origin.pushurl", msys)
+			endpoints, err := gitPushEndpoints(ctx, git, root, "origin")
+			workflowCheck(t, err)
+			if !slices.Equal(endpoints, []string{msys}) {
+				t.Fatalf("changed rooted Git for Windows address: %v", endpoints)
+			}
+			tip, err := gitPushRemoteHead(ctx, git, root, plan.target, endpoints)
+			workflowCheck(t, err)
+			if tip != plan.head {
+				t.Fatal("could not read the branch using its rooted address")
+			}
+		}
 	}
 }
 
