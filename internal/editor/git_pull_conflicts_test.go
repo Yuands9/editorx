@@ -48,7 +48,7 @@ func TestGitPullConflictDialogResolvesFilesAndContinues(t *testing.T) {
 	run(parent, "clone", "--", upstream, root)
 	run(root, "config", "user.name", "EditorX Fixture")
 	run(root, "config", "user.email", "fixture@example.invalid")
-	run(root, "config", "pull.ff", "only")
+	run(root, "config", "pull.ff", "true")
 	run(root, "config", "pull.rebase", "true")
 	write(root, note, "current")
 	write(root, deleted, "current change")
@@ -112,6 +112,12 @@ func TestGitPullConflictDialogResolvesFilesAndContinues(t *testing.T) {
 		!session.HasText("合并结果") || !session.HasText("下一个冲突文件") {
 		t.Fatal("merge editor should present the two index stages around the editable result")
 	}
+	click("查看共同基线")
+	wait(func() bool { return git.mergeEditor.basePane != nil })
+	if base := git.mergeEditor.basePane.text.String(); base != run(root, "show", ":1:"+note)+"\n" {
+		t.Fatalf("wrong conflict base: %q", base)
+	}
+	click("返回当前版本")
 	click("采用传入分支")
 	click("保存并标记已解决")
 	wait(func() bool {

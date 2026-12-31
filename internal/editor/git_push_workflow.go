@@ -198,7 +198,9 @@ func (m *editorApp) openGitPushBatch() {
 				row.problem = uiText("请先检查分支与上游")
 				continue
 			}
-			remote, target := status.mapping.remote, status.mapping.branch()
+			branch := status.branchRef()
+			remote := branchRemote(gitWorkspaceRepository{remotes: status.remotes}, branch)
+			target := gitPushTarget(branch, remote)
 			if target == "" || !slices.Contains(status.remotes, remote) {
 				row.problem = uiText("请先检查分支与上游")
 				continue
@@ -242,12 +244,11 @@ func (m *editorApp) gitBatchPushDialog(c ui.C) {
 			if err != nil {
 				result.fail = err.Error()
 			}
-			row.problem, row.checked, row.done = result.fail, false, result.fail == ""
+			row.problem, row.checked, row.done = result.fail, false, result.fail == "" || result.report != nil
 			notice := gitOperationNotice{action: string(gitPushBranch), root: row.root, problem: result.fail, note: result.note}
 			row.review.checks = result.pushChecks
-			if result.fail != "" {
-				// A single-address refusal or a failed preflight may have no
-				// per-address receipt. Never reopen these at the new branch tip.
+			if result.fail != "" && !row.done {
+				// The effect itself may fail before Git returns a receipt.
 				if len(row.review.checks) == 0 {
 					plan := row.review.plan
 					for _, address := range plan.addresses {

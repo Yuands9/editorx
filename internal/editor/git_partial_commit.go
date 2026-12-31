@@ -278,6 +278,33 @@ func runCheckedGitCommit(ctx context.Context, git, root, head, input string, env
 			return "", err
 		}
 		parents = strings.TrimSpace(value)
+	} else if !slices.Contains(args, "--only") {
+		path, err := runGitCommand(ctx, git, root, "rev-parse", "--git-path", "MERGE_HEAD")
+		if err != nil {
+			return "", err
+		}
+		mergeHead := gitMetadataPath(root, strings.TrimSpace(path))
+		data, err := os.ReadFile(mergeHead)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if len(data) != 0 {
+			heads := strings.Fields(string(data))
+			mode, err := os.ReadFile(filepath.Join(filepath.Dir(mergeHead), "MERGE_MODE"))
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
+			if strings.TrimSpace(string(mode)) == "no-ff" {
+				parents = strings.Join(append([]string{head}, heads...), " ")
+			} else {
+				// Git removes redundant parents unless MERGE_MODE requests --no-ff.
+				independent, err := runGitCommand(ctx, git, root, append([]string{"merge-base", "--independent", "--", head}, heads...)...)
+				if err != nil {
+					return "", err
+				}
+				parents = strings.Join(strings.Fields(independent), " ")
+			}
+		}
 	}
 	// Git runs the editor after pre-commit and prepare-commit-msg. Keep all
 	// project hooks and stop before creating the commit if its tree changed.

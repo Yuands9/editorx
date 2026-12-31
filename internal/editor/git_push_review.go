@@ -33,10 +33,11 @@ type gitPushRetry struct {
 	tagsOnly bool
 	checks   []gitPushCheck
 	subject  string
+	base     string
 }
 
 func (p gitPushPlan) retryScope(checks []gitPushCheck) *gitPushRetry {
-	retry := &gitPushRetry{tags: slices.Clone(p.tags), tagsOnly: p.head == p.remoteHead, checks: checks}
+	retry := &gitPushRetry{tags: slices.Clone(p.tags), tagsOnly: p.head == p.remoteHead, checks: checks, base: p.remoteHead}
 	if len(p.commits) > 0 && p.commits[0].hash == p.head {
 		retry.subject = p.commits[0].subject
 	}
@@ -65,6 +66,12 @@ type gitUpstream struct {
 }
 
 const gitUpstreamFormat = "%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)"
+const gitPushMappingFormat = "%(push)%00%(push:remotename)%00%(push:remoteref)"
+
+func readGitPushDefault(ctx context.Context, git, root string) string {
+	value, _ := runGitCommand(ctx, git, root, "config", "--default", "", "--get", "push.default")
+	return strings.ToLower(strings.TrimSpace(value))
+}
 
 func readGitUpstream(ctx context.Context, git, root, ref string) (gitUpstream, error) {
 	value, err := runGitCommand(ctx, git, root, "for-each-ref", "--format="+gitUpstreamFormat, ref)
@@ -116,7 +123,7 @@ func (p gitPushPlan) pendingTags(ctx context.Context, git string) ([]gitTag, err
 	}
 	var tags []gitTag
 	for i, endpoint := range p.endpoints {
-		remote, err := runGitCommand(ctx, git, p.root, "ls-remote", "--refs", "--tags", "--", endpoint)
+		remote, err := runGitAtPushEndpoint(ctx, git, p.root, endpoint, []string{"ls-remote", "--refs", "--tags"})
 		if err != nil {
 			return nil, errors.New(uiText("无法读取远端标签，请刷新后重试"))
 		}
@@ -142,6 +149,27 @@ func (p gitPushPlan) pendingTags(ctx context.Context, git string) ([]gitTag, err
 }
 
 func gitPushTarget(branch gitBranchRef, remote string) string {
+	if remote != "" && branch.push.remote == remote {
+		if branch.push.ref != "" {
+			return branch.push.branch()
+		}
+		// With a restricted fetch refspec Git may not have a local tracking
+		// name for @{push}, even when push.default defines the destination.
+		switch branch.pushDefault {
+		case "nothing":
+			return ""
+		}
+	}
+	// A manually selected remote also follows push.default when it has no
+	// explicit refspec. Its upstream may use a different branch name.
+	if remote != "" && (branch.pushDefault == "current" || branch.pushDefault == "matching") {
+		return branch.name
+	}
+	if remote != "" && branch.push.remote == remote {
+		if branch.push.local != "" && branch.push.local != branch.mapping.local {
+			return branch.name
+		}
+	}
 	if branch.mapping.remote == remote && branch.mapping.remote != "" {
 		return branch.mapping.branch()
 	}
@@ -173,7 +201,7 @@ func gitPushEndpoints(ctx context.Context, git, root, remote string) ([]string, 
 func gitPushRemoteHead(ctx context.Context, git, root, target string, endpoints []string) (string, error) {
 	var head string
 	for i, endpoint := range endpoints {
-		output, err := runGitCommand(ctx, git, root, "ls-remote", "--refs", "--", endpoint, target)
+		output, err := runGitAtPushEndpoint(ctx, git, root, endpoint, []string{"ls-remote", "--refs"}, target)
 		if err != nil {
 			detail := strings.ToLower(err.Error())
 			if strings.Contains(detail, "authentication failed") || strings.Contains(detail, "could not read username") || strings.Contains(detail, "permission denied (publickey)") || strings.Contains(detail, "401") {
@@ -253,8 +281,16 @@ func prepareGitPush(ctx context.Context, root, ref, remote, branch string, optio
 	if err != nil {
 		return plan, err
 	}
-	if options.retry != nil && options.retry.tagsOnly && plan.remoteHead != plan.head {
-		return plan, errors.New(uiText("仅标签推送的目标分支已变化，请重新审阅推送范围。"))
+	if retry := options.retry; retry != nil {
+		if retry.tagsOnly && plan.remoteHead != plan.head {
+			return plan, errors.New(uiText("仅标签推送的目标分支已变化，请重新审阅推送范围。"))
+		}
+		if retry.base != "" && retry.base != plan.remoteHead {
+			_, err := runGitCommand(ctx, git, root, "merge-base", "--is-ancestor", retry.base, plan.remoteHead)
+			if plan.remoteHead == "" || err != nil {
+				return plan, errors.New(uiText("远端分支已回退、删除或改写，原推送范围无法保留。请选择新范围并重新审阅。"))
+			}
+		}
 	}
 	if options.force {
 		if gitBranchProtected(options.protected, branch) || len(plan.endpoints) != 1 || plan.remoteHead == "" {
@@ -314,9 +350,28 @@ func readGitPushCommits(ctx context.Context, git, root string, plan gitPushPlan,
 	return commits[:min(gitPushPageSize, len(commits))], more, nil
 }
 
-func runReviewedGitPush(ctx context.Context, plan gitPushPlan) gitResult {
-	result := gitResult{action: gitPushBranch, status: gitStatus{root: plan.root},
+func runReviewedGitPush(ctx context.Context, plan gitPushPlan) (result gitResult) {
+	result = gitResult{action: gitPushBranch, status: gitStatus{root: plan.root},
 		pushTarget: plan.destination()}
+	result.pushTarget.until = plan.head
+	defer func() {
+		if result.fail == "" || result.report != nil || len(result.pushChecks) != 0 {
+			return
+		}
+		// Confirmation can fail before attempting any address. Retry still
+		// belongs to the reviewed commit, tags and destinations.
+		for _, endpoint := range plan.endpoints {
+			address := gitEndpointLabel(plan.remote, endpoint)
+			if i := slices.IndexFunc(plan.addresses, func(candidate gitFetchSource) bool { return candidate.key == address.key }); i >= 0 {
+				address = plan.addresses[i]
+			}
+			result.pushChecks = append(result.pushChecks, gitPushCheck{address: address, state: uiText("未执行")})
+		}
+		result.pushTarget.retry = plan.retryScope(result.pushChecks)
+		if len(result.pushChecks) == 1 {
+			result.pushTarget.addressKey = result.pushChecks[0].address.key
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	git, err := exec.LookPath(toolName("git.exe"))
@@ -381,13 +436,23 @@ func runReviewedGitPush(ctx context.Context, plan gitPushPlan) gitResult {
 		result.fail = uiText("目标分支已包含本地提交")
 		return result
 	}
-	args = append(args, "--", plan.remote)
-	destination := len(args) - 1
+	var refs []string
 	if plan.head != plan.remoteHead {
-		args = append(args, plan.head+":"+plan.target)
+		refs = append(refs, plan.head+":"+plan.target)
 	}
 	for _, tag := range plan.tags {
-		args = append(args, tag.object+":refs/tags/"+tag.name)
+		refs = append(refs, tag.object+":refs/tags/"+tag.name)
+	}
+	var trackingRef, trackingBefore string
+	if plan.options.addressKey == "" && plan.head != plan.remoteHead && (len(endpoints) == 1 || plan.setUpstream) {
+		if rules, err := readGitFetchRules(ctx, git, plan.root); err == nil {
+			trackingRef = rules.trackingRef(plan.remote, plan.target)
+			if strings.HasPrefix(trackingRef, "refs/remotes/") {
+				trackingBefore, _ = gitBranchCommit(ctx, git, plan.root, trackingRef)
+			} else {
+				trackingRef = ""
+			}
+		}
 	}
 	if len(endpoints) > 1 || plan.options.addressKey != "" {
 		// Send only to the reviewed URLs. One invocation per URL also gives
@@ -398,27 +463,33 @@ func runReviewedGitPush(ctx context.Context, plan gitPushPlan) gitResult {
 				problems[i] = uiText("未执行")
 				continue
 			}
-			args[destination] = endpoint
-			if _, pushErr := runGitCommand(ctx, git, plan.root, args...); pushErr != nil {
+			if _, pushErr := runGitAtPushEndpoint(ctx, git, plan.root, endpoint, args, refs...); pushErr != nil {
 				problems[i] = gitPushFailureReason(pushErr)
 			}
 		}
-		result.pushTarget.until = plan.head
 		result.checkPushResults(ctx, git, plan, problems)
 		if result.fail != "" {
 			result.pushTarget.retry = plan.retryScope(result.pushChecks)
 			return result
 		}
-	} else if _, err = runGitCommand(ctx, git, plan.root, args...); err != nil {
-		result.fail = err.Error()
-		for _, endpoint := range plan.endpoints {
-			result.fail = strings.ReplaceAll(result.fail, endpoint, plan.remote)
-		}
+	} else if _, err = runGitAtPushEndpoint(ctx, git, plan.root, endpoints[0], args, refs...); err != nil {
+		result.fail = gitPushFailureReason(err)
+		address := plan.addresses[0]
+		result.pushTarget.addressKey = address.key
+		result.pushChecks = []gitPushCheck{{address: address, state: gitPushFailureReason(err)}}
+		result.pushTarget.retry = plan.retryScope(result.pushChecks)
 		return result
 	}
 	result.report = plan.report
 	local := strings.TrimPrefix(plan.ref, "refs/heads/")
 	var trackingErr error
+	if trackingRef != "" {
+		// The process-local remote has no fetch mapping. Update only the
+		// original tracking ref, unless a concurrent fetch already moved it.
+		if rules, err := readGitFetchRules(ctx, git, plan.root); err == nil && rules.trackingRef(plan.remote, plan.target) == trackingRef {
+			_, _ = runGitCommand(ctx, git, plan.root, "update-ref", "--no-deref", "-m", "update by push", trackingRef, plan.head, trackingBefore)
+		}
+	}
 	if plan.setUpstream && plan.head != plan.remoteHead && plan.options.addressKey == "" {
 		rules, ruleErr := readGitFetchRules(ctx, git, plan.root)
 		upstream := rules.trackingRef(plan.remote, plan.target)
@@ -438,6 +509,7 @@ func runReviewedGitPush(ctx context.Context, plan gitPushPlan) gitResult {
 	result.statusValid = err == nil
 	if trackingErr != nil {
 		result.fail = uiText("已推送，但未能设置本地分支的上游")
+		result.pushTarget = gitPushDestination{}
 	}
 	return result
 }

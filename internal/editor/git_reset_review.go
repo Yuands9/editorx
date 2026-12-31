@@ -39,17 +39,34 @@ func (p *gitRepoPlan) describeReset(ctx context.Context, git string) error {
 		}
 		if n < 100 {
 			fmt.Fprintf(&files, "\n%s  %s", kind, name)
+			p.resetFiles = append(p.resetFiles, gitChange{status: kind, path: name})
 		}
 		n++
 	}
 	if n > 100 {
 		files.WriteString("\n…")
 	}
-	p.detail = strings.TrimSpace(p.detail + "\n" + fmt.Sprintf(uiText("当前  %s\n目标  %s\n移出当前分支 %s 条提交 · 版本间差异 %d 个文件"), current, target, strings.TrimSpace(count), n) + files.String())
+	p.resetCurrent, p.resetTarget = current, target
+	p.resetFileCount = n
+	p.resetSummary = fmt.Sprintf(uiText("移出当前分支 %s 条提交 · 版本间差异 %d 个文件"), strings.TrimSpace(count), n)
+	p.detail = strings.TrimSpace(p.detail + "\n" + p.resetSummary + files.String())
 	if err := p.checkResetPaths(ctx, git); err != nil {
 		p.resetProblem = err.Error()
 	}
 	return nil
+}
+
+func (d *gitRepoDialog) previewReset(change gitChange) {
+	p := d.plan
+	d.preview = &gitReviewState{auditOnly: true, fixedComparison: true, root: p.root, parent: p.head,
+		revision: p.revision, change: change, commitPair: &[2]gitCommitRecord{
+			{hash: p.head, subject: uiText("当前提交")}, {hash: p.revision, subject: uiText("目标提交")},
+		}}
+	if change.path == "" {
+		d.preview.readCommitComparison()
+	} else {
+		d.preview.reload()
+	}
 }
 
 func (p gitRepoPlan) checkResetPaths(ctx context.Context, git string) error {

@@ -34,6 +34,8 @@ type gitActivityState struct {
 	page        string
 	selected    gitOperationNotice
 	report      *gitReviewState
+	reportFiles *gitReviewState
+	allFiles    bool
 	historyList ui.ListState
 	search      ui.Field
 	retry       *gitOperationNotice
@@ -45,6 +47,7 @@ type gitActivityState struct {
 
 type gitSyncReport struct {
 	base, head, revision, branch, url string
+	source, method                    string
 	commits, files, tags              int
 	kind                              gitNoticeAction
 }
@@ -78,19 +81,17 @@ func gitRangeReport(ctx context.Context, git, root, base, head, tip string, kind
 	return report
 }
 
-func gitUpdateReport(ctx context.Context, git, root, before, ref string) *gitSyncReport {
+func gitUpdateReport(ctx context.Context, git, root, before, ref string, update gitPullResult) *gitSyncReport {
 	head, err := gitBranchCommit(ctx, git, root, ref)
 	if err != nil {
 		return nil
 	}
-	tip := head
-	if ref == "HEAD" && before != head {
-		// A merge commit or replayed local commits must not be counted as incoming.
-		if fetched, err := gitBranchCommit(ctx, git, root, "FETCH_HEAD"); err == nil {
-			tip = fetched
-		}
+	tip := update.tip
+	if tip == "" {
+		tip = head
 	}
 	report := gitRangeReport(ctx, git, root, before, head, tip, gitNoticeUpdate)
+	report.source, report.method = update.source, update.method
 	if ref != "HEAD" {
 		report.branch = strings.TrimPrefix(ref, "refs/heads/")
 	}
@@ -129,7 +130,7 @@ func (m *editorApp) attachGitReport(notice *gitOperationNotice, result gitResult
 	}
 	if r.kind == gitNoticeCommit && m.tools.git.pushAfterCommit == "" {
 		status := result.status
-		branch := gitBranchRef{name: status.branch, upstream: status.tracking, mapping: status.mapping}
+		branch := status.branchRef()
 		remote := branchRemote(gitWorkspaceRepository{remotes: status.remotes}, branch)
 		if target := gitPushTarget(branch, remote); target != "" && remote != "" && status.branch != "" && !strings.HasPrefix(status.branch, "HEAD ") {
 			notice.next = gitNoticePush
@@ -143,9 +144,13 @@ func (m *editorApp) openGitReport(notice gitOperationNotice) {
 	if r == nil {
 		return
 	}
+	if diff := m.tools.git.review; diff != nil && diff.auditOnly {
+		m.closeGitInlineDiff()
+	}
 	m.openGitDockedLog(notice.root, "")
 	activity := &m.gitActivity
 	activity.page, activity.selected = "report", notice
+	activity.allFiles, activity.reportFiles = false, nil
 	s := &gitReviewState{open: true, history: true, docked: true, root: notice.root}
 	s.logQuery.reference = r.revision
 	s.logQuery.single = r.kind == gitNoticeCommit
@@ -196,15 +201,6 @@ func (m *editorApp) gitActivityBody(c ui.C) bool {
 		if a.page == "report" && a.selected.report != nil {
 			r := a.selected.report
 			ui.Text(c, r.summary()).Muted().Grow(1).MinWidth(0).Ellipsis()
-			summary := uiText("汇总文件")
-			if r.kind == gitNoticeUpdate {
-				summary = uiText("本次更新的全部文件")
-			}
-			if r.base != "" && r.base != r.head && ui.Button(c.Part("summary"), summary).Outline().Height(26).Clicked() {
-				c.After(func() {
-					m.openGitCommitComparison(a.report, gitCommitRecord{hash: r.base}, gitCommitRecord{hash: r.head})
-				})
-			}
 			if r.url != "" && ui.Button(c.Part("web"), uiText("在远端查看")).Ghost().Height(26).Clicked() {
 				c.After(func() { _ = app.OpenURL(r.url) })
 			}
@@ -246,7 +242,7 @@ func (m *editorApp) gitActivityBody(c ui.C) bool {
 					if entry.report != nil && entry.next == gitNoticePush && ui.Button(row.C.Part("view"), uiText("查看提交")).Ghost().Clicked() {
 						row.C.After(func() { m.openGitReport(entry) })
 					}
-					if entry.next != gitNoticeNone && ui.Button(row.C.Part("follow"), entry.next.label()).Outline().Disabled(!m.canFollowGitNotice(entry)).Clicked() {
+					if entry.next != gitNoticeNone && ui.Button(row.C.Part("follow"), entry.actionLabel()).Outline().Disabled(!m.canFollowGitNotice(entry)).Clicked() {
 						row.C.After(func() { m.followGitNotice(entry) })
 					}
 					if ui.Button(row.C.Part("detail"), uiText("详情")).Ghost().Clicked() {
@@ -269,6 +265,62 @@ func (m *editorApp) gitActivityBody(c ui.C) bool {
 		return false
 	}
 	s := a.report
+	r := a.selected.report
+	if group := a.selected.updates; group != nil {
+		ui.Row(c.Part("batch-results")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+			root := a.selected.root
+			if ui.Select(c.Part("batch-repository"), &root, group.roots, m.gitRepositoryLabel).
+				Label(uiText("本批更新的仓库")).Width(220).Height(27).Changed() {
+				for _, entry := range group.items {
+					if entry.root == root {
+						entry.updates = group
+						c.After(func() { m.openGitReport(entry) })
+						break
+					}
+				}
+			}
+			ui.Text(c, fmt.Sprintf(uiText("%d 个仓库已更新 · %d 个待处理"), len(group.roots), group.failed)).Muted().FontSize(12)
+			if group.failed > 0 && m.gitBatch != nil && m.gitBatch.report == group &&
+				ui.Button(c.Part("batch-details"), uiText("查看待处理仓库")).Ghost().Height(26).Clicked() {
+				c.After(func() { m.gitBatch.open = true })
+			}
+		})
+	}
+	if r != nil && r.base != "" && r.base != r.head {
+		ui.Row(c.Part("result-view")).FillWidth().Items(ui.Center).Gap(6).Children(func() {
+			commits := ui.Button(c.Part("commits-view"), uiText("本次提交")).Ghost().Height(27)
+			files := ui.Button(c.Part("files-view"), uiText("全部文件")).Ghost().Height(27)
+			if a.allFiles {
+				files.Secondary()
+			} else {
+				commits.Secondary()
+			}
+			if commits.Clicked() {
+				c.After(func() { a.allFiles = false })
+			}
+			if files.Clicked() {
+				c.After(func() {
+					a.allFiles = true
+					m.closeGitInlineDiff()
+					if a.reportFiles == nil {
+						a.reportFiles = &gitReviewState{root: s.root, auditOnly: true, fixedComparison: true,
+							commitPair: &[2]gitCommitRecord{{hash: r.base, subject: uiText("更新前")}, {hash: r.head, subject: uiText("更新后")}}}
+						a.reportFiles.readCommitComparison()
+					}
+				})
+			}
+			if r.source != "" {
+				detail := gitPullMethodLabel(r.method) + " · " + r.source
+				ui.Text(c, detail).Grow(1).MinWidth(0).Ellipsis().Muted().FontSize(12).
+					Hit(ui.ID(c.Part("update-source")), detail).Tooltip(detail)
+			}
+		})
+	}
+	if a.allFiles && a.reportFiles != nil {
+		m.updateGitReview(c.Part("report-file-effects"), a.reportFiles, m.invalidator.Invalidate)
+		m.gitReviewBody(c.Part("report-all-files"), a.reportFiles, false)
+		return true
+	}
 	m.updateGitReview(c.Part("report-effects"), s, m.invalidator.Invalidate)
 	if s.log != nil {
 		ui.Text(c, uiText("正在读取提交记录…")).Muted()

@@ -46,6 +46,12 @@ func (m *editorApp) openToolbarGitPush(repo gitWorkspaceRepository) {
 }
 
 func branchRemote(repo gitWorkspaceRepository, branch gitBranchRef) string {
+	if branch.push.remote != "" {
+		if slices.Contains(repo.remotes, branch.push.remote) {
+			return branch.push.remote
+		}
+		return ""
+	}
 	if slices.Contains(repo.remotes, branch.mapping.remote) {
 		return branch.mapping.remote
 	}

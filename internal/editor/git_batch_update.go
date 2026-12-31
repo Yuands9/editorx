@@ -30,6 +30,12 @@ type gitBatchOutcome struct {
 	after  gitBatchRepository
 }
 
+type gitUpdateBatchReport struct {
+	items  []gitOperationNotice
+	roots  []string
+	failed int
+}
+
 type gitBatchUpdate struct {
 	settings, rebase bool
 	progress         chan gitBatchOutcome
@@ -41,6 +47,7 @@ type gitBatchUpdate struct {
 	roots            []string
 	rows             []gitBatchRepository
 	outcomes         []gitBatchOutcome
+	report           *gitUpdateBatchReport
 	list             ui.ListState
 	read             *ui.EffectState[[]gitBatchRepository, int]
 	problem          string
@@ -242,10 +249,11 @@ func runGitBatchUpdate(ctx context.Context, repositories []gitBatchRepository, f
 func (m *editorApp) finishGitBatch(result gitResult, hashes map[string][32]byte) {
 	git := &m.tools.git
 	var firstUpdate *gitOperationNotice
-	hasFailures := false
 	batch := m.gitBatch
+	group := &gitUpdateBatchReport{}
 	if batch != nil {
 		batch.outcomes = result.batch
+		batch.report = group
 		batch.progress = nil
 		for _, item := range result.batch {
 			if i := slices.IndexFunc(batch.rows, func(repo gitBatchRepository) bool { return editorPathsEqual(repo.root, item.root) }); i >= 0 && item.after.root != "" {
@@ -258,7 +266,7 @@ func (m *editorApp) finishGitBatch(result gitResult, hashes map[string][32]byte)
 		label := m.gitRepositoryLabel(item.root)
 		notice := gitOperationNotice{root: item.root, action: string(gitPullBatch)}
 		if current.fail != "" {
-			hasFailures = true
+			group.failed++
 			notice.details = current.fail
 			reason := current.fail
 			if current.status.hasConflicts() {
@@ -271,6 +279,11 @@ func (m *editorApp) finishGitBatch(result gitResult, hashes map[string][32]byte)
 			notice.note = label
 			m.refreshChangedGitLog(item.root)
 			m.attachGitReport(&notice, current)
+			if notice.report != nil {
+				group.items = append(group.items, notice)
+				group.roots = append(group.roots, item.root)
+				notice.updates = group
+			}
 			if firstUpdate == nil && notice.report != nil && notice.report.head != notice.report.base {
 				firstUpdate = &notice
 			}
@@ -288,7 +301,7 @@ func (m *editorApp) finishGitBatch(result gitResult, hashes map[string][32]byte)
 		m.refreshGitFiles(current, hashes)
 	}
 	m.syncGitOverviewStatuses()
-	if m.gitActivity.preferences.ShowUpdates && firstUpdate != nil && !hasFailures {
+	if m.gitActivity.preferences.ShowUpdates && firstUpdate != nil && group.failed == 0 {
 		if batch != nil {
 			batch.open = false
 		}
@@ -472,7 +485,7 @@ func (m *editorApp) gitBatchDialog(c ui.C) {
 							c.After(func() {
 								if result.report != nil && result.fail == "" {
 									batch.open = false
-									m.openGitReport(gitOperationNotice{root: repo.root, report: result.report})
+									m.openGitReport(gitOperationNotice{root: repo.root, report: result.report, updates: batch.report})
 									return
 								}
 								m.openGitBatchOutcome(repo.root)

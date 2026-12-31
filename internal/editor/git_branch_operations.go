@@ -14,7 +14,25 @@ import (
 
 type gitBranchRef struct {
 	name, ref, upstream string
-	mapping             gitUpstream
+	pushDefault         string
+	mapping, push       gitUpstream
+}
+
+func readGitBranchRef(ctx context.Context, git, root, ref string) (gitBranchRef, error) {
+	value, err := runGitCommand(ctx, git, root, "for-each-ref", "--format="+gitUpstreamFormat+"%00"+gitPushMappingFormat, ref)
+	branch := gitBranchRef{ref: ref, name: strings.TrimPrefix(ref, "refs/heads/")}
+	if err != nil || value == "" {
+		return branch, err
+	}
+	fields := strings.Split(strings.TrimRight(value, "\r\n"), "\x00")
+	if len(fields) != 6 {
+		return branch, errors.New(uiText("无法确认分支的上游或推送映射。"))
+	}
+	branch.upstream = fields[0]
+	branch.mapping = gitUpstream{fields[0], fields[1], fields[2]}
+	branch.push = gitUpstream{fields[3], fields[4], fields[5]}
+	branch.pushDefault = readGitPushDefault(ctx, git, root)
+	return branch, nil
 }
 
 func (branch gitBranchRef) remote() bool {
@@ -22,14 +40,15 @@ func (branch gitBranchRef) remote() bool {
 }
 
 func readGitBranches(ctx context.Context, git, root string) ([]gitBranchRef, error) {
-	output, err := runGitCommand(ctx, git, root, "for-each-ref", "--format=%(refname)%00%(symref)%00"+gitUpstreamFormat, "refs/heads", "refs/remotes")
+	output, err := runGitCommand(ctx, git, root, "for-each-ref", "--format=%(refname)%00%(symref)%00"+gitUpstreamFormat+"%00"+gitPushMappingFormat, "refs/heads", "refs/remotes")
 	if err != nil {
 		return nil, err
 	}
 	var branches []gitBranchRef
+	pushDefault := readGitPushDefault(ctx, git, root)
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Split(strings.TrimSuffix(line, "\r"), "\x00")
-		if len(fields) != 5 || fields[1] != "" {
+		if len(fields) != 8 || fields[1] != "" {
 			continue
 		}
 		ref := fields[0]
@@ -37,7 +56,8 @@ func readGitBranches(ctx context.Context, git, root string) ([]gitBranchRef, err
 		if name == ref {
 			name = strings.TrimPrefix(ref, "refs/remotes/")
 		}
-		branches = append(branches, gitBranchRef{name: name, ref: ref, upstream: fields[2], mapping: gitUpstream{fields[2], fields[3], fields[4]}})
+		branches = append(branches, gitBranchRef{name: name, ref: ref, upstream: fields[2], pushDefault: pushDefault,
+			mapping: gitUpstream{fields[2], fields[3], fields[4]}, push: gitUpstream{fields[5], fields[6], fields[7]}})
 	}
 	return branches, nil
 }

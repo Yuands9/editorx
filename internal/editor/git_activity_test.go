@@ -39,6 +39,16 @@ func TestGitActivityUpdateCommitAndRecovery(t *testing.T) {
 	if len(m.gitActivity.report.changes) != 1 || m.gitActivity.report.changes[0].path != "index.txt" {
 		t.Fatal("update file missing")
 	}
+	clickGitWorkflow(t, s, "全部文件")
+	waitGitWorkflow(t, s, func() bool {
+		files := m.gitActivity.reportFiles
+		return m.gitActivity.allFiles && files != nil && files.data != nil
+	})
+	if files := m.gitActivity.reportFiles; files.parent != notice.report.base || files.revision != notice.report.head {
+		t.Fatal("aggregate diff changed the update range")
+	}
+	clickGitWorkflow(t, s, "本次提交")
+	waitGitWorkflow(t, s, func() bool { return !m.gitActivity.allFiles })
 	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
 		workflowCheck(t, s.Screenshot(filepath.Join(preview, "git-update-activity.png")))
 	}
@@ -47,6 +57,14 @@ func TestGitActivityUpdateCommitAndRecovery(t *testing.T) {
 	if m.tools.git.request == nil || m.tools.git.requestAction != gitCommitSelected {
 		t.Fatal("local commit did not start")
 	}
+	workflowCheck(t, s.Frame())
+	t.Cleanup(func() {
+		if t.Failed() {
+			git := &m.tools.git
+			t.Logf("commit follow-up diagnostics: pending=%t action=%s notices=%d issue=%q commitProblem=%q HEAD=%q",
+				git.request != nil, git.requestAction, len(m.gitOperations.items), git.issue, git.commitProblem, run(root, "rev-parse", "HEAD"))
+		}
+	})
 	waitGitWorkflow(t, s, func() bool { return m.tools.git.request == nil && len(m.gitOperations.items) >= 2 })
 	last := m.gitOperations.items[len(m.gitOperations.items)-1]
 	if last.next != gitNoticePush || last.report.head != run(root, "rev-parse", "HEAD") {
@@ -57,7 +75,12 @@ func TestGitActivityUpdateCommitAndRecovery(t *testing.T) {
 	if preview := os.Getenv("VIVA_PREVIEW_DIR"); preview != "" {
 		workflowCheck(t, s.Screenshot(filepath.Join(preview, "git-receipt.png")))
 	}
-	clickGitWorkflow(t, s, "推送当前分支")
+	clickGitWorkflow(t, s, "预览推送至此提交")
+	waitGitWorkflow(t, s, func() bool {
+		d := m.workspaceToolbar.git.confirm
+		return d != nil && d.push.options.until == last.report.head && d.push.notice.next == gitNoticeComparePush
+	})
+	clickGitWorkflow(t, s, "改为推送最新提交")
 	waitGitWorkflow(t, s, func() bool {
 		d := m.workspaceToolbar.git.confirm
 		return d != nil && d.push.notice.next == gitNoticeComparePush

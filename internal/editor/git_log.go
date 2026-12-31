@@ -11,6 +11,10 @@ import (
 
 const gitLogPageSize = 100
 const gitLogRecordFormat = "%H%x00%an%x00%aI%x00%s%x00%D%x00%B%x00%P%x00"
+const (
+	gitLogOutgoing = "@{upstream}..HEAD"
+	gitLogIncoming = "HEAD..@{upstream}"
+)
 
 type gitLogQuery struct {
 	first, last                    int
@@ -104,7 +108,7 @@ func readGitLogPage(ctx context.Context, root string, query gitLogQuery) (gitLog
 				break
 			}
 		}
-		if isHash || isRef {
+		if (isHash || isRef) && revision != gitLogOutgoing && revision != gitLogIncoming {
 			resolved, err := runGitCommand(ctx, git, root, "rev-parse", "--verify", "--end-of-options", search+"^{commit}")
 			if err == nil {
 				revision, search = strings.TrimSpace(resolved), ""

@@ -34,7 +34,8 @@ func (change gitChange) paths() []string {
 }
 
 type gitStatus struct {
-	mapping                  gitUpstream
+	mapping, push            gitUpstream
+	pushDefault              string
 	sources                  map[string]gitFetchSource
 	root, branch, tracking   string
 	operation, operationHead string
@@ -43,6 +44,15 @@ type gitStatus struct {
 	hasCommit                bool
 	pullBackupFile           string
 	pullBackup               gitPullBackup
+}
+
+func (status gitStatus) branchRef() gitBranchRef {
+	upstream := status.mapping.local
+	if upstream == "" {
+		upstream = status.tracking
+	}
+	return gitBranchRef{name: status.branch, ref: "refs/heads/" + status.branch,
+		upstream: upstream, mapping: status.mapping, push: status.push, pushDefault: status.pushDefault}
 }
 
 func (status gitStatus) hasStaged() bool {
@@ -160,6 +170,7 @@ type gitResult struct {
 	localCollision               bool
 	pullPlan                     *gitRepoPlan
 	note                         string
+	backupRef                    string
 	restoringPullBackup          bool
 	statusValid                  bool
 	statusReadAt                 time.Time
@@ -306,8 +317,10 @@ func readGitStatusAt(ctx context.Context, git, directory string, location gitCom
 		return status, remote.err
 	}
 	status.remotes, status.sources = gitRemoteSources(remote.text)
-	if status.tracking != "" {
-		status.mapping, _ = readGitUpstream(ctx, git, status.root, "refs/heads/"+status.branch)
+	if status.hasCommit && status.branch != "" && !strings.HasPrefix(status.branch, "HEAD ") &&
+		(status.tracking != "" || len(status.remotes) > 0) {
+		branch, _ := readGitBranchRef(ctx, git, status.root, "refs/heads/"+status.branch)
+		status.mapping, status.push, status.pushDefault = branch.mapping, branch.push, branch.pushDefault
 	}
 	status.operation = gitOperationAt(status.root, operationPaths)
 	status.operationHead = gitStoppedCommit(status.root, operationPaths, status.operation)
@@ -998,8 +1011,9 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 			result.fail = "请先选择远程仓库"
 			return result
 		}
-		upstream, readErr := readGitUpstream(ctx, git, repo, ref)
-		target := gitPushTarget(gitBranchRef{name: strings.TrimPrefix(ref, "refs/heads/"), upstream: result.status.tracking, mapping: upstream}, remote)
+		sourceBranch, readErr := readGitBranchRef(ctx, git, repo, ref)
+		upstream := sourceBranch.mapping
+		target := gitPushTarget(sourceBranch, remote)
 		if readErr != nil || target == "" {
 			result.fail = uiText("无法确认上游映射，请检查远程配置。")
 			return result
@@ -1052,6 +1066,7 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		return result
 	}
 	var before, updateRef string
+	var update gitPullResult
 	if result.fail == "" {
 		switch action {
 		case gitPull, gitPullRebase, gitPullWithStash, gitPullRebaseWithStash:
@@ -1077,7 +1092,11 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		before, _ = gitBranchCommit(ctx, git, repo, updateRef)
 	}
 	if executed && (pull || action == gitSwitchUpdate) {
-		err = pullGitBranch(ctx, git, repo, branch, before, gitUpstream{}, action == gitPullRebase || action == gitPullRebaseWithStash)
+		method := "default"
+		if action == gitPullRebase || action == gitPullRebaseWithStash {
+			method = "rebase"
+		}
+		err = pullGitBranch(ctx, git, repo, branch, before, gitUpstream{}, method, &update)
 	}
 	if executed && action == gitSwitchRebase && len(follow) > 0 {
 		err = checkGitIntegration(ctx, git, repo, "HEAD", follow[len(follow)-1], true)
@@ -1092,7 +1111,7 @@ func runProjectGit(ctx context.Context, directory string, action gitAction, inpu
 		result.report = gitCommitReport(ctx, git, repo)
 	}
 	if before != "" && result.fail == "" {
-		result.report = gitUpdateReport(ctx, git, repo, before, updateRef)
+		result.report = gitUpdateReport(ctx, git, repo, before, updateRef, update)
 	}
 	refresh, refreshErr := readGitStatus(ctx, git, directory)
 	result.statusValid = refreshErr == nil

@@ -16,6 +16,7 @@ import (
 )
 
 type gitReviewState struct {
+	fixedComparison                    bool
 	open, history, onlyChanges, reveal bool
 	inline, docked                     bool
 	root, revision, parent, problem    string
@@ -549,7 +550,7 @@ func (m *editorApp) gitDiffBody(c ui.C, s *gitReviewState, busy bool) {
 				Disabled(busy).Clicked() {
 			c.After(func() { m.openGitRevisionRestore(s, s.change) })
 		}
-		if s.commitPair != nil && !s.wholeWorking && ui.Button(c.Part("swap"), uiText("交换比对方向")).Ghost().Height(28).Disabled(busy).Clicked() {
+		if s.commitPair != nil && !s.wholeWorking && !s.fixedComparison && ui.Button(c.Part("swap"), uiText("交换比对方向")).Ghost().Height(28).Disabled(busy).Clicked() {
 			c.After(s.swapComparedCommits)
 		}
 		if !s.auditOnly && ui.Button(c.Part("ask"), uiText("将差异添加到 AI")).Icon(aiAskIcon).Ghost().Height(28).

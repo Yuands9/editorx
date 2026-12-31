@@ -57,6 +57,7 @@ type projectTools struct {
 
 type gitPanelState struct {
 	directory, remote, message, issue                                              string
+	remoteSelected                                                                 bool
 	snapshot                                                                       gitStatus
 	request                                                                        *ui.EffectState[gitResult, int]
 	changeSearch                                                                   ui.Field
@@ -510,9 +511,11 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		}
 	}
 	if notifyRefresh || result.action.reportsResult() {
-		notice := gitOperationNotice{action: string(result.action), root: result.status.root, problem: result.fail, details: details, note: result.note}
+		notice := gitOperationNotice{action: string(result.action), root: result.status.root, problem: result.fail, details: details, note: result.note, backupRef: result.backupRef}
 		m.attachGitReport(&notice, result)
 		switch {
+		case result.backupRef != "":
+			notice.next = gitNoticeBackup
 		case conflicted:
 			notice.next = gitNoticeConflicts
 		case result.fixup != nil:
@@ -773,8 +776,12 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 		remote, branch := git.pushAfterCommit, git.pushBranch
 		git.pushAfterCommit, git.pushBranch = "", ""
 		if remote != "" {
-			if m.gitPanelInCurrentProject(result.status.root) && branch == result.status.branch && slices.Contains(result.status.remotes, remote) {
+			if result.report != nil && m.gitPanelInCurrentProject(result.status.root) && branch == result.status.branch && slices.Contains(result.status.remotes, remote) {
 				m.openGitStatusPush(result.status, remote)
+				if dialog := m.workspaceToolbar.git.confirm; dialog != nil && dialog.push != nil {
+					dialog.push.options.until = result.report.head
+					dialog.previewPush()
+				}
 				return
 			}
 			git.issue = uiText("已提交。分支或远程仓库已更改，请确认后手动推送。")
@@ -816,20 +823,11 @@ func (m *editorApp) updateProjectGit(c ui.C) {
 }
 
 func (git *gitPanelState) setDefaultRemote() {
-	if slices.Contains(git.snapshot.remotes, git.remote) {
+	if git.remoteSelected && slices.Contains(git.snapshot.remotes, git.remote) {
 		return
 	}
-	git.remote = ""
-	if slices.Contains(git.snapshot.remotes, git.snapshot.mapping.remote) {
-		git.remote = git.snapshot.mapping.remote
-		return
-	}
-	if len(git.snapshot.remotes) > 0 {
-		git.remote = git.snapshot.remotes[0]
-	}
-	if slices.Contains(git.snapshot.remotes, "origin") {
-		git.remote = "origin"
-	}
+	git.remoteSelected = false
+	git.remote = branchRemote(gitWorkspaceRepository{remotes: git.snapshot.remotes}, git.snapshot.branchRef())
 }
 
 func (m *editorApp) refreshGitWorkspaceAfterResult(result gitResult) {
@@ -1149,7 +1147,9 @@ func (m *editorApp) gitRemoteControls(c ui.C, busy, multiple bool) {
 		m.gitRepositoryActions(c.Part("more"), busy, multiple)
 	})
 	if len(status.remotes) > 1 {
-		ui.Select(c.Part("remote"), &git.remote, status.remotes, func(s string) string { return s }).Label(uiText("Git 远程")).FillWidth().Height(29).Disabled(busy)
+		if ui.Select(c.Part("remote"), &git.remote, status.remotes, func(s string) string { return s }).Label(uiText("推送远程")).FillWidth().Height(29).Disabled(busy).Changed() {
+			git.remoteSelected = true
+		}
 	}
 	if len(status.remotes) == 0 {
 		ui.Row(c.Part("add-remote")).FillWidth().Gap(7).Items(ui.Center).Children(func() {

@@ -80,9 +80,26 @@ func (m *editorApp) gitLogBrowser(c ui.C, s *gitReviewState) {
 			} else {
 				ui.Text(c, fmt.Sprintf(uiText("已加载 %d 条提交"), len(s.commits))).FontSize(12).Muted()
 				if s.logUpstream.available {
-					label := fmt.Sprintf(uiText("当前分支待推送 %d · 待拉取 %d"), len(s.logUpstream.outgoing), s.logUpstream.incoming)
-					ui.Text(c.Part("sync-summary"), label).FontSize(11).Muted().Ellipsis().
-						Hit(ui.ID(c.Part("sync-summary-hit")), label).Tooltip(uiText("与本地记录的上游比较，请先获取远程更新"))
+					for _, scope := range []struct {
+						ref, label string
+						count      int
+					}{{gitLogOutgoing, "本地独有 %d", len(s.logUpstream.outgoing)}, {gitLogIncoming, "上游独有 %d", s.logUpstream.incoming}} {
+						button := ui.Button(c.Key(scope.ref), fmt.Sprintf(uiText(scope.label), scope.count)).Ghost().Height(27).FontSize(11).
+							Tooltip(uiText("按最近一次获取的上游引用筛选，点击已选项可取消"))
+						if scope.ref == s.logQuery.reference {
+							button.Secondary()
+						}
+						if button.Clicked() {
+							c.After(func() {
+								if s.logQuery.reference == scope.ref {
+									s.logQuery.reference = ""
+								} else {
+									s.logQuery.reference = scope.ref
+								}
+								s.loadLog(false)
+							})
+						}
+					}
 				}
 			}
 			if ui.Button(c, uiText("刷新提交记录")).Icon(refreshIcon).Ghost().Height(28).Disabled(s.log != nil).Clicked() {
@@ -130,7 +147,11 @@ func (m *editorApp) gitLogBrowser(c ui.C, s *gitReviewState) {
 }
 
 func gitLogReferences(s *gitReviewState) []string {
-	return append([]string{"", "all"}, s.logReferences...)
+	refs := []string{"", "all"}
+	if s.logUpstream.available {
+		refs = append(refs, gitLogOutgoing, gitLogIncoming)
+	}
+	return append(refs, s.logReferences...)
 }
 
 func gitLogReferenceLabel(ref string) string {
@@ -139,6 +160,10 @@ func gitLogReferenceLabel(ref string) string {
 		return uiText("当前分支")
 	case ref == "all":
 		return uiText("所有分支和标签")
+	case ref == gitLogOutgoing:
+		return uiText("本地独有提交")
+	case ref == gitLogIncoming:
+		return uiText("上游独有提交")
 	case strings.HasPrefix(ref, "refs/heads/"):
 		return uiText("本地分支") + " · " + strings.TrimPrefix(ref, "refs/heads/")
 	case strings.HasPrefix(ref, "refs/remotes/"):

@@ -82,7 +82,8 @@ func readGitCommitReviewSnapshot(ctx context.Context, attempt gitCommitAttempt) 
 			result.changes = append(result.changes, change)
 		}
 	}
-	if len(result.changes) == 0 && attempt.action != gitAmend && attempt.action != gitAmendSelected {
+	if len(result.changes) == 0 && attempt.action != gitAmend && attempt.action != gitAmendSelected &&
+		!(status.operation == "merge" && stagedOnly) {
 		return result, errors.New(uiText("没有可提交的变更，请刷新后重新选择。"))
 	}
 	return result, nil
@@ -97,6 +98,16 @@ func readGitCommitReviewVersion(ctx context.Context, git string, attempt gitComm
 	}
 	io.WriteString(hash, strings.TrimSpace(head)+"\x00")
 	if attempt.action == gitCommit || attempt.action == gitAmend {
+		mergePath, err := runGitCommand(ctx, git, attempt.root, "rev-parse", "--git-path", "MERGE_HEAD")
+		if err != nil {
+			return [32]byte{}, err
+		}
+		merge, err := os.ReadFile(gitMetadataPath(attempt.root, strings.TrimSpace(mergePath)))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return [32]byte{}, err
+		}
+		hash.Write(merge)
+		hash.Write([]byte{0})
 		index, err := runGitCommand(ctx, git, attempt.root, "diff", "--cached", "--raw", "--no-renames", "--no-abbrev", "-z", "--")
 		if err != nil {
 			return [32]byte{}, err

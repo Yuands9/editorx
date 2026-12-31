@@ -64,7 +64,7 @@ func readGitWorkspaceRepository(ctx context.Context, git, root string, status *g
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var reads sync.WaitGroup
-	var remotes, operation, log string
+	var remotes, operation, log, pushDefault string
 	if status != nil {
 		result.remotes, operation = status.remotes, status.operation
 		result.sources = status.sources
@@ -79,8 +79,11 @@ func readGitWorkspaceRepository(ctx context.Context, git, root string, status *g
 	reads.Go(func() {
 		log, _ = runGitCommand(ctx, git, root, "reflog", "-n", "35", "--format=%gs", "HEAD")
 	})
+	reads.Go(func() {
+		pushDefault = readGitPushDefault(ctx, git, root)
+	})
 	output, err := runGitCommand(ctx, git, root, "for-each-ref",
-		"--format=%(HEAD)%00%(refname)%00%(symref)%00%(upstream:track)%00"+gitUpstreamFormat,
+		"--format=%(HEAD)%00%(refname)%00%(symref)%00%(upstream:track)%00"+gitUpstreamFormat+"%00"+gitPushMappingFormat,
 		"refs/heads", "refs/remotes")
 	if err != nil {
 		cancel()
@@ -90,12 +93,13 @@ func readGitWorkspaceRepository(ctx context.Context, git, root string, status *g
 	}
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Split(strings.TrimSuffix(line, "\r"), "\x00")
-		if len(fields) != 7 || fields[2] != "" {
+		if len(fields) != 10 || fields[2] != "" {
 			continue
 		}
 		ref, upstream := fields[1], fields[4]
 		name := strings.TrimPrefix(strings.TrimPrefix(ref, "refs/heads/"), "refs/remotes/")
-		result.branches = append(result.branches, gitBranchRef{name: name, ref: ref, upstream: upstream, mapping: gitUpstream{upstream, fields[5], fields[6]}})
+		result.branches = append(result.branches, gitBranchRef{name: name, ref: ref, upstream: upstream,
+			mapping: gitUpstream{upstream, fields[5], fields[6]}, push: gitUpstream{fields[7], fields[8], fields[9]}})
 		if fields[0] == "*" {
 			result.head = name
 			result.tracking = strings.TrimPrefix(upstream, "refs/remotes/")
@@ -124,6 +128,9 @@ func readGitWorkspaceRepository(ctx context.Context, git, root string, status *g
 		}
 	}
 	reads.Wait()
+	for i := range result.branches {
+		result.branches[i].pushDefault = pushDefault
+	}
 	if status == nil {
 		result.remotes, result.sources = gitRemoteSources(remotes)
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,9 +17,26 @@ type gitPullBackup struct {
 	file, branch, oid string
 }
 
+type gitPullResult struct {
+	tip, source, method string
+}
+
+func gitPullMethodLabel(method string) string {
+	switch method {
+	case "merge":
+		return uiText("合并更新")
+	case "rebase":
+		return uiText("变基更新")
+	case "ff-only":
+		return uiText("仅快进")
+	default:
+		return uiText("按仓库配置更新")
+	}
+}
+
 // Fetch once, check the actual incoming tree, then integrate that object.
 // Running pull after checking would fetch again and could change the target.
-func pullGitBranch(ctx context.Context, git, root, branch, before string, source gitUpstream, rebase bool) error {
+func pullGitBranch(ctx context.Context, git, root, branch, before string, source gitUpstream, method string, result *gitPullResult) error {
 	changed := errors.New(uiText("分支或上游已变化，请重新发起拉取。"))
 	current, err := runGitCommand(ctx, git, root, "branch", "--show-current")
 	current = strings.TrimSpace(current)
@@ -31,6 +49,27 @@ func pullGitBranch(ctx context.Context, git, root, branch, before string, source
 		if err != nil || source.remote == "" || !strings.HasPrefix(source.ref, "refs/heads/") {
 			return errors.New(uiText("无法确认上游映射，请检查远程配置。"))
 		}
+	}
+	fastForward := "--ff"
+	switch method {
+	case "", "default":
+		configured, err := runGitCommand(ctx, git, root, "config", "--type=bool-or-str", "--get", "pull.ff")
+		var exit *exec.ExitError
+		if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+			return err
+		}
+		method = "merge"
+		switch strings.TrimSpace(configured) {
+		case "", "true":
+		case "false":
+			fastForward = "--no-ff"
+		case "only":
+			method, fastForward = "ff-only", "--ff-only"
+		default:
+			return errors.New(uiText("pull.ff 配置无效，请检查 Git 配置。"))
+		}
+	case "ff-only":
+		fastForward = "--ff-only"
 	}
 	if _, err := runGitCommand(ctx, git, root, "fetch", "--no-recurse-submodules", "--", source.remote, source.ref); err != nil {
 		return err
@@ -45,7 +84,7 @@ func pullGitBranch(ctx context.Context, git, root, branch, before string, source
 			return changed
 		}
 	}
-	if err := checkGitIntegration(ctx, git, root, before, incoming, rebase); err != nil {
+	if err := checkGitIntegration(ctx, git, root, before, incoming, method == "rebase"); err != nil {
 		return err
 	}
 	if tracking {
@@ -59,11 +98,14 @@ func pullGitBranch(ctx context.Context, git, root, branch, before string, source
 	if head, err := gitBranchCommit(ctx, git, root, "HEAD"); err != nil || head != before {
 		return changed
 	}
-	args := []string{"merge", "--no-overwrite-ignore", "--ff", "--no-edit", "--no-autostash", "--", incoming}
-	if rebase {
+	args := []string{"merge", "--no-overwrite-ignore", fastForward, "--no-edit", "--no-autostash", "--", incoming}
+	if method == "rebase" {
 		args = gitUpdateRebaseArgs(incoming)
 	}
 	_, err = runGitCommandEnvironment(ctx, git, root, "", 4<<20, []string{"GIT_EDITOR=true"}, args...)
+	if err == nil && result != nil {
+		*result = gitPullResult{tip: incoming, source: source.remote + "/" + source.branch(), method: method}
+	}
 	return err
 }
 

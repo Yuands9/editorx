@@ -279,12 +279,21 @@ func (m *editorApp) gitCommitComposer(c ui.C, busy bool) {
 		}
 		_, composing := git.commit.GetEditor().Composition()
 		message := strings.TrimSpace(git.commit.Text())
-		ready := !busy && !generating && !composing && message != "" && !git.snapshot.hasConflicts() && (selected > 0 || git.amend && git.snapshot.hasCommit)
+		merging := git.snapshot.operation == "merge"
+		canCommit := !busy && !generating && !composing && message != "" && !git.snapshot.hasConflicts()
+		stagedReady := canCommit && git.snapshot.operation == "" && git.snapshot.hasStaged()
+		ready := canCommit && (merging || git.snapshot.operation == "" && (selected > 0 || git.amend && git.snapshot.hasCommit))
 		canPush := git.remote != "" && git.snapshot.branch != "" && !strings.HasPrefix(git.snapshot.branch, "HEAD ")
+		label := uiText("提交")
+		if merging {
+			label = uiText("审阅并继续合并")
+		}
 		ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
-			commit := ui.Button(c.Part("commit-button"), uiText("提交")).Icon(gitCommitIcon).Height(30).PadX(9).Disabled(!ready)
-			push := ui.Button(c.Part("push-button"), uiText("提交并推送")).Outline().Height(30).PadX(8).Disabled(!ready || !canPush)
-			commitClicked, pushClicked := commit.Clicked(), push.Clicked()
+			commitClicked := ui.Button(c.Part("commit-button"), label).Icon(gitCommitIcon).Height(30).PadX(9).Disabled(!ready).Clicked()
+			pushClicked := false
+			if !merging {
+				pushClicked = ui.Button(c.Part("push-button"), uiText("提交并推送")).Outline().Height(30).PadX(8).Disabled(!ready || !canPush).Clicked()
+			}
 			ui.Slot(c).Grow(1)
 			more := ui.Button(c.Part("more-commit"), uiText("更多提交操作")).Icon(projectActionsIcon).IconOnly().Ghost().Size(25, 30).Shrink(0).
 				Tooltip(uiText("更多提交操作")).Disabled(busy)
@@ -304,7 +313,7 @@ func (m *editorApp) gitCommitComposer(c ui.C, busy bool) {
 				if items.Item(uiText(string(gitUndoLocal)) + "…").Disabled(busy || !git.snapshot.hasCommit).Clicked() {
 					c.After(func() { m.openGitRepoAction(gitUndoLocal, git.snapshot.root, "") })
 				}
-				amend := items.Item(uiText("修改上次提交")).Icon(blankMenuIcon).Disabled(busy || generating || !git.snapshot.hasCommit)
+				amend := items.Item(uiText("修改上次提交")).Icon(blankMenuIcon).Disabled(busy || generating || !git.snapshot.hasCommit || git.snapshot.operation != "")
 				if git.amend {
 					amend.Icon(passwordCopiedIcon)
 				}
@@ -316,7 +325,6 @@ func (m *editorApp) gitCommitComposer(c ui.C, busy bool) {
 						}
 					})
 				}
-				stagedReady := !busy && !generating && !composing && message != "" && git.snapshot.hasStaged() && !git.snapshot.hasConflicts()
 				if items.Item(uiText("仅提交暂存区")).Icon(gitCommitIcon).Disabled(!stagedReady || git.tasks.selected != "").Clicked() {
 					c.After(func() {
 						action := gitCommit
@@ -329,6 +337,10 @@ func (m *editorApp) gitCommitComposer(c ui.C, busy bool) {
 			})
 			if ready && (commitClicked || pushClicked) {
 				c.After(func() {
+					if merging {
+						m.openGitCommitReview(gitCommit, message, nil, "")
+						return
+					}
 					remote := ""
 					if pushClicked {
 						remote = git.remote

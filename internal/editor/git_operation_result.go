@@ -24,6 +24,7 @@ const (
 	gitNoticePushed
 	gitNoticePush
 	gitNoticeFixup
+	gitNoticeBackup
 )
 
 func (action gitNoticeAction) label() string {
@@ -31,9 +32,11 @@ func (action gitNoticeAction) label() string {
 	case gitNoticeUpdate:
 		return uiText("查看本次更新")
 	case gitNoticePush:
-		return uiText("推送至此提交")
+		return uiText("预览推送至此提交")
 	case gitNoticeFixup:
 		return uiText("处理追加提交")
+	case gitNoticeBackup:
+		return uiText("查看备份分支")
 	case gitNoticeCommit:
 		return uiText("查看提交")
 	case gitNoticePushed:
@@ -56,11 +59,20 @@ type gitOperationNotice struct {
 	fixup                                *gitRepoPlan
 	action, root, problem, details, note string
 	title                                string
+	backupRef                            string
 	at                                   time.Time
 	toast                                ui.ToastID
 	next                                 gitNoticeAction
 	push                                 gitPushDestination
 	report                               *gitSyncReport
+	updates                              *gitUpdateBatchReport
+}
+
+func (notice gitOperationNotice) actionLabel() string {
+	if notice.next == gitNoticePreviewPush && notice.push.retry != nil {
+		return uiText("预览原推送范围")
+	}
+	return notice.next.label()
 }
 
 type gitOperationHistory struct {
@@ -89,7 +101,7 @@ func (m *editorApp) addGitNotice(notice gitOperationNotice) ui.ToastID {
 	dialog := m.workspaceToolbar.git.confirm
 	batchPush := notice.action == string(gitPushBranch) && m.gitActivity.pushBatch != nil
 	if !batchPush && notice.next != gitNoticePullBlock && (notice.problem == "" || (dialog == nil || dialog.push == nil) && m.gitActivity.partial == nil) {
-		notice.toast = m.gitToasts.ShowAction(notice.title, description, kind, notice.next.label())
+		notice.toast = m.gitToasts.ShowAction(notice.title, description, kind, notice.actionLabel())
 	}
 	m.gitActivity.receipt = nil
 	if notice.next == gitNoticePush && notice.report != nil {
@@ -116,6 +128,8 @@ func (m *editorApp) canFollowGitNotice(notice gitOperationNotice) bool {
 	switch notice.next {
 	case gitNoticeFixup:
 		return notice.fixup != nil && m.gitActivity.action == nil
+	case gitNoticeBackup:
+		return notice.backupRef != ""
 	case gitNoticeUpdate, gitNoticePushed, gitNoticeCommit:
 		return notice.report != nil && notice.report.head != ""
 	case gitNoticeConflicts:
@@ -146,6 +160,8 @@ func (m *editorApp) followGitNotice(notice gitOperationNotice) {
 	switch notice.next {
 	case gitNoticeFixup:
 		m.gitActivity.action = &gitRepoDialog{open: true, plan: *notice.fixup}
+	case gitNoticeBackup:
+		m.openGitDockedLog(notice.root, notice.backupRef)
 	case gitNoticeUpdate, gitNoticeCommit, gitNoticePushed:
 		m.openGitReport(notice)
 	case gitNoticeConflicts:
@@ -210,8 +226,8 @@ func (m *editorApp) gitCommitReceipt(c ui.C) {
 		c.Canvas().RequestFrameIn(left)
 	}
 	b := c.Bounds()
-	width := min(455, b.Width-28)
-	b.X, b.Y, b.Width, b.Height = b.X+b.Width-width-14, b.Y+b.Height-123, width, 86
+	width := min(490, b.Width-28)
+	b.X, b.Y, b.Width, b.Height = b.X+b.Width-width-14, b.Y+b.Height-136, width, 99
 	ui.Overlay(c, ui.OverlaySpec{Band: ui.LayerPaneChrome, Bounds: b}).Children(func() {
 		ui.Column(c).Fill().Pad(9).Gap(5).Background(m.theme.Card).Border(1, m.workbenchEdge()).Radius(10).Children(func() {
 			ui.Row(c).FillWidth().Items(ui.Center).Gap(5).Children(func() {
@@ -221,16 +237,14 @@ func (m *editorApp) gitCommitReceipt(c ui.C) {
 					m.gitActivity.receipt = nil
 				}
 			})
+			target := n.push.remote + "/" + strings.TrimPrefix(n.push.target, "refs/heads/")
+			ui.Text(c.Part("push-target"), uiText("推送目标")+" · "+target).Muted().FontSize(12).FillWidth().Ellipsis().
+				Hit(ui.ID(c.Part("push-target-hint")), target).Tooltip(target)
 			ui.Row(c).FillWidth().Items(ui.Center).Gap(4).Children(func() {
-				ui.Text(c, m.gitRepositoryLabel(n.root)).Grow(1).MinWidth(0).Ellipsis().Muted().FontSize(12)
 				if ui.Button(c.Part("show"), uiText("查看提交")).Ghost().Height(30).Clicked() {
 					c.After(func() { m.gitActivity.receipt = nil; m.openGitReport(*n) })
 				}
-				if ui.Button(c.Part("branch"), uiText("推送当前分支")).Ghost().Height(30).Disabled(!m.canFollowGitNotice(*n)).Clicked() {
-					current := *n
-					current.push.until = ""
-					c.After(func() { m.followGitNotice(current) })
-				}
+				ui.Slot(c).Grow(1)
 				if ui.Button(c.Part("push"), n.next.label()).Height(30).Disabled(!m.canFollowGitNotice(*n)).Clicked() {
 					c.After(func() { m.followGitNotice(*n) })
 				}
@@ -299,7 +313,7 @@ func (m *editorApp) gitOperationsDialog(c ui.C) {
 		if selected.report != nil && selected.next == gitNoticePush && ui.Button(c.Part("show-commit"), uiText("查看提交")).Ghost().Clicked() {
 			c.After(func() { history.open = false; m.openGitReport(selected) })
 		}
-		if selected.next != gitNoticeNone && ui.Button(c.Part("follow"), selected.next.label()).Secondary().
+		if selected.next != gitNoticeNone && ui.Button(c.Part("follow"), selected.actionLabel()).Secondary().
 			Disabled(!m.canFollowGitNotice(selected)).Clicked() {
 			c.After(func() { m.followGitNotice(selected) })
 		}

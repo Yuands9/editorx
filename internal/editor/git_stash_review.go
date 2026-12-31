@@ -3,7 +3,11 @@ package editor
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -23,6 +27,147 @@ type gitStashReview struct {
 	selected          int
 	loaded            bool
 	read              *ui.EffectState[[]gitStashReviewFile, int]
+}
+
+type gitStashBranch struct {
+	base, index, untracked string
+	paths                  []string
+}
+
+func (p gitRepoPlan) checkStashBranch(ctx context.Context, git string) (gitStashBranch, error) {
+	var stash gitStashBranch
+	output, err := runGitCommand(ctx, git, p.root, "rev-list", "--parents", "-n", "1", p.revision, "--")
+	if err != nil {
+		return stash, err
+	}
+	parents := strings.Fields(output)
+	if len(parents) < 3 || len(parents) > 4 || parents[0] != p.revision {
+		return stash, errors.New(uiText("无法读取贮藏的基线和暂存版本"))
+	}
+	stash.base, stash.index = parents[1], parents[2]
+	if err := checkGitIntegration(ctx, git, p.root, p.head, stash.base, false); err != nil {
+		return stash, err
+	}
+	for _, revision := range []string{p.revision, stash.index} {
+		if err := checkGitTargetNames(ctx, git, p.root, revision); err != nil {
+			return stash, err
+		}
+		names, err := runGitCommandInput(ctx, git, p.root, "", 32<<20, "diff", "--no-renames", "--name-only", "-z", stash.base, revision, "--")
+		if err != nil {
+			return stash, err
+		}
+		stash.paths = append(stash.paths, strings.FieldsFunc(names, func(r rune) bool { return r == 0 })...)
+	}
+	if len(parents) == 4 {
+		stash.untracked = parents[3]
+		if err := checkGitTargetNames(ctx, git, p.root, stash.untracked); err != nil {
+			return stash, err
+		}
+		names, err := runGitCommandInput(ctx, git, p.root, "", 32<<20, "ls-tree", "-r", "--name-only", "-z", stash.untracked)
+		if err != nil {
+			return stash, err
+		}
+		stash.paths = append(stash.paths, strings.FieldsFunc(names, func(r rune) bool { return r == 0 })...)
+	}
+	return stash, checkGitCheckoutPaths(ctx, git, p.root, stash.paths)
+}
+
+func (stash gitStashBranch) restore(ctx context.Context, git, root, revision, branch string) error {
+	location, err := readGitCommitLocation(ctx, git, root)
+	if err != nil {
+		return err
+	}
+	index := location.index
+	lockPath := index + ".lock"
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return fmt.Errorf(uiText("无法锁定 Git 暂存区：%w"), err)
+	}
+	owned := true
+	defer func() {
+		_ = lock.Close()
+		if owned {
+			_ = os.Remove(lockPath)
+		}
+	}()
+	dir, err := os.MkdirTemp(filepath.Dir(index), "editorx-stash-branch-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	original, err := os.Open(index)
+	if err != nil {
+		return err
+	}
+	defer original.Close()
+	workIndex := filepath.Join(dir, "work-index")
+	work, err := os.Create(workIndex)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(io.MultiWriter(lock, work), original)
+	if err := errors.Join(err, original.Close(), lock.Close(), work.Close()); err != nil {
+		return err
+	}
+	head, err := gitBranchCommit(ctx, git, root, "HEAD")
+	name, branchErr := runGitCommand(ctx, git, root, "branch", "--show-current")
+	_, indexErr := runGitCommand(ctx, git, root, "diff", "--cached", "--quiet", "--")
+	if err != nil || branchErr != nil || head != stash.base || strings.TrimSpace(name) != branch || indexErr != nil {
+		return errors.New(uiText("分支或暂存区已变化，原贮藏仍保留。"))
+	}
+	admin, err := runGitCommand(ctx, git, root, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	gitDir, commonDir, ok := strings.Cut(strings.TrimSpace(admin), "\n")
+	if !ok || !filepath.IsAbs(strings.TrimSpace(gitDir)) || !filepath.IsAbs(strings.TrimSpace(commonDir)) {
+		return errors.New(uiText("无法读取 Git 工作树位置"))
+	}
+	privateGit := filepath.Join(dir, "checkout")
+	if err := os.Mkdir(privateGit, 0700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(privateGit, "HEAD"), []byte(stash.base+"\n"), 0600); err != nil {
+		return err
+	}
+	worktreeConfig, err := os.ReadFile(filepath.Join(strings.TrimSpace(gitDir), "config.worktree"))
+	if err == nil {
+		if err := os.WriteFile(filepath.Join(privateGit, "config.worktree"), worktreeConfig, 0600); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	stagedEnv := []string{"GIT_INDEX_FILE=" + lockPath}
+	if _, err := runGitCommandEnvironment(ctx, git, root, "", 4<<20, stagedEnv, "read-tree", "--reset", stash.index); err != nil {
+		return err
+	}
+	var untrackedEnv []string
+	if stash.untracked != "" {
+		untrackedEnv = []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "untracked-index")}
+		if _, err := runGitCommandEnvironment(ctx, git, root, "", 4<<20, untrackedEnv, "read-tree", "--no-sparse-checkout", stash.untracked); err != nil {
+			return err
+		}
+	}
+	// Use switch's overwrite protection against the live worktree. Its
+	// detached HEAD and index are private, so it cannot move the new branch
+	// nor run the project's post-checkout hook a second time.
+	checkoutEnv := []string{"GIT_DIR=" + privateGit, "GIT_COMMON_DIR=" + strings.TrimSpace(commonDir),
+		"GIT_WORK_TREE=" + root, "GIT_INDEX_FILE=" + workIndex}
+	if _, err := runGitCommandEnvironment(ctx, git, root, "", 4<<20, checkoutEnv, "-c", "core.hooksPath="+privateGit,
+		"switch", "--detach", "--no-overwrite-ignore", "--no-recurse-submodules", revision); err != nil {
+		return fmt.Errorf(uiText("已停止恢复工作区，原贮藏仍保留。\n%w"), err)
+	}
+	if err := os.Rename(lockPath, index); err != nil {
+		return fmt.Errorf(uiText("工作区已更新，但暂存区同步失败。原贮藏仍保留。\n%w"), err)
+	}
+	owned = false
+	if stash.untracked != "" {
+		if _, err := runGitCommandEnvironment(ctx, git, root, "", 4<<20, untrackedEnv, "checkout-index", "--all"); err != nil {
+			return fmt.Errorf(uiText("部分未跟踪文件未能恢复，原贮藏仍保留。\n%w"), err)
+		}
+	}
+	return nil
 }
 
 func readGitStashReview(ctx context.Context, root, ref, oid string) ([]gitStashReviewFile, error) {

@@ -152,9 +152,20 @@ func TestGitPullWithStashRestoresAfterMerge(t *testing.T) {
 		review := m.tools.git.review
 		return review != nil && review.log == nil && len(review.logGraph) == len(review.commits)
 	})
-	if !session.HasText("当前分支待推送 1 · 待拉取 1") || !session.HasText("待推送") {
+	if !session.HasText("本地独有 1") || !session.HasText("上游独有 1") || !session.HasText("待推送") {
 		t.Fatal("commit history should show the divergence and outgoing commit")
 	}
+	check(session.ClickLabel("button:本地独有 1"))
+	wait(func() bool {
+		review := m.tools.git.review
+		return review.log == nil && review.logQuery.reference == gitLogOutgoing && len(review.commits) == 1 && review.commits[0].hash == localHead
+	})
+	check(session.ClickLabel("button:上游独有 1"))
+	upstreamHead := run(root, "rev-parse", "origin/main")
+	wait(func() bool {
+		review := m.tools.git.review
+		return review.log == nil && review.logQuery.reference == gitLogIncoming && len(review.commits) == 1 && review.commits[0].hash == upstreamHead
+	})
 	check(session.ClickLabel("button:关闭"))
 	m.openGitStatusPush(m.tools.git.snapshot, "origin")
 	check(session.Frame())

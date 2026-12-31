@@ -2,12 +2,40 @@ package editor
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"os"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/vivaui/viva/ui"
 )
+
+func runGitAtPushEndpoint(ctx context.Context, git, root, endpoint string, command []string, refs ...string) (string, error) {
+	// A literal push URL can be rewritten again by pushInsteadOf. Give Git
+	// a process-local remote with an explicit pushurl, and resolve an opaque
+	// token to the reviewed endpoint in one insteadOf pass.
+	remote := "editorx-endpoint-" + rand.Text()
+	token := remote + ":"
+	count := 0
+	if value, set := os.LookupEnv("GIT_CONFIG_COUNT"); set && value != "" {
+		var err error
+		count, err = strconv.Atoi(value)
+		if err != nil || count < 0 || count > int(^uint(0)>>1)-3 {
+			return "", errors.New(uiText("无法读取当前 Git 配置"))
+		}
+	}
+	environment := []string{"GIT_CONFIG_COUNT=" + strconv.Itoa(count+3)}
+	for i, key := range []string{"remote." + remote + ".url", "remote." + remote + ".pushurl", "url." + endpoint + ".insteadOf"} {
+		index := strconv.Itoa(count + i)
+		environment = append(environment, "GIT_CONFIG_KEY_"+index+"="+key, "GIT_CONFIG_VALUE_"+index+"="+token)
+	}
+	args := append(slices.Clone(command), "--", remote)
+	args = append(args, refs...)
+	return runGitCommandEnvironment(ctx, git, root, "", 4<<20, environment, args...)
+}
 
 type gitPushCheck struct {
 	address  gitFetchSource
@@ -97,11 +125,11 @@ func (result *gitResult) checkPushResults(ctx context.Context, git string, plan 
 		if problems[i] != "" {
 			check.state = problems[i]
 		}
-		args := []string{"ls-remote", "--refs", "--", endpoint}
+		var refs []string
 		for ref := range wanted {
-			args = append(args, ref)
+			refs = append(refs, ref)
 		}
-		output, err := runGitCommand(ctx, git, plan.root, args...)
+		output, err := runGitAtPushEndpoint(ctx, git, plan.root, endpoint, []string{"ls-remote", "--refs"}, refs...)
 		if problems[i] == uiText("未执行") {
 			check.state = uiText("未执行")
 		} else if err != nil {

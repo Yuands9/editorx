@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 )
 
@@ -34,14 +35,11 @@ func (m *editorApp) openGitStatusPush(status gitStatus, remote string) {
 	if status.root == "" || status.branch == "" || strings.HasPrefix(status.branch, "HEAD ") {
 		return
 	}
-	branch := gitBranchRef{name: status.branch, ref: "refs/heads/" + status.branch, mapping: status.mapping}
-	if status.tracking != "" {
-		branch.upstream = "refs/remotes/" + status.tracking
-	}
+	branch := status.branchRef()
 	repo := gitWorkspaceRepository{root: status.root, head: status.branch, tracking: status.tracking,
 		operation: status.operation, remotes: status.remotes, sources: status.sources}
 	m.openGitBranchAction(repo, branch, gitPushBranch)
-	if dialog := m.workspaceToolbar.git.confirm; dialog != nil && dialog.push != nil && dialog.remote != remote {
+	if dialog := m.workspaceToolbar.git.confirm; dialog != nil && dialog.push != nil && remote != "" && dialog.remote != remote {
 		dialog.remote = remote
 		dialog.resetPushTarget()
 	}
@@ -179,9 +177,29 @@ func (m *editorApp) gitPushDialog(c ui.C, dialog *gitBranchActionDialog, busy bo
 					}
 					ui.Text(c, label).Muted().Grow(1).MinWidth(0).Ellipsis().Hit(ui.ID(c.Part("cutoff")), label).Tooltip(hash)
 					m.gitLogCopyHash(c.Part("copy-cutoff"), &gitCommitRecord{hash: hash})
-					if len(review.checks) == 0 && ui.Button(c.Part("latest"), uiText("改为推送最新提交")).Height(26).Outline().Disabled(busy).Clicked() {
+					if review.options.retry == nil && ui.Button(c.Part("latest"), uiText("改为推送最新提交")).Height(26).Outline().Disabled(busy).Clicked() {
 						c.After(func() {
 							review.options.until, review.options.retry, review.options.force = "", nil, false
+							git.issue = ""
+							dialog.previewPush()
+						})
+					}
+				})
+			}
+			if review.options.retry != nil {
+				ui.Row(c.Part("retry-scope")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+					retry := review.options.retry
+					base := uiText("新分支")
+					if retry.base != "" {
+						base = retry.base[:min(8, len(retry.base))]
+					}
+					head := review.options.until
+					scope := uiText("原审阅范围") + " · " + base + " → " + head[:min(8, len(head))]
+					ui.Wrap(c, scope).Grow(1).MinWidth(0).Muted().FontSize(12)
+					if ui.Button(c.Part("review-new"), uiText("重新选择范围…")).Ghost().Height(26).Disabled(busy).Clicked() {
+						c.After(func() {
+							review.options.retry, review.options.until, review.options.addressKey = nil, "", ""
+							review.options.force, review.options.followTags = false, false
 							git.issue = ""
 							dialog.previewPush()
 						})
@@ -213,8 +231,14 @@ func (m *editorApp) gitPushDialog(c ui.C, dialog *gitBranchActionDialog, busy bo
 			if review.expanded == "addresses" && len(review.checks) == 0 {
 				ui.List(c.Part("addresses"), &review.addressList, len(review.addresses), func(row ui.ListRow) {
 					label := review.addresses[row.Index].label
-					row.Element.Height(26).Children(func() {
-						ui.Text(row.C, label).FillWidth().Ellipsis().Hit(ui.ID(row.C.Part("hint")), label).Tooltip(label)
+					address, _ := strings.CutPrefix(label, fmt.Sprintf("%d · ", row.Index+1))
+					row.Element.Height(31).Children(func() {
+						ui.Row(row.C).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+							ui.Text(row.C, label).Grow(1).MinWidth(0).Ellipsis().Hit(ui.ID(row.C.Part("hint")), label).Tooltip(label)
+							if ui.Button(row.C.Part("copy"), uiText("复制地址")).Ghost().Height(27).Clicked() {
+								row.C.After(func() { _ = app.SetClipboardText(address) })
+							}
+						})
 					})
 				}).FillWidth().Grow(1).MinHeight(0).Scrollbars()
 				return
@@ -232,7 +256,7 @@ func (m *editorApp) gitPushDialog(c ui.C, dialog *gitBranchActionDialog, busy bo
 				ui.Wrap(c.Part("problem"), review.problem).FillWidth().Color(m.theme.Danger)
 				if canCompare() {
 					m.gitRejectedPushActions(c.Part("recover"), dialog, review.notice, busy)
-				} else if review.options.until != "" {
+				} else if review.options.until != "" && review.options.retry == nil {
 					if ui.Button(c.Part("reselect"), uiText("重新选择截止提交")).Outline().Disabled(busy).Clicked() {
 						c.After(func() { m.openGitPushPicker(dialog) })
 					}
@@ -249,6 +273,23 @@ func (m *editorApp) gitPushDialog(c ui.C, dialog *gitBranchActionDialog, busy bo
 				}
 			default:
 				plan := review.plan
+				destinations := make([]string, len(plan.endpoints))
+				for i, endpoint := range plan.endpoints {
+					destinations[i] = gitEndpointLabel(plan.remote, endpoint).label
+				}
+				if len(destinations) != 0 {
+					ui.Row(c.Part("reviewed-endpoints")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+						label := fmt.Sprintf(uiText("接收地址 · %d 个"), len(destinations))
+						if len(destinations) == 1 {
+							label = uiText("接收地址") + " · " + destinations[0]
+						}
+						ui.Text(c, label).Grow(1).MinWidth(0).Ellipsis().Hit(ui.ID(c.Part("reviewed-endpoints-hint")), label).
+							Tooltip(strings.Join(destinations, "\n"))
+						if ui.Button(c.Part("copy-endpoints"), uiText("复制地址")).Ghost().Height(27).Clicked() {
+							c.After(func() { _ = app.SetClipboardText(strings.Join(destinations, "\n")) })
+						}
+					})
+				}
 				upstream := strings.TrimPrefix(plan.upstream.local, "refs/remotes/")
 				if plan.upstream.branch() != "" {
 					upstream = plan.upstream.remote + "/" + plan.upstream.branch()
@@ -289,6 +330,14 @@ func (m *editorApp) gitPushDialog(c ui.C, dialog *gitBranchActionDialog, busy bo
 			}
 		})
 	}, func() {
+		if plan := review.plan; dialog.pushPreviewCurrent() && plan != nil && len(plan.endpoints) > 0 {
+			target := m.gitRepositoryLabel(plan.root) + " · " + plan.remote + "/" + strings.TrimPrefix(plan.target, "refs/heads/")
+			cutoff := plan.head[:min(8, len(plan.head))]
+			text := target + " · " + cutoff
+			hint := target + "\n" + uiText("截止提交") + " · " + plan.head
+			ui.Text(c.Part("confirm-scope"), text).Grow(1).MinWidth(0).Ellipsis().Muted().FontSize(12).
+				Hit(ui.ID(c.Part("confirm-scope-hint")), text).Tooltip(hint)
+		}
 		if ui.Checkbox(c.Part("tags"), &review.options.followTags, uiText("附带可达的附注标签")).Disabled(busy || review.options.retry != nil).Changed() {
 			git.issue = ""
 			dialog.previewPush()

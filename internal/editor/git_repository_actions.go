@@ -40,6 +40,10 @@ type gitRepoPlan struct {
 	replay, added                                                       []string
 	replayTitles, staged, indexOnly                                     []string
 	discardIndex                                                        bool
+	resetCurrent, resetTarget                                           string
+	resetSummary                                                        string
+	resetFiles                                                          []gitChange
+	resetFileCount                                                      int
 	resetProblem                                                        string
 	pausedReason                                                        string
 	hardBlocked                                                         []string
@@ -48,6 +52,7 @@ type gitRepoPlan struct {
 	mappings                                                            map[string]gitUpstream
 	fingerprint                                                         [32]byte
 	index                                                               [32]byte
+	update                                                              *gitPullResult
 }
 
 type gitFixupPaused struct {
@@ -61,10 +66,12 @@ func (e *gitFixupPaused) Error() string {
 
 type gitRepoDialog struct {
 	open, confirmed, expandReplay bool
+	backup                        bool
 	plan                          gitRepoPlan
 	read                          *ui.EffectState[gitRepoPlan, int]
 	name                          ui.Field
 	problem                       string
+	preview                       *gitReviewState
 }
 
 func (m *editorApp) gitManagementMenu(c ui.C, items *ui.MenuItems, root string) {
@@ -287,6 +294,13 @@ func prepareGitRepoPlan(ctx context.Context, p gitRepoPlan) (gitRepoPlan, error)
 		if len(status.changes) != 0 {
 			return p, errors.New(uiText("请先提交或贮藏工作区变更"))
 		}
+		p.revision, err = gitBranchCommit(ctx, git, p.root, p.revision)
+		if err != nil {
+			return p, err
+		}
+		if _, err := p.checkStashBranch(ctx, git); err != nil {
+			return p, err
+		}
 		p.detail = uiText("从贮藏时的基线创建分支并应用改动，保留原贮藏。")
 	case gitChoosePull, gitTrackRemote, gitDeleteRemoteBranch:
 		p.sources = status.sources
@@ -323,7 +337,7 @@ func prepareGitRepoPlan(ctx context.Context, p gitRepoPlan) (gitRepoPlan, error)
 		if !ok {
 			return p, errors.New(uiText("无法确认上游映射，请检查远程配置。"))
 		}
-		p.mode = "merge"
+		p.mode = "default"
 		if p.action == gitDeleteRemoteBranch {
 			p.remote, p.target = mapping.remote, mapping.branch()
 			if p.target == "" || gitBranchProtected(p.protected, p.target) {
@@ -437,6 +451,11 @@ func (p gitRepoPlan) execute(ctx context.Context, git string) error {
 				return changed
 			}
 		}
+		if p.action == gitResetTo && p.name != "" {
+			if _, err := runGitCommand(ctx, git, p.root, "branch", "--no-track", "--", p.name, p.head); err != nil {
+				return fmt.Errorf(uiText("无法创建回退前的备份分支：%w"), err)
+			}
+		}
 		args = []string{"reset", "--" + p.mode, p.revision, "--"}
 	case gitFixup:
 		published, err := runGitCommand(ctx, git, p.root, "for-each-ref", "--contains="+p.revision, "--format=%(refname)", "refs/remotes")
@@ -516,10 +535,25 @@ func (p gitRepoPlan) execute(ctx context.Context, git string) error {
 		if len(status.changes) != 0 || p.name == "" || strings.HasPrefix(p.name, "-") {
 			return changed
 		}
-		if _, err = runGitCommand(ctx, git, p.root, "switch", "-c", p.name, p.revision+"^"); err != nil {
+		stash, err := p.checkStashBranch(ctx, git)
+		if err != nil {
 			return err
 		}
-		args = []string{"stash", "apply", "--index", p.revision}
+		if _, err := runGitCommand(ctx, git, p.root, "switch", "--no-overwrite-ignore", "-c", p.name, stash.base); err != nil {
+			return err
+		}
+		// A post-checkout hook can create local files or change the index.
+		// Check the worktree that stash apply will actually write.
+		checkedOut, err := readGitStatus(ctx, git, p.root)
+		head, headErr := gitBranchCommit(ctx, git, p.root, "HEAD")
+		if err != nil || headErr != nil || head != stash.base || checkedOut.branch != p.name ||
+			checkedOut.operation != "" || len(checkedOut.changes) != 0 {
+			return errors.New(uiText("切换后工作区或分支已变化，已停止应用。原贮藏仍保留。"))
+		}
+		if err := checkGitCheckoutPaths(ctx, git, p.root, stash.paths); err != nil {
+			return fmt.Errorf(uiText("已创建分支 %s，原贮藏仍保留。\n%w"), p.name, err)
+		}
+		return stash.restore(ctx, git, p.root, p.revision, p.name)
 	case gitTrackRemote, gitChoosePull, gitDeleteRemoteBranch:
 		mapping := p.mappings[p.choice]
 		remote, target := mapping.remote, mapping.branch()
@@ -535,7 +569,7 @@ func (p gitRepoPlan) execute(ctx context.Context, git string) error {
 			break
 		}
 		if p.action == gitChoosePull {
-			return pullGitBranch(ctx, git, p.root, p.branch, p.head, mapping, p.mode == "rebase")
+			return pullGitBranch(ctx, git, p.root, p.branch, p.head, mapping, p.mode, p.update)
 		}
 		if fetched, err := gitBranchCommit(ctx, git, p.root, mapping.local); err != nil || fetched != p.ref {
 			return changed
@@ -588,6 +622,9 @@ func (m *editorApp) runGitRepoPlan(d *gitRepoDialog) {
 		return
 	}
 	p.name = strings.TrimSpace(d.name.Text())
+	if p.action == gitResetTo && d.backup {
+		p.name = "editorx-backup-" + p.head[:min(8, len(p.head))] + "-" + time.Now().Format("20060102-150405.000000000")
+	}
 	p.protected = m.gitActivity.preferences.Protected
 	var openFiles []string
 	hashes := make(map[string][32]byte)
@@ -625,8 +662,11 @@ func (m *editorApp) runGitRepoPlan(d *gitRepoDialog) {
 		defer cancel()
 		result := gitResult{action: p.action, status: gitStatus{root: p.root}}
 		exe, err := exec.LookPath(toolName("git.exe"))
+		var update gitPullResult
 		if err == nil {
+			p.update = &update
 			err = p.execute(ctx, exe)
+			p.update = nil
 		}
 		if err != nil {
 			result.fail = err.Error()
@@ -635,7 +675,14 @@ func (m *editorApp) runGitRepoPlan(d *gitRepoDialog) {
 				result.pullBlocked, result.localCollision, result.pullPlan = collision.paths, true, &p
 			}
 		} else if p.action == gitChoosePull {
-			result.report = gitUpdateReport(ctx, exe, p.root, p.head, "HEAD")
+			result.report = gitUpdateReport(ctx, exe, p.root, p.head, "HEAD", update)
+		}
+		if p.action == gitResetTo && p.name != "" {
+			backup, err := gitBranchCommit(ctx, exe, p.root, "refs/heads/"+p.name)
+			if err == nil && backup == p.head {
+				result.note = uiText("回退前的提交已保存在本地分支") + " · " + p.name
+				result.backupRef = "refs/heads/" + p.name
+			}
 		}
 		if current, err := readGitStatus(ctx, exe, p.root); err == nil {
 			result.status = current
@@ -651,7 +698,8 @@ func (m *editorApp) runGitRepoPlan(d *gitRepoDialog) {
 			p.detail = fmt.Sprintf(uiText("追加提交 %s 已保存。处理阻塞项后可继续，无需重新暂存。\n目标 %s · 重放 %d 条后续提交"), p.head[:8], p.revision[:8], len(p.replay))
 			result.fixup = &p
 		}
-		if len(openFiles) > 0 && (result.fail == "" || result.status.operation != "") {
+		switched := p.action == gitFromStash && result.statusValid && result.status.branch != p.branch
+		if len(openFiles) > 0 && (result.fail == "" || result.status.operation != "" || switched) {
 			result.readGitOpenFiles(p.root, openFiles)
 		}
 		return result, nil
@@ -684,7 +732,17 @@ func (m *editorApp) gitRepoActionView(c ui.C) {
 	}
 	dangerous := p.action == gitWorktrees || p.action == gitResetTo || p.action == gitRestoreMany || p.action == gitDeleteRemoteBranch || p.action == gitFixup || p.action == gitSubmodules
 	closeDialog := func() { m.gitActivity.action = nil }
-	if ui.ModalWith(c, &d.open, action, ui.ModalSpec{Width: min(660, c.Bounds().Width-24)}, func() {
+	spec := ui.ModalSpec{Width: min(660, c.Bounds().Width-24)}
+	if d.preview != nil {
+		spec.Width, spec.Height = min(1100, c.Bounds().Width-24), min(740, c.Bounds().Height-24)
+		action = uiText("回退文件差异")
+	}
+	if ui.ModalWith(c, &d.open, action, spec, func() {
+		if preview := d.preview; preview != nil {
+			m.updateGitReview(c.Part("reset-effects"), preview, m.invalidator.Invalidate)
+			m.gitReviewBody(c.Part("reset-difference"), preview, false)
+			return
+		}
 		ui.Text(c, m.gitRepositoryLabel(p.root)+" · "+p.branch).Bold().FillWidth().Ellipsis()
 		if d.read != nil {
 			ui.Text(c, uiText("正在读取 Git…")).Muted()
@@ -708,6 +766,15 @@ func (m *editorApp) gitRepoActionView(c ui.C) {
 		if p.action == gitFromStash {
 			ui.TextField(c.Part("branch"), &d.name, uiText("分支名称"), uiText("输入分支名称")).FillWidth()
 		}
+		if p.action == gitResetTo || p.action == gitUndoLocal {
+			for _, commit := range []struct{ label, summary string }{
+				{"当前提交", p.resetCurrent}, {"目标提交", p.resetTarget},
+			} {
+				label := uiText(commit.label) + " · " + commit.summary
+				ui.Text(c.Key(commit.label), label).FillWidth().Bold().Ellipsis().
+					Hit(ui.ID(c.Key(commit.label+"-tooltip")), label).Tooltip(label)
+			}
+		}
 		if p.action == gitResetTo {
 			if ui.Select(c.Part("mode"), &p.mode, []string{"soft", "mixed", "keep", "hard"}, func(value string) string {
 				switch value {
@@ -722,6 +789,21 @@ func (m *editorApp) gitRepoActionView(c ui.C) {
 			}).Label(uiText("重置方式")).FillWidth().Changed() {
 				d.confirmed, p.discardIndex = false, false
 			}
+			staged, worktree := "保留当前暂存内容", "保留文件内容"
+			switch p.mode {
+			case "mixed":
+				staged = "重置为目标提交"
+			case "keep":
+				staged, worktree = "重置为目标提交", "更新无冲突文件，保留可兼容的本地修改"
+			case "hard":
+				staged, worktree = "重置为目标提交", "要求干净工作区，文件恢复到目标提交"
+			}
+			for _, impact := range []struct{ label, text string }{
+				{"分支", "移动到目标提交"}, {"暂存区", staged}, {"工作区", worktree},
+			} {
+				ui.Wrap(c.Key(impact.label), uiText(impact.label)+" · "+uiText(impact.text)).FillWidth().FontSize(12)
+			}
+			ui.Checkbox(c.Part("backup"), &d.backup, uiText("创建本地备份分支，保留回退前的提交"))
 		}
 		if (p.mode == "hard" || p.mode == "keep" || p.action == gitFixup) && p.resetProblem != "" {
 			ui.Scroll(c.Part("blocked-paths")).FillWidth().MaxHeight(68).Scrollbars().Children(func() {
@@ -782,18 +864,16 @@ func (m *editorApp) gitRepoActionView(c ui.C) {
 			ui.Wrap(c, uiText("获取地址")+" · "+p.sources[mapping.remote].label).Muted().FillWidth()
 		}
 		if p.action == gitChoosePull {
-			ui.Select(c.Part("method"), &p.mode, []string{"merge", "rebase"}, func(v string) string {
-				if v == "merge" {
-					return uiText("合并更新")
-				}
-				return uiText("变基更新")
-			}).FillWidth()
+			ui.Select(c.Part("method"), &p.mode, []string{"default", "merge", "rebase", "ff-only"}, gitPullMethodLabel).FillWidth()
 		}
 		if p.action == gitHosting {
 			m.gitHostingActions(c.Part("hosting"), d)
 		}
 		if p.detail != "" || len(p.paths) > 0 {
 			detail := p.detail
+			if p.action == gitResetTo {
+				detail = p.resetSummary
+			}
 			if d.expandReplay {
 				detail = strings.Join(p.replayTitles, "\n") + "\n\n" + detail
 			}
@@ -803,8 +883,25 @@ func (m *editorApp) gitRepoActionView(c ui.C) {
 					detail = uiText("暂存版本与正文不同") + "\n" + strings.Join(p.indexOnly, "\n") + "\n\n" + detail
 				}
 			}
+			if p.action == gitResetTo && p.resetFileCount > len(p.resetFiles) &&
+				ui.Button(c.Part("all-reset-files"), uiText("查看全部文件差异")).Outline().Height(26).Clicked() {
+				c.After(func() { d.previewReset(gitChange{}) })
+			}
 			ui.Scroll(c.Part("details").Key(p.mode)).FillWidth().MaxHeight(165).Scrollbars().Children(func() {
 				ui.Wrap(c, strings.TrimSpace(detail+"\n"+strings.Join(p.paths, "\n"))).FillWidth()
+				if p.action == gitResetTo {
+					for _, change := range p.resetFiles {
+						label := gitChangeLabel(change) + " · " + change.path
+						row := c.Key(change.path)
+						ui.Row(row).FillWidth().Items(ui.Center).Gap(6).Children(func() {
+							ui.Text(row, label).Grow(1).MinWidth(0).Ellipsis().
+								Hit(ui.ID(row.Part("reset-file-path")), label).Tooltip(change.path)
+							if ui.Button(row.Part("reset-file-diff"), uiText("查看差异")).Icon(historyCompareIcon).Ghost().Height(26).Clicked() {
+								row.After(func() { d.previewReset(change) })
+							}
+						})
+					}
+				}
 			})
 		}
 		if (p.mode == "keep" || p.mode == "mixed") && len(p.indexOnly) != 0 {
@@ -814,6 +911,12 @@ func (m *editorApp) gitRepoActionView(c ui.C) {
 			ui.Checkbox(c.Part("agree"), &d.confirmed, uiText("已核对目标和影响范围"))
 		}
 	}, func() {
+		if d.preview != nil {
+			if ui.Button(c.Part("back-to-reset"), uiText("返回回退确认")).Outline().Clicked() {
+				c.After(func() { d.preview = nil })
+			}
+			return
+		}
 		if p.resumeFixup && ui.Button(c.Part("view-fixup"), uiText("查看追加提交")).Outline().Clicked() {
 			c.After(func() {
 				closeDialog()
@@ -839,7 +942,12 @@ func (m *editorApp) gitRepoActionView(c ui.C) {
 		if p.action == gitWorktrees && (slices.Index(p.choices, p.choice) <= 0 || editorPathsEqual(p.choice, p.root)) {
 			ready = false
 		}
-		button := ui.Button(c.Part("run"), action).Disabled(!ready)
+		runLabel := action
+		if p.action == gitResetTo && p.mode != "" {
+			mode := map[string]string{"soft": "Soft", "mixed": "Mixed", "keep": "Keep", "hard": "Hard"}[p.mode]
+			runLabel = fmt.Sprintf(uiText("执行 %s 回退"), mode)
+		}
+		button := ui.Button(c.Part("run"), runLabel).Disabled(!ready)
 		if dangerous {
 			button.Destructive()
 		}
